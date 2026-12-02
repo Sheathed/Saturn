@@ -1068,6 +1068,79 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
   final TextEditingController _artistSeparatorController =
       TextEditingController(text: settings.artistSeparator);
 
+  String _downloadLyricsTranslationModeLabel(String mode) {
+    switch (mode) {
+      case DownloadLyricsTranslationMode.newline:
+        return 'New line (original + translation)'.i18n;
+      case DownloadLyricsTranslationMode.translationOnly:
+        return 'Translation only'.i18n;
+      case DownloadLyricsTranslationMode.none:
+      default:
+        return 'Off (original only)'.i18n;
+    }
+  }
+
+  Future<void> _selectDownloadLyricsTranslationMode() async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        Widget option({
+          required String value,
+          required String title,
+          required String subtitle,
+        }) {
+          final isSelected = settings.downloadLyricsTranslationMode == value;
+          return ListTile(
+            title: Text(title),
+            subtitle: Text(subtitle),
+            trailing: isSelected
+                ? Icon(Icons.check, color: Theme.of(dialogContext).primaryColor)
+                : null,
+            onTap: () => Navigator.of(dialogContext).pop(value),
+          );
+        }
+
+        return SimpleDialog(
+          title: Text('Lyrics translations'.i18n),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                'Respects each lyrics provider\'s translation toggle from the lyrics page. Translated .LRC files use line sync.'
+                    .i18n,
+                style: Theme.of(dialogContext).textTheme.bodySmall,
+              ),
+            ),
+            option(
+              value: DownloadLyricsTranslationMode.none,
+              title: 'Off (original only)'.i18n,
+              subtitle: 'Download original lyrics without translations.'.i18n,
+            ),
+            option(
+              value: DownloadLyricsTranslationMode.newline,
+              title: 'New line (original + translation)'.i18n,
+              subtitle:
+                  'Include each translation on a new line below the original.'
+                      .i18n,
+            ),
+            option(
+              value: DownloadLyricsTranslationMode.translationOnly,
+              title: 'Translation only'.i18n,
+              subtitle:
+                  'Replace lines with their translation when available.'.i18n,
+            ),
+          ],
+        );
+      },
+    );
+    if (selected == null ||
+        selected == settings.downloadLyricsTranslationMode) {
+      return;
+    }
+    setState(() => settings.downloadLyricsTranslationMode = selected);
+    await settings.save();
+  }
+
   Future<void> _editDownloadLyricsProviders() async {
     final registered = LyricsRegistry.instance.getAll();
     final loggedIn = await PlatformRegistry.instance.loggedInPlatforms;
@@ -1385,6 +1458,17 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
                   : null,
             ),
             leading: const Icon(Icons.lyrics),
+          ),
+          ListTile(
+            title: Text('Lyrics translations'.i18n),
+            subtitle: Text(
+              _downloadLyricsTranslationModeLabel(
+                settings.downloadLyricsTranslationMode,
+              ),
+            ),
+            leading: const Icon(Icons.translate),
+            enabled: settings.downloadLyrics || settings.tags.contains('lyrics'),
+            onTap: _selectDownloadLyricsTranslationMode,
           ),
           ListTile(
             title: Text('Save lyrics for offline tracks'.i18n),

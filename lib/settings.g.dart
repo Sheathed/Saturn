@@ -39,6 +39,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..playlistFolder = json['playlistFolder'] as bool? ?? false
       ..downloadLyrics = json['downloadLyrics'] as bool? ?? true
       ..downloadEnhancedLrc = json['downloadEnhancedLrc'] as bool? ?? false
+      ..downloadLyricsTranslationMode =
+          json['downloadLyricsTranslationMode'] as String? ?? 'none'
       ..saveOfflineTrackLyrics =
           json['saveOfflineTrackLyrics'] as bool? ?? false
       ..downloadLyricsProviders =
@@ -158,6 +160,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'playlistFolder': instance.playlistFolder,
   'downloadLyrics': instance.downloadLyrics,
   'downloadEnhancedLrc': instance.downloadEnhancedLrc,
+  'downloadLyricsTranslationMode': instance.downloadLyricsTranslationMode,
   'saveOfflineTrackLyrics': instance.saveOfflineTrackLyrics,
   'downloadLyricsProviders': instance.downloadLyricsProviders,
   'trackCover': instance.trackCover,

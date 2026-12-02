@@ -44,6 +44,21 @@ bool hasMusicSessionCookie(String? cookie) {
   ].any((name) => values[name]?.isNotEmpty ?? false);
 }
 
+/// Google's Innertube API requires both a SAPISID-family cookie (to compute
+/// `SAPISIDHASH`) and an actual session cookie (`SID`, `__Secure-1PSID`,
+/// `__Secure-3PSID`, or `LOGIN_INFO`). A bare `SAPISID` token alone cannot
+/// authenticate.
+bool hasFullMusicSessionCookies(String? cookie) {
+  if (!hasMusicSessionCookie(cookie)) return false;
+  final values = _sessionCookies(cookie);
+  return [
+    'SID',
+    '__Secure-1PSID',
+    '__Secure-3PSID',
+    'LOGIN_INFO',
+  ].any((name) => values[name]?.isNotEmpty ?? false);
+}
+
 Map<String, String> _sessionCookies(String? cookie) {
   final values = <String, String>{};
   if (cookie == null || cookie.isEmpty) return values;

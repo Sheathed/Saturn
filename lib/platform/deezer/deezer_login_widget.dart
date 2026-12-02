@@ -35,6 +35,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
   String? _error;
   bool _isEmailLoading = false;
   bool _isArlLoading = false;
+  bool _isVerifyingSession = false;
   bool premiumOpen = false;
 
   @override
@@ -45,29 +46,86 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
     super.dispose();
   }
 
-  // Initialize deezer etc
-  Future _init() async {
+  // Pre-cache homepage and notify parent once Deezer authorization succeeded.
+  Future<void> _completeLogin() async {
     deezerAPI.arl = DeezerPlatform.instance.arl;
-
-    // Pre-cache homepage
-    if (!await HomePage().exists()) {
-      await deezerAPI.authorize();
-      settings.offlineMode = false;
-      if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
-        unawaited(GetIt.I<AudioPlayerHandler>().retryPendingListenLogs());
+    settings.offlineMode = false;
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      unawaited(GetIt.I<AudioPlayerHandler>().retryPendingListenLogs());
+    }
+    try {
+      if (!await HomePage().exists()) {
+        final hp = await PlatformManager.instance.active
+            .getHomePage()
+            .timeout(const Duration(seconds: 15));
+        if (hp.sections.isNotEmpty) await hp.save();
       }
-      HomePage hp = await PlatformManager.instance.active.getHomePage();
-      if (hp.sections.isNotEmpty) await hp.save();
+    } catch (e, st) {
+      appLogger.warning('Could not pre-cache Deezer home page after login', e, st);
+    }
+    await PlatformManager.instance.refreshLoggedInStatus();
+    if (mounted && widget.callback != null) {
+      widget.callback!();
     }
   }
 
-  // Call _init()
-  void _start() async {
-    if (DeezerPlatform.instance.arl != null) {
-      _init().then((_) {
-        if (widget.callback != null) widget.callback!();
+  // If a saved ARL is still present when the login screen opens (for example
+  // because token verification failed during startup), verify it once instead
+  // of trapping the UI in an infinite spinner.
+  Future<void> _verifySavedSession() async {
+    final savedArl = DeezerPlatform.instance.arl;
+    if (savedArl == null || savedArl.isEmpty) return;
+
+    if (deezerAPI.token != null) {
+      if (mounted) setState(() => _isVerifyingSession = true);
+      try {
+        await _completeLogin();
+      } finally {
+        if (mounted) setState(() => _isVerifyingSession = false);
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _isVerifyingSession = true;
+        _error = null;
       });
     }
+    String? authError;
+    bool authorized = false;
+    try {
+      deezerAPI.arl = savedArl;
+      authorized = await deezerAPI
+          .rawAuthorize(onError: (e) => authError = e.toString())
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      authError = e.toString();
+      if (kDebugMode) {
+        appLogger.warning('Saved Deezer session check failed', e);
+      }
+    }
+
+    if (authorized) {
+      try {
+        await _completeLogin();
+      } finally {
+        if (mounted) setState(() => _isVerifyingSession = false);
+      }
+      return;
+    }
+
+    // Token could not be verified: clear the stale session so the user is
+    // shown the login form with an actionable error instead of spinning forever.
+    DeezerPlatform.instance.arl = null;
+    await settings.save();
+    if (!mounted) return;
+    setState(() {
+      _isVerifyingSession = false;
+      _error =
+          authError ??
+          'Could not verify your Deezer session. Please log in again.'.i18n;
+    });
   }
 
   // Check if deezer available in current country
@@ -100,43 +158,67 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
 
   @override
   void initState() {
-    _start();
-    _checkAvailability();
     super.initState();
+    unawaited(_verifySavedSession());
+    _checkAvailability();
   }
 
-  void _update() async {
+  Future<void> _update() async {
+    if (mounted && !_isEmailLoading && !_isArlLoading) {
+      setState(() {
+        _isVerifyingSession = true;
+        _error = null;
+      });
+    }
+    bool authorized = false;
+    String? authError;
     try {
       deezerAPI.arl = DeezerPlatform.instance.arl;
-      bool resp = await deezerAPI.rawAuthorize(
-        onError: (e) => setState(() => _error = e.toString()),
-      );
-      if (resp == false) {
-        int arlLength = (DeezerPlatform.instance.arl ?? '').length;
+      authorized = await deezerAPI
+          .rawAuthorize(onError: (e) => authError = e.toString())
+          .timeout(const Duration(seconds: 20));
+      if (!authorized) {
+        final arlLength = (DeezerPlatform.instance.arl ?? '').length;
         if (arlLength != 175 && arlLength != 192) {
-          _error = '${(_error ?? '')} Invalid ARL length!';
+          authError = '${authError ?? ''} Invalid ARL length!'.trim();
         } else {
-          _error = _error ?? 'Failed to authorize with Deezer.';
+          authError = authError ?? 'Failed to authorize with Deezer.'.i18n;
         }
-        setState(() => DeezerPlatform.instance.arl = null);
+        DeezerPlatform.instance.arl = null;
       }
     } catch (e) {
-      _error = e.toString();
+      authError = e.toString();
       if (kDebugMode) {
         appLogger.warning('Login error', e);
       }
-      setState(() => DeezerPlatform.instance.arl = null);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isEmailLoading = false;
-          _isArlLoading = false;
-        });
-      }
+      DeezerPlatform.instance.arl = null;
     }
 
     await settings.save();
-    _start();
+
+    if (authorized) {
+      try {
+        await _completeLogin();
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isEmailLoading = false;
+            _isArlLoading = false;
+            _isVerifyingSession = false;
+          });
+        }
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _error = authError;
+        _isEmailLoading = false;
+        _isArlLoading = false;
+        _isVerifyingSession = false;
+      });
+    }
   }
 
   Future<void> _loginWithEmail() async {
@@ -195,7 +277,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
 
   @override
   Widget build(BuildContext context) {
-    if (DeezerPlatform.instance.arl != null) {
+    if (_isVerifyingSession) {
       return const Padding(
         padding: EdgeInsets.all(32.0),
         child: Center(child: CircularProgressIndicator()),

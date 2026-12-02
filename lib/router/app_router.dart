@@ -306,7 +306,7 @@ final GoRouter appRouter = GoRouter(
                 begin: const Offset(0, 1),
                 end: Offset.zero,
               ).animate(animation),
-              child: child,
+              child: RepaintBoundary(child: child),
             ),
       ),
     ),

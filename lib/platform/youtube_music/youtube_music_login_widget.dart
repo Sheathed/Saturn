@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
+import 'youtube_music_auth.dart';
 import 'youtube_music_platform.dart';
 import '../../settings.dart';
 import '../../ui/app_webview_screen.dart';
@@ -40,7 +43,8 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
     final rawInput = _controller.text.trim();
     if (rawInput.isEmpty) {
       setState(() {
-        _errorMessage = 'Please enter or paste your cookie or SAPISID token.';
+        _errorMessage =
+            'Please paste your full YouTube Music Cookie header (or Metrolist / ytmusicapi export).';
       });
       return;
     }
@@ -153,14 +157,25 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
     _checkingWebViewSession = true;
     try {
       final cookie = await widget.platform.readWebViewCookieHeader();
-      if (!RegExp(r'(?:^|;\s*)SAPISID=[^;]+').hasMatch(cookie)) return;
+      if (!hasMusicSessionCookie(cookie)) return;
 
       String? visitorData;
       try {
         final result = await controller.runJavaScriptReturningResult(
           'window.yt&&window.yt.config_?window.yt.config_.VISITOR_DATA:""',
         );
-        if (result is String && result.isNotEmpty) visitorData = result;
+        var text = result.toString().trim();
+        if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+          try {
+            final decoded = jsonDecode(text);
+            if (decoded is String) text = decoded.trim();
+          } catch (_) {
+            text = text.substring(1, text.length - 1).trim();
+          }
+        }
+        if (text.isNotEmpty && text != 'null' && text != 'undefined') {
+          visitorData = text;
+        }
       } catch (_) {}
       onCaptured?.call();
       await _authenticateCookie(cookie, visitorData: visitorData);
@@ -235,8 +250,8 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
             enabled: !_isLoading,
             maxLines: 3,
             minLines: 1,
-            labelText: 'Cookie / SAPISID Token',
-            hintText: 'Paste SAPISID token or full Cookie header here...',
+            labelText: 'Cookie Header',
+            hintText: 'Paste full Cookie header from music.youtube.com...',
             prefixIcon: const Icon(Icons.key),
             onSubmitted: (_) => _submit(),
           ),
@@ -274,7 +289,7 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
           ],
           const SizedBox(height: 10),
           const LoginHelpSection(
-            title: 'How to get your YouTube Music token / cookie?',
+            title: 'How to get your YouTube Music cookie?',
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -285,14 +300,14 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
                 SizedBox(height: 6),
                 Text(
                   '1. Open music.youtube.com in your web browser and sign in.\n'
-                  '2. Open Developer Tools (F12) > Application/Storage > Cookies.\n'
-                  '3. Locate the SAPISID cookie and copy its value (or copy the entire Cookie header from any Network request).\n'
-                  '4. Paste it here and click "Log In".',
+                  '2. Open Developer Tools (F12) > Network tab, then reload the page.\n'
+                  '3. Click any request to music.youtube.com (e.g. "browse") and find "cookie" under Request Headers.\n'
+                  '4. Copy the entire Cookie header value (not just SAPISID alone), paste it here, and click "Log In".',
                   style: TextStyle(fontSize: 12, height: 1.45),
                 ),
                 SizedBox(height: 6),
                 Text(
-                  'Supported formats: Raw SAPISID token, SAPISID=..., full Cookie header, and Metrolist/ytmusicapi exports.',
+                  'Supported formats: Full Cookie header, curl -H Cookie, and Metrolist/ytmusicapi exports. Once signed in, cookies are stored in the WebView and renewed automatically.',
                   style: TextStyle(
                     fontSize: 11,
                     fontStyle: FontStyle.italic,

@@ -142,6 +142,7 @@ class _HomePageScreenState extends State<HomePageScreen> {
       return;
     }
     setState(() => _homePage = hp);
+    if (hp.hasMore) _scheduleViewportFillCheck();
   }
 
   void _loadHomePage() async {
@@ -164,6 +165,7 @@ class _HomePageScreenState extends State<HomePageScreen> {
       if (hp.sections.isEmpty) return;
       if (!mounted) return;
       setState(() => _homePage = hp);
+      if (hp.hasMore) _scheduleViewportFillCheck();
       //Save to cache
       await _homePage?.save();
     } catch (e) {
@@ -190,13 +192,33 @@ class _HomePageScreenState extends State<HomePageScreen> {
     }
   }
 
+  bool _viewportFillCheckScheduled = false;
+
+  void _scheduleViewportFillCheck() {
+    if (_viewportFillCheckScheduled ||
+        _homePage == null ||
+        _loadingMore ||
+        !_homePage!.hasMore ||
+        _homePage!.loadMore == null) {
+      return;
+    }
+    _viewportFillCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _viewportFillCheckScheduled = false;
+      if (!mounted) return;
+      _onScroll();
+    });
+  }
+
   Future<void> _loadMore() async {
     if (_loadingMore || _homePage?.loadMore == null) return;
     setState(() => _loadingMore = true);
+    var loadedAny = false;
     try {
       final newSections = await _homePage!.loadMore!();
       if (!mounted) return;
       if (newSections.isNotEmpty) {
+        loadedAny = true;
         setState(() {
           _homePage!.sections.addAll(newSections);
         });
@@ -208,6 +230,9 @@ class _HomePageScreenState extends State<HomePageScreen> {
     } finally {
       if (mounted) {
         setState(() => _loadingMore = false);
+        if (loadedAny && _homePage?.hasMore == true) {
+          _scheduleViewportFillCheck();
+        }
       }
     }
   }
@@ -215,6 +240,7 @@ class _HomePageScreenState extends State<HomePageScreen> {
   void _load() {
     if (widget.homePage != null) {
       setState(() => _homePage = widget.homePage);
+      if (widget.homePage!.hasMore) _scheduleViewportFillCheck();
     } else if (widget.loadPage != null) {
       _loadChannel();
     } else {
@@ -252,46 +278,55 @@ class _HomePageScreenState extends State<HomePageScreen> {
     if (_error) return const ErrorScreen();
     final totalCount =
         _homePage!.sections.length + (_homePage!.hasMore ? 1 : 0);
-    return SilkyListView.builder(
-      silkyConfig: silkyScrollConfig,
-      controller: _scrollController,
-      itemCount: totalCount,
-      itemBuilder: (context, index) {
-        if (index >= _homePage!.sections.length) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24.0),
-              child: _loadingMore
-                  ? CircularProgressIndicator(
-                      color: Theme.of(context).primaryColor,
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          );
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0) {
+          _scheduleViewportFillCheck();
         }
-        final section = _homePage!.sections[index];
-        final platformSection = PlatformManager.instance.active
-            .buildPlatformHomeSection(context, section);
-        if (platformSection != null) return platformSection;
-
-        switch (section.layout) {
-          case HomePageSectionLayout.QUICK_ACCESS:
-          case HomePageSectionLayout.ROW:
-            return HomepageRowSection(section);
-          case HomePageSectionLayout.GRID:
-            return HomePageGridSection(section);
-          case HomePageSectionLayout.GRID_ROW:
-            final hasOnlyTracks = section.items.every(
-              (i) => i?.type == HomePageItemType.TRACK,
-            );
-            if (!hasOnlyTracks) {
-              return HomepageRowSection(section);
-            }
-            return HomepageGridRowSection(section);
-          default:
-            return HomepageRowSection(section);
-        }
+        return false;
       },
+      child: SilkyListView.builder(
+        silkyConfig: silkyScrollConfig,
+        controller: _scrollController,
+        itemCount: totalCount,
+        itemBuilder: (context, index) {
+          if (index >= _homePage!.sections.length) {
+            if (!_loadingMore) _scheduleViewportFillCheck();
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24.0),
+                child: _loadingMore
+                    ? CircularProgressIndicator(
+                        color: Theme.of(context).primaryColor,
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            );
+          }
+          final section = _homePage!.sections[index];
+          final platformSection = PlatformManager.instance.active
+              .buildPlatformHomeSection(context, section);
+          if (platformSection != null) return platformSection;
+
+          switch (section.layout) {
+            case HomePageSectionLayout.QUICK_ACCESS:
+            case HomePageSectionLayout.ROW:
+              return HomepageRowSection(section);
+            case HomePageSectionLayout.GRID:
+              return HomePageGridSection(section);
+            case HomePageSectionLayout.GRID_ROW:
+              final hasOnlyTracks = section.items.every(
+                (i) => i?.type == HomePageItemType.TRACK,
+              );
+              if (!hasOnlyTracks) {
+                return HomepageRowSection(section);
+              }
+              return HomepageGridRowSection(section);
+            default:
+              return HomepageRowSection(section);
+          }
+        },
+      ),
     );
   }
 }

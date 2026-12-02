@@ -192,9 +192,14 @@ class DesktopWindowState {
   Future<void> _closeGracefully() async {
     try {
       // prevent-close keeps native window APIs and plugin channels available
-      // while the final geometry snapshot and service cleanup run.
+      // while the final geometry snapshot and service cleanup (including
+      // flushing the saved playback queue) finish, bounded to a few seconds
+      // so a hung service cannot block closing forever.
       await _saveState();
-      await _shutdownCallback?.call();
+      final shutdown = _shutdownCallback?.call();
+      if (shutdown != null) {
+        await shutdown.timeout(const Duration(seconds: 5));
+      }
     } catch (error, stackTrace) {
       appLogger.warning(
         'Error while shutting down desktop services',

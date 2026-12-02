@@ -151,11 +151,33 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
   }
 
   void _onScroll() {
-    if (_continuationToken == null || _loadingMore || _loading) return;
+    if (_continuationToken == null ||
+        _loadingMore ||
+        _loading ||
+        !_scrollController.hasClients) {
+      return;
+    }
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 400) {
       _loadMore();
     }
+  }
+
+  bool _viewportFillCheckScheduled = false;
+
+  void _scheduleViewportFillCheck() {
+    if (_viewportFillCheckScheduled ||
+        _continuationToken == null ||
+        _loadingMore ||
+        _loading) {
+      return;
+    }
+    _viewportFillCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _viewportFillCheckScheduled = false;
+      if (!mounted) return;
+      _onScroll();
+    });
   }
 
   int _loadGeneration = 0;
@@ -317,6 +339,9 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           _sections = displaySections;
           _loading = false;
         });
+        if (_continuationToken != null) {
+          _scheduleViewportFillCheck();
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -441,6 +466,9 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           _sections.addAll(newSections);
           _loadingMore = false;
         });
+        if (_continuationToken != null && newSections.isNotEmpty) {
+          _scheduleViewportFillCheck();
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _loadingMore = false);
@@ -481,15 +509,23 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           }
           return _load(chipParams: chipParam);
         },
-        child: SilkyListView.builder(
-          silkyConfig: silkyScrollConfig,
-          controller: _scrollController,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 32, top: 4),
-          itemCount: _calculateItemCount(),
-          itemBuilder: (context, index) {
-            return _buildListItem(index);
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0) {
+              _scheduleViewportFillCheck();
+            }
+            return false;
           },
+          child: SilkyListView.builder(
+            silkyConfig: silkyScrollConfig,
+            controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 32, top: 4),
+            itemCount: _calculateItemCount(),
+            itemBuilder: (context, index) {
+              return _buildListItem(index);
+            },
+          ),
         ),
       );
     }

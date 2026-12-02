@@ -84,6 +84,8 @@ class Settings {
   late bool downloadLyrics;
   @JsonKey(defaultValue: false)
   late bool downloadEnhancedLrc;
+  @JsonKey(defaultValue: DownloadLyricsTranslationMode.none)
+  late String downloadLyricsTranslationMode;
   @JsonKey(defaultValue: false)
   late bool saveOfflineTrackLyrics;
   @JsonKey(
@@ -494,3 +496,9 @@ bool themeHasLightVersion(Themes theme) {
 enum AudioQuality { MP3_128, MP3_320, FLAC, ASK }
 
 enum Themes { Light, Dark, Deezer, Black, MaterialYou, MaterialYouPrimary }
+
+class DownloadLyricsTranslationMode {
+  static const String none = 'none';
+  static const String newline = 'newline';
+  static const String translationOnly = 'translation_only';
+}

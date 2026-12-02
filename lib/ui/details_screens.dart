@@ -52,6 +52,21 @@ class _AlbumDetailsState extends State<AlbumDetails> {
   bool _loading = true;
   bool _error = false;
 
+  List<({int? diskNumber, Track? track})> _buildAlbumRows() {
+    final rows = <({int? diskNumber, Track? track})>[];
+    final count = cdCount;
+    for (int cdi = 0; cdi < count; cdi++) {
+      rows.add((diskNumber: cdi + 1, track: null));
+      final tracks = (album.tracks ?? [])
+          .where((t) => (t.diskNumber ?? 1) == cdi + 1)
+          .toList();
+      for (final track in tracks) {
+        rows.add((diskNumber: null, track: track));
+      }
+    }
+    return rows;
+  }
+
   Future _loadAlbum() async {
     // Deezer's Pipe API has the AI-content marker; refresh Deezer album data
     // even when tracks were passed in from a previous page.
@@ -135,6 +150,9 @@ class _AlbumDetailsState extends State<AlbumDetails> {
 
   @override
   Widget build(BuildContext context) {
+    final albumRows = _loading || _error
+        ? const <({int? diskNumber, Track? track})>[]
+        : _buildAlbumRows();
     return Scaffold(
       appBar: FreezerAppBar(
         album.title ?? 'Album'.i18n,
@@ -157,9 +175,44 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                 color: Theme.of(context).primaryColor,
               ),
             )
-          : SilkyListView(
+          : SilkyListView.builder(
               silkyConfig: silkyScrollConfig,
-              children: <Widget>[
+              itemCount: 1 + albumRows.length,
+              itemBuilder: (context, index) {
+                if (index > 0) {
+                  final row = albumRows[index - 1];
+                  if (row.diskNumber != null) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4.0),
+                      child: Center(
+                        child: Text(
+                          'Disk'.i18n.toUpperCase() + ' ${row.diskNumber}',
+                          style: const TextStyle(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w300,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  final track = row.track!;
+                  return TrackTile(
+                    track,
+                    onTap: () {
+                      GetIt.I<AudioPlayerHandler>().playFromAlbum(
+                        album,
+                        track.id!,
+                      );
+                    },
+                    onHold: () {
+                      MenuSheet m = MenuSheet();
+                      m.defaultTrackMenu(track, context: context);
+                    },
+                  );
+                }
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
                 //Album art, title, artists
                 Container(
                   color: Theme.of(context).scaffoldBackgroundColor,
@@ -635,47 +688,9 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                   },
                 ),
                 const FreezerDivider(),
-                ...List.generate(cdCount, (cdi) {
-                  List<Track> tracks = [];
-                  if (album.tracks != null) {
-                    tracks.addAll(
-                      album.tracks!
-                          .where((t) => (t.diskNumber ?? 1) == cdi + 1)
-                          .toList(),
-                    );
-                  }
-                  return Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4.0),
-                        child: Text(
-                          'Disk'.i18n.toUpperCase() + ' ${cdi + 1}',
-                          style: const TextStyle(
-                            fontSize: 12.0,
-                            fontWeight: FontWeight.w300,
-                          ),
-                        ),
-                      ),
-                      ...List.generate(
-                        tracks.length,
-                        (i) => TrackTile(
-                          tracks[i],
-                          onTap: () {
-                            GetIt.I<AudioPlayerHandler>().playFromAlbum(
-                              album,
-                              tracks[i].id!,
-                            );
-                          },
-                          onHold: () {
-                            MenuSheet m = MenuSheet();
-                            m.defaultTrackMenu(tracks[i], context: context);
-                          },
-                        ),
-                      ),
-                    ],
-                  );
-                }),
-              ],
+                  ],
+                );
+              },
             ),
     );
   }
@@ -2185,13 +2200,8 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
     _sort = Sorting(sourceType: SortSourceTypes.PLAYLIST, id: playlist.id);
     _restoreSort();
 
-    //If scrolled past 90% load next tracks
-    _scrollController.addListener(() {
-      double off = _scrollController.position.maxScrollExtent * 0.90;
-      if (_scrollController.position.pixels > off) {
-        _loadTracks();
-      }
-    });
+    //If scrolled past 90% load next tracks and update the 100-item window.
+    _scrollController.addListener(_onScroll);
     final sortedRemotePlaylist =
         playlist.platformId != 'local' &&
         !(playlist.id?.startsWith('local_') ?? false) &&
@@ -2248,9 +2258,29 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
     super.initState();
   }
 
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    double off = position.maxScrollExtent * 0.90;
+    if (position.pixels > off ||
+        position.extentAfter <= position.viewportDimension * 1.25) {
+      _loadTracks();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final artworkCredit = _playlistArtworkCredit(playlist);
+    final sortedTracks = sorted;
+    final hasFooter = _loading || _error;
     return Scaffold(
       appBar: FreezerAppBar(
         playlist.title ?? 'Playlist'.i18n,
@@ -2268,10 +2298,87 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
       body: MobileScrollbar(
         controller: _scrollController,
         backgroundColor: Theme.of(context).primaryColor,
-        childBuilder: (scrollController, scrollPhysics) => ListView(
+        childBuilder: (scrollController, scrollPhysics) => ListView.builder(
           controller: scrollController,
           physics: scrollPhysics,
-          children: <Widget>[
+          itemCount: 1 + sortedTracks.length + (hasFooter ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index > 0 && index <= sortedTracks.length) {
+              final trackIndex = index - 1;
+              Track t = sortedTracks[trackIndex];
+              return TrackTile(
+                t,
+                showPlatformBadge: playlist.platformId == 'local',
+                onTap: () {
+                  Playlist p = Playlist(
+                    title: playlist.title,
+                    id: playlist.id,
+                    platformId: playlist.platformId,
+                    trackCount: playlist.trackCount,
+                    tracks: sortedTracks,
+                  );
+                  GetIt.I<AudioPlayerHandler>().playFromPlaylist(
+                    p,
+                    t.id!,
+                    sort: _sort,
+                  );
+                },
+                onHold: () {
+                  MenuSheet m = MenuSheet();
+                  m.defaultTrackMenu(
+                    t,
+                    context: context,
+                    options: [
+                      (playlist.platformId == 'local' ||
+                              playlist.editable == true ||
+                              (playlist.user?.id != null &&
+                                  playlist.user?.id ==
+                                      PlatformManager.instance
+                                          .getPlatform(playlist.platformId)
+                                          .currentUserId))
+                          ? m.removeFromPlaylist(
+                              t,
+                              playlist,
+                              context,
+                              onRemove: () {
+                                setState(() {
+                                  playlist.tracks?.removeWhere(
+                                    (track) => track.id == t.id,
+                                  );
+                                  playlist.trackCount =
+                                      (playlist.trackCount ?? 1) - 1;
+                                });
+                              },
+                            )
+                          : const SizedBox(width: 0, height: 0),
+                    ],
+                  );
+                },
+              );
+            }
+            if (index > sortedTracks.length) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_loading)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8.0),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          CircularProgressIndicator(
+                            color: Theme.of(context).primaryColor,
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (_error) const ErrorScreen(),
+                ],
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
             //Playlist image, title, user
             Container(
               color: Theme.of(context).scaffoldBackgroundColor,
@@ -2923,82 +3030,9 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
               },
             ),
             const FreezerDivider(),
-            Builder(
-              builder: (context) {
-                final sortedTracks = sorted;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: List.generate(sortedTracks.length, (i) {
-                    Track t = sortedTracks[i];
-                    return TrackTile(
-                      t,
-                      showPlatformBadge: playlist.platformId == 'local',
-                      onTap: () {
-                        Playlist p = Playlist(
-                          title: playlist.title,
-                          id: playlist.id,
-                          platformId: playlist.platformId,
-                          trackCount: playlist.trackCount,
-                          tracks: sortedTracks,
-                        );
-                        GetIt.I<AudioPlayerHandler>().playFromPlaylist(
-                          p,
-                          t.id!,
-                          sort: _sort,
-                        );
-                      },
-                      onHold: () {
-                        MenuSheet m = MenuSheet();
-                        m.defaultTrackMenu(
-                          t,
-                          context: context,
-                          options: [
-                            (playlist.platformId == 'local' ||
-                                    playlist.editable == true ||
-                                    (playlist.user?.id != null &&
-                                        playlist.user?.id ==
-                                            PlatformManager.instance
-                                                .getPlatform(
-                                                  playlist.platformId,
-                                                )
-                                                .currentUserId))
-                                ? m.removeFromPlaylist(
-                                    t,
-                                    playlist,
-                                    context,
-                                    onRemove: () {
-                                      setState(() {
-                                        playlist.tracks?.removeWhere(
-                                          (track) => track.id == t.id,
-                                        );
-                                        playlist.trackCount =
-                                            (playlist.trackCount ?? 1) - 1;
-                                      });
-                                    },
-                                  )
-                                : const SizedBox(width: 0, height: 0),
-                          ],
-                        );
-                      },
-                    );
-                  }),
-                );
-              },
-            ),
-            if (_loading)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8.0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    CircularProgressIndicator(
-                      color: Theme.of(context).primaryColor,
-                    ),
-                  ],
-                ),
-              ),
-            if (_error) const ErrorScreen(),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -3291,22 +3325,62 @@ class _ShowScreenState extends State<ShowScreen> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _scrollController
+      ..removeListener(_maybeLoadMoreEpisodes)
+      ..dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final displayedEpisodes = !_loading && !_error ? _sorted : <ShowEpisode>[];
+    final showLoadingMoreFooter = !_loading && _loadingMore;
     return Scaffold(
       appBar: FreezerAppBar(_show.name!),
       body: MobileScrollbar(
         controller: _scrollController,
         backgroundColor: Theme.of(context).primaryColor,
-        childBuilder: (scrollController, scrollPhysics) => ListView(
+        childBuilder: (scrollController, scrollPhysics) => ListView.builder(
           controller: scrollController,
           physics: scrollPhysics,
-          children: <Widget>[
+          itemCount:
+              1 + displayedEpisodes.length + (showLoadingMoreFooter ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (index > 0 && index <= displayedEpisodes.length) {
+              final episodeIndex = index - 1;
+              ShowEpisode e = displayedEpisodes[episodeIndex];
+              return ShowEpisodeTile(
+                e,
+                trailing: IconButton(
+                  icon: Icon(Icons.more_vert, semanticLabel: 'Options'.i18n),
+                  onPressed: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultShowEpisodeMenu(_show, e, context: context);
+                  },
+                ),
+                onTap: () async {
+                  await GetIt.I<AudioPlayerHandler>().playShowEpisode(
+                    _show,
+                    displayedEpisodes,
+                    index: episodeIndex,
+                    loadMore:
+                        _hasMore &&
+                        _sort.type == SortType.DEFAULT &&
+                        !_sort.reverse &&
+                        _filter.isEmpty,
+                  );
+                },
+              );
+            }
+            if (index > displayedEpisodes.length) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
             //Show art, name, description
             Container(
               color: Theme.of(context).scaffoldBackgroundColor,
@@ -3627,40 +3701,9 @@ class _ShowScreenState extends State<ShowScreen> {
                   ],
                 ),
               ),
-
-            // Data
-            if (!_loading && !_error)
-              ...List.generate(displayedEpisodes.length, (int i) {
-                ShowEpisode e = displayedEpisodes[i];
-                return ShowEpisodeTile(
-                  e,
-                  trailing: IconButton(
-                    icon: Icon(Icons.more_vert, semanticLabel: 'Options'.i18n),
-                    onPressed: () {
-                      MenuSheet m = MenuSheet();
-                      m.defaultShowEpisodeMenu(_show, e, context: context);
-                    },
-                  ),
-                  onTap: () async {
-                    await GetIt.I<AudioPlayerHandler>().playShowEpisode(
-                      _show,
-                      displayedEpisodes,
-                      index: i,
-                      loadMore:
-                          _hasMore &&
-                          _sort.type == SortType.DEFAULT &&
-                          !_sort.reverse &&
-                          _filter.isEmpty,
-                    );
-                  },
-                );
-              }),
-            if (!_loading && _loadingMore)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );

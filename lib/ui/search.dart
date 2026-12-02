@@ -934,11 +934,13 @@ class _TrackListScreenState extends State<TrackListScreen> {
     setState(() => _loading = true);
     try {
       final more = await widget.loadTracks!();
+      if (!mounted) return;
       setState(() {
         _tracks = more;
         _loading = false;
       });
     } catch (_) {
+      if (!mounted) return;
       setState(() => _loading = false);
     }
   }

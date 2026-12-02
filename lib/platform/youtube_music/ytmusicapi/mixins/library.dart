@@ -220,7 +220,14 @@ class LibraryMixin {
     );
   }
 
-  Future<JsonDict> accountInfoRaw() => client.post('account/account_menu');
+  Future<JsonDict> accountInfoRaw({
+    bool retryOnAuthError = true,
+    bool retryWithRefreshedCookie = true,
+  }) => client.post(
+    'account/account_menu',
+    retryOnAuthError: retryOnAuthError,
+    retryWithRefreshedCookie: retryWithRefreshedCookie,
+  );
 
   Future<JsonDict> rateSongRaw(
     String videoId, {

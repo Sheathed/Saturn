@@ -5,7 +5,7 @@ description: Saturn
 # pub.dev using `pub publish`. This is preferred for private packages.
 publish_to: "none" # Remove this line if you wish to publish to pub.dev
 
-version: 4.0.2
+version: 4.0.3
 
 environment:
   sdk: ">=3.10.0 <4.0.0"
@@ -76,7 +76,7 @@ dependencies:
   blowfish: ^1.0.2
   encrypt: ^5.0.3
   dart_blowfish: ^1.1.0
-  audio_service_win: ^0.0.3
+  audio_service_win: ^0.1.0
   audio_service_mpris: ^1.0.0-beta.2
   metatagger: ^2.3.1
   windows_single_instance: ^1.2.0
@@ -110,7 +110,7 @@ dependencies:
   # 1.5.x currently needs newer GLib and C++ support than our Linux
   # packaging runners provide. Keep the known-compatible native backend
   # until the Linux runner baseline is upgraded.
-  webview_all: 1.4.7
+  webview_all: ^1.5.2
   webview_all_windows: ^1.4.4
   palette_generator_master: ^1.1.0
   dynamic_color: ^2.1.0

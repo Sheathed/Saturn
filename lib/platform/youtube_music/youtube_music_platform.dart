@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
@@ -10,7 +10,6 @@ import 'package:fluttericon/typicons_icons.dart';
 import 'package:simple_icons/simple_icons.dart';
 import 'package:logging/logging.dart';
 import 'package:saturn/platform/youtube_music/youtube_music_speed_dial.dart';
-import 'package:webview_all/webview_all.dart';
 
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
@@ -36,6 +35,7 @@ import 'youtube_music_capabilities.dart';
 import 'youtube_music_client.dart';
 import 'youtube_music_login_widget.dart';
 import 'youtube_music_stream_provider.dart';
+import 'youtube_music_web_cookies.dart';
 import 'ytmusicapi_locale.dart';
 
 class YouTubeMusicPlatform extends MusicPlatform {
@@ -152,14 +152,44 @@ class YouTubeMusicPlatform extends MusicPlatform {
     }
   }
 
-  Future<bool> _refreshCookieFromWebView() async {
-    final freshCookie = await readWebViewCookieHeader();
-    if (!RegExp(r'(?:^|;\s*)SAPISID=[^;]+').hasMatch(freshCookie) ||
-        freshCookie == _api.client.cookie) {
+  Future<bool>? _refreshInFlight;
+
+  Future<bool> _refreshCookieFromWebView() {
+    return _refreshInFlight ??= _performRefreshCookieFromWebView().whenComplete(
+      () => _refreshInFlight = null,
+    );
+  }
+
+  Future<bool> _performRefreshCookieFromWebView() async {
+    final currentCookie = _api.client.cookie;
+    var freshCookie = await readWebViewCookieHeader();
+    String? freshVisitorData;
+
+    if (!hasFullMusicSessionCookies(freshCookie) ||
+        freshCookie == currentCookie) {
+      final refreshed = await YouTubeMusicWebCookies.refreshInWebView(
+        seedCookie: currentCookie,
+      );
+      if (refreshed != null && hasFullMusicSessionCookies(refreshed.cookie)) {
+        freshCookie = refreshed.cookie;
+        freshVisitorData = refreshed.visitorData;
+      }
+    } else if (currentCookie != null && currentCookie.isNotEmpty) {
+      freshCookie = YouTubeMusicWebCookies.mergeHeaders(
+        currentCookie,
+        freshCookie,
+      );
+    }
+
+    if (!hasFullMusicSessionCookies(freshCookie) ||
+        freshCookie == currentCookie) {
       return false;
     }
 
     _api.client.cookie = freshCookie;
+    if (freshVisitorData != null && freshVisitorData.isNotEmpty) {
+      _api.client.visitorData = freshVisitorData;
+    }
     _isGuest = false;
     _sessionExpired = false;
     final storedConfig = app_settings.settings.platformConfigs['youtube_music'];
@@ -170,6 +200,10 @@ class YouTubeMusicPlatform extends MusicPlatform {
       ..['cookie'] = freshCookie
       ..['isGuest'] = false
       ..remove('sessionExpired');
+    if (_api.client.visitorData != null &&
+        _api.client.visitorData!.isNotEmpty) {
+      config['visitorData'] = _api.client.visitorData;
+    }
     app_settings.settings.platformConfigs['youtube_music'] = config;
     await app_settings.settings.save();
     _log.info('Updated YouTube Music session cookies from WebView storage.');
@@ -177,13 +211,8 @@ class YouTubeMusicPlatform extends MusicPlatform {
   }
 
   /// Reads the WebView session used by the login screen.
-  Future<String> readWebViewCookieHeader() async {
-    if (WebViewPlatform.instance == null) return '';
-    final cookies = await WebViewCookieManager().getCookies(
-      domain: Uri.parse('https://music.youtube.com'),
-    );
-    return cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; ');
-  }
+  Future<String> readWebViewCookieHeader() =>
+      YouTubeMusicWebCookies.readCookieHeader();
 
   void _loadStoredCredentials() {
     try {
@@ -398,25 +427,67 @@ class YouTubeMusicPlatform extends MusicPlatform {
       return const AuthResult.failure('No cookie or token provided.');
     }
 
-    final sanitizedCookie = _sanitizeCookieInput(rawInput);
-    final visitorData =
+    var sanitizedCookie = _sanitizeCookieInput(rawInput);
+    if (!hasMusicSessionCookie(sanitizedCookie)) {
+      return const AuthResult.failure(
+        'The provided cookie is missing a YouTube Music session token (SAPISID / __Secure-3PAPISID).',
+      );
+    }
+    if (!hasFullMusicSessionCookies(sanitizedCookie)) {
+      return const AuthResult.failure(
+        'A single SAPISID value alone cannot sign in to YouTube Music. Copy the full "Cookie" request header from DevTools > Network on music.youtube.com (must include SID / __Secure-3PSID alongside SAPISID), or use "Sign in with Google".',
+      );
+    }
+    var visitorData =
         credentials['visitorData'] as String? ?? _extractVisitorData(rawInput);
 
     final previousCookie = _api.client.cookie;
     final previousVisitor = _api.client.visitorData;
+    final previousOnSessionExpired = _api.client.onSessionExpired;
 
+    _api.client.onSessionExpired = null;
     _api.client.cookie = sanitizedCookie;
-    if (visitorData != null) {
+    if (visitorData != null && visitorData.isNotEmpty) {
       _api.client.visitorData = visitorData;
     }
 
     try {
-      final account = await _api.getAccountInfo();
+      // Seed the WebView cookie store so pasted cookie logins share the
+      // WebView session for future renewal if a request later returns 401/403.
+      await YouTubeMusicWebCookies.install(sanitizedCookie);
+
+      var account = await _api.getAccountInfo(
+        retryOnAuthError: false,
+        retryWithRefreshedCookie: false,
+      );
+
+      // If direct verification failed (for example, short-lived PSIDTS cookies
+      // expired), load music.youtube.com in an offscreen WebView to let Google
+      // rotate/renew the session cookies and retry once.
+      if (account == null && _api.client.refreshAuthentication != null) {
+        final refreshed = await YouTubeMusicWebCookies.refreshInWebView(
+          seedCookie: sanitizedCookie,
+        );
+        if (refreshed != null && hasFullMusicSessionCookies(refreshed.cookie)) {
+          sanitizedCookie = refreshed.cookie;
+          _api.client.cookie = sanitizedCookie;
+          if (refreshed.visitorData != null &&
+              refreshed.visitorData!.isNotEmpty) {
+            visitorData = refreshed.visitorData;
+            _api.client.visitorData = visitorData;
+          }
+          account = await _api.getAccountInfo(
+            retryOnAuthError: false,
+            retryWithRefreshedCookie: false,
+          );
+        }
+      }
+
       if (account == null) {
         _api.client.cookie = previousCookie;
         _api.client.visitorData = previousVisitor;
         return const AuthResult.failure(
-          'Failed to authenticate. The provided token or cookie is invalid or expired.',
+          'Failed to authenticate. The provided token or cookie is invalid or expired. Try pasting the full Cookie header from music.youtube.com or signing in with Google.',
         );
       }
 
@@ -424,14 +495,17 @@ class YouTubeMusicPlatform extends MusicPlatform {
       _isGuest = false;
       _sessionExpired = false;
 
-      // Persist to Saturn configuration
-      app_settings.settings.platformConfigs['youtube_music'] = {
-        ..._storedConfig(),
-        'cookie': sanitizedCookie,
-        if (_api.client.visitorData != null)
-          'visitorData': _api.client.visitorData,
-        'account': account.toJson(),
-      };
+      // Persist to Saturn configuration (clearing any prior guest/expired flags).
+      final config = _storedConfig()
+        ..['cookie'] = sanitizedCookie
+        ..['isGuest'] = false
+        ..remove('sessionExpired')
+        ..['account'] = account.toJson();
+      if (_api.client.visitorData != null &&
+          _api.client.visitorData!.isNotEmpty) {
+        config['visitorData'] = _api.client.visitorData;
+      }
+      app_settings.settings.platformConfigs['youtube_music'] = config;
       await app_settings.settings.save();
 
       return const AuthResult.success();
@@ -439,6 +513,8 @@ class YouTubeMusicPlatform extends MusicPlatform {
       _api.client.cookie = previousCookie;
       _api.client.visitorData = previousVisitor;
       return AuthResult.failure('Login failed: $e');
+    } finally {
+      _api.client.onSessionExpired = previousOnSessionExpired;
     }
   }
 
@@ -465,9 +541,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     }
     await app_settings.settings.save();
     try {
-      if (WebViewPlatform.instance != null) {
-        await WebViewCookieManager().clearCookies();
-      }
+      await YouTubeMusicWebCookies.clear();
     } catch (error, stack) {
       _log.warning(
         'Could not clear YouTube Music WebView cookies.',
@@ -528,64 +602,11 @@ class YouTubeMusicPlatform extends MusicPlatform {
     return YouTubeMusicLoginWidget(platform: this, onSuccess: onSuccess);
   }
 
-  static String _sanitizeCookieInput(String raw) {
-    var text = raw.trim();
+  static String _sanitizeCookieInput(String raw) =>
+      YouTubeMusicWebCookies.sanitizeHeader(raw);
 
-    // Check for JSON string
-    if (text.startsWith('{') && text.endsWith('}')) {
-      try {
-        final decoded = jsonDecode(text);
-        if (decoded is Map && decoded['cookie'] is String) {
-          text = (decoded['cookie'] as String).trim();
-        }
-      } catch (_) {}
-    }
-
-    // Strip "Cookie:" or "cookie:" header prefix if copied directly from devtools/curl
-    if (text.toLowerCase().startsWith('cookie:')) {
-      text = text.substring(text.indexOf(':') + 1).trim();
-    }
-
-    // Check for Metrolist / ytmusicapi multi-line text format
-    if (text.contains('***INNERTUBE COOKIE*** =')) {
-      for (final line in text.split('\n')) {
-        final trimmed = line.trim();
-        if (trimmed.startsWith('***INNERTUBE COOKIE*** =')) {
-          text = trimmed.substring('***INNERTUBE COOKIE*** ='.length).trim();
-          break;
-        }
-      }
-    }
-
-    // If the user pasted only their SAPISID token value (e.g. no '=' in the text)
-    if (!text.contains('=') && text.isNotEmpty) {
-      return 'SAPISID=$text; __Secure-3PAPISID=$text';
-    }
-
-    return text;
-  }
-
-  static String? _extractVisitorData(String raw) {
-    final text = raw.trim();
-    if (text.startsWith('{') && text.endsWith('}')) {
-      try {
-        final decoded = jsonDecode(text);
-        if (decoded is Map && decoded['visitorData'] is String) {
-          return decoded['visitorData'] as String;
-        }
-      } catch (_) {}
-    }
-    if (text.contains('***VISITOR DATA*** =')) {
-      for (final line in text.split('\n')) {
-        final trimmed = line.trim();
-        if (trimmed.startsWith('***VISITOR DATA*** =')) {
-          final val = trimmed.substring('***VISITOR DATA*** ='.length).trim();
-          if (val.isNotEmpty) return val;
-        }
-      }
-    }
-    return null;
-  }
+  static String? _extractVisitorData(String raw) =>
+      YouTubeMusicWebCookies.extractVisitorData(raw);
 
   // ---------------------------------------------------------------------------
   // Search

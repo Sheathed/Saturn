@@ -1151,6 +1151,11 @@ class AudioPlayerHandler extends BaseAudioHandler
       _schedulePlaybackSpeedForCurrentItem();
       unawaited(_addToHistory(activeItem));
       playbackState.add(playbackState.value.copyWith(queueIndex: queueIndex));
+      if (queueIndex != _lastSavedQueueIndex) {
+        _lastSavedQueueIndex = queueIndex;
+        _lastSavedPositionMs = _player.position.inMilliseconds;
+        unawaited(_saveQueueToFile());
+      }
       if (currentQueue.length - queueIndex <= 3) {
         unawaited(_loadMoreAtQueueEnd());
       }
@@ -1589,7 +1594,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (isRadioActive) {
       _stopRadioPolling();
     }
-    await _saveQueueToFile();
+    await _saveQueueToFile(flush: true);
     await _player.stop();
     if (!Platform.isAndroid && !Platform.isIOS) {
       final rpc = await DiscordRPCService.getInstance();
@@ -2044,9 +2049,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     _shuffleIndicesSubject.add(const []);
   }
 
-  void saveQueueToFile() async {
-    await _saveQueueToFile();
-  }
+  Future<void> saveQueueToFile({bool flush = false}) =>
+      _saveQueueToFile(flush: flush);
 
   @override
   Future<void> onTaskRemoved() async {
@@ -2586,6 +2590,11 @@ class AudioPlayerHandler extends BaseAudioHandler
     _streamMetadataTimer?.cancel();
     _streamMetadataTimer = null;
     _completionArmedIndex = index;
+    if (index != _lastSavedQueueIndex) {
+      _lastSavedQueueIndex = index;
+      _lastSavedPositionMs = _player.position.inMilliseconds;
+      unawaited(_saveQueueToFile());
+    }
     unawaited(_updateActiveStreamMetadata(index));
     unawaited(_precacheNextTrack(index));
   }
@@ -3797,24 +3806,37 @@ class AudioPlayerHandler extends BaseAudioHandler
     return p.join(directory.path, 'playback.json');
   }
 
-  bool _queueSaveInFlight = false;
+  Future<void>? _queueSaveFuture;
   bool _queueSaveDirty = false;
+  bool _queueSaveFlushRequested = false;
   final Expando<String> _queueItemJsonCache = Expando<String>('queueItemJson');
 
   String _encodedQueueItem(MediaItem item) => _queueItemJsonCache[item] ??=
       jsonEncode(MediaItemConverter.mediaItemToMap(item));
 
-  //Export queue to JSON. Requests are coalesced: skips, metadata updates and
-  //position ticks can fire many saves, but only one write runs at a time and
-  //it always persists the latest state.
-  Future _saveQueueToFile() async {
-    if (currentIndex == 0 && queue.value.isEmpty) return;
+  // Export queue to JSON. Requests are coalesced: skips, metadata updates and
+  // position ticks can fire many saves, but only one write runs at a time,
+  // every caller awaiting this Future waits until the latest snapshot is
+  // written to disk, and writes use a temp file + rename so shutdown cannot
+  // leave a partially written playback.json. Only fsync (flush: true) on
+  // shutdown so periodic saves never stall disk I/O during playback.
+  Future<void> _saveQueueToFile({bool flush = false}) {
+    if (currentIndex == 0 && queue.value.isEmpty) return Future<void>.value();
     _queueSaveDirty = true;
-    if (_queueSaveInFlight) return;
-    _queueSaveInFlight = true;
+    if (flush) _queueSaveFlushRequested = true;
+    final inFlight = _queueSaveFuture;
+    if (inFlight != null) return inFlight;
+    final future = _runQueueSaveLoop();
+    _queueSaveFuture = future;
+    return future;
+  }
+
+  Future<void> _runQueueSaveLoop() async {
     try {
       while (_queueSaveDirty) {
         _queueSaveDirty = false;
+        final shouldFlush = _queueSaveFlushRequested;
+        _queueSaveFlushRequested = false;
         // Snapshot synchronously so the written state is self-consistent.
         // MediaItems are immutable, so each item's JSON is encoded once and
         // reused; this avoids re-encoding (or copying into an isolate) the
@@ -3837,13 +3859,23 @@ class AudioPlayerHandler extends BaseAudioHandler
         }
         try {
           final path = await _getQueueFilePath();
-          await File(path).writeAsString(encoded);
+          final tmpFile = File('$path.tmp');
+          await tmpFile.writeAsString(encoded, flush: shouldFlush);
+          try {
+            await tmpFile.rename(path);
+          } catch (_) {
+            // Fallback on filesystems where rename over an existing file fails.
+            await File(path).writeAsString(encoded, flush: shouldFlush);
+            if (await tmpFile.exists()) {
+              await tmpFile.delete();
+            }
+          }
         } catch (error, stack) {
           Logger.root.warning('Could not save queue: $error', error, stack);
         }
       }
     } finally {
-      _queueSaveInFlight = false;
+      _queueSaveFuture = null;
     }
   }
 

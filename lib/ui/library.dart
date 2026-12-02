@@ -303,6 +303,7 @@ class LibraryTracks extends StatefulWidget {
 
 class _LibraryTracksState extends State<LibraryTracks> {
   bool _loading = false;
+  bool _loadScheduled = false;
   bool _loadingAllOffline = true;
   final ScrollController _scrollController = ScrollController();
   List<Track> tracks = [];
@@ -310,6 +311,17 @@ class _LibraryTracksState extends State<LibraryTracks> {
   int? trackCount;
   Sorting _sort = Sorting(sourceType: SortSourceTypes.TRACKS);
   int _sortVersion = 0;
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    if (_loading || trackCount == null || tracks.length >= trackCount!) {
+      return;
+    }
+    final position = _scrollController.position;
+    if (position.extentAfter <= position.viewportDimension * 1.25) {
+      _load();
+    }
+  }
 
   Playlist get _playlist => Playlist(
     id: 'favorites_${PlatformManager.instance.active.platformId}',
@@ -478,6 +490,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
 
   @override
   void initState() {
+    _scrollController.addListener(_onScroll);
     // Restore the requested order before the first network page is fetched.
     int? index = Sorting.index(SortSourceTypes.TRACKS);
     if (index != null) _sort = cache.sorts[index];
@@ -486,6 +499,14 @@ class _LibraryTracksState extends State<LibraryTracks> {
     _loadAllOffline();
 
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
   }
 
   @override
@@ -550,120 +571,164 @@ class _LibraryTracksState extends State<LibraryTracks> {
       body: MobileScrollbar(
         controller: _scrollController,
         backgroundColor: Theme.of(context).primaryColor,
-        childBuilder: (scrollController, scrollPhysics) => ListView(
-          controller: scrollController,
-          physics: scrollPhysics,
-          children: <Widget>[
-            Row(
-              mainAxisSize: MainAxisSize.max,
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: <Widget>[
-                MakePlaylistOffline(_playlist, size: 32.0),
-                TextButton(
-                  style: ButtonStyle(
-                    overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                      Set<WidgetState> states,
-                    ) {
-                      if (states.contains(WidgetState.pressed)) {
-                        return Theme.of(
-                          context,
-                        ).primaryColor.withValues(alpha: 0.3);
-                      }
-                      return null;
-                    }),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      const Icon(Icons.file_download, size: 32.0),
-                      Container(width: 4),
-                      Text('Download'.i18n),
-                    ],
-                  ),
-                  onPressed: () async {
-                    if (await downloadManager.addOfflinePlaylist(
-                          _playlist,
-                          private: false,
-                        ) !=
-                        false) {
-                      MenuSheet().showDownloadStartedToast();
-                    }
-                  },
-                ),
-              ],
-            ),
-            const FreezerDivider(),
-            //Loved tracks
-            ...List.generate(tracks.length, (i) {
-              Track t = tracks[i];
-              return TrackTile(
-                t,
-                key: Key('track_${t.id}'),
-                onTap: () {
-                  GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                    tracks,
-                    t.id!,
-                    (PlatformManager.instance.active.favoritesQueueSource
-                      ..sort = _sort
-                      ..totalCount = trackCount),
-                  );
-                },
-                onHold: () {
-                  MenuSheet m = MenuSheet();
-                  m.defaultTrackMenu(
-                    t,
-                    context: context,
-                    onRemove: () {
-                      setState(() {
-                        tracks.removeWhere((track) => t.id == track.id);
-                      });
-                    },
-                  );
-                },
-              );
-            }),
-            if (trackCount != null && tracks.length < trackCount!)
-              VisibilityDetector(
-                key: ValueKey('favorite-tracks-page-${tracks.length}'),
-                onVisibilityChanged: (info) {
-                  if (info.visibleFraction > 0 && !_loading) {
-                    _load();
-                  }
-                },
-                child: const SizedBox(height: 1),
-              ),
-            if (_loading)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8.0),
-                    child: CircularProgressIndicator(
-                      color: Theme.of(context).primaryColor,
+        childBuilder: (scrollController, scrollPhysics) {
+          final midSectionIndex = 1 + tracks.length;
+          final totalListItems = 2 + tracks.length + allTracks.length;
+          return ListView.builder(
+            controller: scrollController,
+            physics: scrollPhysics,
+            itemCount: totalListItems,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.max,
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: <Widget>[
+                        MakePlaylistOffline(_playlist, size: 32.0),
+                        TextButton(
+                          style: ButtonStyle(
+                            overlayColor:
+                                WidgetStateProperty.resolveWith<Color?>((
+                                  Set<WidgetState> states,
+                                ) {
+                                  if (states.contains(WidgetState.pressed)) {
+                                    return Theme.of(
+                                      context,
+                                    ).primaryColor.withValues(alpha: 0.3);
+                                  }
+                                  return null;
+                                }),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              const Icon(Icons.file_download, size: 32.0),
+                              Container(width: 4),
+                              Text('Download'.i18n),
+                            ],
+                          ),
+                          onPressed: () async {
+                            if (await downloadManager.addOfflinePlaylist(
+                                  _playlist,
+                                  private: false,
+                                ) !=
+                                false) {
+                              MenuSheet().showDownloadStartedToast();
+                            }
+                          },
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
-            if (tracks.isEmpty &&
-                allTracks.isEmpty &&
-                !_loading &&
-                !_loadingAllOffline)
-              SizedBox(
-                height: 230,
-                child: _LibraryEmptyState(
-                  icon: Icons.music_note_rounded,
-                  title: 'No tracks in your library yet'.i18n,
-                  subtitle: 'Add items to your library to see them here.'.i18n,
-                ),
-              ),
-            const FreezerDivider(),
-            Text(
-              'All offline tracks'.i18n,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-            ),
-            Container(height: 8),
-            ...List.generate(allTracks.length, (i) {
-              Track t = allTracks[i];
+                    const FreezerDivider(),
+                  ],
+                );
+              }
+
+              // Loved tracks
+              if (index > 0 && index < midSectionIndex) {
+                final trackIndex = index - 1;
+                if (trackIndex >= tracks.length - 15 &&
+                    trackCount != null &&
+                    tracks.length < trackCount! &&
+                    !_loading &&
+                    !_loadScheduled) {
+                  _loadScheduled = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _loadScheduled = false;
+                    if (mounted && !_loading) _load();
+                  });
+                }
+                Track t = tracks[trackIndex];
+                return TrackTile(
+                  t,
+                  key: Key('track_${t.id}'),
+                  onTap: () {
+                    GetIt.I<AudioPlayerHandler>().playFromTrackList(
+                      tracks,
+                      t.id!,
+                      (PlatformManager.instance.active.favoritesQueueSource
+                        ..sort = _sort
+                        ..totalCount = trackCount),
+                    );
+                  },
+                  onHold: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultTrackMenu(
+                      t,
+                      context: context,
+                      onRemove: () {
+                        setState(() {
+                          tracks.removeWhere((track) => t.id == track.id);
+                        });
+                      },
+                    );
+                  },
+                );
+              }
+
+              // Middle section (pagination trigger, loading, empty state, offline header)
+              if (index == midSectionIndex) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (trackCount != null && tracks.length < trackCount!)
+                      VisibilityDetector(
+                        key: ValueKey('favorite-tracks-page-${tracks.length}'),
+                        onVisibilityChanged: (info) {
+                          if (info.visibleFraction > 0 && !_loading) {
+                            _load();
+                          }
+                        },
+                        child: const SizedBox(
+                          width: double.infinity,
+                          height: 1,
+                        ),
+                      ),
+                    if (_loading)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8.0),
+                            child: CircularProgressIndicator(
+                              color: Theme.of(context).primaryColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (tracks.isEmpty &&
+                        allTracks.isEmpty &&
+                        !_loading &&
+                        !_loadingAllOffline)
+                      SizedBox(
+                        height: 230,
+                        child: _LibraryEmptyState(
+                          icon: Icons.music_note_rounded,
+                          title: 'No tracks in your library yet'.i18n,
+                          subtitle:
+                              'Add items to your library to see them here.'
+                                  .i18n,
+                        ),
+                      ),
+                    const FreezerDivider(),
+                    Text(
+                      'All offline tracks'.i18n,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Container(height: 8),
+                  ],
+                );
+              }
+
+              // All offline tracks
+              final offlineIndex = index - midSectionIndex - 1;
+              Track t = allTracks[offlineIndex];
               return TrackTile(
                 t,
                 showPlatformBadge: true,
@@ -684,9 +749,9 @@ class _LibraryTracksState extends State<LibraryTracks> {
                   m.defaultTrackMenu(t, context: context);
                 },
               );
-            }),
-          ],
-        ),
+            },
+          );
+        },
       ),
     );
   }

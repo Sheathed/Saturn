@@ -64,10 +64,10 @@ bool _textEntryHasFocus() {
 
 late Function updateTheme;
 late Future<void> Function() logOut;
+bool _mobileOrientationConfigured = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await _configureMobileOrientation();
 
   // Set up global error handling
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -82,6 +82,8 @@ void main() async {
     Logger.root.severe('PlatformDispatcher Error: $error', error, stack);
     return true;
   };
+
+  await _configureMobileOrientation();
 
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return Directionality(
@@ -148,6 +150,9 @@ void main() async {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (PlatformDispatcher.instance.views.isNotEmpty) {
       unawaited(() async {
+        if (!_mobileOrientationConfigured) {
+          await _configureMobileOrientation();
+        }
         await _requestNotificationPermission();
         await UpdateService.instance.checkForUpdates(notifyIfAvailable: true);
       }());
@@ -170,15 +175,44 @@ void main() async {
 
 Future<void> _configureMobileOrientation() async {
   if (!Platform.isAndroid && !Platform.isIOS) return;
-  final isPhone = await const MethodChannel(
-    's.s.saturn/form_factor',
-  ).invokeMethod<bool>('isPhone');
 
-  await SystemChrome.setPreferredOrientations(
-    isPhone == true
-        ? const [DeviceOrientation.portraitUp]
-        : DeviceOrientation.values,
-  );
+  bool? isPhone;
+  if (Platform.isAndroid) {
+    try {
+      isPhone = await const MethodChannel(
+        's.s.saturn/form_factor',
+      ).invokeMethod<bool>('isPhone');
+    } on MissingPluginException {
+      // AudioServiceActivity / background media resumption can start the Dart
+      // entrypoint before MainActivity.configureFlutterEngine registers this
+      // channel. Do not abort main(); fall back or retry once an Activity is
+      // attached.
+    } on PlatformException catch (error) {
+      Logger.root.info('Form factor channel unavailable: ${error.code}');
+    }
+  }
+
+  if (isPhone == null) {
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isEmpty) return;
+    final view = views.first;
+    final logicalSize = view.physicalSize / view.devicePixelRatio;
+    if (logicalSize.shortestSide <= 0) return;
+    isPhone = logicalSize.shortestSide < 600;
+  }
+
+  try {
+    await SystemChrome.setPreferredOrientations(
+      isPhone
+          ? const [DeviceOrientation.portraitUp]
+          : DeviceOrientation.values,
+    );
+    _mobileOrientationConfigured = true;
+  } on MissingPluginException {
+    // Background media-resumption engine without an Activity.
+  } on PlatformException catch (error) {
+    Logger.root.info('Could not set preferred orientations: ${error.code}');
+  }
 }
 
 Future<void> _configureDesktopWindow() async {
@@ -777,11 +811,22 @@ class _AppInitializerState extends State<AppInitializer> {
       case AppLifecycleState.detached:
         Logger.root.info('App detached.');
         downloadManager.stop();
-        GetIt.I<AudioPlayerHandler>().saveQueueToFile();
+        if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+          unawaited(
+            GetIt.I<AudioPlayerHandler>().saveQueueToFile(flush: true),
+          );
+        }
       case AppLifecycleState.resumed:
+        if (!_mobileOrientationConfigured) {
+          unawaited(_configureMobileOrientation());
+        }
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
+        break;
       case AppLifecycleState.paused:
+        if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+          unawaited(GetIt.I<AudioPlayerHandler>().saveQueueToFile());
+        }
     }
   }
 

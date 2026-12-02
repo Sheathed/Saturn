@@ -1124,6 +1124,19 @@ class _DownloadWorker {
     PlatformDownloadMetadata metadata, {
     bool allowWhenDisabled = false,
   }) async {
+    final resolved = await _resolveOfflineLyricsWithSource(
+      nativePlatform,
+      metadata,
+      allowWhenDisabled: allowWhenDisabled,
+    );
+    return resolved?.lyrics;
+  }
+
+  Future<({LyricsFull lyrics, String source})?> _resolveOfflineLyricsWithSource(
+    MusicPlatform nativePlatform,
+    PlatformDownloadMetadata metadata, {
+    bool allowWhenDisabled = false,
+  }) async {
     final track = metadata.track;
     if (!allowWhenDisabled &&
         !(settings['saveOfflineTrackLyrics'] as bool? ?? false)) {
@@ -1339,15 +1352,18 @@ class _DownloadWorker {
         '${loadedLyrics.syncedLyrics?.fold<int>(0, (total, line) => total + (line.words?.length ?? 0)) ?? 0} synced words, '
         'unsynced=${loadedLyrics.unsyncedLyrics?.isNotEmpty == true}',
       );
-      return LyricsFull(
-        id: loadedLyrics.id,
-        writers: loadedLyrics.writers,
-        syncedLyrics: loadedLyrics.syncedLyrics,
-        unsyncedLyrics: loadedLyrics.unsyncedLyrics,
-        unsyncedTranslatedLyrics: loadedLyrics.unsyncedTranslatedLyrics,
-        unsyncedRomanizedLyrics: loadedLyrics.unsyncedRomanizedLyrics,
-        isExplicit: loadedLyrics.isExplicit,
-        copyright: loadedLyrics.copyright,
+      return (
+        lyrics: LyricsFull(
+          id: loadedLyrics.id,
+          writers: loadedLyrics.writers,
+          syncedLyrics: loadedLyrics.syncedLyrics,
+          unsyncedLyrics: loadedLyrics.unsyncedLyrics,
+          unsyncedTranslatedLyrics: loadedLyrics.unsyncedTranslatedLyrics,
+          unsyncedRomanizedLyrics: loadedLyrics.unsyncedRomanizedLyrics,
+          isExplicit: loadedLyrics.isExplicit,
+          copyright: loadedLyrics.copyright,
+        ),
+        source: resolvedSource,
       );
     } catch (error, stackTrace) {
       _error('Could not save selected offline lyrics: $error\n$stackTrace');
@@ -1596,21 +1612,31 @@ class _DownloadWorker {
     }
 
     Lyrics? lyrics;
+    String resolvedLyricsSource = 'default';
     final enabledTags = (settings['tags'] as List<dynamic>? ?? const []);
     final needsLyrics =
         (settings['downloadLyrics'] as bool? ?? false) ||
         enabledTags.contains('lyrics');
     if (needsLyrics && metadata.lyricsTrackId != null) {
       try {
-        lyrics = await _resolveOfflineLyrics(
+        final resolved = await _resolveOfflineLyricsWithSource(
           platform,
           metadata,
           allowWhenDisabled: true,
         ).timeout(const Duration(seconds: 60));
+        lyrics = resolved?.lyrics;
+        if (resolved != null) {
+          resolvedLyricsSource = resolved.source;
+        }
       } catch (error) {
         _error('Lyrics download failed: $error');
       }
     }
+
+    final effectiveTranslationMode = resolveDownloadLyricsTranslationMode(
+      settings,
+      resolvedLyricsSource,
+    );
 
     if ((settings['trackCover'] as bool? ?? false) && coverBytes != null) {
       await File(_sidecarPath(outputFile, 'jpg')).writeAsBytes(coverBytes);
@@ -1624,15 +1650,27 @@ class _DownloadWorker {
       if (!await nomedia.exists()) await nomedia.create();
     }
 
-    await _tagFile(outputFile, metadata, lyrics, coverBytes);
+    await _tagFile(
+      outputFile,
+      metadata,
+      lyrics,
+      coverBytes,
+      translationMode: effectiveTranslationMode,
+    );
     // Enhanced LRC uses per-word timestamps where available. If the provider
-    // only supplies ordinary synchronized lines, _generateLrc writes standard
-    // line-timed LRC instead. A single timed line is still valid LRC.
+    // only supplies ordinary synchronized lines (or translations are enabled,
+    // which strips word sync to preserve clean line-level timing), _generateLrc
+    // writes standard line-timed LRC instead.
     if ((settings['downloadLyrics'] as bool? ?? false) &&
         lyrics?.syncedLyrics?.isNotEmpty == true) {
       final useEnhancedLrc = settings['downloadEnhancedLrc'] as bool? ?? false;
       await File(_sidecarPath(outputFile, 'lrc')).writeAsString(
-        _generateLrc(metadata, lyrics!, enhanced: useEnhancedLrc),
+        _generateLrc(
+          metadata,
+          lyrics!,
+          enhanced: useEnhancedLrc,
+          translationMode: effectiveTranslationMode,
+        ),
       );
     }
   }
@@ -1662,8 +1700,9 @@ class _DownloadWorker {
     File audioFile,
     PlatformDownloadMetadata metadata,
     Lyrics? lyrics,
-    Uint8List? coverBytes,
-  ) async {
+    Uint8List? coverBytes, {
+    String translationMode = 'none',
+  }) async {
     try {
       final enabled = settings['tags'] as List<dynamic>? ?? const [];
       final separator = settings['artistSeparator'] as String? ?? ', ';
@@ -1690,7 +1729,11 @@ class _DownloadWorker {
       textTag('label', CommonTags.label, metadata.label);
       textTag('isrc', CommonTags.isrc, metadata.isrc);
       textTag('upc', CommonTags.barcode, metadata.upc);
-      textTag('lyrics', CommonTags.lyrics, lyrics?.unsyncedLyrics);
+      textTag(
+        'lyrics',
+        CommonTags.lyrics,
+        formatDownloadUnsyncedLyrics(lyrics, translationMode: translationMode),
+      );
 
       if (enabled.contains('contributors')) {
         final contributors = metadata.contributors;
@@ -1766,55 +1809,13 @@ class _DownloadWorker {
     PlatformDownloadMetadata metadata,
     Lyrics lyrics, {
     bool enhanced = false,
-  }) {
-    final output = StringBuffer();
-    if (metadata.artists?.isNotEmpty == true) {
-      output.writeln('[ar:${metadata.artists!.join(', ')}]');
-    }
-    if (metadata.album?.isNotEmpty == true) {
-      output.writeln('[al:${metadata.album}]');
-    }
-    if (metadata.title?.isNotEmpty == true) {
-      output.writeln('[ti:${metadata.title}]');
-    }
-    for (final line in lyrics.syncedLyrics ?? const <SynchronizedLyric>[]) {
-      // Provider timestamps are not consistently LRC-formatted. NeuroKaraoke,
-      // for example, supplies hh:mm:ss.fffffff; write a canonical mm:ss.hh
-      // timestamp from the already-parsed offset instead of copying it raw.
-      final timestamp = _formatTimestamp(line.offset) ?? line.lrcTimestamp;
-      if (timestamp != null && enhanced && line.words?.isNotEmpty == true) {
-        final wrapped = timestamp.startsWith('[') ? timestamp : '[$timestamp]';
-        final body = StringBuffer(wrapped);
-        for (final word in line.words!) {
-          final wordTimestamp = _formatTimestamp(word.offset);
-          if (wordTimestamp == null) continue;
-          body
-            ..write('<$wordTimestamp>')
-            ..write(word.text);
-        }
-        final lastWord = line.words!.last;
-        final endTimestamp = _formatTimestamp(
-          lastWord.offset + lastWord.duration,
-        );
-        if (endTimestamp != null) body.write('<$endTimestamp>');
-        output.writeln(body);
-      } else if (timestamp != null && line.text != null) {
-        final wrapped = timestamp.startsWith('[') ? timestamp : '[$timestamp]';
-        output.writeln('$wrapped${line.text}');
-      }
-    }
-    return output.toString();
-  }
-
-  String? _formatTimestamp(Duration? offset) {
-    if (offset == null) return null;
-    final minutes = offset.inMinutes.toString().padLeft(2, '0');
-    final seconds = offset.inSeconds.remainder(60).toString().padLeft(2, '0');
-    final hundredths = (offset.inMilliseconds.remainder(1000) ~/ 10)
-        .toString()
-        .padLeft(2, '0');
-    return '$minutes:$seconds.$hundredths';
-  }
+    String translationMode = 'none',
+  }) => generateDownloadLrc(
+    metadata,
+    lyrics,
+    enhanced: enhanced,
+    translationMode: translationMode,
+  );
 
   String _processPathTemplate(
     String template,
@@ -1866,4 +1867,211 @@ class _DownloadWorker {
       .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+}
+
+/// Normalizes a resolved lyrics source identifier to the visibility key format
+/// used by the lyrics screen (`platform:<id>` or `provider:<id>`).
+String _lyricsTranslationVisibilityKey(String resolvedSource) {
+  if (resolvedSource.startsWith('platform:') ||
+      resolvedSource.startsWith('provider:') ||
+      resolvedSource == 'offline' ||
+      resolvedSource == 'default') {
+    return resolvedSource;
+  }
+  return 'provider:$resolvedSource';
+}
+
+/// Returns the effective lyrics translation download mode for [resolvedSource],
+/// respecting both the download setting (`downloadLyricsTranslationMode`) and
+/// the user's per-provider translation toggle (`lyricsTranslationVisibility`)
+/// from the lyrics page (which defaults to `true` when unset).
+String resolveDownloadLyricsTranslationMode(
+  Map<String, dynamic> settings,
+  String resolvedSource,
+) {
+  final configuredMode =
+      settings['downloadLyricsTranslationMode'] as String? ?? 'none';
+  if (configuredMode != 'newline' && configuredMode != 'translation_only') {
+    return 'none';
+  }
+  final visibility = settings['lyricsTranslationVisibility'];
+  if (visibility is Map) {
+    final key = _lyricsTranslationVisibilityKey(resolvedSource);
+    final enabled = visibility[key] ?? visibility[resolvedSource];
+    if (enabled is bool && !enabled) {
+      return 'none';
+    }
+  }
+  return configuredMode;
+}
+
+/// Formats synchronized lyrics into `.lrc` content.
+///
+/// When [translationMode] is `'newline'` or `'translation_only'` and the lyrics
+/// include synced translations, word-level Enhanced LRC timestamps are stripped
+/// in favor of clean line-level timestamps (`[mm:ss.hh]`).
+String generateDownloadLrc(
+  PlatformDownloadMetadata metadata,
+  Lyrics lyrics, {
+  bool enhanced = false,
+  String translationMode = 'none',
+}) {
+  final output = StringBuffer();
+  if (metadata.artists?.isNotEmpty == true) {
+    output.writeln('[ar:${metadata.artists!.join(', ')}]');
+  }
+  if (metadata.album?.isNotEmpty == true) {
+    output.writeln('[al:${metadata.album}]');
+  }
+  if (metadata.title?.isNotEmpty == true) {
+    output.writeln('[ti:${metadata.title}]');
+  }
+
+  final lines = lyrics.syncedLyrics ?? const <SynchronizedLyric>[];
+  final hasSyncedTranslations = lines.any(
+    (line) => line.translatedText?.trim().isNotEmpty == true,
+  );
+  final useTranslations =
+      hasSyncedTranslations &&
+      (translationMode == 'newline' || translationMode == 'translation_only');
+  // Strip word sync when writing translated LRC lines; word timestamps only
+  // match the original language words and do not align with translations.
+  final useEnhanced = enhanced && !useTranslations;
+
+  for (final line in lines) {
+    // Provider timestamps are not consistently LRC-formatted. NeuroKaraoke,
+    // for example, supplies hh:mm:ss.fffffff; write a canonical mm:ss.hh
+    // timestamp from the already-parsed offset instead of copying it raw.
+    final timestamp = _formatLrcTimestamp(line.offset) ?? line.lrcTimestamp;
+    if (timestamp == null) continue;
+    final wrapped = timestamp.startsWith('[') ? timestamp : '[$timestamp]';
+
+    if (useTranslations) {
+      final original = line.text;
+      final translation = line.translatedText?.trim();
+      final hasTranslation = translation != null && translation.isNotEmpty;
+      if (translationMode == 'translation_only') {
+        if (hasTranslation) {
+          output.writeln('$wrapped$translation');
+        } else if (original != null) {
+          output.writeln('$wrapped$original');
+        }
+      } else {
+        // 'newline': write original line then translated line at the same
+        // line-level timestamp.
+        if (original != null) {
+          output.writeln('$wrapped$original');
+        }
+        if (hasTranslation && translation != original?.trim()) {
+          output.writeln('$wrapped$translation');
+        }
+      }
+    } else if (useEnhanced && line.words?.isNotEmpty == true) {
+      final body = StringBuffer(wrapped);
+      for (final word in line.words!) {
+        final wordTimestamp = _formatLrcTimestamp(word.offset);
+        if (wordTimestamp == null) continue;
+        body
+          ..write('<$wordTimestamp>')
+          ..write(word.text);
+      }
+      final lastWord = line.words!.last;
+      final endTimestamp = _formatLrcTimestamp(
+        lastWord.offset + lastWord.duration,
+      );
+      if (endTimestamp != null) body.write('<$endTimestamp>');
+      output.writeln(body);
+    } else if (line.text != null) {
+      output.writeln('$wrapped${line.text}');
+    }
+  }
+  return output.toString();
+}
+
+/// Formats unsynchronized lyrics for embedded audio tags according to
+/// [translationMode].
+String? formatDownloadUnsyncedLyrics(
+  Lyrics? lyrics, {
+  String translationMode = 'none',
+}) {
+  if (lyrics == null) return null;
+  if (translationMode != 'newline' && translationMode != 'translation_only') {
+    return lyrics.unsyncedLyrics;
+  }
+
+  final syncedLines = lyrics.syncedLyrics ?? const <SynchronizedLyric>[];
+  final hasSyncedTranslations = syncedLines.any(
+    (line) => line.translatedText?.trim().isNotEmpty == true,
+  );
+  final unsyncedTranslation = lyrics.unsyncedTranslatedLyrics?.trim();
+  final hasUnsyncedTranslation =
+      unsyncedTranslation != null && unsyncedTranslation.isNotEmpty;
+
+  if (translationMode == 'translation_only') {
+    if (hasUnsyncedTranslation) return unsyncedTranslation;
+    if (hasSyncedTranslations) {
+      return syncedLines
+          .map((line) {
+            final translated = line.translatedText?.trim();
+            if (translated != null && translated.isNotEmpty) return translated;
+            return line.text ?? '';
+          })
+          .join('\n');
+    }
+    return lyrics.unsyncedLyrics;
+  }
+
+  // 'newline' mode
+  if (hasSyncedTranslations) {
+    final buffer = StringBuffer();
+    for (final line in syncedLines) {
+      final original = line.text;
+      final translated = line.translatedText?.trim();
+      if (original != null) {
+        if (buffer.isNotEmpty) buffer.writeln();
+        buffer.write(original);
+      }
+      if (translated != null &&
+          translated.isNotEmpty &&
+          translated != original?.trim()) {
+        if (buffer.isNotEmpty) buffer.writeln();
+        buffer.write(translated);
+      }
+    }
+    return buffer.isEmpty ? lyrics.unsyncedLyrics : buffer.toString();
+  }
+
+  if (hasUnsyncedTranslation) {
+    final original = lyrics.unsyncedLyrics?.trim();
+    if (original == null || original.isEmpty) return unsyncedTranslation;
+    final originalLines = original.split('\n');
+    final translatedLines = unsyncedTranslation.split('\n');
+    if (originalLines.length == translatedLines.length) {
+      final buffer = StringBuffer();
+      for (var i = 0; i < originalLines.length; i++) {
+        if (i > 0) buffer.writeln();
+        buffer.write(originalLines[i]);
+        final translated = translatedLines[i].trim();
+        if (translated.isNotEmpty && translated != originalLines[i].trim()) {
+          buffer
+            ..writeln()
+            ..write(translated);
+        }
+      }
+      return buffer.toString();
+    }
+    return '$original\n\n$unsyncedTranslation';
+  }
+
+  return lyrics.unsyncedLyrics;
+}
+
+String? _formatLrcTimestamp(Duration? offset) {
+  if (offset == null) return null;
+  final minutes = offset.inMinutes.toString().padLeft(2, '0');
+  final seconds = offset.inSeconds.remainder(60).toString().padLeft(2, '0');
+  final hundredths = (offset.inMilliseconds.remainder(1000) ~/ 10)
+      .toString()
+      .padLeft(2, '0');
+  return '$minutes:$seconds.$hundredths';
 }

@@ -57,6 +57,80 @@ static void first_frame_cb(MyApplication* self, FlView *view)
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// Keep the Flutter surface scaled to the window when the screen scale changes.
+//
+// On Wayland, Flutter 3.50 draws through a subsurface (`FlViewRendererSubsurface`)
+// and reports its pixel scale to the compositor once when creating the subsurface.
+// GTK 3 often creates the window at scale 1 and switches to the real HiDPI /
+// fractional scale a moment later (or when moving between differently scaled
+// monitors), causing the frame to render at the wrong size.
+// Workaround for https://github.com/flutter/flutter/issues/196476.
+// Does nothing on X11 or once Flutter ships a native fix (no such widget class).
+static const char kSubsurfaceRenderer[] = "FlViewRendererSubsurface";
+static const char kRebuildPending[] = "saturn-subsurface-rebuild-pending";
+
+static void find_subsurface_renderer(GtkWidget* widget, gpointer found) {
+  GtkWidget** result = static_cast<GtkWidget**>(found);
+  if (*result != nullptr) {
+    return;
+  }
+  if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), kSubsurfaceRenderer) == 0) {
+    *result = widget;
+    return;
+  }
+  if (GTK_IS_CONTAINER(widget)) {
+    gtk_container_forall(GTK_CONTAINER(widget), find_subsurface_renderer,
+                         found);
+  }
+}
+
+static gboolean rebuild_subsurface_cb(gpointer user_data) {
+  GtkWidget* view = GTK_WIDGET(user_data);
+
+  GtkWidget* renderer = nullptr;
+  find_subsurface_renderer(view, &renderer);
+  if (renderer != nullptr && gtk_widget_get_realized(renderer)) {
+    // FlView starts the engine when the renderer is realized, and that must
+    // happen only once: block that handler during the re-realize.
+    const GSignalMatchType match =
+        static_cast<GSignalMatchType>(G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA);
+    const guint realize = g_signal_lookup("realize", GTK_TYPE_WIDGET);
+    const guint blocked = g_signal_handlers_block_matched(
+        renderer, match, realize, 0, nullptr, nullptr, view);
+
+    // If that handler is not present, this Flutter version starts the engine
+    // differently; leave the window untouched to avoid starting it twice.
+    if (blocked > 0) {
+      const gboolean was_mapped = gtk_widget_get_mapped(renderer);
+      gtk_widget_unrealize(renderer);
+      if (was_mapped) {
+        gtk_widget_map(renderer);
+      } else {
+        gtk_widget_realize(renderer);
+      }
+
+      g_signal_handlers_unblock_matched(renderer, match, realize, 0, nullptr,
+                                        nullptr, view);
+    }
+  }
+
+  g_object_set_data(G_OBJECT(view), kRebuildPending, nullptr);
+  return G_SOURCE_REMOVE;
+}
+
+static void scale_factor_changed_cb(GObject* view,
+                                    GParamSpec* pspec,
+                                    gpointer user_data) {
+  (void)pspec;
+  (void)user_data;
+  if (g_object_get_data(view, kRebuildPending) != nullptr) {
+    return;
+  }
+  g_object_set_data(G_OBJECT(view), kRebuildPending, GINT_TO_POINTER(1));
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, rebuild_subsurface_cb,
+                  g_object_ref(view), g_object_unref);
+}
+
 #ifndef WINDOW_TITLE
 #define WINDOW_TITLE "Saturn"
 #endif
@@ -154,6 +228,8 @@ static void my_application_activate(GApplication* application) {
   // Requires the view to be realized so we can start rendering.
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb), self);
   gtk_widget_realize(GTK_WIDGET(view));
+  g_signal_connect(view, "notify::scale-factor",
+                   G_CALLBACK(scale_factor_changed_cb), nullptr);
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 

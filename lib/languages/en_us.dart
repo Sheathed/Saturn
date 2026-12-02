@@ -581,5 +581,7 @@ const language_en_US = {
     'Open downloads folder': 'Open downloads folder',
     'Could not open downloads folder': 'Could not open downloads folder',
     'Scroll to current item': 'Scroll to current item',
+    'Read more': 'Read more',
+    'Show less': 'Show less',
   },
 };

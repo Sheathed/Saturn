@@ -168,9 +168,8 @@ class DeezerAPI {
 
   //Wrapper so it can be globally awaited
   Future<bool> authorize() async {
-    return await (_authorizing ??= rawAuthorize().then((success) {
+    return await (_authorizing ??= rawAuthorize().whenComplete(() {
       _authorizing = null;
-      return success;
     }));
   }
 

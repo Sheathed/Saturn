@@ -1271,10 +1271,16 @@ class YouTubeMusicApi {
 
   /// Fetches authenticated account info using Innertube's account_menu endpoint.
   /// Returns [YouTubeMusicAccount] if valid and authenticated, or null if unauthenticated.
-  Future<YouTubeMusicAccount?> getAccountInfo() async {
+  Future<YouTubeMusicAccount?> getAccountInfo({
+    bool retryOnAuthError = true,
+    bool retryWithRefreshedCookie = true,
+  }) async {
     _log.fine('Checking account info via account/account_menu');
     try {
-      final res = await ytmusicapi.library.accountInfoRaw();
+      final res = await ytmusicapi.library.accountInfoRaw(
+        retryOnAuthError: retryOnAuthError,
+        retryWithRefreshedCookie: retryWithRefreshedCookie,
+      );
       final actions = res['actions'] as List?;
       if (actions == null || actions.isEmpty) {
         return null;

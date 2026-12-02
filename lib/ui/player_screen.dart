@@ -887,6 +887,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() {
         _blurImage = imageProviderForSource(source);
       });
+      // When blurred artwork is used on desktop, the palette is only ever used
+      // for mobile system-bar styling; skip CPU palette quantization on desktop.
+      if (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.macOS ||
+              defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.linux)) {
+        return;
+      }
     }
 
     final palette = await imagesDatabase.getPaletteGenerator(source);
@@ -970,22 +978,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
           child: Stack(
             children: [
-              if (settings.blurPlayerBackground)
-                ClipRect(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      image: DecorationImage(
-                        image: _blurImage ?? const NetworkImage(''),
-                        fit: BoxFit.cover,
-                        colorFilter: ColorFilter.mode(
-                          Colors.black.withValues(alpha: 0.25),
-                          BlendMode.dstATop,
+              if (settings.blurPlayerBackground && _blurImage != null)
+                Positioned.fill(
+                  child: RepaintBoundary(
+                    child: ClipRect(
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: 20,
+                          sigmaY: 20,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            image: DecorationImage(
+                              image: _blurImage!,
+                              fit: BoxFit.cover,
+                              colorFilter: ColorFilter.mode(
+                                Colors.black.withValues(alpha: 0.25),
+                                BlendMode.dstATop,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                      child: Container(color: Colors.transparent),
                     ),
                   ),
                 ),
@@ -1125,20 +1140,20 @@ class PlayerScreenDesktop extends StatelessWidget {
                       Expanded(
                         child: Center(
                           child: LayoutBuilder(
-                            builder: (context, constraints) => ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: math
-                                    .min(620.0, constraints.maxWidth)
-                                    .toDouble(),
-                                maxHeight: math
-                                    .min(620.0, constraints.maxHeight)
-                                    .toDouble(),
-                              ),
-                              child: const AspectRatio(
-                                aspectRatio: 1,
-                                child: BigAlbumArt(),
-                              ),
-                            ),
+                            builder: (context, constraints) {
+                              final side = math
+                                  .min(
+                                    constraints.maxWidth,
+                                    constraints.maxHeight,
+                                  )
+                                  .toDouble();
+                              return SizedBox.square(
+                                dimension: side,
+                                child: const RepaintBoundary(
+                                  child: BigAlbumArt(),
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -2004,164 +2019,182 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     }
   }
 
+  final Expando<Track> _queueTrackCache = Expando<Track>('desktopQueueTrack');
+  late final Stream<QueueState> _queueListStream = _handler.queueStateStream
+      .distinct(
+        (prev, next) =>
+            identical(prev.queue, next.queue) &&
+            identical(prev.indices, next.indices) &&
+            prev.shuffleMode == next.shuffleMode &&
+            prev.totalCount == next.totalCount,
+      );
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return StreamBuilder<QueueState>(
-      stream: _handler.queueStateStream,
-      initialData: _handler.queueState,
-      builder: (context, snapshot) {
-        final state = snapshot.data ?? _handler.queueState;
-        final itemCount = _queueDisplayItemCount(state);
-        final loadedItemCount = state.queue.length;
-        final maxWindowStart = math.max(0, itemCount - _desktopQueueWindowSize);
-        final windowStart = _desktopQueueWindowStart.clamp(0, maxWindowStart);
-        if (windowStart != _desktopQueueWindowStart) {
-          _desktopQueueWindowStart = windowStart;
-          _desktopQueueWindowEnd = math.min(
-            itemCount,
-            windowStart + _desktopQueueWindowSize,
+    return RepaintBoundary(
+      child: StreamBuilder<QueueState>(
+        stream: _queueListStream,
+        initialData: _handler.queueState,
+        builder: (context, snapshot) {
+          final state = snapshot.data ?? _handler.queueState;
+          final itemCount = _queueDisplayItemCount(state);
+          final loadedItemCount = state.queue.length;
+          final maxWindowStart = math.max(
+            0,
+            itemCount - _desktopQueueWindowSize,
           );
-        }
-        final windowEnd = math.min(itemCount, _desktopQueueWindowEnd);
-        _restoreQueueScrollOffsetWhenReady(state);
-        final showPlatformBadges = _queueHasMixedPlatforms(state.queue);
-        return SilkyScroll.fromConfig(
-          config: silkyScrollConfig,
-          controller: _scrollController,
-          builder: (context, controller, physics, _) {
-            Widget buildQueueItem(int localIndex) {
-              if (localIndex < windowStart ||
-                  localIndex >= windowEnd ||
-                  localIndex >= loadedItemCount) {
-                return SizedBox(
-                  key: ValueKey('queue-placeholder:$localIndex'),
-                  height: _desktopQueueItemExtent,
-                );
-              }
-              final displayIndex = localIndex;
-              final queueIndex =
-                  state.shuffleMode == AudioServiceShuffleMode.all &&
-                      displayIndex < state.indices.length
-                  ? state.indices[displayIndex]
-                  : displayIndex;
-              final item = state.queue[queueIndex];
-              final track = Track.fromMediaItem(item);
-              final removeFromQueueOption = ListTile(
-                title: Text('Remove from queue'.i18n),
-                leading: const Icon(Icons.remove_circle_outline),
-                onTap: () => _handler.removeQueueItem(item),
-              );
-              return LayoutBuilder(
-                key: ValueKey('${item.id}:$queueIndex'),
-                builder: (context, constraints) {
-                  final isCompact = constraints.maxWidth < 668;
-                  final trailing = isCompact
-                      ? Builder(
-                          builder: (buttonContext) => IconButton(
-                            tooltip: 'Options'.i18n,
-                            icon: const Icon(Icons.more_vert),
-                            onPressed: () {
-                              final button =
-                                  buttonContext.findRenderObject() as RenderBox;
-                              final overlay =
-                                  Overlay.of(
-                                        buttonContext,
-                                      ).context.findRenderObject()
-                                      as RenderBox;
-                              final position = RelativeRect.fromRect(
-                                Rect.fromPoints(
-                                  button.localToGlobal(
-                                    Offset.zero,
-                                    ancestor: overlay,
+          final windowStart = _desktopQueueWindowStart.clamp(0, maxWindowStart);
+          if (windowStart != _desktopQueueWindowStart) {
+            _desktopQueueWindowStart = windowStart;
+            _desktopQueueWindowEnd = math.min(
+              itemCount,
+              windowStart + _desktopQueueWindowSize,
+            );
+          }
+          final windowEnd = math.min(itemCount, _desktopQueueWindowEnd);
+          _restoreQueueScrollOffsetWhenReady(state);
+          final showPlatformBadges = _queueHasMixedPlatforms(state.queue);
+          final canReorder = state.shuffleMode != AudioServiceShuffleMode.all;
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final isCompact = constraints.maxWidth < 668;
+              return SilkyScroll.fromConfig(
+                config: silkyScrollConfig,
+                controller: _scrollController,
+                builder: (context, controller, physics, _) {
+                  Widget buildQueueItem(int localIndex) {
+                    if (localIndex < windowStart ||
+                        localIndex >= windowEnd ||
+                        localIndex >= loadedItemCount) {
+                      return SizedBox(
+                        key: ValueKey('queue-placeholder:$localIndex'),
+                        height: _desktopQueueItemExtent,
+                      );
+                    }
+                    final displayIndex = localIndex;
+                    final queueIndex =
+                        state.shuffleMode == AudioServiceShuffleMode.all &&
+                            displayIndex < state.indices.length
+                        ? state.indices[displayIndex]
+                        : displayIndex;
+                    final item = state.queue[queueIndex];
+                    final track = _queueTrackCache[item] ??=
+                        Track.fromMediaItem(item);
+                    final removeFromQueueOption = ListTile(
+                      title: Text('Remove from queue'.i18n),
+                      leading: const Icon(Icons.remove_circle_outline),
+                      onTap: () => _handler.removeQueueItem(item),
+                    );
+                    final trailing = isCompact
+                        ? Builder(
+                            builder: (buttonContext) => IconButton(
+                              tooltip: 'Options'.i18n,
+                              icon: const Icon(Icons.more_vert),
+                              onPressed: () {
+                                final button =
+                                    buttonContext.findRenderObject()
+                                        as RenderBox;
+                                final overlay =
+                                    Overlay.of(
+                                          buttonContext,
+                                        ).context.findRenderObject()
+                                        as RenderBox;
+                                final position = RelativeRect.fromRect(
+                                  Rect.fromPoints(
+                                    button.localToGlobal(
+                                      Offset.zero,
+                                      ancestor: overlay,
+                                    ),
+                                    button.localToGlobal(
+                                      button.size.bottomRight(Offset.zero),
+                                      ancestor: overlay,
+                                    ),
                                   ),
-                                  button.localToGlobal(
-                                    button.size.bottomRight(Offset.zero),
-                                    ancestor: overlay,
-                                  ),
-                                ),
-                                Offset.zero & overlay.size,
-                              );
-                              MenuSheet().defaultTrackPopup(
-                                track,
-                                context: context,
-                                position: position,
-                                leadingOptions: [removeFromQueueOption],
-                              );
-                            },
-                          ),
-                        )
-                      : IconButton(
-                          tooltip: 'Remove from queue'.i18n,
-                          icon: const Icon(Icons.close),
-                          onPressed: () => _handler.removeQueueItem(item),
-                        );
-                  final canReorder =
-                      state.shuffleMode != AudioServiceShuffleMode.all;
-                  return TrackTile(
-                    track,
-                    minTileHeight: _desktopQueueItemExtent,
-                    showPlatformBadge: showPlatformBadges,
-                    onTap: () => _handler.skipToQueueItem(queueIndex),
-                    trailing: canReorder
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              trailing,
-                              ReorderableDragStartListener(
-                                index: localIndex,
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 8),
-                                  child: MouseRegion(
-                                    cursor: SystemMouseCursors.grab,
-                                    child: Icon(Icons.drag_handle),
-                                  ),
-                                ),
-                              ),
-                            ],
+                                  Offset.zero & overlay.size,
+                                );
+                                MenuSheet().defaultTrackPopup(
+                                  track,
+                                  context: context,
+                                  position: position,
+                                  leadingOptions: [removeFromQueueOption],
+                                );
+                              },
+                            ),
                           )
-                        : trailing,
-                    trailingBypass: true,
-                    popupLeadingOptions: [removeFromQueueOption],
+                        : IconButton(
+                            tooltip: 'Remove from queue'.i18n,
+                            icon: const Icon(Icons.close),
+                            onPressed: () => _handler.removeQueueItem(item),
+                          );
+                    return TrackTile(
+                      track,
+                      key: ValueKey('${item.id}:$queueIndex'),
+                      minTileHeight: _desktopQueueItemExtent,
+                      showPlatformBadge: showPlatformBadges,
+                      onTap: () => _handler.skipToQueueItem(queueIndex),
+                      trailing: canReorder
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                trailing,
+                                ReorderableDragStartListener(
+                                  index: localIndex,
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.grab,
+                                      child: Icon(Icons.drag_handle),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : trailing,
+                      trailingBypass: true,
+                      popupLeadingOptions: [removeFromQueueOption],
+                    );
+                  }
+
+                  if (state.shuffleMode == AudioServiceShuffleMode.all) {
+                    final queueList = ListView.builder(
+                      controller: controller,
+                      physics: physics,
+                      padding: const EdgeInsets.only(right: 14),
+                      itemExtent: _desktopQueueItemExtent,
+                      itemCount: itemCount,
+                      itemBuilder: (context, index) => buildQueueItem(index),
+                    );
+                    return _buildQueueViewport(controller, queueList);
+                  }
+                  final queueList = ReorderableListView.builder(
+                    scrollController: controller,
+                    physics: physics,
+                    padding: const EdgeInsets.only(right: 14),
+                    buildDefaultDragHandles: false,
+                    itemExtent: _desktopQueueItemExtent,
+                    itemCount: itemCount,
+                    onReorderItem: (oldIndex, newIndex) async {
+                      if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
+                        return;
+                      }
+                      if (newIndex > oldIndex) newIndex--;
+                      newIndex = newIndex.clamp(0, loadedItemCount - 1);
+                      if (oldIndex != newIndex) {
+                        await _handler.moveQueueItem(oldIndex, newIndex);
+                      }
+                    },
+                    itemBuilder: (context, index) => buildQueueItem(index),
                   );
+                  return _buildQueueViewport(controller, queueList);
                 },
               );
-            }
-
-            if (state.shuffleMode == AudioServiceShuffleMode.all) {
-              final queueList = ListView.builder(
-                controller: controller,
-                physics: physics,
-                padding: const EdgeInsets.only(right: 14),
-                itemExtent: _desktopQueueItemExtent,
-                itemCount: itemCount,
-                itemBuilder: (context, index) => buildQueueItem(index),
-              );
-              return _buildQueueViewport(controller, queueList);
-            }
-            final queueList = ReorderableListView.builder(
-              scrollController: controller,
-              physics: physics,
-              padding: const EdgeInsets.only(right: 14),
-              buildDefaultDragHandles: false,
-              itemExtent: _desktopQueueItemExtent,
-              itemCount: itemCount,
-              onReorderItem: (oldIndex, newIndex) async {
-                if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
-                  return;
-                }
-                if (newIndex > oldIndex) newIndex--;
-                newIndex = newIndex.clamp(0, loadedItemCount - 1);
-                if (oldIndex != newIndex) {
-                  await _handler.moveQueueItem(oldIndex, newIndex);
-                }
-              },
-              itemBuilder: (context, index) => buildQueueItem(index),
-            );
-            return _buildQueueViewport(controller, queueList);
-          },
-        );
-      },
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -3592,9 +3625,10 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
     return VisibilityDetector(
       key: const Key('big_album_art'),
       onVisibilityChanged: (VisibilityInfo info) {
-        if (mounted) {
+        final nextVisible = info.visibleFraction > 0.0;
+        if (mounted && _isVisible != nextVisible) {
           setState(() {
-            _isVisible = info.visibleFraction > 0.0;
+            _isVisible = nextVisible;
           });
         }
       },
@@ -3904,6 +3938,12 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
   AudioServiceRepeatMode? _previousRepeatMode;
   bool _loadingMore = false;
 
+  int _queueDisplayItemCount(QueueState state) {
+    final reportedTotal = state.totalCount;
+    if (reportedTotal == null) return state.queue.length;
+    return math.max(state.queue.length, reportedTotal);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -3938,7 +3978,9 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     _queueStateSub.cancel();
-    _scrollController.dispose();
+    _scrollController
+      ..removeListener(_maybeLoadMoreQueue)
+      ..dispose();
     super.dispose();
   }
 
@@ -3968,18 +4010,31 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
       return;
     }
     final position = _scrollController.position;
-    if (position.maxScrollExtent - position.pixels >
-        position.viewportDimension * 1.25) {
+    final queueState = audioHandler.queueState;
+    final displayItemCount = _queueDisplayItemCount(queueState);
+    final threshold = position.viewportDimension * 1.25;
+    final loadedContentEnd = queueState.queue.length * _queueItemExtent;
+    final nearLoadedEnd = queueState.queue.length < displayItemCount
+        ? loadedContentEnd - (position.pixels + position.viewportDimension) <
+              threshold
+        : position.maxScrollExtent - position.pixels < threshold;
+    if (!nearLoadedEnd) {
       return;
     }
 
     setState(() => _loadingMore = true);
+    var loadedMore = false;
     try {
-      await audioHandler.loadMoreQueueItems();
+      loadedMore = await audioHandler.loadMoreQueueItems();
     } finally {
       if (mounted) {
         setState(() => _loadingMore = false);
       }
+    }
+    if (loadedMore && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _maybeLoadMoreQueue();
+      });
     }
   }
 
@@ -3993,9 +4048,38 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final queueState = audioHandler.queueState;
+    final loadedItemCount = queueState.queue.length;
+    final itemCount = _queueDisplayItemCount(queueState);
     final showPlatformBadges = _queueHasMixedPlatforms(queueState.queue);
     final shuffleModeEnabled =
         queueState.shuffleMode == AudioServiceShuffleMode.all;
+
+    Widget buildQueueRow(BuildContext context, int index) {
+      if (index >= loadedItemCount) {
+        return SizedBox(
+          key: ValueKey('queue-screen-placeholder:$index'),
+          height: _queueItemExtent,
+        );
+      }
+      final queueIndex = _queueIndexAt(index, queueState);
+      final mediaItem = queueState.queue[queueIndex];
+      final track = Track.fromMediaItem(mediaItem);
+      return TrackTile(
+        track,
+        showPlatformBadge: showPlatformBadges,
+        onTap: () async {
+          await audioHandler.skipToQueueItem(queueIndex);
+          if (context.mounted) Navigator.of(context).pop();
+        },
+        key: Key('${mediaItem.id}:$queueIndex'),
+        trailing: IconButton(
+          icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
+          onPressed: () async {
+            await audioHandler.removeQueueItem(mediaItem);
+          },
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: FreezerAppBar(
@@ -4065,59 +4149,25 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
                   physics: physics,
                   padding: EdgeInsets.zero,
                   itemExtent: _queueItemExtent,
-                  itemCount: queueState.queue.length,
-                  itemBuilder: (context, index) {
-                    final queueIndex = _queueIndexAt(index, queueState);
-                    final mediaItem = queueState.queue[queueIndex];
-                    final track = Track.fromMediaItem(mediaItem);
-                    return TrackTile(
-                      track,
-                      showPlatformBadge: showPlatformBadges,
-                      onTap: () async {
-                        await audioHandler.skipToQueueItem(queueIndex);
-                        if (context.mounted) Navigator.of(context).pop();
-                      },
-                      key: Key('${mediaItem.id}:$queueIndex'),
-                      trailing: IconButton(
-                        icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
-                        onPressed: () async {
-                          await audioHandler.removeQueueItem(mediaItem);
-                        },
-                      ),
-                    );
-                  },
+                  itemCount: itemCount,
+                  itemBuilder: buildQueueRow,
                 )
               : ReorderableListView.builder(
                   scrollController: controller,
                   physics: physics,
                   padding: EdgeInsets.zero,
                   itemExtent: _queueItemExtent,
-                  itemCount: queueState.queue.length,
+                  itemCount: itemCount,
                   onReorderItem: (int oldIndex, int newIndex) async {
+                    if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
+                      return;
+                    }
                     if (newIndex > oldIndex) newIndex -= 1;
+                    newIndex = newIndex.clamp(0, loadedItemCount - 1);
                     if (oldIndex == newIndex) return;
                     await audioHandler.moveQueueItem(oldIndex, newIndex);
                   },
-                  itemBuilder: (context, index) {
-                    final queueIndex = _queueIndexAt(index, queueState);
-                    final mediaItem = queueState.queue[queueIndex];
-                    final track = Track.fromMediaItem(mediaItem);
-                    return TrackTile(
-                      track,
-                      showPlatformBadge: showPlatformBadges,
-                      onTap: () async {
-                        await audioHandler.skipToQueueItem(queueIndex);
-                        if (context.mounted) Navigator.of(context).pop();
-                      },
-                      key: Key('${mediaItem.id}:$queueIndex'),
-                      trailing: IconButton(
-                        icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
-                        onPressed: () async {
-                          await audioHandler.removeQueueItem(mediaItem);
-                        },
-                      ),
-                    );
-                  },
+                  itemBuilder: buildQueueRow,
                 ),
         ),
       ),
@@ -4133,6 +4183,7 @@ class QueueScreenNoDRG extends StatefulWidget {
 }
 
 class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
+  static const double _queueItemExtent = 64;
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
   late StreamSubscription _queueStateSub;
 
@@ -4153,6 +4204,7 @@ class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
   @override
   Widget build(BuildContext context) {
     final queueState = audioHandler.queueState;
+    final itemCount = queueState.queue.length;
     final showPlatformBadges = _queueHasMixedPlatforms(queueState.queue);
 
     return Scaffold(
@@ -4170,7 +4222,8 @@ class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
         child: SilkyListView.builder(
           silkyConfig: silkyScrollConfig,
           padding: EdgeInsets.zero,
-          itemCount: queueState.queue.length,
+          itemExtent: _queueItemExtent,
+          itemCount: itemCount,
           itemBuilder: (context, index) {
             final mediaItem = queueState.queue[index];
             final track = Track.fromMediaItem(mediaItem);

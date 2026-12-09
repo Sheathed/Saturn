@@ -333,7 +333,12 @@ class _TrackTileState extends State<TrackTile> {
         }
       }
     });
-    _refreshOfflineState();
+    final cachedOffline = downloadManager.checkOfflineTrackSync(widget.track);
+    if (cachedOffline != null) {
+      _isOffline = cachedOffline;
+    } else {
+      _refreshOfflineState();
+    }
   }
 
   Future<void> _refreshOfflineState() async {
@@ -349,7 +354,12 @@ class _TrackTileState extends State<TrackTile> {
       nowPlaying =
           widget.track.id ==
           GetIt.I<AudioPlayerHandler>().mediaItem.value?.id;
-      _refreshOfflineState();
+      final cachedOffline = downloadManager.checkOfflineTrackSync(widget.track);
+      if (cachedOffline != null) {
+        _isOffline = cachedOffline;
+      } else {
+        _refreshOfflineState();
+      }
     }
   }
 

@@ -999,7 +999,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void initState() {
-    _updateColor;
+    super.initState();
+    _updateColor();
     _mediaItemSub = audioHandler.mediaItem.listen((event) {
       if (event == null) return;
       final source = _displayArtworkSource(event);
@@ -1007,19 +1008,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
 
     updateColor = _updateColor;
-    super.initState();
   }
 
   @override
   void dispose() {
     _mediaItemSub?.cancel();
-    //Fix bottom buttons
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
-        statusBarColor: Colors.transparent,
-      ),
-    );
+    // Only update system bar overlay styles on mobile platforms.
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      SystemChrome.setSystemUIOverlayStyle(
+        SystemUiOverlayStyle(
+          systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
+          statusBarColor: Colors.transparent,
+        ),
+      );
+    }
     super.dispose();
   }
 
@@ -1042,8 +1046,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: ClipRect(
                       child: ImageFiltered(
                         imageFilter: ImageFilter.blur(
-                          sigmaX: 20,
-                          sigmaY: 20,
+                          sigmaX: 12,
+                          sigmaY: 12,
                           tileMode: TileMode.clamp,
                         ),
                         child: DecoratedBox(
@@ -1063,7 +1067,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               StreamBuilder<MediaItem?>(
-                stream: audioHandler.mediaItem,
+                stream: _displayItemStream,
                 initialData: audioHandler.mediaItem.value,
                 builder: (context, snapshot) {
                   final item = snapshot.data;

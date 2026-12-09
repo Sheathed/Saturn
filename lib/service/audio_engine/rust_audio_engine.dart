@@ -418,6 +418,8 @@ class RustAudioEngine implements SaturnAudioEngine {
   Future<void> seek(Duration position) async {
     final clamped = position < Duration.zero ? Duration.zero : position;
     _position = clamped;
+    _lastEmittedPosition = clamped;
+    _lastEmittedAt = DateTime.now();
     if (isNativeAvailable) _ffi!.seekMs(_handle, clamped.inMilliseconds);
     _emitSnapshot();
   }

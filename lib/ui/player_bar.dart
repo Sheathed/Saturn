@@ -192,8 +192,8 @@ class PlayerBarState extends State<PlayerBar> {
                       child: ClipRect(
                         child: ImageFiltered(
                           imageFilter: ImageFilter.blur(
-                            sigmaX: 20,
-                            sigmaY: 20,
+                            sigmaX: 12,
+                            sigmaY: 12,
                             tileMode: TileMode.clamp,
                           ),
                           child: DecoratedBox(
@@ -1144,37 +1144,34 @@ class PrevNextButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder(
-      stream: GetIt.I<AudioPlayerHandler>().queueStateStream,
+    final handler = GetIt.I<AudioPlayerHandler>();
+    return StreamBuilder<bool>(
+      stream: handler.queueStateStream
+          .map((q) => prev ? q.hasPrevious : q.hasNext)
+          .distinct(),
+      initialData: prev
+          ? handler.queueState.hasPrevious
+          : handler.queueState.hasNext,
       builder: (context, snapshot) {
-        final queueState = snapshot.data;
+        final enabled = snapshot.data ?? false;
         if (!prev) {
-          final hasNext = queueState?.hasNext ?? false;
           return IconButton(
             icon: Icon(Icons.skip_next, semanticLabel: 'Play next'.i18n),
             iconSize: size,
-            onPressed: hasNext
-                ? () => GetIt.I<AudioPlayerHandler>().skipToNext()
-                : null,
+            onPressed: enabled ? () => handler.skipToNext() : null,
           );
         }
-        if (prev) {
-          final hasPrevious = queueState?.hasPrevious ?? false;
-          if (!hasPrevious && hidePrev) {
-            return const SizedBox(height: 0, width: 0);
-          }
-          return IconButton(
-            icon: Icon(
-              Icons.skip_previous,
-              semanticLabel: 'Play previous'.i18n,
-            ),
-            iconSize: size,
-            onPressed: hasPrevious
-                ? () => GetIt.I<AudioPlayerHandler>().skipToPrevious()
-                : null,
-          );
+        if (!enabled && hidePrev) {
+          return const SizedBox(height: 0, width: 0);
         }
-        return Container();
+        return IconButton(
+          icon: Icon(
+            Icons.skip_previous,
+            semanticLabel: 'Play previous'.i18n,
+          ),
+          iconSize: size,
+          onPressed: enabled ? () => handler.skipToPrevious() : null,
+        );
       },
     );
   }

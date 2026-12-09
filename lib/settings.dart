@@ -281,9 +281,25 @@ class Settings {
 
   Settings({this.downloadPath, this.arl});
 
-  /// The single app-wide theme, built by [AppTheme].
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  ThemeData? _cachedThemeData;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  Object? _cachedThemeKey;
+
+  /// The single app-wide theme, built by [AppTheme] and cached across reads.
   ThemeData get themeData {
-    return AppTheme.build(
+    final key = Object.hash(
+      theme,
+      effectivePrimaryColor,
+      isDark,
+      font,
+      dynamicLightScheme,
+      dynamicDarkScheme,
+    );
+    if (_cachedThemeData != null && _cachedThemeKey == key) {
+      return _cachedThemeData!;
+    }
+    final built = AppTheme.build(
       theme: theme,
       primary: effectivePrimaryColor,
       isDark: isDark,
@@ -294,6 +310,9 @@ class Settings {
       dynamicLight: dynamicLightScheme,
       dynamicDark: dynamicDarkScheme,
     );
+    _cachedThemeKey = key;
+    _cachedThemeData = built;
+    return built;
   }
 
   //Get all available fonts

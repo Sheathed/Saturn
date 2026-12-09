@@ -593,11 +593,12 @@ class AudioPlayerHandler {
         currentQueue[currentIndex] = published;
       }
     }
+    // Publish immediately so skip/rewind updates the UI on the very next frame
+    // without waiting for background HTTP artwork download & 512x512 PNG crop.
+    mediaItem.add(published);
     if (settings.cropMediaArtwork && published.artUri != null) {
       unawaited(_publishItemWithCroppedArtwork(published, generation));
-      return;
     }
-    mediaItem.add(published);
   }
 
   Future<void> _publishItemWithCroppedArtwork(

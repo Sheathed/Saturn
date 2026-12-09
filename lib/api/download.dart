@@ -2088,6 +2088,14 @@ class DownloadManager {
     }
   }
 
+  /// Synchronous cache lookup for [checkOffline] on a single track.
+  /// Returns `null` if not yet cached in memory.
+  bool? checkOfflineTrackSync(Track track) {
+    final id = track.id;
+    if (id == null || db == null) return false;
+    return _offlineTrackCache['${track.platformId}:$id'];
+  }
+
   //Check if album, track or playlist is offline
   Future<bool> checkOffline({
     Album? album,

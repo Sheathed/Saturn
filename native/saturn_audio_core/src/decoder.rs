@@ -344,16 +344,23 @@ fn decode_loop(
         .make(&codec_params, &DecoderOptions::default())
         .map_err(|e| format!("Failed to initialize codec decoder: {e}"))?;
 
+    let is_http = spec.uri.starts_with("http://") || spec.uri.starts_with("https://");
+
     if spec.initial_position_ms > 0 {
         let secs = spec.initial_position_ms / 1000;
         let frac = (spec.initial_position_ms % 1000) as f64 / 1000.0;
-        let _ = format.seek(
-            SeekMode::Accurate,
-            SeekTo::Time {
-                time: Time::new(secs, frac),
-                track_id: Some(track_id),
-            },
-        );
+        let make_target = || SeekTo::Time {
+            time: Time::new(secs, frac),
+            track_id: Some(track_id),
+        };
+        let (primary, fallback) = if is_http {
+            (SeekMode::Coarse, SeekMode::Accurate)
+        } else {
+            (SeekMode::Accurate, SeekMode::Coarse)
+        };
+        let _ = format
+            .seek(primary, make_target())
+            .or_else(|_| format.seek(fallback, make_target()));
         decoder.reset();
     }
 
@@ -366,7 +373,9 @@ fn decode_loop(
             return Ok(());
         }
 
-        // Handle pending seek request (Accurate with Coarse fallback)
+        // Handle pending seek request: use Coarse first on HTTP streams so
+        // seeking/rewinding MP3/Opus/WebM doesn't linearly download & decode
+        // megabytes from the start/keyframe over the network.
         if let Some(seek_ms) = seek_request_ms.lock().unwrap().take() {
             let secs = seek_ms / 1000;
             let frac = (seek_ms % 1000) as f64 / 1000.0;
@@ -374,9 +383,14 @@ fn decode_loop(
                 time: Time::new(secs, frac),
                 track_id: Some(track_id),
             };
+            let (primary, fallback) = if is_http {
+                (SeekMode::Coarse, SeekMode::Accurate)
+            } else {
+                (SeekMode::Accurate, SeekMode::Coarse)
+            };
             let seek_res = format
-                .seek(SeekMode::Accurate, make_target())
-                .or_else(|_| format.seek(SeekMode::Coarse, make_target()));
+                .seek(primary, make_target())
+                .or_else(|_| format.seek(fallback, make_target()));
             match seek_res {
                 Ok(_) => {
                     decoder.reset();

@@ -509,22 +509,23 @@ class _SeasonalEffectsPainter extends CustomPainter {
       final phase = (math.sin(timeSeconds * 5.2 + phaseOffset) + 1) / 2;
       final twinkle = 0.12 + 0.88 * phase * phase;
       final color = colors[i % colors.length];
-      final glowBounds = Rect.fromCircle(
-        center: Offset(x, y + 7),
-        radius: 18 * twinkle,
-      );
-      canvas.drawRect(
-        glowBounds,
+      final glowCenter = Offset(x, y + 7);
+      final glowRadius = 18 * twinkle;
+      // Layered translucent circles avoid allocating up to 28 RadialGradient
+      // shaders per frame at 60fps while preserving the soft bulb halo.
+      canvas.drawCircle(
+        glowCenter,
+        glowRadius,
         Paint()
           ..isAntiAlias = true
-          ..shader = RadialGradient(
-            colors: [
-              color.withValues(alpha: 0.42 * twinkle),
-              color.withValues(alpha: 0.14 * twinkle),
-              color.withValues(alpha: 0),
-            ],
-            stops: const [0, 0.38, 1],
-          ).createShader(glowBounds),
+          ..color = color.withValues(alpha: 0.14 * twinkle),
+      );
+      canvas.drawCircle(
+        glowCenter,
+        glowRadius * 0.45,
+        Paint()
+          ..isAntiAlias = true
+          ..color = color.withValues(alpha: 0.34 * twinkle),
       );
       // Socket straddles the wire; the rounded bulb hangs below it.
       final socket = RRect.fromRectAndRadius(
@@ -663,8 +664,9 @@ class _SeasonalEffectsPainter extends CustomPainter {
 
     final facePaint = Paint()..color = const Color(0xFFFFE28A);
     final faceGlow = Paint()
-      ..color = const Color(0xFFFFB52E).withValues(alpha: 0.22)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+      ..color = const Color(0xFFFFB52E).withValues(alpha: 0.24)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5;
     final face = Path()
       ..moveTo(-12, -4)
       ..lineTo(-5, -1)
@@ -2164,7 +2166,7 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                     final queueList = ListView.builder(
                       controller: controller,
                       physics: physics,
-                      padding: const EdgeInsets.only(right: 14),
+                      padding: const EdgeInsets.only(top: 4, right: 14),
                       itemExtent: _desktopQueueItemExtent,
                       itemCount: itemCount,
                       itemBuilder: (context, index) => buildQueueItem(index),
@@ -2174,7 +2176,7 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                   final queueList = ReorderableListView.builder(
                     scrollController: controller,
                     physics: physics,
-                    padding: const EdgeInsets.only(right: 14),
+                    padding: const EdgeInsets.only(top: 4, right: 14),
                     buildDefaultDragHandles: false,
                     itemExtent: _desktopQueueItemExtent,
                     itemCount: itemCount,

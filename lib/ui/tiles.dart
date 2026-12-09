@@ -380,6 +380,7 @@ class _TrackTileState extends State<TrackTile> {
           contentPadding: widget.contentPadding,
           minTileHeight: widget.minTileHeight,
           minVerticalPadding: widget.minTileHeight == null ? null : 0,
+          titleAlignment: ListTileTitleAlignment.center,
           tileColor: widget.tileColor,
           shape: widget.shape,
           title: Text(

@@ -855,20 +855,12 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
           ..isAntiAlias = true
           ..color = color.withValues(alpha: 0.30 + 0.60 * glowStrength),
       );
-      final glow = Rect.fromCircle(
-        center: Offset(x, y + 5),
-        radius: 8 * glowStrength,
-      );
-      canvas.drawRect(
-        glow,
+      canvas.drawCircle(
+        Offset(x, y + 5),
+        8 * glowStrength,
         Paint()
           ..isAntiAlias = true
-          ..shader = RadialGradient(
-            colors: [
-              color.withValues(alpha: 0.30 * glowStrength),
-              color.withValues(alpha: 0),
-            ],
-          ).createShader(glow),
+          ..color = color.withValues(alpha: 0.22 * glowStrength),
       );
     }
   }

@@ -291,7 +291,7 @@ impl AudioMixer {
             };
 
             if !self.bit_perfect {
-                let track_loudness = self.deck_a.as_ref().and_then(|a| a.spec.loudness_db);
+                let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
                 (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
                 (l, r) = self.eq.process_stereo(l, r);
                 l *= self.volume;

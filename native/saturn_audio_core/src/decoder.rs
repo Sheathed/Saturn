@@ -47,6 +47,8 @@ pub struct DecodedDeck {
     pub ready: Arc<AtomicBool>,
     pub eof: Arc<AtomicBool>,
     pub failed: Arc<Mutex<Option<String>>>,
+    /// Optional loudness (LUFS) parsed from embedded ReplayGain / R128 tags.
+    pub detected_loudness_db: Arc<Mutex<Option<f32>>>,
     target_sample_rate: Arc<AtomicU32>,
     bit_perfect: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -84,6 +86,7 @@ impl DecodedDeck {
         let ready = Arc::new(AtomicBool::new(false));
         let eof = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(Mutex::new(None));
+        let detected_loudness_db = Arc::new(Mutex::new(None));
         let target_sr = Arc::new(AtomicU32::new(target_sample_rate.max(8000)));
         let bp = Arc::new(AtomicBool::new(bit_perfect));
 
@@ -97,6 +100,7 @@ impl DecodedDeck {
         let t_ready = Arc::clone(&ready);
         let t_eof = Arc::clone(&eof);
         let t_failed = Arc::clone(&failed);
+        let t_detected_loudness = Arc::clone(&detected_loudness_db);
         let t_target_sr = Arc::clone(&target_sr);
         let t_bp = Arc::clone(&bp);
 
@@ -113,6 +117,7 @@ impl DecodedDeck {
                     &t_buffered,
                     &t_ready,
                     &t_eof,
+                    &t_detected_loudness,
                     &t_target_sr,
                     &t_bp,
                 );
@@ -136,6 +141,7 @@ impl DecodedDeck {
             ready,
             eof,
             failed,
+            detected_loudness_db,
             target_sample_rate: target_sr,
             bit_perfect: bp,
             thread: handle,
@@ -145,6 +151,13 @@ impl DecodedDeck {
     pub fn set_target_sample_rate(&self, sr: u32, bit_perfect: bool) {
         self.target_sample_rate.store(sr.max(8000), Ordering::Relaxed);
         self.bit_perfect.store(bit_perfect, Ordering::Relaxed);
+    }
+
+    pub fn effective_loudness_db(&self) -> Option<f32> {
+        if let Some(db) = self.spec.loudness_db {
+            return Some(db);
+        }
+        self.detected_loudness_db.try_lock().ok().and_then(|g| *g)
     }
 
     pub fn request_seek(&self, position_ms: u64) {
@@ -224,6 +237,7 @@ fn decode_loop(
     buffered_ms_out: &Arc<AtomicU64>,
     ready_out: &Arc<AtomicBool>,
     eof_out: &Arc<AtomicBool>,
+    detected_loudness_out: &Arc<Mutex<Option<f32>>>,
     target_sr_atomic: &Arc<AtomicU32>,
     bit_perfect_atomic: &Arc<AtomicBool>,
 ) -> Result<(), String> {
@@ -249,7 +263,7 @@ fn decode_loop(
         hint.with_extension(&ext);
     }
 
-    let probed = symphonia::default::get_probe()
+    let mut probed = symphonia::default::get_probe()
         .format(
             &hint,
             mss,
@@ -260,6 +274,24 @@ fn decode_loop(
             &MetadataOptions::default(),
         )
         .map_err(|e| format!("Unsupported or invalid audio stream: {e}"))?;
+
+    // Extract ReplayGain / R128 loudness tags from container metadata if present
+    if spec.loudness_db.is_none() {
+        let mut tag_lufs = probed
+            .metadata
+            .get()
+            .and_then(|m| m.current().and_then(extract_replaygain_lufs));
+        if tag_lufs.is_none() {
+            tag_lufs = probed
+                .format
+                .metadata()
+                .current()
+                .and_then(extract_replaygain_lufs);
+        }
+        if let Some(lufs) = tag_lufs {
+            *detected_loudness_out.lock().unwrap() = Some(lufs);
+        }
+    }
 
     let mut format = probed.format;
     let track = format
@@ -420,6 +452,37 @@ fn effective_output_sr(
     } else {
         target_sr_atomic.load(Ordering::Relaxed).max(8000)
     }
+}
+
+/// Extract track integrated loudness (LUFS) from container metadata tags:
+/// - `REPLAYGAIN_TRACK_GAIN` (relative to -18 LUFS, e.g. `"-6.42 dB"` -> `-11.58 LUFS`)
+/// - `R128_TRACK_GAIN` (Opus/Ogg Q7.8 fixed-point dB relative to -23 LUFS)
+fn extract_replaygain_lufs(rev: &symphonia::core::meta::MetadataRevision) -> Option<f32> {
+    for tag in rev.tags() {
+        let key = tag.key.to_ascii_uppercase();
+        let val_str = tag.value.to_string();
+        if key == "REPLAYGAIN_TRACK_GAIN" {
+            let num_str = val_str
+                .trim()
+                .trim_end_matches("dB")
+                .trim_end_matches("db")
+                .trim_end_matches("DB")
+                .trim();
+            if let Ok(gain_db) = num_str.parse::<f32>() {
+                if gain_db.is_finite() {
+                    // ReplayGain reference is -18.0 LUFS: track_lufs = -18.0 - gain_db
+                    return Some(-18.0 - gain_db);
+                }
+            }
+        } else if key == "R128_TRACK_GAIN" {
+            if let Ok(q78) = val_str.trim().parse::<i32>() {
+                let gain_db = q78 as f32 / 256.0;
+                // Opus R128 reference is -23.0 LUFS
+                return Some(-23.0 - gain_db);
+            }
+        }
+    }
+    None
 }
 
 /// Basic HLS `.m3u8` playlist reader for non-DRM SoundCloud / live radio streams.

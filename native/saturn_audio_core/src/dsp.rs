@@ -138,12 +138,16 @@ impl TenBandEqualizer {
     }
 }
 
-/// Loudness normalizer with metadata gain + dynamic RMS/LUFS fallback + soft-knee peak limiter.
+/// Static per-track loudness normalizer (ReplayGain / EBU R128 style) + safety peak limiter.
+///
+/// Never rides volume up and down dynamically during a song: applies ONE constant
+/// gain per track derived from platform loudness metadata (`loudnessDb` / `gain` /
+/// `inputI`) or embedded ReplayGain / R128 tags. Tracks without loudness metadata
+/// play cleanly at unity gain (0 dB).
 pub struct LoudnessNormalizer {
     pub enabled: bool,
     pub target_lufs: f32,
     current_gain: f32,
-    running_power: f32,
 }
 
 impl LoudnessNormalizer {
@@ -152,16 +156,37 @@ impl LoudnessNormalizer {
             enabled: false,
             target_lufs: -14.0,
             current_gain: 1.0,
-            running_power: 0.04, // ~ -14 dB initial estimate
         }
     }
 
     pub fn reset_for_new_track(&mut self) {
-        self.running_power = 0.04;
+        // Let current_gain smoothly ramp to the new track's constant target gain
+        // over ~20ms on track boundary to avoid clicks.
     }
 
-    /// Compute linear gain from optional track loudness metadata (`loudness_db`, e.g. YTM/Deezer).
-    /// When metadata is absent, smoothly adapts using a slow RMS loudness estimator.
+    /// Compute constant linear gain from per-track loudness metadata (`track_loudness_db`).
+    /// - If `None`, returns unity gain (`1.0`) — zero dynamic pumping.
+    /// - If `<= -5.0`, treated as absolute integrated loudness in LUFS (e.g. `-11.2 LUFS` or ReplayGain-derived LUFS).
+    /// - If `> -5.0`, treated as YouTube-style offset relative to `-14.0 LUFS` (e.g. `+3.2 dB` louder than -14).
+    #[inline]
+    pub fn compute_static_gain(&self, track_loudness_db: Option<f32>) -> f32 {
+        if !self.enabled {
+            return 1.0;
+        }
+        let Some(track_db) = track_loudness_db else {
+            return 1.0;
+        };
+        if !track_db.is_finite() {
+            return 1.0;
+        }
+        let diff_db = if track_db <= -5.0 {
+            self.target_lufs - track_db
+        } else {
+            (self.target_lufs - (-14.0)) - track_db
+        };
+        10.0_f32.powf(diff_db.clamp(-18.0, 12.0) / 20.0)
+    }
+
     #[inline]
     pub fn process_stereo(
         &mut self,
@@ -169,31 +194,20 @@ impl LoudnessNormalizer {
         r: f32,
         track_loudness_db: Option<f32>,
     ) -> (f32, f32) {
-        let target_gain = if !self.enabled {
-            1.0
-        } else if let Some(track_db) = track_loudness_db {
-            // YTM loudnessDb is relative to -14 LUFS or absolute LUFS depending on range:
-            // If track_db > -5.0 and < 15.0 it's usually offset from target; if <= -5.0 it's LUFS.
-            let diff_db = if track_db <= -5.0 {
-                self.target_lufs - track_db
-            } else {
-                // YTM loudnessDb is positive when track is louder than reference
-                (self.target_lufs - (-14.0)) - track_db
-            };
-            10.0_f32.powf((diff_db.clamp(-18.0, 12.0)) / 20.0)
-        } else {
-            // Slow EBU-style RMS loudness follower (avoiding pumping)
-            let inst_power = 0.5 * (l * l + r * r);
-            if inst_power > 1e-6 {
-                self.running_power = self.running_power * 0.9997 + inst_power * 0.0003;
-            }
-            let est_lufs = 10.0 * self.running_power.max(1e-7).log10() - 0.691;
-            let diff_db = (self.target_lufs - est_lufs).clamp(-12.0, 9.0);
-            10.0_f32.powf(diff_db / 20.0)
-        };
+        let target_gain = self.compute_static_gain(track_loudness_db);
 
-        // Smooth gain slew to prevent clicks on track transitions
-        self.current_gain += (target_gain - self.current_gain) * 0.002;
+        // Smooth slew ONLY when target_gain changes (track transition or user toggle),
+        // snapping cleanly once within 1e-4 so steady-state gain is 100% constant.
+        let delta = target_gain - self.current_gain;
+        if delta.abs() < 1e-4 {
+            self.current_gain = target_gain;
+        } else {
+            self.current_gain += delta * 0.005;
+        }
+
+        if (self.current_gain - 1.0).abs() < 1e-5 {
+            return (l, r);
+        }
         let gl = soft_limit(l * self.current_gain);
         let gr = soft_limit(r * self.current_gain);
         (gl, gr)
@@ -374,6 +388,32 @@ mod tests {
             let y = soft_limit(v);
             assert!(y.abs() < 1.0, "soft_limit({v}) = {y} exceeded 1.0");
         }
+    }
+
+    #[test]
+    fn normalizer_is_constant_per_track_with_no_pumping() {
+        let mut norm = LoudnessNormalizer::new();
+        norm.enabled = true;
+        norm.target_lufs = -14.0;
+
+        // Without metadata: strictly unity gain regardless of quiet/loud passages
+        let (q_l, _) = norm.process_stereo(0.01, 0.01, None);
+        let (loud_l, _) = norm.process_stereo(0.8, 0.8, None);
+        assert!((q_l - 0.01).abs() < 1e-6);
+        assert!((loud_l - 0.8).abs() < 1e-6);
+
+        // With LUFS metadata (-8 LUFS -> -6 dB attenuation -> ~0.501x):
+        for _ in 0..3000 {
+            norm.process_stereo(0.5, 0.5, Some(-8.0));
+        }
+        let (quiet_out, _) = norm.process_stereo(0.02, 0.02, Some(-8.0));
+        let (loud_out, _) = norm.process_stereo(0.5, 0.5, Some(-8.0));
+        let ratio_quiet = quiet_out / 0.02;
+        let ratio_loud = loud_out / 0.5;
+        assert!(
+            (ratio_quiet - ratio_loud).abs() < 1e-4,
+            "Gain must stay constant across quiet and loud passages ({ratio_quiet} vs {ratio_loud})"
+        );
     }
 
     #[test]

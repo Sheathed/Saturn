@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:universal_io/io.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,8 @@ Future<T?> openAppWebView<T>({
   Widget? bottomBar,
   bool barrierDismissible = true,
 }) async {
+  if (kIsWeb) return null;
+
   assert(
     child != null || controller != null,
     'Either child or controller must be provided to openAppWebView',

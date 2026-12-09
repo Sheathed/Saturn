@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
@@ -240,11 +241,13 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
             ),
           ),
           const SizedBox(height: 16),
-          LoginBrowserButton(
-            label: 'Sign in with Google',
-            onPressed: _isLoading ? null : _startWebViewLogin,
-          ),
-          const LoginDivider(),
+          if (!kIsWeb) ...[
+            LoginBrowserButton(
+              label: 'Sign in with Google',
+              onPressed: _isLoading ? null : _startWebViewLogin,
+            ),
+            const LoginDivider(),
+          ],
           LoginTextField(
             controller: _controller,
             enabled: !_isLoading,

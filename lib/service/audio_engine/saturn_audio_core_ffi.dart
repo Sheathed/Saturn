@@ -140,6 +140,17 @@ class SaturnAudioCoreFfi {
   late final int Function() discordClearActivity;
   late final void Function() discordDisconnect;
 
+  // Embedded QuickJS-NG JavaScript runtime
+  late final Pointer<Void> Function() jsCreate;
+  late final int Function(
+    Pointer<Void>,
+    Pointer<Utf8>,
+    Pointer<Pointer<Utf8>>,
+    Pointer<Pointer<Utf8>>,
+  ) jsEval;
+  late final void Function(Pointer<Utf8>) jsFreeString;
+  late final void Function(Pointer<Void>) jsDestroy;
+
   SaturnAudioCoreFfi._(this._lib) {
     engineCreate = _lib
         .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
@@ -376,6 +387,36 @@ class SaturnAudioCoreFfi {
     discordDisconnect = _lib.lookupFunction<Void Function(), void Function()>(
       'saturn_discord_disconnect',
     );
+
+    jsCreate = _lib
+        .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
+          'saturn_js_create',
+        );
+    jsEval = _lib
+        .lookupFunction<
+          Int32 Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Pointer<Utf8>>,
+            Pointer<Pointer<Utf8>>,
+          ),
+          int Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Pointer<Utf8>>,
+            Pointer<Pointer<Utf8>>,
+          )
+        >('saturn_js_eval');
+    jsFreeString = _lib
+        .lookupFunction<
+          Void Function(Pointer<Utf8>),
+          void Function(Pointer<Utf8>)
+        >('saturn_js_free_string');
+    jsDestroy = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>),
+          void Function(Pointer<Void>)
+        >('saturn_js_destroy');
   }
 
   /// Try to load `saturn_audio_core` dynamically. Returns `null` if the native
@@ -495,6 +536,35 @@ class SaturnAudioCoreFfi {
       calloc.free(keyPtr);
       calloc.free(inPtr);
       calloc.free(outPtr);
+    }
+  }
+
+  /// Evaluates [code] in a QuickJS-NG runtime created by [jsCreate].
+  /// Throws a [StateError] containing the JS error message on failure.
+  String evalJs(Pointer<Void> handle, String code) {
+    final codePtr = code.toNativeUtf8();
+    final outResultPtr = calloc<Pointer<Utf8>>();
+    final outErrorPtr = calloc<Pointer<Utf8>>();
+    try {
+      final ok = jsEval(handle, codePtr, outResultPtr, outErrorPtr);
+      final resPtr = outResultPtr.value;
+      final errPtr = outErrorPtr.value;
+      try {
+        if (ok != 0) {
+          return resPtr == nullptr ? '' : resPtr.toDartString();
+        }
+        final errMsg = errPtr == nullptr
+            ? 'Unknown QuickJS execution error'
+            : errPtr.toDartString();
+        throw StateError(errMsg);
+      } finally {
+        if (resPtr != nullptr) jsFreeString(resPtr);
+        if (errPtr != nullptr) jsFreeString(errPtr);
+      }
+    } finally {
+      calloc.free(codePtr);
+      calloc.free(outResultPtr);
+      calloc.free(outErrorPtr);
     }
   }
 }

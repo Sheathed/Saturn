@@ -407,17 +407,19 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
             onPressed: isBusy ? null : _submitArl,
             isLoading: _isArlLoading,
           ),
-          const SizedBox(height: 8.0),
-          LoginBrowserButton(
-            label: 'Login using browser'.i18n,
-            onPressed: isBusy
-                ? null
-                : () => openAppWebView(
-                    context: context,
-                    serviceName: 'Deezer',
-                    child: LoginBrowser(_update),
-                  ),
-          ),
+          if (!kIsWeb) ...[
+            const SizedBox(height: 8.0),
+            LoginBrowserButton(
+              label: 'Login using browser'.i18n,
+              onPressed: isBusy
+                  ? null
+                  : () => openAppWebView(
+                      context: context,
+                      serviceName: 'Deezer',
+                      child: LoginBrowser(_update),
+                    ),
+            ),
+          ],
         ],
       ),
     );

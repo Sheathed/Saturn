@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:universal_io/io.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
@@ -241,11 +242,13 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
             ),
           ),
           const SizedBox(height: 16),
-          LoginBrowserButton(
-            label: 'Sign in with SoundCloud',
-            onPressed: _checking ? null : _startWebViewLogin,
-          ),
-          const LoginDivider(),
+          if (!kIsWeb) ...[
+            LoginBrowserButton(
+              label: 'Sign in with SoundCloud',
+              onPressed: _checking ? null : _startWebViewLogin,
+            ),
+            const LoginDivider(),
+          ],
           LoginTextField(
             controller: _accessTokenController,
             labelText: 'Mobile access token',

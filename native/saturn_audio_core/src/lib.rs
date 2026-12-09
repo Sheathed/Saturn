@@ -7,6 +7,7 @@ pub mod blowfish;
 pub mod decoder;
 pub mod discord_ipc;
 pub mod dsp;
+pub mod js_runtime;
 pub mod mixer;
 pub mod opus_decoder;
 pub mod os_controls;
@@ -951,4 +952,92 @@ pub extern "C" fn saturn_discord_clear_activity() -> c_int {
 #[no_mangle]
 pub extern "C" fn saturn_discord_disconnect() {
     discord_ipc::global_disconnect();
+}
+
+// ============================================================================
+// Embedded ES2023 JavaScript Runtime (QuickJS-NG) C ABI
+// ============================================================================
+
+/// Creates a new isolated QuickJS-NG runtime with web-standard `URL` / `console`
+/// globals pre-installed. Returns NULL on failure.
+#[no_mangle]
+pub extern "C" fn saturn_js_create() -> *mut std::ffi::c_void {
+    match js_runtime::SaturnJsRuntime::new() {
+        Ok(rt) => Box::into_raw(Box::new(rt)) as *mut std::ffi::c_void,
+        Err(_) => ptr::null_mut(),
+    }
+}
+
+/// Evaluates `code` (UTF-8 C string) in the given JS runtime.
+///
+/// On success, writes a newly allocated UTF-8 C string into `*out_result` (caller
+/// must free with `saturn_js_free_string`) and returns `1`.
+/// On failure, writes an error string into `*out_error` (caller must free with
+/// `saturn_js_free_string`) and returns `0`.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_js_eval(
+    handle: *mut std::ffi::c_void,
+    code: *const c_char,
+    out_result: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> c_int {
+    if !out_result.is_null() {
+        *out_result = ptr::null_mut();
+    }
+    if !out_error.is_null() {
+        *out_error = ptr::null_mut();
+    }
+    if handle.is_null() || code.is_null() {
+        if !out_error.is_null() {
+            if let Ok(c) = CString::new("Null JS runtime handle or code pointer") {
+                *out_error = c.into_raw();
+            }
+        }
+        return 0;
+    }
+    let Some(code_str) = cstr_to_string(code) else {
+        if !out_error.is_null() {
+            if let Ok(c) = CString::new("Invalid UTF-8 in JS code") {
+                *out_error = c.into_raw();
+            }
+        }
+        return 0;
+    };
+    let rt = &*(handle as *const js_runtime::SaturnJsRuntime);
+    match rt.eval(&code_str) {
+        Ok(res) => {
+            if !out_result.is_null() {
+                let sanitized = res.replace('\0', "");
+                if let Ok(c) = CString::new(sanitized) {
+                    *out_result = c.into_raw();
+                }
+            }
+            1
+        }
+        Err(err) => {
+            if !out_error.is_null() {
+                let sanitized = err.replace('\0', "");
+                if let Ok(c) = CString::new(sanitized) {
+                    *out_error = c.into_raw();
+                }
+            }
+            0
+        }
+    }
+}
+
+/// Frees a C string returned by `saturn_js_eval`.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_js_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        let _ = CString::from_raw(ptr);
+    }
+}
+
+/// Destroys a JS runtime previously created by `saturn_js_create`.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_js_destroy(handle: *mut std::ffi::c_void) {
+    if !handle.is_null() {
+        let _ = Box::from_raw(handle as *mut js_runtime::SaturnJsRuntime);
+    }
 }

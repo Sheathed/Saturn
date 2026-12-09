@@ -27,6 +27,7 @@ pub struct SaturnEngineHandle {
     sink: Option<AudioSinkHandle>,
     os_controls: Option<OsMediaControls>,
     last_error_cache: Mutex<Option<CString>>,
+    last_rate_switch_attempt: u32,
 }
 
 #[repr(C)]
@@ -80,6 +81,7 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         sink,
         os_controls: None,
         last_error_cache: Mutex::new(None),
+        last_rate_switch_attempt: 0,
     });
     Box::into_raw(handle)
 }
@@ -431,13 +433,31 @@ pub unsafe extern "C" fn saturn_engine_get_state(
     handle: *mut SaturnEngineHandle,
     out_state: *mut SaturnEngineStateC,
 ) -> c_int {
-    let (Some(engine), Some(out)) = (handle.as_ref(), out_state.as_mut()) else {
+    let (Some(engine), Some(out)) = (handle.as_mut(), out_state.as_mut()) else {
         return 0;
     };
-    let Ok(guard) = engine.mixer.lock() else {
-        return 0;
+    let (snap, want_rate_switch) = {
+        let Ok(guard) = engine.mixer.lock() else {
+            return 0;
+        };
+        let snap = guard.snapshot();
+        let sink_sr = engine.sink.as_ref().map(|s| s.sample_rate).unwrap_or(0);
+        let switch_target = if guard.bit_perfect
+            && snap.sample_rate >= 8000
+            && snap.sample_rate != sink_sr
+            && engine.last_rate_switch_attempt != snap.sample_rate
+        {
+            Some((guard.exclusive_mode, snap.sample_rate))
+        } else {
+            None
+        };
+        (snap, switch_target)
     };
-    let snap = guard.snapshot();
+    if let Some((exclusive, desired_sr)) = want_rate_switch {
+        engine.last_rate_switch_attempt = desired_sr;
+        engine.sink = None;
+        engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, Some(desired_sr)).ok();
+    }
     out.processing_state = snap.processing_state as u32;
     out.playing = if snap.playing { 1 } else { 0 };
     out.position_ms = snap.position_ms;

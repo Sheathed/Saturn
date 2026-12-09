@@ -329,7 +329,7 @@ fn decode_loop(
     }
 
     let mut resampler = LinearStereoResampler::new();
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut sample_buf: Option<(symphonia::core::audio::SignalSpec, SampleBuffer<f32>)> = None;
 
     loop {
         if cancel.load(Ordering::Acquire) {
@@ -413,16 +413,24 @@ fn decode_loop(
             Err(e) => return Err(format!("Decode error: {e}")),
         };
 
-        let pkt_sr = decoded.spec().rate;
-        let channels = decoded.spec().channels.count().max(1);
+        let pkt_spec = *decoded.spec();
+        let pkt_sr = pkt_spec.rate;
+        let channels = pkt_spec.channels.count().max(1);
         sample_rate_out.store(pkt_sr, Ordering::Relaxed);
 
-        let buf = sample_buf.get_or_insert_with(|| {
-            SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
-        });
-        if buf.capacity() < decoded.frames() * channels {
-            *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+        let need_new_buf = match sample_buf {
+            Some((ref prev_spec, ref buf)) => {
+                *prev_spec != pkt_spec || buf.capacity() < decoded.frames() * channels
+            }
+            None => true,
+        };
+        if need_new_buf {
+            sample_buf = Some((
+                pkt_spec,
+                SampleBuffer::<f32>::new(decoded.capacity() as u64, pkt_spec),
+            ));
         }
+        let (_, ref mut buf) = sample_buf.as_mut().unwrap();
         buf.copy_interleaved_ref(decoded);
         let interleaved = buf.samples();
 
@@ -442,16 +450,16 @@ fn decode_loop(
     }
 }
 
+/// Always match the active audio sink's sample rate so playback speed is always
+/// exact 1.0x. When `bit_perfect` is enabled, the sink itself switches its hardware
+/// sample rate to `src_sr`; once `sink_sr == src_sr`, `LinearStereoResampler` takes
+/// its zero-modification passthrough fast path.
 fn effective_output_sr(
-    src_sr: u32,
+    _src_sr: u32,
     target_sr_atomic: &Arc<AtomicU32>,
-    bit_perfect_atomic: &Arc<AtomicBool>,
+    _bit_perfect_atomic: &Arc<AtomicBool>,
 ) -> u32 {
-    if bit_perfect_atomic.load(Ordering::Relaxed) {
-        src_sr.max(8000)
-    } else {
-        target_sr_atomic.load(Ordering::Relaxed).max(8000)
-    }
+    target_sr_atomic.load(Ordering::Relaxed).max(8000)
 }
 
 /// Extract track integrated loudness (LUFS) from container metadata tags:

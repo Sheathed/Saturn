@@ -207,7 +207,7 @@ impl DecodedDeck {
     /// Pop one stereo frame `(l, r)` for the audio mixer. Returns `None` if buffering or EOF.
     pub fn pop_stereo_frame(&self) -> Option<(f32, f32)> {
         let (lock, cvar) = &*self.buffer;
-        let mut guard = lock.try_lock().ok()?;
+        let mut guard = lock.lock().ok()?;
         if guard.samples.len() < 2 {
             return None;
         }

@@ -112,6 +112,20 @@ fn list_linux_alsa_devices() -> Vec<OutputDeviceInfo> {
     out
 }
 
+#[cfg(target_os = "linux")]
+struct AlsaReservation {
+    conn: dbus::blocking::Connection,
+    bus_name: String,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for AlsaReservation {
+    fn drop(&mut self) {
+        let _ = self.conn.release_name(&self.bus_name);
+        self.conn.channel().flush();
+    }
+}
+
 pub struct AudioSinkHandle {
     cpal_stream: Option<cpal::Stream>,
     #[cfg(target_os = "android")]
@@ -123,7 +137,7 @@ pub struct AudioSinkHandle {
     /// Held for the lifetime of a Linux exclusive ALSA sink so PipeWire/WirePlumber
     /// does not reclaim the card mid-playback. Dropped AFTER `worker` joins (PCM closes).
     #[cfg(target_os = "linux")]
-    alsa_reservation: Option<dbus::blocking::Connection>,
+    alsa_reservation: Option<AlsaReservation>,
     pub sample_rate: u32,
     pub exclusive_active: bool,
 }
@@ -228,8 +242,16 @@ fn start_cpal_sink(
     output_device: Option<&str>,
 ) -> Result<AudioSinkHandle, String> {
     let host = cpal::default_host();
-    let device = output_device
-        .filter(|id| !id.is_empty())
+    // On Linux, `hw:X,Y` / `plughw:X,Y` device IDs are direct ALSA hardware IDs
+    // intended ONLY for exclusive mode. Never match them in shared `cpal` mode,
+    // otherwise toggling Exclusive OFF would keep bypassing PipeWire!
+    #[cfg(target_os = "linux")]
+    let cpal_device_filter = output_device
+        .filter(|id| !id.is_empty() && !id.starts_with("hw:") && !id.starts_with("plughw:"));
+    #[cfg(not(target_os = "linux"))]
+    let cpal_device_filter = output_device.filter(|id| !id.is_empty());
+
+    let device = cpal_device_filter
         .and_then(|wanted| {
             host.output_devices().ok()?.find(|d| {
                 d.name()
@@ -566,7 +588,7 @@ fn render_to_channels(
 /// PulseAudio via the Freedesktop `org.freedesktop.ReserveDevice1` D-Bus protocol.
 /// Keeping the returned `Connection` alive holds the bus name until dropped.
 #[cfg(target_os = "linux")]
-fn reserve_linux_alsa_card(card_index: u32) -> Option<dbus::blocking::Connection> {
+fn reserve_linux_alsa_card(card_index: u32) -> Option<AlsaReservation> {
     use std::time::Duration;
 
     let conn = dbus::blocking::Connection::new_session().ok()?;
@@ -583,7 +605,8 @@ fn reserve_linux_alsa_card(card_index: u32) -> Option<dbus::blocking::Connection
 
     // Acquire the reservation bus name so PipeWire does not reclaim the card mid-playback.
     let _ = conn.request_name(&bus_name, true, true, false);
-    Some(conn)
+    conn.channel().flush();
+    Some(AlsaReservation { conn, bus_name })
 }
 
 #[cfg(target_os = "linux")]

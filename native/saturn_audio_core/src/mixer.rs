@@ -54,6 +54,9 @@ pub struct AudioMixer {
     crossfade_active: bool,
     crossfade_elapsed_frames: u64,
     crossfade_total_frames: u64,
+    /// Reusable stereo scratch buffer for batch-popping Deck B during crossfade
+    /// (zero allocations and single mutex lock per audio callback).
+    crossfade_scratch: Vec<f32>,
 
     pub eq: TenBandEqualizer,
     pub normalizer: LoudnessNormalizer,
@@ -90,6 +93,7 @@ impl AudioMixer {
             crossfade_active: false,
             crossfade_elapsed_frames: 0,
             crossfade_total_frames: 0,
+            crossfade_scratch: Vec::with_capacity(4096),
             eq: TenBandEqualizer::new(sr),
             normalizer: LoudnessNormalizer::new(),
             visualizer: Arc::new(Mutex::new(FftVisualizer::new())),
@@ -282,9 +286,36 @@ impl AudioMixer {
         let crossfade_enabled = !self.bit_perfect && self.crossfade_sec > 0.05;
         let fade_step = 1.0_f32 / ((self.sample_rate as f32 * 0.005).max(1.0));
 
-        // Fast-path: when not crossfading, batch-pop Deck A under a single mutex
-        // lock per callback so there are zero per-sample lock-contention dropouts.
-        if !crossfade_enabled && !self.crossfade_active {
+        // Check ONCE per callback whether we should start crossfading into Deck B
+        // (instead of locking the ring buffer on every single sample).
+        if crossfade_enabled && !self.crossfade_active && self.deck_b.is_some() {
+            let should_start_fade = self
+                .deck_a
+                .as_ref()
+                .and_then(|a| a.remaining_ms())
+                .map(|rem| {
+                    let fade_ms = (self.crossfade_sec * 1000.0) as u64;
+                    rem <= fade_ms && rem > 100
+                })
+                .unwrap_or(false);
+
+            let b_ready = self
+                .deck_b
+                .as_ref()
+                .map(|b| b.ready.load(Ordering::Acquire))
+                .unwrap_or(false);
+
+            if should_start_fade && b_ready {
+                self.crossfade_active = true;
+                self.crossfade_elapsed_frames = 0;
+                self.crossfade_total_frames =
+                    ((self.crossfade_sec * self.sample_rate as f32) as u64).max(1);
+            }
+        }
+
+        // Fast-path: when not actively crossfading (even if crossfade is enabled
+        // for track end!), batch-pop Deck A under a single mutex lock per callback.
+        if !self.crossfade_active {
             let popped = self
                 .deck_a
                 .as_ref()
@@ -408,84 +439,79 @@ impl AudioMixer {
             return;
         }
 
+        // Active crossfade path: batch-pop Deck A (into `out`) and Deck B (into
+        // `self.crossfade_scratch`) under one mutex lock each, then apply equal-power
+        // gains with zero per-sample lock contention.
+        let popped_a = self
+            .deck_a
+            .as_ref()
+            .map(|a| a.pop_stereo_frames(out))
+            .unwrap_or(0);
+        let needed_samples = frames * 2;
+        if self.crossfade_scratch.len() < needed_samples {
+            self.crossfade_scratch.resize(needed_samples, 0.0);
+        }
+        let scratch_slice = &mut self.crossfade_scratch[..needed_samples];
+        let popped_b = self
+            .deck_b
+            .as_ref()
+            .map(|b| b.pop_stereo_frames(scratch_slice))
+            .unwrap_or(0);
+        if popped_b < frames {
+            scratch_slice[popped_b * 2..].fill(0.0);
+        }
+
+        let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+        let mut rendered = 0usize;
         for f in 0..frames {
-            // Check if we should begin crossfading into Deck B
-            if crossfade_enabled && !self.crossfade_active && self.deck_b.is_some() {
-                let should_start_fade = self.deck_a.as_ref().and_then(|a| a.remaining_ms()).map(|rem| {
-                    let fade_ms = (self.crossfade_sec * 1000.0) as u64;
-                    rem <= fade_ms && rem > 100
-                }).unwrap_or(false);
-
-                let b_ready = self
-                    .deck_b
+            let (mut l, mut r) = if f < popped_a {
+                self.processing_state = ProcessingState::Ready;
+                let la = out[f * 2];
+                let ra = out[f * 2 + 1];
+                if self.crossfade_active {
+                    let t = (self.crossfade_elapsed_frames as f32
+                        / self.crossfade_total_frames.max(1) as f32)
+                        .clamp(0.0, 1.0);
+                    let (gain_a, gain_b) = equal_power_gains(t);
+                    let lb = self.crossfade_scratch[f * 2];
+                    let rb = self.crossfade_scratch[f * 2 + 1];
+                    self.crossfade_elapsed_frames += 1;
+                    if self.crossfade_elapsed_frames >= self.crossfade_total_frames {
+                        self.promote_deck_b();
+                    }
+                    (la * gain_a + lb * gain_b, ra * gain_a + rb * gain_b)
+                } else {
+                    // Crossfade finished mid-buffer: remaining frames come from
+                    // Deck B (now promoted to Deck A) already popped into scratch.
+                    (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
+                }
+            } else {
+                // Deck A ran dry mid-crossfade (EOF or buffering)
+                let a_eof = self
+                    .deck_a
                     .as_ref()
-                    .map(|b| b.ready.load(Ordering::Acquire))
-                    .unwrap_or(false);
-
-                if should_start_fade && b_ready {
-                    self.crossfade_active = true;
-                    self.crossfade_elapsed_frames = 0;
-                    self.crossfade_total_frames =
-                        ((self.crossfade_sec * self.sample_rate as f32) as u64).max(1);
-                }
-            }
-
-            let frame_a = self.deck_a.as_ref().and_then(|a| a.pop_stereo_frame());
-
-            let (mut l, mut r) = match frame_a {
-                Some((la, ra)) => {
-                    self.processing_state = ProcessingState::Ready;
-                    if self.crossfade_active {
-                        let t = (self.crossfade_elapsed_frames as f32
-                            / self.crossfade_total_frames.max(1) as f32)
-                            .clamp(0.0, 1.0);
-                        let (gain_a, gain_b) = equal_power_gains(t);
-                        let (lb, rb) = self
-                            .deck_b
-                            .as_ref()
-                            .and_then(|b| b.pop_stereo_frame())
-                            .unwrap_or((0.0, 0.0));
-                        self.crossfade_elapsed_frames += 1;
-
-                        if self.crossfade_elapsed_frames >= self.crossfade_total_frames {
-                            self.promote_deck_b();
-                        }
-                        (la * gain_a + lb * gain_b, ra * gain_a + rb * gain_b)
+                    .map(|a| a.eof.load(Ordering::Acquire) && a.is_buffer_empty())
+                    .unwrap_or(true);
+                if a_eof {
+                    if self.deck_b.is_some() {
+                        self.promote_deck_b();
+                        (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
+                    } else if f < popped_b {
+                        (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
                     } else {
-                        (la, ra)
+                        self.processing_state = ProcessingState::Completed;
+                        self.playing = false;
+                        self.track_completed_seq += 1;
+                        out[f * 2..].fill(0.0);
+                        break;
                     }
-                }
-                None => {
-                    // Deck A is either buffering or hit EOF
-                    let a_eof = self
-                        .deck_a
-                        .as_ref()
-                        .map(|a| a.eof.load(Ordering::Acquire) && a.is_buffer_empty())
-                        .unwrap_or(true);
-                    if a_eof {
-                        if self.deck_b.is_some() {
-                            // True gapless promotion to Deck B!
-                            self.promote_deck_b();
-                            self.deck_a
-                                .as_ref()
-                                .and_then(|a| a.pop_stereo_frame())
-                                .unwrap_or((0.0, 0.0))
-                        } else {
-                            self.processing_state = ProcessingState::Completed;
-                            self.playing = false;
-                            self.track_completed_seq += 1;
-                            out[f * 2..].fill(0.0);
-                            return;
-                        }
-                    } else {
-                        self.processing_state = ProcessingState::Buffering;
-                        (0.0, 0.0)
-                    }
+                } else {
+                    // Keep Deck B audible smoothly if Deck A momentarily buffers
+                    (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
                 }
             };
 
             if !self.bit_perfect {
-                let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
                 (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
                 (l, r) = self.eq.process_stereo(l, r);
                 let g = if self.fade_gain < 1.0 {
@@ -500,10 +526,11 @@ impl AudioMixer {
 
             out[f * 2] = l;
             out[f * 2 + 1] = r;
+            rendered = f + 1;
         }
         if self.should_push_visualizer() {
             if let Ok(mut viz) = self.visualizer.try_lock() {
-                for f in 0..frames {
+                for f in 0..rendered {
                     viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
                 }
             }

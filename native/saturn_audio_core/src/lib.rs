@@ -81,9 +81,18 @@ fn spawn_sink_worker(
                         preferred_sr,
                         output_device,
                     } => {
+                        let was_exclusive =
+                            sink.as_ref().map(|s| s.exclusive_active).unwrap_or(false);
                         sink = None;
                         sink_sr.store(0, Ordering::Relaxed);
                         sink_exclusive_active.store(false, Ordering::Relaxed);
+                        // Give PipeWire/WirePlumber a moment to reclaim the released ALSA card
+                        // before opening a shared PipeWire sink.
+                        #[cfg(target_os = "linux")]
+                        if was_exclusive && !exclusive {
+                            thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                        let _ = was_exclusive;
                         let is_playing = mixer.lock().map(|g| g.playing).unwrap_or(false);
                         if is_playing {
                             if let Ok(handle) = start_audio_sink(

@@ -164,6 +164,15 @@ impl LoudnessNormalizer {
         // over ~20ms on track boundary to avoid clicks.
     }
 
+    /// Snap `current_gain` directly to a pre-applied track gain (used when
+    /// crossfade already normalized Deck B independently before promotion).
+    #[inline]
+    pub fn set_current_gain(&mut self, gain: f32) {
+        if gain.is_finite() && gain > 0.0 {
+            self.current_gain = gain;
+        }
+    }
+
     /// Compute constant linear gain from per-track loudness metadata (`track_loudness_db`).
     /// - If `None`, returns unity gain (`1.0`) — zero dynamic pumping.
     /// - If `<= -5.0`, treated as absolute integrated loudness in LUFS (e.g. `-11.2 LUFS` or ReplayGain-derived LUFS).

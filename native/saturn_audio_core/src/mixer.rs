@@ -461,29 +461,47 @@ impl AudioMixer {
             scratch_slice[popped_b * 2..].fill(0.0);
         }
 
-        let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+        // Normalize Deck A and Deck B independently BEFORE mixing so Deck B
+        // fades in at its own target LUFS instead of inheriting Deck A's gain
+        // and then dropping in volume when Deck B is promoted.
+        let loudness_a = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+        let loudness_b = self.deck_b.as_ref().and_then(|b| b.effective_loudness_db());
+        let norm_a = if self.bit_perfect {
+            1.0
+        } else {
+            self.normalizer.compute_static_gain(loudness_a)
+        };
+        let norm_b = if self.bit_perfect {
+            1.0
+        } else {
+            self.normalizer.compute_static_gain(loudness_b)
+        };
         let mut rendered = 0usize;
         for f in 0..frames {
             let (mut l, mut r) = if f < popped_a {
                 self.processing_state = ProcessingState::Ready;
-                let la = out[f * 2];
-                let ra = out[f * 2 + 1];
+                let la = out[f * 2] * norm_a;
+                let ra = out[f * 2 + 1] * norm_a;
                 if self.crossfade_active {
                     let t = (self.crossfade_elapsed_frames as f32
                         / self.crossfade_total_frames.max(1) as f32)
                         .clamp(0.0, 1.0);
                     let (gain_a, gain_b) = equal_power_gains(t);
-                    let lb = self.crossfade_scratch[f * 2];
-                    let rb = self.crossfade_scratch[f * 2 + 1];
+                    let lb = self.crossfade_scratch[f * 2] * norm_b;
+                    let rb = self.crossfade_scratch[f * 2 + 1] * norm_b;
                     self.crossfade_elapsed_frames += 1;
                     if self.crossfade_elapsed_frames >= self.crossfade_total_frames {
                         self.promote_deck_b();
+                        self.normalizer.set_current_gain(norm_b);
                     }
                     (la * gain_a + lb * gain_b, ra * gain_a + rb * gain_b)
                 } else {
                     // Crossfade finished mid-buffer: remaining frames come from
                     // Deck B (now promoted to Deck A) already popped into scratch.
-                    (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
+                    (
+                        self.crossfade_scratch[f * 2] * norm_b,
+                        self.crossfade_scratch[f * 2 + 1] * norm_b,
+                    )
                 }
             } else {
                 // Deck A ran dry mid-crossfade (EOF or buffering)
@@ -495,9 +513,16 @@ impl AudioMixer {
                 if a_eof {
                     if self.deck_b.is_some() {
                         self.promote_deck_b();
-                        (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
+                        self.normalizer.set_current_gain(norm_b);
+                        (
+                            self.crossfade_scratch[f * 2] * norm_b,
+                            self.crossfade_scratch[f * 2 + 1] * norm_b,
+                        )
                     } else if f < popped_b {
-                        (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
+                        (
+                            self.crossfade_scratch[f * 2] * norm_b,
+                            self.crossfade_scratch[f * 2 + 1] * norm_b,
+                        )
                     } else {
                         self.processing_state = ProcessingState::Completed;
                         self.playing = false;
@@ -507,12 +532,16 @@ impl AudioMixer {
                     }
                 } else {
                     // Keep Deck B audible smoothly if Deck A momentarily buffers
-                    (self.crossfade_scratch[f * 2], self.crossfade_scratch[f * 2 + 1])
+                    (
+                        self.crossfade_scratch[f * 2] * norm_b,
+                        self.crossfade_scratch[f * 2 + 1] * norm_b,
+                    )
                 }
             };
 
             if !self.bit_perfect {
-                (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
+                l = crate::dsp::soft_limit(l);
+                r = crate::dsp::soft_limit(r);
                 (l, r) = self.eq.process_stereo(l, r);
                 let g = if self.fade_gain < 1.0 {
                     self.fade_gain = (self.fade_gain + fade_step).min(1.0);

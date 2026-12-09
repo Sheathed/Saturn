@@ -19,7 +19,7 @@ import 'saturn_audio_engine.dart';
 /// - Loudness normalization gain compensation
 /// - Real-time 60fps FFT spectrum bands via `AnalyserNode`
 /// - Browser `navigator.mediaSession` metadata + hardware media key handlers
-/// - Same-origin `/api/stream` playback (including on-the-fly Deezer Blowfish decryption on `saturn_web_server`)
+/// - Same-origin `/api/stream` playback (including on-the-fly Blowfish-CBC stripe decryption on `saturn_web_server`)
 class WebAudioEngine implements SaturnAudioEngine {
   static final _log = Logger('WebAudioEngine');
   static const List<double> _eqFreqs = [
@@ -287,7 +287,7 @@ class WebAudioEngine implements SaturnAudioEngine {
       }
       return WebBackend.streamUrl(
         uri.toString(),
-        deezerKey: source.deezerKey,
+        blowfishStripeKey: source.blowfishStripeKey,
         headers: source.headers.isEmpty ? null : source.headers,
         contentType: ct,
       );

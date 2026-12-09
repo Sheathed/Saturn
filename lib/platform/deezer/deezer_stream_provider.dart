@@ -224,10 +224,13 @@ class DeezerStreamProvider extends StreamProvider {
   }
 
   /// Resolves the direct Deezer CDN URL + optional 16-byte Blowfish decryption
-  /// key so Rust `saturn_audio_core` can stream and decrypt inline without
-  /// bouncing audio bytes through Dart's local `StreamProxyServer`.
-  Future<({String url, String format, int? bitrate, List<int>? deezerKey})?>
-  resolveDirectCdnStream(Track track, AudioQuality quality) async {
+  /// key so the audio engine (or web stream server) can stream and decrypt
+  /// inline without bouncing audio bytes through Dart's local `StreamProxyServer`.
+  @override
+  Future<DirectStreamResult?> resolveDirectStream(
+    Track track,
+    AudioQuality quality,
+  ) async {
     final trackId = track.id;
     if (trackId == null || trackId.isEmpty) return null;
     final streamTrackId = track.fallback?.id ?? trackId;
@@ -242,7 +245,7 @@ class DeezerStreamProvider extends StreamProvider {
       final radioId = streamTrackId.substring(6);
       final url = await api.getLivestreamUrl(radioId);
       if (url == null || url.isEmpty) return null;
-      return (url: url, format: 'MP3', bitrate: 128, deezerKey: null);
+      return DirectStreamResult(url: url, format: 'MP3', bitrate: 128);
     }
 
     final requestedQuality = switch (quality) {
@@ -304,11 +307,11 @@ class DeezerStreamProvider extends StreamProvider {
             ? 128
             : (resolved.quality == 3 ? 320 : null);
 
-    return (
+    return DirectStreamResult(
       url: resolved.url,
       format: displayFormat,
       bitrate: bitrate,
-      deezerKey: deezerKey,
+      blowfishStripeKey: deezerKey,
     );
   }
 

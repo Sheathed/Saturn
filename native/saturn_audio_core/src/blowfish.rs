@@ -1,8 +1,5 @@
-//! Native Blowfish-CBC stripe decryptor for Deezer streams and offline downloads.
-//!
-//! Deezer encrypts every 3rd 2048-byte chunk (`chunk_index % 3 == 0`) using
-//! Blowfish in CBC mode with no padding and a fixed 8-byte IV `[0,1,2,3,4,5,6,7]`.
-//! Each encrypted stripe restarts CBC with the same IV.
+//! Native Blowfish-CBC stripe decryptor (2048-byte stripes, every 3rd stripe
+//! encrypted with Blowfish-CBC and fixed IV `[0,1,2,3,4,5,6,7]`).
 
 use blowfish::Blowfish;
 use cbc::Decryptor;
@@ -11,8 +8,8 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-pub const DEEZER_STRIPE_SIZE: usize = 2048;
-pub const DEEZER_IV: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+pub const BLOWFISH_STRIPE_SIZE: usize = 2048;
+pub const BLOWFISH_STRIPE_IV: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
 type BlowfishCbcDec = Decryptor<Blowfish>;
 
@@ -27,7 +24,7 @@ pub fn decrypt_stripe_in_place(key: &[u8], data: &mut [u8]) -> Result<(), String
             data.len()
         ));
     }
-    let mut dec = BlowfishCbcDec::new_from_slices(key, &DEEZER_IV)
+    let mut dec = BlowfishCbcDec::new_from_slices(key, &BLOWFISH_STRIPE_IV)
         .map_err(|e| format!("Failed to initialize Blowfish-CBC: {e}"))?;
     for block in data.chunks_exact_mut(8) {
         dec.decrypt_block_mut(block.into());
@@ -42,20 +39,20 @@ pub fn decrypt_stripe(key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Decrypt an entire Deezer file from `input_path` to `output_path`.
-pub fn decrypt_deezer_file(
+/// Decrypt an entire Blowfish-stripe-encrypted file from `input_path` to `output_path`.
+pub fn decrypt_stripe_file(
     key: &[u8],
     input_path: &Path,
     output_path: &Path,
 ) -> io::Result<()> {
     let mut reader = File::open(input_path)?;
     let mut writer = File::create(output_path)?;
-    let mut buf = [0u8; DEEZER_STRIPE_SIZE];
+    let mut buf = [0u8; BLOWFISH_STRIPE_SIZE];
     let mut chunk_index: u64 = 0;
 
     loop {
         let mut filled = 0;
-        while filled < DEEZER_STRIPE_SIZE {
+        while filled < BLOWFISH_STRIPE_SIZE {
             let n = reader.read(&mut buf[filled..])?;
             if n == 0 {
                 break;
@@ -65,7 +62,7 @@ pub fn decrypt_deezer_file(
         if filled == 0 {
             break;
         }
-        if filled == DEEZER_STRIPE_SIZE && chunk_index % 3 == 0 {
+        if filled == BLOWFISH_STRIPE_SIZE && chunk_index % 3 == 0 {
             decrypt_stripe_in_place(key, &mut buf)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         }
@@ -76,27 +73,27 @@ pub fn decrypt_deezer_file(
     Ok(())
 }
 
-/// Stateful streaming decryptor that wraps any `Read` and decrypts Deezer stripes
-/// on the fly starting from an arbitrary byte offset (supports HTTP Range seeks!).
-pub struct DeezerDecryptingReader<R: Read> {
+/// Stateful streaming decryptor that wraps any `Read` and decrypts 2048-byte
+/// Blowfish-CBC stripes on the fly starting from an arbitrary byte offset.
+pub struct BlowfishStripeDecryptingReader<R: Read> {
     inner: R,
     key: Vec<u8>,
     stream_offset: u64,
-    stripe_buf: [u8; DEEZER_STRIPE_SIZE],
+    stripe_buf: [u8; BLOWFISH_STRIPE_SIZE],
     stripe_len: usize,
     stripe_pos: usize,
     eof: bool,
 }
 
-impl<R: Read> DeezerDecryptingReader<R> {
+impl<R: Read> BlowfishStripeDecryptingReader<R> {
     /// Create a decrypting reader whose `inner` starts at `aligned_offset`
-    /// (must be a multiple of `DEEZER_STRIPE_SIZE`).
+    /// (must be a multiple of `BLOWFISH_STRIPE_SIZE`).
     pub fn new(inner: R, key: Vec<u8>, aligned_offset: u64) -> Self {
         Self {
             inner,
             key,
             stream_offset: aligned_offset,
-            stripe_buf: [0u8; DEEZER_STRIPE_SIZE],
+            stripe_buf: [0u8; BLOWFISH_STRIPE_SIZE],
             stripe_len: 0,
             stripe_pos: 0,
             eof: false,
@@ -110,7 +107,7 @@ impl<R: Read> DeezerDecryptingReader<R> {
             return Ok(());
         }
         let mut filled = 0;
-        while filled < DEEZER_STRIPE_SIZE {
+        while filled < BLOWFISH_STRIPE_SIZE {
             match self.inner.read(&mut self.stripe_buf[filled..]) {
                 Ok(0) => {
                     self.eof = true;
@@ -124,8 +121,8 @@ impl<R: Read> DeezerDecryptingReader<R> {
         if filled == 0 {
             return Ok(());
         }
-        let chunk_index = self.stream_offset / DEEZER_STRIPE_SIZE as u64;
-        if filled == DEEZER_STRIPE_SIZE && chunk_index % 3 == 0 {
+        let chunk_index = self.stream_offset / BLOWFISH_STRIPE_SIZE as u64;
+        if filled == BLOWFISH_STRIPE_SIZE && chunk_index % 3 == 0 {
             decrypt_stripe_in_place(&self.key, &mut self.stripe_buf)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         }
@@ -135,7 +132,7 @@ impl<R: Read> DeezerDecryptingReader<R> {
     }
 }
 
-impl<R: Read> Read for DeezerDecryptingReader<R> {
+impl<R: Read> Read for BlowfishStripeDecryptingReader<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() {
             return Ok(0);
@@ -163,14 +160,14 @@ mod tests {
     type BlowfishCbcEnc = Encryptor<Blowfish>;
 
     #[test]
-    fn roundtrip_deezer_stripe() {
+    fn roundtrip_blowfish_stripe() {
         let key = b"0123456789abcdef";
-        let mut plain = [0u8; DEEZER_STRIPE_SIZE];
+        let mut plain = [0u8; BLOWFISH_STRIPE_SIZE];
         for (i, b) in plain.iter_mut().enumerate() {
             *b = (i % 251) as u8;
         }
         let mut encrypted = plain;
-        let mut enc = BlowfishCbcEnc::new_from_slices(key, &DEEZER_IV).unwrap();
+        let mut enc = BlowfishCbcEnc::new_from_slices(key, &BLOWFISH_STRIPE_IV).unwrap();
         for block in encrypted.chunks_exact_mut(8) {
             enc.encrypt_block_mut(block.into());
         }
@@ -182,24 +179,24 @@ mod tests {
 
     #[test]
     fn streaming_reader_decrypts_every_third_chunk() {
-        let key = b"test_deezer_key!";
-        let mut plain = vec![0u8; DEEZER_STRIPE_SIZE * 4 + 123];
+        let key = b"test_stripe_key!";
+        let mut plain = vec![0u8; BLOWFISH_STRIPE_SIZE * 4 + 123];
         for (i, b) in plain.iter_mut().enumerate() {
             *b = ((i * 7) % 256) as u8;
         }
         let mut encrypted = plain.clone();
         for chunk_idx in 0..4 {
             if chunk_idx % 3 == 0 {
-                let start = chunk_idx * DEEZER_STRIPE_SIZE;
-                let end = start + DEEZER_STRIPE_SIZE;
-                let mut enc = BlowfishCbcEnc::new_from_slices(key, &DEEZER_IV).unwrap();
+                let start = chunk_idx * BLOWFISH_STRIPE_SIZE;
+                let end = start + BLOWFISH_STRIPE_SIZE;
+                let mut enc = BlowfishCbcEnc::new_from_slices(key, &BLOWFISH_STRIPE_IV).unwrap();
                 for block in encrypted[start..end].chunks_exact_mut(8) {
                     enc.encrypt_block_mut(block.into());
                 }
             }
         }
 
-        let mut reader = DeezerDecryptingReader::new(io::Cursor::new(encrypted), key.to_vec(), 0);
+        let mut reader = BlowfishStripeDecryptingReader::new(io::Cursor::new(encrypted), key.to_vec(), 0);
         let mut out = Vec::new();
         reader.read_to_end(&mut out).unwrap();
         assert_eq!(out, plain);

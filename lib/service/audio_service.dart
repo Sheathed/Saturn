@@ -31,7 +31,6 @@ import '../api/cache.dart';
 import '../api/download.dart';
 import '../router/app_router.dart';
 import '../ui/toast.dart';
-import '../platform/deezer/deezer_stream_provider.dart';
 import '../platform/music_platform.dart';
 import '../platform/desktop_audio_player.dart';
 import '../platform/platform_manager.dart';
@@ -2453,20 +2452,22 @@ class AudioPlayerHandler {
       final track = Track.fromMediaItem(mediaItem);
       final provider = platform.getStreamProvider();
 
-      if (provider is DeezerStreamProvider) {
-        final direct = await provider.resolveDirectCdnStream(track, quality);
-        if (direct != null && direct.url.isNotEmpty) {
-          final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
-          extras['qualityFormat'] = direct.format;
-          if (direct.bitrate != null) extras['qualityBitrate'] = direct.bitrate;
-          final updated = mediaItem.copyWith(extras: extras);
-          return PlatformAudioSourceFactory.forUri(
-            Uri.parse(direct.url),
-            updated,
-            deezerKey: direct.deezerKey,
-          );
+      final direct = await provider.resolveDirectStream(track, quality);
+      if (direct != null && direct.url.isNotEmpty) {
+        final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+        extras['qualityFormat'] = direct.format;
+        if (direct.bitrate != null) extras['qualityBitrate'] = direct.bitrate;
+        if (direct.loudnessDb != null && direct.loudnessDb!.isFinite) {
+          extras['loudnessDb'] = direct.loudnessDb;
         }
-        return baseSource;
+        final updated = mediaItem.copyWith(extras: extras);
+        return PlatformAudioSourceFactory.forUri(
+          Uri.parse(direct.url),
+          updated,
+          headers: direct.headers,
+          blowfishStripeKey: direct.blowfishStripeKey,
+          loudnessDb: direct.loudnessDb,
+        );
       }
 
       // YouTube Music, SoundCloud (non-DRM), etc.: resolve direct CDN URL + headers

@@ -76,6 +76,27 @@ class StreamResponse {
   });
 }
 
+/// Optional direct-CDN stream descriptor returned by [StreamProvider.resolveDirectStream]
+/// so the audio engine (or web stream proxy) can stream and optionally decrypt
+/// audio inline without bouncing bytes through a local Dart proxy.
+class DirectStreamResult {
+  final String url;
+  final String format;
+  final int? bitrate;
+  final List<int>? blowfishStripeKey;
+  final Map<String, String> headers;
+  final double? loudnessDb;
+
+  const DirectStreamResult({
+    required this.url,
+    required this.format,
+    this.bitrate,
+    this.blowfishStripeKey,
+    this.headers = const {},
+    this.loudnessDb,
+  });
+}
+
 /// Abstract interface that each platform must implement to provide audio
 /// streaming and (optionally) download capability.
 abstract class StreamProvider {
@@ -98,6 +119,14 @@ abstract class StreamProvider {
   /// Build the [StreamResponse] for a given track at the requested quality.
   /// Called by the shared proxy when an item is prepared and by downloads.
   Future<StreamResponse> getStream(Track track, AudioQuality quality);
+
+  /// Optionally resolve a direct CDN stream URL (and optional inline cipher key
+  /// or headers) for direct playback in the audio engine. Returning `null`
+  /// falls back to [getStream].
+  Future<DirectStreamResult?> resolveDirectStream(
+    Track track,
+    AudioQuality quality,
+  ) async => null;
 
   /// Resolve provider-side playback data ahead of the player reaching a track.
   /// Providers can use this to cache signed URLs without downloading a probe.

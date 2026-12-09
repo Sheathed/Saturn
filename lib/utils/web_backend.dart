@@ -10,7 +10,7 @@ import 'web_backend_io.dart' if (dart.library.js_interop) 'web_backend_web.dart'
 /// - `/api/config` discovery (`sharedMode`)
 /// - `/api/state` site-wide shared persistence (or `localStorage` fallback)
 /// - `/api/proxy` transparent CORS-free HTTP proxying (including custom headers & `Set-Cookie`)
-/// - `/api/stream` same-origin audio streaming with on-the-fly Deezer Blowfish decryption
+/// - `/api/stream` same-origin audio streaming with optional on-the-fly Blowfish-CBC stripe decryption
 class WebBackend {
   WebBackend._();
 
@@ -39,15 +39,15 @@ class WebBackend {
   /// Rewrite an external image URL to go through `/api/proxy` on web (no-op on native).
   static String proxyImageUrl(String url) => impl.proxyImageUrl(url);
 
-  /// Build a same-origin `/api/stream` URL for browser `<audio>` playback (with optional Deezer Blowfish key).
+  /// Build a same-origin `/api/stream` URL for browser `<audio>` playback (with optional Blowfish-CBC stripe key).
   static String streamUrl(
     String targetUrl, {
-    List<int>? deezerKey,
+    List<int>? blowfishStripeKey,
     Map<String, String>? headers,
     String? contentType,
   }) => impl.streamUrl(
     targetUrl,
-    deezerKey: deezerKey,
+    blowfishStripeKey: blowfishStripeKey,
     headers: headers,
     contentType: contentType,
   );

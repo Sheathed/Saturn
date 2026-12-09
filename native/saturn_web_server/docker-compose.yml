@@ -15,8 +15,6 @@ services:
       # Site-wide shared logins, settings, theme, and saved state
       # (designed for personal self-hosting behind your SSO / auth reverse proxy)
       SATURN_SHARED_MODE: "true"
-      # Optional: seed Deezer ARL automatically on first boot
-      # SATURN_DEEZER_ARL: ""
     volumes:
       - saturn_web_data:/data
 

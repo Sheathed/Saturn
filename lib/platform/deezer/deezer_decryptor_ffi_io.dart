@@ -9,7 +9,7 @@ bool tryDecryptDeezerFileNative(
 ) {
   final ffi = SaturnAudioCoreFfi.tryLoad();
   if (ffi == null) return false;
-  return ffi.decryptDeezerFile(key, inputFilename, outputFilename);
+  return ffi.decryptBlowfishStripeFile(key, inputFilename, outputFilename);
 }
 
 Uint8List decryptDeezerChunkNative(List<int> key, List<int> data) {
@@ -19,5 +19,5 @@ Uint8List decryptDeezerChunkNative(List<int> key, List<int> data) {
       'saturn_audio_core native library is required for Deezer decryption',
     );
   }
-  return ffi.decryptDeezerChunk(key, data);
+  return ffi.decryptBlowfishStripe(key, data);
 }

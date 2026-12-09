@@ -12,7 +12,7 @@ class PlatformAudioSourceFactory {
     Uri uri,
     MediaItem item, {
     Map<String, String> headers = const {},
-    List<int>? deezerKey,
+    List<int>? blowfishStripeKey,
     double? loudnessDb,
   }) {
     final isHls = uri.path.toLowerCase().endsWith('.m3u8');
@@ -21,7 +21,7 @@ class PlatformAudioSourceFactory {
       tag: item,
       headers: headers,
       format: isHls ? 'HLS' : null,
-      deezerKey: deezerKey,
+      blowfishStripeKey: blowfishStripeKey,
       loudnessDb: loudnessDb ?? _extractLoudnessDb(item),
     );
   }

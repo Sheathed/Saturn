@@ -9,7 +9,7 @@ use axum::{
     Json, Router,
 };
 use base64::Engine as _;
-use blowfish::{StreamingDeezerDecryptor, DEEZER_STRIPE_SIZE};
+use blowfish::{StreamingBlowfishStripeDecryptor, BLOWFISH_STRIPE_SIZE};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 use tokio::sync::Mutex;
@@ -55,7 +55,7 @@ struct ProxyQuery {
 #[derive(Deserialize)]
 struct StreamQuery {
     url: String,
-    /// Optional Deezer Blowfish key (16-byte ASCII or 32-char hex)
+    /// Optional Blowfish-CBC stripe key (16-byte ASCII or 32-char hex)
     bf_key: Option<String>,
     /// Optional base64url-encoded JSON map of upstream request headers
     h: Option<String>,
@@ -134,38 +134,6 @@ fn decode_blowfish_key(raw: &str) -> Result<Vec<u8>, String> {
         return Ok(out);
     }
     Ok(trimmed.as_bytes().to_vec())
-}
-
-async fn seed_env_credentials(data_dir: &Path) {
-    let Ok(arl) = std::env::var("SATURN_DEEZER_ARL") else {
-        return;
-    };
-    let arl = arl.trim().to_string();
-    if arl.is_empty() {
-        return;
-    }
-    let settings_path = data_dir.join("settings.json");
-    let mut doc: serde_json::Value = match tokio::fs::read_to_string(&settings_path).await {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({})),
-        Err(_) => serde_json::json!({}),
-    };
-    if let Some(obj) = doc.as_object_mut() {
-        let needs_seed = obj
-            .get("arl")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().is_empty())
-            .unwrap_or(true);
-        if needs_seed {
-            obj.insert("arl".to_string(), serde_json::Value::String(arl));
-            if let Ok(serialized) = serde_json::to_string_pretty(&doc) {
-                let tmp = data_dir.join("settings.json.tmp");
-                if tokio::fs::write(&tmp, serialized).await.is_ok() {
-                    let _ = tokio::fs::rename(&tmp, &settings_path).await;
-                    info!("Seeded SATURN_DEEZER_ARL into {}", settings_path.display());
-                }
-            }
-        }
-    }
 }
 
 async fn health_handler() -> impl IntoResponse {
@@ -505,7 +473,7 @@ async fn stream_handler(
         return builder.body(Body::from_stream(stream)).unwrap();
     };
 
-    // Deezer Blowfish-CBC on-the-fly decrypting stream with arbitrary HTTP Range support
+    // On-the-fly Blowfish-CBC stripe decrypting stream with arbitrary HTTP Range support
     let bf_key = match decode_blowfish_key(bf_key_raw) {
         Ok(k) => k,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
@@ -513,7 +481,7 @@ async fn stream_handler(
 
     let parsed_range = incoming_range.as_deref().and_then(parse_range_header);
     let (req_start, req_end) = parsed_range.unwrap_or((0, None));
-    let aligned_start = (req_start / DEEZER_STRIPE_SIZE as u64) * DEEZER_STRIPE_SIZE as u64;
+    let aligned_start = (req_start / BLOWFISH_STRIPE_SIZE as u64) * BLOWFISH_STRIPE_SIZE as u64;
     let skip_prefix = (req_start - aligned_start) as usize;
 
     let mut upstream = state.stream_client.request(method.clone(), target);
@@ -535,7 +503,7 @@ async fn stream_handler(
         let upstream_range = match req_end {
             Some(end) => {
                 let aligned_end =
-                    ((end / DEEZER_STRIPE_SIZE as u64) + 1) * DEEZER_STRIPE_SIZE as u64 - 1;
+                    ((end / BLOWFISH_STRIPE_SIZE as u64) + 1) * BLOWFISH_STRIPE_SIZE as u64 - 1;
                 format!("bytes={aligned_start}-{aligned_end}")
             }
             None => format!("bytes={aligned_start}-"),
@@ -546,7 +514,7 @@ async fn stream_handler(
     let resp = match upstream.send().await {
         Ok(r) => r,
         Err(e) => {
-            return (StatusCode::BAD_GATEWAY, format!("Deezer stream error: {e}")).into_response()
+            return (StatusCode::BAD_GATEWAY, format!("Encrypted stream error: {e}")).into_response()
         }
     };
 
@@ -618,7 +586,7 @@ async fn stream_handler(
     }
 
     let upstream_stream = resp.bytes_stream();
-    let decryptor = StreamingDeezerDecryptor::new(bf_key, aligned_start, skip_prefix);
+    let decryptor = StreamingBlowfishStripeDecryptor::new(bf_key, aligned_start, skip_prefix);
     let body_stream = futures_util::stream::unfold(
         (upstream_stream, decryptor, max_emit, false),
         |(mut upstream, mut dec, mut remaining, done)| async move {
@@ -712,9 +680,6 @@ async fn main() {
 
     if let Err(e) = tokio::fs::create_dir_all(&data_dir).await {
         warn!("Could not create data dir {}: {e}", data_dir.display());
-    }
-    if shared_mode {
-        seed_env_credentials(&data_dir).await;
     }
 
     let client = Client::builder()

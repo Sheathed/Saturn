@@ -115,20 +115,20 @@ class SaturnAudioCoreFfi {
   late final int Function(Pointer<Void>, Pointer<Float>, int)
       getVisualizerBands;
 
-  // Native Blowfish-CBC Deezer decryptor
+  // Native Blowfish-CBC stripe decryptor
   late final int Function(
     Pointer<Uint8>,
     int,
     Pointer<Uint8>,
     int,
     Pointer<Uint8>,
-  ) deezerDecryptChunk;
+  ) blowfishStripeDecryptChunk;
   late final int Function(
     Pointer<Uint8>,
     int,
     Pointer<Utf8>,
     Pointer<Utf8>,
-  ) deezerDecryptFile;
+  ) blowfishStripeDecryptFile;
 
   // Native Desktop Discord IPC
   late final int Function(Pointer<Utf8>) discordConnect;
@@ -316,7 +316,7 @@ class SaturnAudioCoreFfi {
           int Function(Pointer<Void>, Pointer<Float>, int)
         >('saturn_engine_get_visualizer_bands');
 
-    deezerDecryptChunk = _lib
+    blowfishStripeDecryptChunk = _lib
         .lookupFunction<
           Int32 Function(
             Pointer<Uint8>,
@@ -326,8 +326,8 @@ class SaturnAudioCoreFfi {
             Pointer<Uint8>,
           ),
           int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>)
-        >('saturn_deezer_decrypt_chunk');
-    deezerDecryptFile = _lib
+        >('saturn_blowfish_stripe_decrypt_chunk');
+    blowfishStripeDecryptFile = _lib
         .lookupFunction<
           Int32 Function(
             Pointer<Uint8>,
@@ -336,7 +336,7 @@ class SaturnAudioCoreFfi {
             Pointer<Utf8>,
           ),
           int Function(Pointer<Uint8>, int, Pointer<Utf8>, Pointer<Utf8>)
-        >('saturn_deezer_decrypt_file');
+        >('saturn_blowfish_stripe_decrypt_file');
 
     discordConnect = _lib
         .lookupFunction<
@@ -410,15 +410,15 @@ class SaturnAudioCoreFfi {
     return const [];
   }
 
-  /// High-level helper to decrypt a 2048-byte Deezer stripe using native Rust Blowfish.
-  Uint8List decryptDeezerChunk(List<int> key, List<int> data) {
+  /// High-level helper to decrypt a 2048-byte Blowfish-CBC stripe in native Rust.
+  Uint8List decryptBlowfishStripe(List<int> key, List<int> data) {
     final keyPtr = calloc<Uint8>(key.length);
     final dataPtr = calloc<Uint8>(data.length);
     final outPtr = calloc<Uint8>(data.length);
     try {
       keyPtr.asTypedList(key.length).setAll(0, key);
       dataPtr.asTypedList(data.length).setAll(0, data);
-      final ok = deezerDecryptChunk(
+      final ok = blowfishStripeDecryptChunk(
         keyPtr,
         key.length,
         dataPtr,
@@ -436,14 +436,18 @@ class SaturnAudioCoreFfi {
     }
   }
 
-  /// High-level helper to decrypt an entire Deezer file in native Rust.
-  bool decryptDeezerFile(List<int> key, String inputPath, String outputPath) {
+  /// High-level helper to decrypt an entire Blowfish-stripe-encrypted file in native Rust.
+  bool decryptBlowfishStripeFile(
+    List<int> key,
+    String inputPath,
+    String outputPath,
+  ) {
     final keyPtr = calloc<Uint8>(key.length);
     final inPtr = inputPath.toNativeUtf8();
     final outPtr = outputPath.toNativeUtf8();
     try {
       keyPtr.asTypedList(key.length).setAll(0, key);
-      return deezerDecryptFile(keyPtr, key.length, inPtr, outPtr) != 0;
+      return blowfishStripeDecryptFile(keyPtr, key.length, inPtr, outPtr) != 0;
     } finally {
       calloc.free(keyPtr);
       calloc.free(inPtr);

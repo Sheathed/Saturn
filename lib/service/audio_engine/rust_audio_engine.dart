@@ -358,10 +358,10 @@ class RustAudioEngine implements SaturnAudioEngine {
             ? nullptr
             : jsonEncode(source.headers).toNativeUtf8();
     Pointer<Uint8> keyPtr = nullptr;
-    final keyLen = source.deezerKey?.length ?? 0;
+    final keyLen = source.blowfishStripeKey?.length ?? 0;
     if (keyLen > 0) {
       keyPtr = calloc<Uint8>(keyLen);
-      keyPtr.asTypedList(keyLen).setAll(0, source.deezerKey!);
+      keyPtr.asTypedList(keyLen).setAll(0, source.blowfishStripeKey!);
     }
 
     try {
@@ -397,10 +397,10 @@ class RustAudioEngine implements SaturnAudioEngine {
             ? nullptr
             : jsonEncode(source.headers).toNativeUtf8();
     Pointer<Uint8> keyPtr = nullptr;
-    final keyLen = source.deezerKey?.length ?? 0;
+    final keyLen = source.blowfishStripeKey?.length ?? 0;
     if (keyLen > 0) {
       keyPtr = calloc<Uint8>(keyLen);
-      keyPtr.asTypedList(keyLen).setAll(0, source.deezerKey!);
+      keyPtr.asTypedList(keyLen).setAll(0, source.blowfishStripeKey!);
     }
     try {
       _ffi!.setNextTrack(

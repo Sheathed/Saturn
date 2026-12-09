@@ -171,7 +171,7 @@ String proxyImageUrl(String url) {
 
 String streamUrl(
   String targetUrl, {
-  List<int>? deezerKey,
+  List<int>? blowfishStripeKey,
   Map<String, String>? headers,
   String? contentType,
 }) {
@@ -183,8 +183,8 @@ String streamUrl(
     return targetUrl;
   }
   final params = <String, String>{'url': targetUrl};
-  if (deezerKey != null && deezerKey.isNotEmpty) {
-    final hex = deezerKey
+  if (blowfishStripeKey != null && blowfishStripeKey.isNotEmpty) {
+    final hex = blowfishStripeKey
         .map((b) => (b & 0xff).toRadixString(16).padLeft(2, '0'))
         .join();
     params['bf_key'] = hex;
@@ -245,7 +245,7 @@ class _WebProxyHttpClient extends http.BaseClient {
 
     final response = await _inner.send(forwarded);
 
-    // Unpack X-Saturn-Set-Cookie back into `set-cookie` so API clients (e.g. Deezer `sid`) work unchanged.
+    // Unpack X-Saturn-Set-Cookie back into `set-cookie` so API clients work unchanged.
     final packedCookies = response.headers['x-saturn-set-cookie'];
     if (packedCookies == null || packedCookies.isEmpty) {
       return response;

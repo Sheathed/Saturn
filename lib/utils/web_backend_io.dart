@@ -17,7 +17,7 @@ String proxyImageUrl(String url) => url;
 
 String streamUrl(
   String targetUrl, {
-  List<int>? deezerKey,
+  List<int>? blowfishStripeKey,
   Map<String, String>? headers,
   String? contentType,
 }) => targetUrl;

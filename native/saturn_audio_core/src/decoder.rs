@@ -7,7 +7,7 @@
 //! - HLS (`.m3u8`) playlists (master + media playlists + `#EXT-X-MAP` init segment)
 //! - All `symphonia` codecs (FLAC, MP3, AAC/M4A, Vorbis/Ogg, Opus/WebM/MKV, WAV, ALAC)
 
-use crate::blowfish::{DeezerDecryptingReader, DEEZER_STRIPE_SIZE};
+use crate::blowfish::{BlowfishStripeDecryptingReader, BLOWFISH_STRIPE_SIZE};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
@@ -29,7 +29,7 @@ use symphonia::core::units::Time;
 pub struct TrackSpec {
     pub uri: String,
     pub headers: Vec<(String, String)>,
-    pub deezer_key: Option<Vec<u8>>,
+    pub blowfish_stripe_key: Option<Vec<u8>>,
     pub loudness_db: Option<f32>,
     pub initial_position_ms: u64,
     pub is_hls: bool,
@@ -839,7 +839,7 @@ fn open_media_source(spec: &TrackSpec) -> Result<(Box<dyn MediaSource>, Option<S
     let http_src = HttpMediaSource::open(
         spec.uri.clone(),
         spec.headers.clone(),
-        spec.deezer_key.clone(),
+        spec.blowfish_stripe_key.clone(),
     )?;
     Ok((Box::new(http_src), ext))
 }
@@ -887,7 +887,7 @@ struct HttpMediaSource {
     agent: ureq::Agent,
     url: String,
     headers: Vec<(String, String)>,
-    deezer_key: Option<Vec<u8>>,
+    blowfish_stripe_key: Option<Vec<u8>>,
     total_len: Option<u64>,
     pos: u64,
     stream_pos: u64,
@@ -899,14 +899,14 @@ impl HttpMediaSource {
     fn open(
         url: String,
         headers: Vec<(String, String)>,
-        deezer_key: Option<Vec<u8>>,
+        blowfish_stripe_key: Option<Vec<u8>>,
     ) -> Result<Self, String> {
         let agent = build_http_agent();
         let mut src = Self {
             agent,
             url,
             headers,
-            deezer_key,
+            blowfish_stripe_key,
             total_len: None,
             pos: 0,
             stream_pos: 0,
@@ -919,8 +919,8 @@ impl HttpMediaSource {
 
     fn connect_at(&mut self, offset: u64) -> Result<(), String> {
         // For Deezer Blowfish streams, align range requests down to a 2048-byte stripe boundary
-        let aligned_offset = if self.deezer_key.is_some() {
-            (offset / DEEZER_STRIPE_SIZE as u64) * DEEZER_STRIPE_SIZE as u64
+        let aligned_offset = if self.blowfish_stripe_key.is_some() {
+            (offset / BLOWFISH_STRIPE_SIZE as u64) * BLOWFISH_STRIPE_SIZE as u64
         } else {
             offset
         };
@@ -949,8 +949,8 @@ impl HttpMediaSource {
         }
 
         let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_reader());
-        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.deezer_key {
-            Box::new(DeezerDecryptingReader::new(
+        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key {
+            Box::new(BlowfishStripeDecryptingReader::new(
                 raw_reader,
                 key.clone(),
                 aligned_offset,

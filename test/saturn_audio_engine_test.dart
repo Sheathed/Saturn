@@ -161,8 +161,8 @@ void main() {
       final ffi = SaturnAudioCoreFfi.tryLoad()!;
       final key = Uint8List.fromList('0123456789abcdef'.codeUnits);
       final input = Uint8List.fromList(List.generate(2048, (i) => i % 251));
-      final out1 = ffi.decryptDeezerChunk(key, input);
-      final out2 = ffi.decryptDeezerChunk(key, input);
+      final out1 = ffi.decryptBlowfishStripe(key, input);
+      final out2 = ffi.decryptBlowfishStripe(key, input);
       expect(out1.length, 2048);
       expect(out1, equals(out2));
       expect(out1, isNot(equals(input)));

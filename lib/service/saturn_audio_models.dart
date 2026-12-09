@@ -300,10 +300,10 @@ class SaturnAudioSource {
   final String? format;
   final StreamDrmConfiguration? drm;
 
-  /// Optional 16-byte Deezer Blowfish key for inline Rust decryption.
-  final List<int>? deezerKey;
+  /// Optional 16-byte Blowfish-CBC stripe key for inline stream decryption.
+  final List<int>? blowfishStripeKey;
 
-  /// Optional source loudness metadata in dB (e.g., YTM `loudnessDb` / Deezer `gain`).
+  /// Optional source loudness metadata in dB.
   final double? loudnessDb;
 
   const SaturnAudioSource({
@@ -312,7 +312,7 @@ class SaturnAudioSource {
     this.headers = const {},
     this.format,
     this.drm,
-    this.deezerKey,
+    this.blowfishStripeKey,
     this.loudnessDb,
   });
 
@@ -332,7 +332,7 @@ class SaturnAudioSource {
     Map<String, String>? headers,
     String? format,
     StreamDrmConfiguration? drm,
-    List<int>? deezerKey,
+    List<int>? blowfishStripeKey,
     double? loudnessDb,
   }) {
     return SaturnAudioSource(
@@ -341,7 +341,7 @@ class SaturnAudioSource {
       headers: headers ?? this.headers,
       format: format ?? this.format,
       drm: drm ?? this.drm,
-      deezerKey: deezerKey ?? this.deezerKey,
+      blowfishStripeKey: blowfishStripeKey ?? this.blowfishStripeKey,
       loudnessDb: loudnessDb ?? this.loudnessDb,
     );
   }

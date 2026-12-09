@@ -320,8 +320,8 @@ pub unsafe extern "C" fn saturn_engine_set_track(
     handle: *mut SaturnEngineHandle,
     uri: *const c_char,
     headers_json: *const c_char,
-    deezer_key_ptr: *const u8,
-    deezer_key_len: usize,
+    blowfish_key_ptr: *const u8,
+    blowfish_key_len: usize,
     loudness_db: f32,
     has_loudness: u8,
     initial_position_ms: u64,
@@ -335,8 +335,8 @@ pub unsafe extern "C" fn saturn_engine_set_track(
         return 0;
     };
     let headers = parse_headers_json(headers_json);
-    let deezer_key = if !deezer_key_ptr.is_null() && deezer_key_len > 0 {
-        Some(slice::from_raw_parts(deezer_key_ptr, deezer_key_len).to_vec())
+    let blowfish_stripe_key = if !blowfish_key_ptr.is_null() && blowfish_key_len > 0 {
+        Some(slice::from_raw_parts(blowfish_key_ptr, blowfish_key_len).to_vec())
     } else {
         None
     };
@@ -344,7 +344,7 @@ pub unsafe extern "C" fn saturn_engine_set_track(
     let spec = TrackSpec {
         uri: uri_str,
         headers,
-        deezer_key,
+        blowfish_stripe_key,
         loudness_db: if has_loudness != 0 {
             Some(loudness_db)
         } else {
@@ -383,8 +383,8 @@ pub unsafe extern "C" fn saturn_engine_set_next_track(
     handle: *mut SaturnEngineHandle,
     uri: *const c_char,
     headers_json: *const c_char,
-    deezer_key_ptr: *const u8,
-    deezer_key_len: usize,
+    blowfish_key_ptr: *const u8,
+    blowfish_key_len: usize,
     loudness_db: f32,
     has_loudness: u8,
     is_hls: u8,
@@ -394,15 +394,15 @@ pub unsafe extern "C" fn saturn_engine_set_next_track(
     };
     let spec = cstr_to_string(uri).filter(|s| !s.is_empty()).map(|uri_str| {
         let headers = parse_headers_json(headers_json);
-        let deezer_key = if !deezer_key_ptr.is_null() && deezer_key_len > 0 {
-            Some(slice::from_raw_parts(deezer_key_ptr, deezer_key_len).to_vec())
+        let blowfish_stripe_key = if !blowfish_key_ptr.is_null() && blowfish_key_len > 0 {
+            Some(slice::from_raw_parts(blowfish_key_ptr, blowfish_key_len).to_vec())
         } else {
             None
         };
         TrackSpec {
             uri: uri_str,
             headers,
-            deezer_key,
+            blowfish_stripe_key,
             loudness_db: if has_loudness != 0 {
                 Some(loudness_db)
             } else {
@@ -717,11 +717,11 @@ pub unsafe extern "C" fn saturn_engine_render_pcm(
 }
 
 // ============================================================================
-// Native Blowfish-CBC Deezer Decryptor C ABI
+// Native Blowfish-CBC Stripe Decryptor C ABI
 // ============================================================================
 
 #[no_mangle]
-pub unsafe extern "C" fn saturn_deezer_decrypt_chunk(
+pub unsafe extern "C" fn saturn_blowfish_stripe_decrypt_chunk(
     key_ptr: *const u8,
     key_len: usize,
     data_ptr: *const u8,
@@ -743,7 +743,7 @@ pub unsafe extern "C" fn saturn_deezer_decrypt_chunk(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn saturn_deezer_decrypt_file(
+pub unsafe extern "C" fn saturn_blowfish_stripe_decrypt_file(
     key_ptr: *const u8,
     key_len: usize,
     input_path: *const c_char,
@@ -756,7 +756,7 @@ pub unsafe extern "C" fn saturn_deezer_decrypt_file(
     let (Some(inp), Some(outp)) = (cstr_to_string(input_path), cstr_to_string(output_path)) else {
         return 0;
     };
-    if blowfish::decrypt_deezer_file(key, Path::new(&inp), Path::new(&outp)).is_ok() {
+    if blowfish::decrypt_stripe_file(key, Path::new(&inp), Path::new(&outp)).is_ok() {
         1
     } else {
         0

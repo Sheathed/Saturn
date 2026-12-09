@@ -270,10 +270,17 @@ pub unsafe extern "C" fn saturn_engine_set_track(
 
     if let Ok(mut guard) = engine.mixer.lock() {
         guard.set_track(spec, auto_play != 0);
+        let exclusive = guard.exclusive_mode;
+        drop(guard);
         if engine.sink.is_none() {
-            let exclusive = guard.exclusive_mode;
-            drop(guard);
             engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, None).ok();
+        }
+        if let Some(ref sink) = engine.sink {
+            if auto_play != 0 {
+                sink.resume();
+            } else {
+                sink.pause();
+            }
         }
         return 1;
     }
@@ -328,6 +335,9 @@ pub unsafe extern "C" fn saturn_engine_play(handle: *mut SaturnEngineHandle) {
         if let Ok(mut guard) = engine.mixer.lock() {
             guard.play();
         }
+        if let Some(ref sink) = engine.sink {
+            sink.resume();
+        }
     }
 }
 
@@ -337,6 +347,9 @@ pub unsafe extern "C" fn saturn_engine_pause(handle: *mut SaturnEngineHandle) {
         if let Ok(mut guard) = engine.mixer.lock() {
             guard.pause();
         }
+        if let Some(ref sink) = engine.sink {
+            sink.pause();
+        }
     }
 }
 
@@ -345,6 +358,9 @@ pub unsafe extern "C" fn saturn_engine_stop(handle: *mut SaturnEngineHandle) {
     if let Some(engine) = handle.as_mut() {
         if let Ok(mut guard) = engine.mixer.lock() {
             guard.stop();
+        }
+        if let Some(ref sink) = engine.sink {
+            sink.pause();
         }
     }
 }

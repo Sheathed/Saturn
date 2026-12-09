@@ -26,6 +26,7 @@ class RustAudioEngine implements SaturnAudioEngine {
   Pointer<Float>? _vizBuf;
 
   Timer? _pollTimer;
+  Duration _pollInterval = const Duration(milliseconds: 350);
   bool _disposed = false;
 
   AudioProcessingState _processingState = AudioProcessingState.idle;
@@ -120,12 +121,16 @@ class RustAudioEngine implements SaturnAudioEngine {
       }
     }
 
-    // Poll native state & OS media control events at 10Hz (lightweight, zero callback crashes).
+    // Adaptive FFI poll: 100ms while playing/loading, 350ms while paused/idle
+    // to minimize UI isolate wakeups when nothing is playing.
+    _schedulePollTimer(const Duration(milliseconds: 350));
+  }
+
+  void _schedulePollTimer(Duration interval) {
+    if (_pollTimer != null && _pollInterval == interval) return;
+    _pollInterval = interval;
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(
-      const Duration(milliseconds: 100),
-      (_) => _pollNative(),
-    );
+    _pollTimer = Timer.periodic(interval, (_) => _pollNative());
   }
 
   void _pollNative() {
@@ -172,6 +177,16 @@ class RustAudioEngine implements SaturnAudioEngine {
     if (changed) {
       _emitSnapshot();
     }
+
+    final wantFastPoll =
+        _playing ||
+        _processingState == AudioProcessingState.loading ||
+        _processingState == AudioProcessingState.buffering;
+    _schedulePollTimer(
+      wantFastPoll
+          ? const Duration(milliseconds: 100)
+          : const Duration(milliseconds: 350),
+    );
 
     if (ref.nextTransitionSeq > _lastNextTransitionSeq) {
       _lastNextTransitionSeq = ref.nextTransitionSeq;
@@ -281,6 +296,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     _position = initialPosition;
     _processingState = AudioProcessingState.loading;
     _playing = autoPlay;
+    if (autoPlay) _schedulePollTimer(const Duration(milliseconds: 100));
     _emitSnapshot();
 
     if (!isNativeAvailable) return;
@@ -355,6 +371,7 @@ class RustAudioEngine implements SaturnAudioEngine {
   @override
   Future<void> play() async {
     _playing = true;
+    _schedulePollTimer(const Duration(milliseconds: 100));
     if (isNativeAvailable) _ffi!.play(_handle);
     _emitSnapshot();
   }

@@ -405,7 +405,7 @@ mod linux_mpris {
                     );
 
                     while !t_stop.load(Ordering::Acquire) {
-                        let _ = conn.process(Duration::from_millis(50));
+                        let _ = conn.process(Duration::from_millis(150));
 
                         // Emit queued PropertiesChanged & Seeked signals on D-Bus
                         let (dirty, seeked, snapshot) = {

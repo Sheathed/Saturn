@@ -10,10 +10,24 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 pub struct AudioSinkHandle {
-    _cpal_stream: Option<cpal::Stream>,
+    cpal_stream: Option<cpal::Stream>,
     stop_flag: Option<Arc<AtomicBool>>,
     worker: Option<JoinHandle<()>>,
     pub sample_rate: u32,
+}
+
+impl AudioSinkHandle {
+    pub fn pause(&self) {
+        if let Some(ref s) = self.cpal_stream {
+            let _ = s.pause();
+        }
+    }
+
+    pub fn resume(&self) {
+        if let Some(ref s) = self.cpal_stream {
+            let _ = s.play();
+        }
+    }
 }
 
 impl Drop for AudioSinkHandle {
@@ -24,7 +38,7 @@ impl Drop for AudioSinkHandle {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
-        self._cpal_stream = None;
+        self.cpal_stream = None;
     }
 }
 
@@ -95,26 +109,34 @@ fn start_cpal_sink(
     let stream = match default_config.sample_format() {
         cpal::SampleFormat::F32 => {
             let m = Arc::clone(&mixer);
+            let mut scratch = Vec::<f32>::with_capacity(4096);
             device.build_output_stream(
                 &config,
-                move |data: &mut [f32], _| render_to_channels(&m, data, channels),
+                move |data: &mut [f32], _| render_to_channels(&m, data, channels, &mut scratch),
                 err_fn,
                 None,
             )
         }
         cpal::SampleFormat::I16 => {
             let m = Arc::clone(&mixer);
+            let mut tmp = Vec::<f32>::with_capacity(4096);
             device.build_output_stream(
                 &config,
                 move |data: &mut [i16], _| {
                     let frames = data.len() / channels.max(1);
-                    let mut tmp = vec![0.0_f32; frames * 2];
+                    let needed = frames * 2;
+                    if tmp.len() < needed {
+                        tmp.resize(needed, 0.0);
+                    }
+                    let slice = &mut tmp[..needed];
                     if let Ok(mut guard) = m.try_lock() {
-                        guard.render_stereo(&mut tmp);
+                        guard.render_stereo(slice);
+                    } else {
+                        slice.fill(0.0);
                     }
                     for f in 0..frames {
-                        let l = (tmp[f * 2].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                        let r = (tmp[f * 2 + 1].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let l = (slice[f * 2].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let r = (slice[f * 2 + 1].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
                         for ch in 0..channels {
                             data[f * channels + ch] = if ch == 0 { l } else { r };
                         }
@@ -126,18 +148,25 @@ fn start_cpal_sink(
         }
         cpal::SampleFormat::U16 => {
             let m = Arc::clone(&mixer);
+            let mut tmp = Vec::<f32>::with_capacity(4096);
             device.build_output_stream(
                 &config,
                 move |data: &mut [u16], _| {
                     let frames = data.len() / channels.max(1);
-                    let mut tmp = vec![0.0_f32; frames * 2];
+                    let needed = frames * 2;
+                    if tmp.len() < needed {
+                        tmp.resize(needed, 0.0);
+                    }
+                    let slice = &mut tmp[..needed];
                     if let Ok(mut guard) = m.try_lock() {
-                        guard.render_stereo(&mut tmp);
+                        guard.render_stereo(slice);
+                    } else {
+                        slice.fill(0.0);
                     }
                     for f in 0..frames {
-                        let l = ((tmp[f * 2].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32)
+                        let l = ((slice[f * 2].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32)
                             as u16;
-                        let r = ((tmp[f * 2 + 1].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32)
+                        let r = ((slice[f * 2 + 1].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32)
                             as u16;
                         for ch in 0..channels {
                             data[f * channels + ch] = if ch == 0 { l } else { r };
@@ -152,19 +181,28 @@ fn start_cpal_sink(
     }
     .map_err(|e| format!("Failed to build cpal output stream: {e}"))?;
 
-    stream
-        .play()
-        .map_err(|e| format!("Failed to start cpal output stream: {e}"))?;
+    // Start paused until audio actually plays (0% audio thread CPU when idle!)
+    let is_playing = mixer.lock().map(|g| g.playing).unwrap_or(false);
+    if is_playing {
+        stream
+            .play()
+            .map_err(|e| format!("Failed to start cpal output stream: {e}"))?;
+    }
 
     Ok(AudioSinkHandle {
-        _cpal_stream: Some(stream),
+        cpal_stream: Some(stream),
         stop_flag: None,
         worker: None,
         sample_rate,
     })
 }
 
-fn render_to_channels(mixer: &Arc<Mutex<AudioMixer>>, data: &mut [f32], channels: usize) {
+fn render_to_channels(
+    mixer: &Arc<Mutex<AudioMixer>>,
+    data: &mut [f32],
+    channels: usize,
+    scratch: &mut Vec<f32>,
+) {
     if channels == 2 {
         if let Ok(mut guard) = mixer.try_lock() {
             guard.render_stereo(data);
@@ -175,13 +213,19 @@ fn render_to_channels(mixer: &Arc<Mutex<AudioMixer>>, data: &mut [f32], channels
     }
     let ch = channels.max(1);
     let frames = data.len() / ch;
-    let mut tmp = vec![0.0_f32; frames * 2];
+    let needed = frames * 2;
+    if scratch.len() < needed {
+        scratch.resize(needed, 0.0);
+    }
+    let slice = &mut scratch[..needed];
     if let Ok(mut guard) = mixer.try_lock() {
-        guard.render_stereo(&mut tmp);
+        guard.render_stereo(slice);
+    } else {
+        slice.fill(0.0);
     }
     for f in 0..frames {
-        let l = tmp[f * 2];
-        let r = tmp[f * 2 + 1];
+        let l = slice[f * 2];
+        let r = slice[f * 2 + 1];
         for c in 0..ch {
             data[f * ch + c] = if c == 0 {
                 l
@@ -257,7 +301,7 @@ fn start_linux_alsa_exclusive(
         .map_err(|e| format!("Failed to spawn ALSA exclusive thread: {e}"))?;
 
     Ok(AudioSinkHandle {
-        _cpal_stream: None,
+        cpal_stream: None,
         stop_flag: Some(stop_flag),
         worker: Some(worker),
         sample_rate: actual_sr,
@@ -360,7 +404,7 @@ fn start_windows_wasapi_exclusive(
         .map_err(|e| format!("Failed to spawn WASAPI exclusive thread: {e}"))?;
 
     Ok(AudioSinkHandle {
-        _cpal_stream: None,
+        cpal_stream: None,
         stop_flag: Some(stop_flag),
         worker: Some(worker),
         sample_rate: actual_sr,

@@ -1,11 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
 import '../audio_engine/saturn_audio_core_ffi.dart';
+import 'discord_social_sdk_ffi.dart';
 import 'saturn_discord_presence.dart';
 
 /// Desktop backend talking directly to `discord-ipc-0..9` via native Rust (`saturn_audio_core`).
@@ -56,26 +58,49 @@ class DesktopRustDiscordBackend implements DiscordPresenceBackend {
   }
 }
 
-/// Android backend bridging to Discord Social SDK (zero-OAuth local Discord app presence).
+/// Android backend using Discord Social SDK (`libdiscord_partner_sdk.so` C ABI)
+/// for zero-OAuth local Discord Rich Presence via the installed Discord app.
 class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
   static final _log = Logger('AndroidDiscordSocialBackend');
-  static const _channel = MethodChannel('s.s.saturn/discord_social');
 
+  DiscordSocialSdkFfi? _sdk;
+  Pointer<DiscordOpaqueC>? _client;
+  Timer? _callbackTimer;
   bool _connected = false;
 
   @override
-  bool get isConnected => _connected;
+  bool get isConnected => _connected && _client != null;
 
   @override
   Future<bool> initialize(String applicationId) async {
+    if (_connected && _client != null) return true;
+    final sdk = DiscordSocialSdkFfi.tryLoad();
+    if (sdk == null) {
+      _log.fine('Discord Social SDK native library not bundled');
+      return false;
+    }
+    final appIdInt = int.tryParse(applicationId);
+    if (appIdInt == null || appIdInt <= 0) return false;
+
     try {
-      final ok = await _channel.invokeMethod<bool>('initialize', {
-        'applicationId': applicationId,
+      final client = calloc<DiscordOpaqueC>();
+      sdk.clientInit(client);
+      sdk.clientSetApplicationId(client, appIdInt);
+      sdk.runCallbacks();
+
+      _sdk = sdk;
+      _client = client;
+      _connected = true;
+      _callbackTimer?.cancel();
+      _callbackTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        try {
+          _sdk?.runCallbacks();
+        } catch (_) {}
       });
-      _connected = ok == true;
-      return _connected;
+      _log.info('Android Discord Social SDK initialized (appId=$appIdInt)');
+      return true;
     } catch (e) {
-      _log.fine('Android Discord Social SDK unavailable: $e');
+      _log.warning('Android Discord Social SDK init failed: $e');
       _connected = false;
       return false;
     }
@@ -83,30 +108,45 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   @override
   Future<bool> setActivity(DiscordPresenceActivity activity) async {
+    final sdk = _sdk;
+    final client = _client;
+    if (!_connected || sdk == null || client == null) return false;
     try {
-      final ok = await _channel.invokeMethod<bool>(
-        'setActivity',
-        activity.toJson(),
-      );
-      return ok == true;
-    } catch (_) {
+      sdk.updateActivity(client, activity);
+      return true;
+    } catch (e) {
+      _log.warning('Android Discord Social SDK setActivity failed: $e');
       return false;
     }
   }
 
   @override
   Future<void> clearActivity() async {
+    final sdk = _sdk;
+    final client = _client;
+    if (sdk == null || client == null) return;
     try {
-      await _channel.invokeMethod('clearActivity');
+      sdk.clientClearRichPresence(client);
+      sdk.runCallbacks();
     } catch (_) {}
   }
 
   @override
   Future<void> disconnect() async {
+    _callbackTimer?.cancel();
+    _callbackTimer = null;
     _connected = false;
-    try {
-      await _channel.invokeMethod('disconnect');
-    } catch (_) {}
+    final sdk = _sdk;
+    final client = _client;
+    _client = null;
+    if (sdk != null && client != null) {
+      try {
+        sdk.clientClearRichPresence(client);
+        sdk.runCallbacks();
+        sdk.clientDrop(client);
+      } catch (_) {}
+      calloc.free(client);
+    }
   }
 }
 

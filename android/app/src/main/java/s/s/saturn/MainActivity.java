@@ -24,6 +24,11 @@ public class MainActivity extends FlutterActivity {
         } catch (Throwable t) {
             android.util.Log.e("SaturnAudio", "Failed to preload libsaturn_audio_core.so", t);
         }
+        try {
+            System.loadLibrary("discord_partner_sdk");
+        } catch (Throwable ignored) {
+            // Optional: Discord Social SDK .aar not bundled
+        }
     }
 
     private static native void nativeInitAndroidContext(android.content.Context context);
@@ -42,6 +47,12 @@ public class MainActivity extends FlutterActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         SaturnMediaSessionService.setAppContext(getApplicationContext());
+        try {
+            Class<?> initCls = Class.forName("com.discord.socialsdk.DiscordSocialSdkInit");
+            initCls.getMethod("setEngineActivity", android.app.Activity.class).invoke(null, this);
+        } catch (Throwable ignored) {
+            // Optional: Discord Social SDK .aar not bundled
+        }
         try {
             nativeInitAndroidContext(getApplicationContext());
         } catch (Throwable t) {

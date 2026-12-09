@@ -1,0 +1,356 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:ffi/ffi.dart';
+import 'package:logging/logging.dart';
+
+import 'saturn_discord_presence.dart';
+
+final class DiscordStringC extends Struct {
+  external Pointer<Uint8> ptr;
+  @Size()
+  external int size;
+}
+
+final class DiscordOpaqueC extends Struct {
+  external Pointer<Void> opaque;
+}
+
+/// Direct `dart:ffi` wrapper over Discord Social SDK's `libdiscord_partner_sdk.so`
+/// (`cdiscord.h` C ABI) for zero-OAuth local Android Rich Presence via the installed
+/// Discord app's `IDiscordRpcService`.
+class DiscordSocialSdkFfi {
+  static final _log = Logger('DiscordSocialSdkFfi');
+  static DiscordSocialSdkFfi? _instance;
+  static bool _loadAttempted = false;
+
+  final DynamicLibrary _lib;
+
+  late final void Function() runCallbacks;
+  late final void Function(Pointer<DiscordOpaqueC>) clientInit;
+  late final void Function(Pointer<DiscordOpaqueC>) clientDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, int) clientSetApplicationId;
+  late final void Function(Pointer<DiscordOpaqueC>) clientClearRichPresence;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    Pointer<DiscordOpaqueC>,
+    Pointer<Void>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientUpdateRichPresence;
+
+  late final void Function(Pointer<DiscordOpaqueC>) activityInit;
+  late final void Function(Pointer<DiscordOpaqueC>) activityDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+      activitySetName;
+  late final void Function(Pointer<DiscordOpaqueC>, int) activitySetType;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<Int32>)
+      activitySetStatusDisplayType;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      activitySetDetails;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      activitySetState;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      activitySetAssets;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      activitySetTimestamps;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      activityAddButton;
+
+  late final void Function(Pointer<DiscordOpaqueC>) assetsInit;
+  late final void Function(Pointer<DiscordOpaqueC>) assetsDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      assetsSetLargeImage;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      assetsSetLargeText;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      assetsSetSmallImage;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      assetsSetSmallText;
+
+  late final void Function(Pointer<DiscordOpaqueC>) timestampsInit;
+  late final void Function(Pointer<DiscordOpaqueC>) timestampsDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, int) timestampsSetStart;
+  late final void Function(Pointer<DiscordOpaqueC>, int) timestampsSetEnd;
+
+  late final void Function(Pointer<DiscordOpaqueC>) buttonInit;
+  late final void Function(Pointer<DiscordOpaqueC>) buttonDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+      buttonSetLabel;
+  late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+      buttonSetUrl;
+
+  DiscordSocialSdkFfi._(this._lib) {
+    runCallbacks = _lib.lookupFunction<Void Function(), void Function()>(
+      'Discord_RunCallbacks',
+    );
+    clientInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_Init');
+    clientDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_Drop');
+    clientSetApplicationId = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Uint64),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_Client_SetApplicationId');
+    clientClearRichPresence = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_ClearRichPresence');
+    clientUpdateRichPresence = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<DiscordOpaqueC>,
+        Pointer<Void>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<DiscordOpaqueC>,
+        Pointer<Void>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_UpdateRichPresence');
+
+    activityInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_Init');
+    activityDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_Drop');
+    activitySetName = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, DiscordStringC),
+      void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+    >('Discord_Activity_SetName');
+    activitySetType = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Int32),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_Activity_SetType');
+    activitySetStatusDisplayType = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<Int32>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<Int32>)
+    >('Discord_Activity_SetStatusDisplayType');
+    activitySetDetails = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_Activity_SetDetails');
+    activitySetState = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_Activity_SetState');
+    activitySetAssets = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_SetAssets');
+    activitySetTimestamps = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_SetTimestamps');
+    activityAddButton = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_AddButton');
+
+    assetsInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityAssets_Init');
+    assetsDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityAssets_Drop');
+    assetsSetLargeImage = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_ActivityAssets_SetLargeImage');
+    assetsSetLargeText = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_ActivityAssets_SetLargeText');
+    assetsSetSmallImage = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_ActivityAssets_SetSmallImage');
+    assetsSetSmallText = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_ActivityAssets_SetSmallText');
+
+    timestampsInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityTimestamps_Init');
+    timestampsDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityTimestamps_Drop');
+    timestampsSetStart = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Uint64),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_ActivityTimestamps_SetStart');
+    timestampsSetEnd = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Uint64),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_ActivityTimestamps_SetEnd');
+
+    buttonInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityButton_Init');
+    buttonDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityButton_Drop');
+    buttonSetLabel = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, DiscordStringC),
+      void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+    >('Discord_ActivityButton_SetLabel');
+    buttonSetUrl = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, DiscordStringC),
+      void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+    >('Discord_ActivityButton_SetUrl');
+  }
+
+  static DiscordSocialSdkFfi? tryLoad() {
+    if (_instance != null) return _instance;
+    if (_loadAttempted) return null;
+    _loadAttempted = true;
+    if (!Platform.isAndroid) return null;
+
+    for (final loader in [
+      () => DynamicLibrary.open('libdiscord_partner_sdk.so'),
+      () => DynamicLibrary.process(),
+    ]) {
+      try {
+        final lib = loader();
+        _instance = DiscordSocialSdkFfi._(lib);
+        return _instance;
+      } catch (e) {
+        _log.fine('DiscordSocialSdkFfi loader attempt failed: $e');
+      }
+    }
+    return null;
+  }
+
+  /// Helper to allocate a `DiscordStringC` (UTF-8 bytes + length) in [arena].
+  static Pointer<DiscordStringC> allocString(Arena arena, String value) {
+    final bytes = utf8.encode(value);
+    final buf = arena<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    if (bytes.isNotEmpty) {
+      buf.asTypedList(bytes.length).setAll(0, bytes);
+    }
+    final str = arena<DiscordStringC>();
+    str.ref.ptr = buf;
+    str.ref.size = bytes.length;
+    return str;
+  }
+
+  /// Sends a [DiscordPresenceActivity] to the local Discord app via `client`.
+  void updateActivity(
+    Pointer<DiscordOpaqueC> client,
+    DiscordPresenceActivity activity,
+  ) {
+    using((arena) {
+      final act = arena<DiscordOpaqueC>();
+      activityInit(act);
+      try {
+        final actType = switch (activity.activityType) {
+          DiscordActivityType.playing => 0,
+          DiscordActivityType.streaming => 1,
+          DiscordActivityType.listening => 2,
+          DiscordActivityType.watching => 3,
+          DiscordActivityType.competing => 5,
+        };
+        activitySetType(act, actType);
+
+        final name = activity.name;
+        if (name != null && name.isNotEmpty) {
+          final s = allocString(arena, name);
+          activitySetName(act, s.ref);
+        }
+
+        final sdt = arena<Int32>();
+        sdt.value = activity.statusDisplayType.index;
+        activitySetStatusDisplayType(act, sdt);
+
+        if (activity.details != null && activity.details!.isNotEmpty) {
+          activitySetDetails(act, allocString(arena, activity.details!));
+        }
+        if (activity.state != null && activity.state!.isNotEmpty) {
+          activitySetState(act, allocString(arena, activity.state!));
+        }
+
+        final a = activity.assets;
+        if (a != null) {
+          final assets = arena<DiscordOpaqueC>();
+          assetsInit(assets);
+          try {
+            if (a.largeImage != null && a.largeImage!.isNotEmpty) {
+              assetsSetLargeImage(assets, allocString(arena, a.largeImage!));
+            }
+            if (a.largeText != null && a.largeText!.isNotEmpty) {
+              assetsSetLargeText(assets, allocString(arena, a.largeText!));
+            }
+            if (a.smallImage != null && a.smallImage!.isNotEmpty) {
+              assetsSetSmallImage(assets, allocString(arena, a.smallImage!));
+            }
+            if (a.smallText != null && a.smallText!.isNotEmpty) {
+              assetsSetSmallText(assets, allocString(arena, a.smallText!));
+            }
+            activitySetAssets(act, assets);
+          } finally {
+            assetsDrop(assets);
+          }
+        }
+
+        final ts = activity.timestamps;
+        if (ts != null && (ts.start != null || ts.end != null)) {
+          final timestamps = arena<DiscordOpaqueC>();
+          timestampsInit(timestamps);
+          try {
+            if (ts.start != null) {
+              final sec =
+                  ts.start! > 100000000000 ? ts.start! ~/ 1000 : ts.start!;
+              timestampsSetStart(timestamps, sec);
+            }
+            if (ts.end != null) {
+              final sec = ts.end! > 100000000000 ? ts.end! ~/ 1000 : ts.end!;
+              timestampsSetEnd(timestamps, sec);
+            }
+            activitySetTimestamps(act, timestamps);
+          } finally {
+            timestampsDrop(timestamps);
+          }
+        }
+
+        final btns = activity.buttons;
+        if (btns != null) {
+          for (final b in btns.take(2)) {
+            final btn = arena<DiscordOpaqueC>();
+            buttonInit(btn);
+            try {
+              buttonSetLabel(btn, allocString(arena, b.label).ref);
+              buttonSetUrl(btn, allocString(arena, b.url).ref);
+              activityAddButton(act, btn);
+            } finally {
+              buttonDrop(btn);
+            }
+          }
+        }
+
+        clientUpdateRichPresence(client, act, nullptr, nullptr, nullptr);
+        runCallbacks();
+      } finally {
+        activityDrop(act);
+      }
+    });
+  }
+}

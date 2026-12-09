@@ -71,9 +71,31 @@ fn parse_headers_json(headers_json: *const c_char) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// Tracks the currently active engine handle pointer so a Flutter Hot Restart
+/// (which resets Dart state without calling `dispose()`) cleanly stops and tears
+/// down any orphaned previous engine before starting a new one.
+static ACTIVE_ENGINE_PTR: Mutex<usize> = Mutex::new(0);
+
 /// Create a new Saturn audio engine instance and start the default output sink.
 #[no_mangle]
 pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
+    let prev_ptr = {
+        let mut guard = ACTIVE_ENGINE_PTR.lock().unwrap();
+        let old = *guard;
+        *guard = 0;
+        old
+    };
+    if prev_ptr != 0 {
+        unsafe {
+            let mut old_box = Box::from_raw(prev_ptr as *mut SaturnEngineHandle);
+            if let Ok(mut m) = old_box.mixer.lock() {
+                m.stop();
+            }
+            old_box.sink = None;
+            old_box.os_controls = None;
+        }
+    }
+
     let mixer = Arc::new(Mutex::new(AudioMixer::new(48000)));
     let sink = start_audio_sink(Arc::clone(&mixer), false, None).ok();
     let handle = Box::new(SaturnEngineHandle {
@@ -83,7 +105,9 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         last_error_cache: Mutex::new(None),
         last_rate_switch_attempt: 0,
     });
-    Box::into_raw(handle)
+    let raw = Box::into_raw(handle);
+    *ACTIVE_ENGINE_PTR.lock().unwrap() = raw as usize;
+    raw
 }
 
 /// Destroy an engine instance and cleanly stop all threads & audio sinks.
@@ -91,6 +115,12 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
 pub unsafe extern "C" fn saturn_engine_destroy(handle: *mut SaturnEngineHandle) {
     if handle.is_null() {
         return;
+    }
+    {
+        let mut guard = ACTIVE_ENGINE_PTR.lock().unwrap();
+        if *guard == handle as usize {
+            *guard = 0;
+        }
     }
     let mut boxed = Box::from_raw(handle);
     if let Ok(mut guard) = boxed.mixer.lock() {

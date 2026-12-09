@@ -586,13 +586,62 @@ pub struct OsMediaControls {
     events: Arc<Mutex<VecDeque<OsControlEvent>>>,
 }
 
+#[cfg(target_os = "windows")]
+fn find_process_hwnd() -> Option<*mut std::ffi::c_void> {
+    use std::ffi::c_void;
+
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+    }
+
+    struct SearchState {
+        pid: u32,
+        found: *mut c_void,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+        let state = &mut *(lparam as *mut SearchState);
+        let mut win_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut win_pid);
+        if win_pid == state.pid && IsWindowVisible(hwnd) != 0 {
+            state.found = hwnd;
+            return 0; // stop enumeration
+        }
+        1
+    }
+
+    unsafe {
+        let mut state = SearchState {
+            pid: GetCurrentProcessId(),
+            found: std::ptr::null_mut(),
+        };
+        EnumWindows(enum_cb, (&mut state as *mut SearchState) as isize);
+        if state.found.is_null() {
+            None
+        } else {
+            Some(state.found)
+        }
+    }
+}
+
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 impl OsMediaControls {
     pub fn new(dbus_name: &str, display_name: &str) -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
+        let hwnd = find_process_hwnd();
+        #[cfg(not(target_os = "windows"))]
+        let hwnd = None;
+
         let config = souvlaki::PlatformConfig {
             dbus_name,
             display_name,
-            hwnd: None,
+            hwnd,
         };
         let mut controls = souvlaki::MediaControls::new(config)
             .map_err(|e| format!("souvlaki init failed: {e:?}"))?;

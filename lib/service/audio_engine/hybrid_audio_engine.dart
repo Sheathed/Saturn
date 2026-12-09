@@ -3,17 +3,20 @@ import 'dart:io';
 
 import '../saturn_audio_models.dart';
 import 'android_drm_engine.dart';
+import 'ios_media_bridge.dart';
 import 'rust_audio_engine.dart';
 import 'saturn_audio_engine.dart';
 
 /// Unified Saturn playback engine:
-/// - Routes all non-DRM tracks across Linux, Windows, macOS, and Android to [RustAudioEngine]
-/// - Routes Widevine DRM-protected SoundCloud tracks on Android to [AndroidMediaBridge]'s
+/// - Routes all non-DRM tracks across Linux, Windows, macOS, Android, and iOS to [RustAudioEngine]
+/// - Routes Widevine DRM-protected tracks on Android to [AndroidMediaBridge]'s
 ///   minimal Media3 ExoPlayer fallback
-/// - Routes OS media controls to `souvlaki` on Desktop and `SaturnMediaSessionService` on Android
+/// - Routes OS media controls to Rust (MPRIS/SMTC/macOS NowPlaying) on Desktop,
+///   `SaturnMediaSessionService` on Android, and `IosMediaBridge` on iOS
 class HybridAudioEngine implements SaturnAudioEngine {
   final RustAudioEngine _rust = RustAudioEngine();
   final AndroidMediaBridge _android = AndroidMediaBridge();
+  final IosMediaBridge _ios = IosMediaBridge();
 
   bool _usingDrm = false;
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -78,6 +81,8 @@ class HybridAudioEngine implements SaturnAudioEngine {
     await _rust.initialize(appTitle: appTitle, appId: appId);
     if (Platform.isAndroid) {
       await _android.initialize();
+    } else if (Platform.isIOS) {
+      await _ios.initialize();
     }
 
     _subs.add(
@@ -138,6 +143,12 @@ class HybridAudioEngine implements SaturnAudioEngine {
       );
       _subs.add(
         _android.osControlEvents.listen((ev) {
+          if (!_osControlController.isClosed) _osControlController.add(ev);
+        }),
+      );
+    } else if (Platform.isIOS) {
+      _subs.add(
+        _ios.osControlEvents.listen((ev) {
           if (!_osControlController.isClosed) _osControlController.add(ev);
         }),
       );
@@ -293,6 +304,14 @@ class HybridAudioEngine implements SaturnAudioEngine {
         artUrl: artUrl,
         duration: duration,
       );
+    } else if (Platform.isIOS) {
+      await _ios.updateSessionMetadata(
+        title: title,
+        artist: artist,
+        album: album,
+        artUrl: artUrl,
+        duration: duration,
+      );
     } else {
       await _rust.updateOsMediaMetadata(
         title: title,
@@ -314,6 +333,11 @@ class HybridAudioEngine implements SaturnAudioEngine {
         playing: playing,
         position: position,
       );
+    } else if (Platform.isIOS) {
+      await _ios.updateSessionPlayback(
+        playing: playing,
+        position: position,
+      );
     } else {
       await _rust.updateOsPlaybackState(playing: playing, position: position);
     }
@@ -325,7 +349,7 @@ class HybridAudioEngine implements SaturnAudioEngine {
     required AudioServiceRepeatMode repeatMode,
     required double volume,
   }) async {
-    if (!Platform.isAndroid) {
+    if (!Platform.isAndroid && !Platform.isIOS) {
       await _rust.updateOsModes(
         shuffle: shuffle,
         repeatMode: repeatMode,
@@ -355,6 +379,7 @@ class HybridAudioEngine implements SaturnAudioEngine {
     _subs.clear();
     await _rust.dispose();
     await _android.dispose();
+    await _ios.dispose();
     await _stateController.close();
     await _completedController.close();
     await _nextTransitionController.close();

@@ -311,7 +311,8 @@ fn decode_loop(
         }
     }
 
-    let mut decoder = symphonia::default::get_codecs()
+    let codec_registry = crate::opus_decoder::build_codec_registry();
+    let mut decoder = codec_registry
         .make(&codec_params, &DecoderOptions::default())
         .map_err(|e| format!("Failed to initialize codec decoder: {e}"))?;
 
@@ -563,8 +564,9 @@ fn decode_hls_playlist(
             continue;
         };
         let track_id = track.id;
+        let codec_registry = crate::opus_decoder::build_codec_registry();
         let Ok(mut decoder) =
-            symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())
+            codec_registry.make(&track.codec_params, &DecoderOptions::default())
         else {
             continue;
         };
@@ -765,7 +767,13 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Seekable HTTP/HTTPS `MediaSource` with optional inline Deezer Blowfish stripe decryption.
+const HEADER_CACHE_LIMIT: usize = 256 * 1024; // 256 KB in-RAM header cache
+const MAX_FORWARD_SKIP: u64 = 64 * 1024; // Skip small forward seeks in-place without reconnecting
+
+/// Seekable HTTP/HTTPS `MediaSource` with:
+/// - Optional inline Deezer Blowfish stripe decryption
+/// - 256 KB in-RAM header cache so `symphonia` MP4/WebM probing doesn't spam HTTP requests
+/// - In-place forward skip for small forward seeks (<= 64 KB)
 struct HttpMediaSource {
     agent: ureq::Agent,
     url: String,
@@ -773,6 +781,8 @@ struct HttpMediaSource {
     deezer_key: Option<Vec<u8>>,
     total_len: Option<u64>,
     pos: u64,
+    stream_pos: u64,
+    header_cache: Vec<u8>,
     reader: Option<Box<dyn Read + Send + Sync>>,
 }
 
@@ -790,6 +800,8 @@ impl HttpMediaSource {
             deezer_key,
             total_len: None,
             pos: 0,
+            stream_pos: 0,
+            header_cache: Vec::with_capacity(64 * 1024),
             reader: None,
         };
         src.connect_at(0)?;
@@ -846,6 +858,7 @@ impl HttpMediaSource {
         }
 
         self.pos = offset;
+        self.stream_pos = offset;
         self.reader = Some(reader);
         Ok(())
     }
@@ -853,11 +866,54 @@ impl HttpMediaSource {
 
 impl Read for HttpMediaSource {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.reader.is_none() {
-            self.connect_at(self.pos)
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // Serve directly from in-RAM header cache whenever `pos` is inside cached prefix
+        if (self.pos as usize) < self.header_cache.len() {
+            let start = self.pos as usize;
+            let avail = self.header_cache.len() - start;
+            let n = avail.min(buf.len());
+            buf[..n].copy_from_slice(&self.header_cache[start..start + n]);
+            self.pos += n as u64;
+            return Ok(n);
+        }
+        // If `pos` diverged from the active network stream, reconnect (or skip forward in-place)
+        if self.reader.is_none() || self.pos != self.stream_pos {
+            if self.reader.is_some()
+                && self.pos > self.stream_pos
+                && self.pos - self.stream_pos <= MAX_FORWARD_SKIP
+            {
+                let mut to_skip = (self.pos - self.stream_pos) as usize;
+                let mut tmp = [0u8; 4096];
+                while to_skip > 0 {
+                    let want = to_skip.min(tmp.len());
+                    let n = self.reader.as_mut().unwrap().read(&mut tmp[..want])?;
+                    if n == 0 {
+                        break;
+                    }
+                    if self.stream_pos as usize == self.header_cache.len()
+                        && self.header_cache.len() < HEADER_CACHE_LIMIT
+                    {
+                        let room = HEADER_CACHE_LIMIT - self.header_cache.len();
+                        self.header_cache.extend_from_slice(&tmp[..n.min(room)]);
+                    }
+                    self.stream_pos += n as u64;
+                    to_skip -= n;
+                }
+            } else {
+                self.connect_at(self.pos)
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+            }
         }
         let n = self.reader.as_mut().unwrap().read(buf)?;
+        if self.stream_pos as usize == self.header_cache.len()
+            && self.header_cache.len() < HEADER_CACHE_LIMIT
+        {
+            let room = HEADER_CACHE_LIMIT - self.header_cache.len();
+            self.header_cache.extend_from_slice(&buf[..n.min(room)]);
+        }
+        self.stream_pos += n as u64;
         self.pos += n as u64;
         Ok(n)
     }
@@ -881,11 +937,9 @@ impl Seek for HttpMediaSource {
                 "Negative seek position",
             ));
         }
-        let target = target as u64;
-        if target != self.pos {
-            self.connect_at(target)
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
-        }
+        // Defer any actual HTTP reconnect until `read()` so multiple probe seeks
+        // or seeks within the 256 KB header cache make ZERO extra HTTP requests!
+        self.pos = target as u64;
         Ok(self.pos)
     }
 }

@@ -9,8 +9,9 @@ name = "saturn_audio_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Decoding (pure Rust: FLAC, MP3, AAC, ISOMP4, OGG, Vorbis, WAV, ALAC, MKV/WebM)
+# Decoding (pure Rust: FLAC, MP3, AAC, ISOMP4, OGG, Vorbis, WAV, ALAC, MKV/WebM + libopus for Opus)
 symphonia = { version = "0.5", features = ["all"] }
+opus = "0.3"
 
 # Audio output (cross-platform default)
 cpal = "0.15"

@@ -8,6 +8,7 @@ pub mod decoder;
 pub mod discord_ipc;
 pub mod dsp;
 pub mod mixer;
+pub mod opus_decoder;
 pub mod os_controls;
 pub mod sink;
 

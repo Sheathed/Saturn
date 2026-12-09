@@ -1,11 +1,151 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saturn/service/audio_engine/saturn_audio_core_ffi.dart';
+import 'package:saturn/service/audio_engine/saturn_audio_engine.dart';
 import 'package:saturn/service/audio_engine/saturn_playlist_player.dart';
 import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
+
+class _FakeAudioEngine implements SaturnAudioEngine {
+  bool _playing = false;
+  AudioProcessingState _state = AudioProcessingState.idle;
+  Duration _position = Duration.zero;
+  SaturnAudioSource? lastTrack;
+  bool? lastAutoPlay;
+
+  final _stateCtrl = StreamController<AudioEngineSnapshot>.broadcast();
+  final _doneCtrl = StreamController<void>.broadcast();
+  final _nextCtrl = StreamController<void>.broadcast();
+  final _errCtrl = StreamController<String>.broadcast();
+  final _osCtrl = StreamController<OsMediaControlEvent>.broadcast();
+
+  @override
+  bool get playing => _playing;
+  @override
+  AudioProcessingState get processingState => _state;
+  @override
+  Duration get position => _position;
+  @override
+  Duration get bufferedPosition => Duration.zero;
+  @override
+  Duration? get duration => lastTrack?.tag.duration;
+  @override
+  double get speed => 1.0;
+  @override
+  double get volume => 1.0;
+  @override
+  Stream<AudioEngineSnapshot> get stateStream => _stateCtrl.stream;
+  @override
+  Stream<void> get trackCompletedStream => _doneCtrl.stream;
+  @override
+  Stream<void> get nextTrackTransitionStream => _nextCtrl.stream;
+  @override
+  Stream<String> get errorStream => _errCtrl.stream;
+  @override
+  Stream<OsMediaControlEvent> get osControlEvents => _osCtrl.stream;
+
+  @override
+  Future<void> initialize({required String appTitle, String? appId}) async {}
+  @override
+  Future<void> setTrack(
+    SaturnAudioSource source, {
+    Duration initialPosition = Duration.zero,
+    bool autoPlay = false,
+  }) async {
+    lastTrack = source;
+    lastAutoPlay = autoPlay;
+    _playing = autoPlay;
+    _state = AudioProcessingState.ready;
+    _position = initialPosition;
+    _stateCtrl.add(
+      AudioEngineSnapshot(
+        processingState: _state,
+        playing: _playing,
+        position: _position,
+        duration: source.tag.duration,
+      ),
+    );
+  }
+
+  @override
+  Future<void> setNextTrack(SaturnAudioSource? source) async {}
+  @override
+  Future<void> play() async {
+    _playing = true;
+  }
+
+  @override
+  Future<void> pause() async {
+    _playing = false;
+  }
+
+  @override
+  Future<void> stop() async {
+    _playing = false;
+    _state = AudioProcessingState.idle;
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    _position = position;
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {}
+  @override
+  Future<void> setSpeed(double speed) async {}
+  @override
+  Future<void> setCrossfadeSeconds(double seconds) async {}
+  @override
+  Future<void> setEqualizer({
+    required bool enabled,
+    required List<double> bandGainsDb,
+  }) async {}
+  @override
+  Future<void> setNormalization({
+    required bool enabled,
+    required double targetLufs,
+  }) async {}
+  @override
+  Future<void> setActiveTrackLoudness(double? loudnessDb) async {}
+  @override
+  Future<void> setBitPerfectMode(bool enabled) async {}
+  @override
+  Future<void> setExclusiveMode(bool enabled) async {}
+  @override
+  List<double> getVisualizerBands({int bandCount = 32}) =>
+      List<double>.filled(bandCount, 0.0);
+  @override
+  Future<void> updateOsMediaMetadata({
+    required String title,
+    String? artist,
+    String? album,
+    String? artUrl,
+    Duration? duration,
+  }) async {}
+  @override
+  Future<void> updateOsPlaybackState({
+    required bool playing,
+    required Duration position,
+  }) async {}
+  @override
+  Future<void> updateOsModes({
+    required bool shuffle,
+    required AudioServiceRepeatMode repeatMode,
+    required double volume,
+  }) async {}
+  @override
+  Future<void> dispose() async {
+    await _stateCtrl.close();
+    await _doneCtrl.close();
+    await _nextCtrl.close();
+    await _errCtrl.close();
+    await _osCtrl.close();
+  }
+}
 
 void main() {
   group('SaturnAudioCoreFfi (Rust native engine)', () {
@@ -101,6 +241,45 @@ void main() {
 
       await player.dispose();
     });
+
+    test(
+      'switching tracks with unawaited setAudioSources + play auto-starts without pausing',
+      () async {
+        final fake = _FakeAudioEngine();
+        final completer = Completer<SaturnAudioSource?>();
+        final player = SaturnPlaylistPlayer(
+          engine: fake,
+          sourceResolver: (_) => completer.future,
+        );
+        await player.initialize(appTitle: 'Saturn');
+
+        final s1 = SaturnAudioSource(
+          uri: Uri.parse('https://example.com/1.flac'),
+          tag: const MediaItem(id: '1', title: 'Track 1'),
+        );
+        final s2 = SaturnAudioSource(
+          uri: Uri.parse('https://example.com/2.flac'),
+          tag: const MediaItem(id: '2', title: 'Track 2'),
+        );
+
+        // Mirrors AudioPlayerHandler._playTrackAtIndex:
+        // unawaited(setAudioSources(..., preload: true)); unawaited(play());
+        final loadFuture = player.setAudioSources([s1, s2], initialIndex: 1, preload: true);
+        await player.play();
+
+        expect(player.playing, isTrue);
+
+        completer.complete(s2);
+        await loadFuture;
+
+        expect(fake.lastTrack?.tag.id, '2');
+        expect(fake.lastAutoPlay, isTrue);
+        expect(fake.playing, isTrue);
+        expect(player.playing, isTrue);
+
+        await player.dispose();
+      },
+    );
   });
 
   group('DiscordPresenceActivity', () {

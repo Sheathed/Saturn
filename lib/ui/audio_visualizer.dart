@@ -1,17 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:get_it/get_it.dart';
 
 import '../service/audio_service.dart';
 import '../utils/desktop_window_state.dart';
 
-/// Real-time 60fps audio spectrum visualizer powered by `saturn_audio_core`'s
+/// Real-time audio spectrum visualizer powered by `saturn_audio_core`'s
 /// lock-free 1024-sample Hann-windowed FFT ring buffer.
 ///
-/// Stays animating while the window is visible (even unfocused on a second
-/// monitor), and automatically pauses its [Ticker] whenever audio is paused or
-/// the window is minimized/occluded so idle GPU stays at 0.000 ms/s.
-class SaturnAudioVisualizer extends StatelessWidget {
+/// Uses a `Timer.periodic` gated on [DesktopWindowState.renderingActive] and
+/// playback state rather than a Flutter [Ticker], so it keeps animating even
+/// when the window is unfocused on a second monitor (where the app-wide
+/// `TickerMode` pauses non-essential animations) while dropping to 0% CPU/GPU
+/// whenever audio is paused or the window is minimized/occluded.
+class SaturnAudioVisualizer extends StatefulWidget {
   final int bandCount;
   final double height;
   final Color? color;
@@ -28,48 +31,13 @@ class SaturnAudioVisualizer extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: DesktopWindowState.instance.renderingActive,
-      builder: (context, visible, _) {
-        return TickerMode(
-          enabled: visible,
-          child: _SaturnAudioVisualizerView(
-            bandCount: bandCount,
-            height: height,
-            color: color,
-            barSpacing: barSpacing,
-            borderRadius: borderRadius,
-          ),
-        );
-      },
-    );
-  }
+  State<SaturnAudioVisualizer> createState() => _SaturnAudioVisualizerState();
 }
 
-class _SaturnAudioVisualizerView extends StatefulWidget {
-  final int bandCount;
-  final double height;
-  final Color? color;
-  final double barSpacing;
-  final double borderRadius;
-
-  const _SaturnAudioVisualizerView({
-    required this.bandCount,
-    required this.height,
-    this.color,
-    required this.barSpacing,
-    required this.borderRadius,
-  });
-
-  @override
-  State<_SaturnAudioVisualizerView> createState() =>
-      _SaturnAudioVisualizerViewState();
-}
-
-class _SaturnAudioVisualizerViewState extends State<_SaturnAudioVisualizerView>
-    with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
+class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
+  Timer? _timer;
+  int _timerIntervalMs = 0;
+  StreamSubscription<bool>? _playingSub;
   List<double> _bands = const [];
   bool _isPlaying = false;
 
@@ -77,31 +45,56 @@ class _SaturnAudioVisualizerViewState extends State<_SaturnAudioVisualizerView>
   void initState() {
     super.initState();
     _bands = List<double>.filled(widget.bandCount, 0.0);
-    _ticker = createTicker(_onTick);
-    _syncTickerState();
+    DesktopWindowState.instance.renderingActive.addListener(_syncTimer);
+    DesktopWindowState.instance.animationsActive.addListener(_syncTimer);
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      final handler = GetIt.I<AudioPlayerHandler>();
+      _isPlaying = handler.playbackState.value.playing;
+      _playingSub = handler.playbackState
+          .map((s) => s.playing)
+          .distinct()
+          .listen((playing) {
+            _isPlaying = playing;
+            _syncTimer();
+          });
+    }
+    _syncTimer();
   }
 
-  void _syncTickerState() {
-    if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
-    final playing = GetIt.I<AudioPlayerHandler>().playbackState.value.playing;
-    _isPlaying = playing;
-    if (playing && !_ticker.isActive) {
-      _ticker.start();
-    } else if (!playing && _ticker.isActive) {
-      _ticker.stop();
-      if (mounted) {
+  void _syncTimer() {
+    if (!mounted) return;
+    final visible = DesktopWindowState.instance.isRenderingActive;
+    final focused = DesktopWindowState.instance.isAnimationsActive;
+    final shouldRun =
+        visible && _isPlaying && GetIt.I.isRegistered<AudioPlayerHandler>();
+
+    if (!shouldRun) {
+      _timer?.cancel();
+      _timer = null;
+      _timerIntervalMs = 0;
+      if (!_isPlaying && _bands.any((b) => b != 0.0)) {
         setState(() {
           _bands = List<double>.filled(widget.bandCount, 0.0);
         });
       }
+      return;
     }
+
+    // 60fps when focused, 30fps when visible-unfocused (smooth, low overhead).
+    final desiredIntervalMs = focused ? 16 : 33;
+    if (_timer != null && _timerIntervalMs == desiredIntervalMs) return;
+
+    _timer?.cancel();
+    _timerIntervalMs = desiredIntervalMs;
+    _timer = Timer.periodic(Duration(milliseconds: desiredIntervalMs), _onTick);
   }
 
-  void _onTick(Duration elapsed) {
+  void _onTick(Timer _) {
     if (!mounted || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final handler = GetIt.I<AudioPlayerHandler>();
     if (!handler.playbackState.value.playing) {
-      _syncTickerState();
+      _isPlaying = false;
+      _syncTimer();
       return;
     }
     final next = handler.getVisualizerBands(bandCount: widget.bandCount);
@@ -111,8 +104,19 @@ class _SaturnAudioVisualizerViewState extends State<_SaturnAudioVisualizerView>
   }
 
   @override
+  void didUpdateWidget(covariant SaturnAudioVisualizer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bandCount != widget.bandCount) {
+      _bands = List<double>.filled(widget.bandCount, 0.0);
+    }
+  }
+
+  @override
   void dispose() {
-    _ticker.dispose();
+    _timer?.cancel();
+    _playingSub?.cancel();
+    DesktopWindowState.instance.renderingActive.removeListener(_syncTimer);
+    DesktopWindowState.instance.animationsActive.removeListener(_syncTimer);
     super.dispose();
   }
 
@@ -121,34 +125,21 @@ class _SaturnAudioVisualizerViewState extends State<_SaturnAudioVisualizerView>
     if (!GetIt.I.isRegistered<AudioPlayerHandler>()) {
       return SizedBox(height: widget.height);
     }
-    final handler = GetIt.I<AudioPlayerHandler>();
     final barColor = widget.color ?? Theme.of(context).colorScheme.primary;
 
-    return StreamBuilder<bool>(
-      stream: handler.playbackState.map((s) => s.playing).distinct(),
-      initialData: handler.playbackState.value.playing,
-      builder: (context, snapshot) {
-        final playing = snapshot.data ?? false;
-        if (playing != _isPlaying) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _syncTickerState();
-          });
-        }
-        return SizedBox(
-          height: widget.height,
-          width: double.infinity,
-          child: RepaintBoundary(
-            child: CustomPaint(
-              painter: _VisualizerPainter(
-                bands: _bands,
-                color: barColor,
-                barSpacing: widget.barSpacing,
-                borderRadius: widget.borderRadius,
-              ),
-            ),
+    return SizedBox(
+      height: widget.height,
+      width: double.infinity,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _VisualizerPainter(
+            bands: _bands,
+            color: barColor,
+            barSpacing: widget.barSpacing,
+            borderRadius: widget.borderRadius,
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

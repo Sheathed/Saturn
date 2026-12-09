@@ -368,8 +368,16 @@ pub unsafe extern "C" fn saturn_engine_stop(handle: *mut SaturnEngineHandle) {
 #[no_mangle]
 pub unsafe extern "C" fn saturn_engine_seek_ms(handle: *mut SaturnEngineHandle, position_ms: u64) {
     if let Some(engine) = handle.as_mut() {
-        if let Ok(mut guard) = engine.mixer.lock() {
+        let is_playing = if let Ok(mut guard) = engine.mixer.lock() {
             guard.seek_ms(position_ms);
+            guard.playing
+        } else {
+            false
+        };
+        if is_playing {
+            if let Some(ref sink) = engine.sink {
+                sink.resume();
+            }
         }
     }
 }

@@ -1,13 +1,15 @@
 //! Native lightweight Discord Local IPC client (`discord-ipc-0..9`).
 //!
-//! Replaces the forked `flutter_discord_rpc` crate on Linux, Windows, and macOS
-//! with zero OAuth / zero external C++ SDK dependencies. Supports modern
-//! `ActivityType.Listening` (`type: 2`), `status_display_type`, timestamps,
-//! assets, buttons, and automatic reconnect.
+//! Runs ALL socket I/O (`UnixStream::connect`, handshake, `SET_ACTIVITY`,
+//! reconnect) on a dedicated background Rust worker thread via an `mpsc`
+//! channel so FFI calls from Flutter's UI thread NEVER block (< 1 µs).
 
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -28,13 +30,69 @@ type IpcTransport = File;
 #[cfg(not(any(unix, windows)))]
 struct IpcTransport;
 
+enum DiscordCmd {
+    Connect(String),
+    SetActivity(String),
+    ClearActivity,
+    Disconnect,
+}
+
+struct DiscordWorkerHandle {
+    tx: Sender<DiscordCmd>,
+    connected: Arc<AtomicBool>,
+}
+
+static WORKER: Mutex<Option<DiscordWorkerHandle>> = Mutex::new(None);
+
+fn ensure_worker() -> (Sender<DiscordCmd>, Arc<AtomicBool>) {
+    let mut guard = WORKER.lock().unwrap();
+    if let Some(ref w) = *guard {
+        return (w.tx.clone(), Arc::clone(&w.connected));
+    }
+    let (tx, rx) = mpsc::channel::<DiscordCmd>();
+    let connected = Arc::new(AtomicBool::new(false));
+    let t_connected = Arc::clone(&connected);
+
+    let _ = thread::Builder::new()
+        .name("saturn-discord-ipc".into())
+        .spawn(move || {
+            let mut client = DiscordIpcClient::new(String::new());
+            while let Ok(cmd) = rx.recv() {
+                match cmd {
+                    DiscordCmd::Connect(app_id) => {
+                        client.app_id = app_id;
+                        let ok = client.connect().is_ok();
+                        t_connected.store(ok, Ordering::Relaxed);
+                    }
+                    DiscordCmd::SetActivity(json_str) => {
+                        let ok = client.set_activity(&json_str).is_ok();
+                        t_connected.store(client.is_connected(), Ordering::Relaxed);
+                        let _ = ok;
+                    }
+                    DiscordCmd::ClearActivity => {
+                        let _ = client.clear_activity();
+                        t_connected.store(client.is_connected(), Ordering::Relaxed);
+                    }
+                    DiscordCmd::Disconnect => {
+                        client.disconnect();
+                        t_connected.store(false, Ordering::Relaxed);
+                    }
+                }
+            }
+        });
+
+    *guard = Some(DiscordWorkerHandle {
+        tx: tx.clone(),
+        connected: Arc::clone(&connected),
+    });
+    (tx, connected)
+}
+
 pub struct DiscordIpcClient {
     app_id: String,
     transport: Option<IpcTransport>,
     nonce: u64,
 }
-
-static GLOBAL_IPC: Mutex<Option<DiscordIpcClient>> = Mutex::new(None);
 
 impl DiscordIpcClient {
     pub fn new(app_id: String) -> Self {
@@ -50,6 +108,9 @@ impl DiscordIpcClient {
     }
 
     pub fn connect(&mut self) -> io::Result<()> {
+        if self.app_id.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Empty app_id"));
+        }
         self.transport = None;
         let mut stream = open_discord_socket()?;
         let handshake = json!({
@@ -57,7 +118,6 @@ impl DiscordIpcClient {
             "client_id": self.app_id,
         });
         write_packet(&mut stream, OP_HANDSHAKE, &handshake.to_string())?;
-        // Read handshake response so Discord accepts subsequent SET_ACTIVITY frames
         let _ = read_packet(&mut stream)?;
         self.transport = Some(stream);
         Ok(())
@@ -79,7 +139,6 @@ impl DiscordIpcClient {
             "nonce": format!("saturn-{}", self.nonce),
         });
         if let Err(e) = self.send_frame(&payload.to_string()) {
-            // One automatic reconnect attempt on broken pipe
             self.transport = None;
             self.connect()?;
             self.send_frame(&payload.to_string()).map_err(|_| e)?;
@@ -112,10 +171,9 @@ impl DiscordIpcClient {
     }
 
     fn send_frame(&mut self, body: &str) -> io::Result<()> {
-        let stream = self
-            .transport
-            .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Discord IPC not connected"))?;
+        let stream = self.transport.as_mut().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotConnected, "Discord IPC not connected")
+        })?;
         write_packet(stream, OP_FRAME, body)?;
         let _ = read_packet(stream);
         Ok(())
@@ -222,41 +280,32 @@ fn open_discord_socket() -> io::Result<IpcTransport> {
     ))
 }
 
+/// Non-blocking connect dispatch to background worker thread.
 pub fn global_connect(app_id: &str) -> bool {
-    let mut guard = GLOBAL_IPC.lock().unwrap();
-    let client = guard.get_or_insert_with(|| DiscordIpcClient::new(app_id.to_string()));
-    client.app_id = app_id.to_string();
-    client.connect().is_ok()
+    let (tx, _) = ensure_worker();
+    tx.send(DiscordCmd::Connect(app_id.to_string())).is_ok()
 }
 
 pub fn global_is_connected() -> bool {
-    let guard = GLOBAL_IPC.lock().unwrap();
-    guard.as_ref().map(|c| c.is_connected()).unwrap_or(false)
+    let (_, connected) = ensure_worker();
+    connected.load(Ordering::Relaxed)
 }
 
+/// Non-blocking SET_ACTIVITY dispatch to background worker thread.
 pub fn global_set_activity(activity_json: &str) -> bool {
-    let mut guard = GLOBAL_IPC.lock().unwrap();
-    if let Some(client) = guard.as_mut() {
-        client.set_activity(activity_json).is_ok()
-    } else {
-        false
-    }
+    let (tx, _) = ensure_worker();
+    tx.send(DiscordCmd::SetActivity(activity_json.to_string()))
+        .is_ok()
 }
 
 pub fn global_clear_activity() -> bool {
-    let mut guard = GLOBAL_IPC.lock().unwrap();
-    if let Some(client) = guard.as_mut() {
-        client.clear_activity().is_ok()
-    } else {
-        true
-    }
+    let (tx, _) = ensure_worker();
+    tx.send(DiscordCmd::ClearActivity).is_ok()
 }
 
 pub fn global_disconnect() {
-    let mut guard = GLOBAL_IPC.lock().unwrap();
-    if let Some(mut client) = guard.take() {
-        client.disconnect();
-    }
+    let (tx, _) = ensure_worker();
+    let _ = tx.send(DiscordCmd::Disconnect);
 }
 
 #[cfg(test)]

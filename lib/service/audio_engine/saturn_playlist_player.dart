@@ -71,6 +71,9 @@ class SaturnPlaylistPlayer {
   double _speed = 1.0;
   bool _disposed = false;
   bool _deckLoaded = false;
+  bool _loadingTrack = false;
+  bool _desiredPlaying = false;
+  int _loadGeneration = 0;
   Duration _pendingInitialPosition = Duration.zero;
 
   final _playerEventSubject = BehaviorSubject<SaturnPlayerEvent>.seeded(
@@ -96,6 +99,14 @@ class SaturnPlaylistPlayer {
     _subs.add(
       engine.stateStream.listen((snap) {
         if (_disposed) return;
+        if (snap.processingState == AudioProcessingState.error) {
+          _desiredPlaying = false;
+        }
+        if (_loadingTrack) {
+          // Suppress stale state snapshots from the previous track while the
+          // newly selected track is resolving its stream URL.
+          return;
+        }
         _processingStateSubject.add(snap.processingState);
         _positionSubject.add(snap.position);
         if (snap.duration != null) {
@@ -140,15 +151,22 @@ class SaturnPlaylistPlayer {
         // advance if another track exists, otherwise stay in completed state.
         final nextIdx = _computeNextIndex();
         if (nextIdx != null && nextIdx < _sources.length) {
+          final gen = ++_loadGeneration;
+          _desiredPlaying = true;
+          _loadingTrack = true;
           _currentIndex = nextIdx;
           _currentIndexSubject.add(_currentIndex);
           unawaited(
             _resolveFreshSource(nextIdx).then((fresh) async {
-              await engine.setTrack(fresh, autoPlay: true);
+              if (_disposed || gen != _loadGeneration) return;
+              _loadingTrack = false;
+              await engine.setTrack(fresh, autoPlay: _desiredPlaying);
+              if (_disposed || gen != _loadGeneration) return;
               await _syncNextDeck();
             }),
           );
         } else {
+          _desiredPlaying = false;
           _processingStateSubject.add(AudioProcessingState.completed);
         }
       }),
@@ -174,11 +192,13 @@ class SaturnPlaylistPlayer {
       SaturnSequenceState(List.unmodifiable(_sources), _currentIndex);
 
   int? get currentIndex => _currentIndex;
-  bool get playing => engine.playing;
+  bool get playing => _loadingTrack ? _desiredPlaying : engine.playing;
   AudioProcessingState get processingState =>
-      !_deckLoaded && _currentIndex != null
-          ? AudioProcessingState.ready
-          : engine.processingState;
+      _loadingTrack
+          ? AudioProcessingState.loading
+          : !_deckLoaded && _currentIndex != null
+              ? AudioProcessingState.ready
+              : engine.processingState;
   Duration get position =>
       !_deckLoaded && _currentIndex != null
           ? _pendingInitialPosition
@@ -250,8 +270,11 @@ class SaturnPlaylistPlayer {
       ..addAll(sources);
 
     if (_sources.isEmpty) {
+      ++_loadGeneration;
       _currentIndex = null;
       _deckLoaded = false;
+      _loadingTrack = false;
+      _desiredPlaying = false;
       _pendingInitialPosition = Duration.zero;
       _currentIndexSubject.add(null);
       await engine.stop();
@@ -264,19 +287,40 @@ class SaturnPlaylistPlayer {
     _durationSubject.add(_sources[clampedIdx].tag.duration);
 
     if (preload) {
+      final gen = ++_loadGeneration;
       _deckLoaded = true;
+      _loadingTrack = true;
       _pendingInitialPosition = Duration.zero;
+      _processingStateSubject.add(AudioProcessingState.loading);
+      _positionSubject.add(initialPosition);
+      _playerEventSubject.add(
+        SaturnPlayerEvent(
+          processingState: AudioProcessingState.loading,
+          playing: _desiredPlaying,
+          position: initialPosition,
+          bufferedPosition: Duration.zero,
+          duration: _sources[clampedIdx].tag.duration,
+          speed: _speed,
+          currentIndex: _currentIndex,
+        ),
+      );
       final fresh = await _resolveFreshSource(clampedIdx);
+      if (_disposed || gen != _loadGeneration) return;
+      _loadingTrack = false;
       await engine.setTrack(
         fresh,
         initialPosition: initialPosition,
-        autoPlay: false,
+        autoPlay: _desiredPlaying,
       );
+      if (_disposed || gen != _loadGeneration) return;
       await _syncNextDeck();
     } else {
       // Lazy restore (e.g. app startup): keep paused at initialPosition with
       // zero network I/O until the user actually presses Play.
+      ++_loadGeneration;
       _deckLoaded = false;
+      _loadingTrack = false;
+      _desiredPlaying = false;
       _pendingInitialPosition = initialPosition;
       await engine.stop();
       _processingStateSubject.add(AudioProcessingState.ready);
@@ -333,8 +377,13 @@ class SaturnPlaylistPlayer {
         _currentIndex = _currentIndex!.clamp(0, _sources.length - 1);
         _currentIndexSubject.add(_currentIndex);
         if (_deckLoaded) {
+          final gen = ++_loadGeneration;
+          _loadingTrack = true;
           final fresh = await _resolveFreshSource(_currentIndex!);
-          await engine.setTrack(fresh, autoPlay: playing);
+          if (_disposed || gen != _loadGeneration) return;
+          _loadingTrack = false;
+          await engine.setTrack(fresh, autoPlay: _desiredPlaying);
+          if (_disposed || gen != _loadGeneration) return;
         }
       }
     }
@@ -365,33 +414,58 @@ class SaturnPlaylistPlayer {
   }
 
   Future<void> clearAudioSources() async {
+    ++_loadGeneration;
     _sources.clear();
     _currentIndex = null;
+    _deckLoaded = false;
+    _loadingTrack = false;
+    _desiredPlaying = false;
     _currentIndexSubject.add(null);
     await engine.stop();
   }
 
   Future<void> play() async {
+    _desiredPlaying = true;
+    if (_loadingTrack) {
+      // A track load (from setAudioSources / seek(index:)) is already in flight
+      // and will pass `autoPlay: _desiredPlaying` (true) once resolved.
+      return;
+    }
     if (_currentIndex != null &&
         _currentIndex! < _sources.length &&
         (!_deckLoaded ||
             engine.processingState == AudioProcessingState.idle ||
             engine.processingState == AudioProcessingState.error)) {
+      final gen = ++_loadGeneration;
       final startPos = _pendingInitialPosition;
       _deckLoaded = true;
+      _loadingTrack = true;
       _pendingInitialPosition = Duration.zero;
       final fresh = await _resolveFreshSource(_currentIndex!);
-      await engine.setTrack(fresh, initialPosition: startPos, autoPlay: true);
+      if (_disposed || gen != _loadGeneration) return;
+      _loadingTrack = false;
+      await engine.setTrack(
+        fresh,
+        initialPosition: startPos,
+        autoPlay: _desiredPlaying,
+      );
+      if (_disposed || gen != _loadGeneration) return;
       await _syncNextDeck();
       return;
     }
     await engine.play();
   }
 
-  Future<void> pause() => engine.pause();
+  Future<void> pause() {
+    _desiredPlaying = false;
+    return engine.pause();
+  }
 
   Future<void> stop() {
+    ++_loadGeneration;
     _deckLoaded = false;
+    _loadingTrack = false;
+    _desiredPlaying = false;
     _pendingInitialPosition = Duration.zero;
     return engine.stop();
   }
@@ -399,18 +473,37 @@ class SaturnPlaylistPlayer {
   Future<void> seek(Duration? position, {int? index}) async {
     final targetPos = position ?? Duration.zero;
     if (index != null && index >= 0 && index < _sources.length) {
-      final wasPlaying = engine.playing;
+      final gen = ++_loadGeneration;
+      final shouldPlay = _desiredPlaying || engine.playing;
+      _desiredPlaying = shouldPlay;
       _currentIndex = index;
       _currentIndexSubject.add(_currentIndex);
       _durationSubject.add(_sources[index].tag.duration);
       _deckLoaded = true;
+      _loadingTrack = true;
       _pendingInitialPosition = Duration.zero;
+      _processingStateSubject.add(AudioProcessingState.loading);
+      _positionSubject.add(targetPos);
+      _playerEventSubject.add(
+        SaturnPlayerEvent(
+          processingState: AudioProcessingState.loading,
+          playing: _desiredPlaying,
+          position: targetPos,
+          bufferedPosition: Duration.zero,
+          duration: _sources[index].tag.duration,
+          speed: _speed,
+          currentIndex: _currentIndex,
+        ),
+      );
       final fresh = await _resolveFreshSource(index);
+      if (_disposed || gen != _loadGeneration) return;
+      _loadingTrack = false;
       await engine.setTrack(
         fresh,
         initialPosition: targetPos,
-        autoPlay: wasPlaying,
+        autoPlay: _desiredPlaying,
       );
+      if (_disposed || gen != _loadGeneration) return;
       await _syncNextDeck();
       return;
     }

@@ -163,6 +163,7 @@ impl DecodedDeck {
     pub fn request_seek(&self, position_ms: u64) {
         *self.seek_request_ms.lock().unwrap() = Some(position_ms);
         self.eof.store(false, Ordering::Release);
+        self.ready.store(false, Ordering::Release);
         let (lock, cvar) = &*self.buffer;
         if let Ok(mut guard) = lock.lock() {
             guard.samples.clear();
@@ -331,35 +332,56 @@ fn decode_loop(
 
     let mut resampler = LinearStereoResampler::new();
     let mut sample_buf: Option<(symphonia::core::audio::SignalSpec, SampleBuffer<f32>)> = None;
+    let mut has_decoded_any = false;
 
     loop {
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
 
-        // Handle pending seek request
+        // Handle pending seek request (Accurate with Coarse fallback)
         if let Some(seek_ms) = seek_request_ms.lock().unwrap().take() {
             let secs = seek_ms / 1000;
             let frac = (seek_ms % 1000) as f64 / 1000.0;
-            if format
-                .seek(
-                    SeekMode::Accurate,
-                    SeekTo::Time {
-                        time: Time::new(secs, frac),
-                        track_id: Some(track_id),
-                    },
-                )
-                .is_ok()
-            {
-                decoder.reset();
-                resampler.reset();
-                let (lock, _) = &**buffer;
-                if let Ok(mut guard) = lock.lock() {
-                    guard.samples.clear();
-                    let out_sr = effective_output_sr(src_sr, target_sr_atomic, bit_perfect_atomic);
-                    guard.pcm_sample_rate = out_sr;
-                    guard.front_frame = (seek_ms * out_sr as u64) / 1000;
-                    guard.decoded_frames = guard.front_frame;
+            let make_target = || SeekTo::Time {
+                time: Time::new(secs, frac),
+                track_id: Some(track_id),
+            };
+            let seek_res = format
+                .seek(SeekMode::Accurate, make_target())
+                .or_else(|_| format.seek(SeekMode::Coarse, make_target()));
+            match seek_res {
+                Ok(_) => {
+                    decoder.reset();
+                    resampler.reset();
+                    eof_out.store(false, Ordering::Release);
+                    let (lock, _) = &**buffer;
+                    if let Ok(mut guard) = lock.lock() {
+                        guard.samples.clear();
+                        let out_sr =
+                            effective_output_sr(src_sr, target_sr_atomic, bit_perfect_atomic);
+                        guard.pcm_sample_rate = out_sr;
+                        guard.front_frame = (seek_ms * out_sr as u64) / 1000;
+                        guard.decoded_frames = guard.front_frame;
+                    }
+                }
+                Err(e) => {
+                    let dur_ms = duration_ms_out.load(Ordering::Relaxed);
+                    let at_end = matches!(
+                        e,
+                        SymphoniaError::SeekError(symphonia::core::errors::SeekErrorKind::OutOfRange)
+                    ) || (dur_ms > 0 && seek_ms + 500 >= dur_ms);
+                    if at_end {
+                        eof_out.store(true, Ordering::Release);
+                        if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
+                            return Ok(());
+                        }
+                        continue;
+                    } else if has_decoded_any {
+                        // Stream rejected seek (e.g. non-seekable); resume decoding
+                        // instead of staying stuck in Buffering forever.
+                        ready_out.store(true, Ordering::Release);
+                    }
                 }
             }
         }
@@ -384,7 +406,10 @@ fn decode_loop(
             Ok(p) => p,
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
                 eof_out.store(true, Ordering::Release);
-                return Ok(());
+                if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
+                    return Ok(());
+                }
+                continue;
             }
             Err(SymphoniaError::ResetRequired) => {
                 decoder.reset();
@@ -392,9 +417,12 @@ fn decode_loop(
             }
             Err(e) => {
                 // Treat end-of-stream errors gracefully if we already decoded audio
-                if ready_out.load(Ordering::Relaxed) {
+                if has_decoded_any {
                     eof_out.store(true, Ordering::Release);
-                    return Ok(());
+                    if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
+                        return Ok(());
+                    }
+                    continue;
                 }
                 return Err(format!("Packet read error: {e}"));
             }
@@ -409,7 +437,10 @@ fn decode_loop(
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
                 eof_out.store(true, Ordering::Release);
-                return Ok(());
+                if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
+                    return Ok(());
+                }
+                continue;
             }
             Err(e) => return Err(format!("Decode error: {e}")),
         };
@@ -447,8 +478,29 @@ fn decode_loop(
             let buffered = (guard.decoded_frames * 1000) / out_sr.max(8000) as u64;
             buffered_ms_out.store(buffered, Ordering::Relaxed);
         }
+        has_decoded_any = true;
         ready_out.store(true, Ordering::Release);
     }
+}
+
+/// Park the decoder thread at EOF until either `cancel` is set (returns `true`)
+/// or a new `seek_request_ms` arrives (returns `false`) so seeking into an
+/// already-decoded or completed track works without respawning the stream.
+fn wait_for_seek_or_cancel(
+    buffer: &Arc<(Mutex<DeckBuffer>, Condvar)>,
+    cancel: &Arc<AtomicBool>,
+    seek_request_ms: &Arc<Mutex<Option<u64>>>,
+) -> bool {
+    let (lock, cvar) = &**buffer;
+    let mut guard = lock.lock().unwrap();
+    while !cancel.load(Ordering::Acquire) {
+        if seek_request_ms.lock().unwrap().is_some() {
+            return false;
+        }
+        let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(80)).unwrap();
+        guard = g;
+    }
+    true
 }
 
 /// Always match the active audio sink's sample rate so playback speed is always
@@ -868,6 +920,12 @@ impl Read for HttpMediaSource {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
+        }
+        // Never issue an HTTP Range request at or past EOF (which causes 416).
+        if let Some(len) = self.total_len {
+            if self.pos >= len {
+                return Ok(0);
+            }
         }
         // Serve directly from in-RAM header cache whenever `pos` is inside cached prefix
         if (self.pos as usize) < self.header_cache.len() {

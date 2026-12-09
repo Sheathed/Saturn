@@ -187,8 +187,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     },
   );
 
+  List<int> get _visibleCategories =>
+      kIsWeb ? const [0, 2, 3, 4, 5, 7] : const [0, 1, 2, 3, 4, 5, 6, 7];
+
   @override
   Widget build(BuildContext context) {
+    final visible = _visibleCategories;
+    final activeCategory =
+        visible.contains(_selectedCategory) ? _selectedCategory : visible.first;
     if (MediaQuery.sizeOf(context).width >= 1000) {
       final isScrolledUnder = ScrollUnderScope.maybeOf(context) ?? false;
       return Scaffold(
@@ -220,11 +226,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: SilkyListView.builder(
                         silkyConfig: silkyScrollConfig,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
-                        itemCount: 8,
-                        itemBuilder: (context, index) => _categoryTile(
-                          index,
-                          selected: index == _selectedCategory,
-                        ),
+                        itemCount: visible.length,
+                        itemBuilder: (context, i) {
+                          final catIndex = visible[i];
+                          return _categoryTile(
+                            catIndex,
+                            selected: catIndex == activeCategory,
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -232,7 +241,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             const VerticalDivider(width: 1, thickness: 1),
-            Expanded(child: _settingsPage(_selectedCategory)),
+            Expanded(child: _settingsPage(activeCategory)),
           ],
         ),
       );
@@ -242,17 +251,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: FreezerAppBar('Settings'.i18n),
       body: SilkyListView(
         silkyConfig: silkyScrollConfig,
-        children: List.generate(
-          8,
-          (index) => ListTile(
-            title: Text(_categoryTitle(index)),
-            leading: LeadingIcon(
-              _categoryIcon(index),
-              color: _categoryColor(index),
+        children: [
+          for (final catIndex in visible)
+            ListTile(
+              title: Text(_categoryTitle(catIndex)),
+              leading: LeadingIcon(
+                _categoryIcon(catIndex),
+                color: _categoryColor(catIndex),
+              ),
+              onTap: () => _openCategory(catIndex),
             ),
-            onTap: () => _openCategory(index),
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -1851,42 +1860,45 @@ class _GeneralSettingsState extends State<GeneralSettings> {
       body: SilkyListView(
         silkyConfig: silkyScrollConfig,
         children: <Widget>[
-          ListTile(
-            title: Text('Offline mode'.i18n),
-            subtitle: Text('Will be overwritten on start.'.i18n),
-            trailing: Switch(
-              value: settings.offlineMode,
-              onChanged: (bool v) {
-                if (v) {
-                  setState(() => settings.offlineMode = true);
-                  return;
-                }
-
-                // When disabling offline mode, check if we have any logged in platforms
-                PlatformRegistry.instance.loggedInPlatforms.then((loggedIn) {
-                  if (loggedIn.isNotEmpty) {
-                    setState(() => settings.offlineMode = false);
-                    unawaited(
-                      GetIt.I<AudioPlayerHandler>().retryPendingListenLogs(),
-                    );
-                  } else {
-                    Fluttertoast.showToast(
-                      msg:
-                          'No platforms connected. Please connect an account first.'
-                              .i18n,
-                      gravity: ToastGravity.BOTTOM,
-                      toastLength: Toast.LENGTH_SHORT,
-                    );
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Offline mode'.i18n),
+              subtitle: Text('Will be overwritten on start.'.i18n),
+              trailing: Switch(
+                value: settings.offlineMode,
+                onChanged: (bool v) {
+                  if (v) {
+                    setState(() => settings.offlineMode = true);
+                    return;
                   }
-                });
-              },
+
+                  // When disabling offline mode, check if we have any logged in platforms
+                  PlatformRegistry.instance.loggedInPlatforms.then((loggedIn) {
+                    if (loggedIn.isNotEmpty) {
+                      setState(() => settings.offlineMode = false);
+                      unawaited(
+                        GetIt.I<AudioPlayerHandler>().retryPendingListenLogs(),
+                      );
+                    } else {
+                      Fluttertoast.showToast(
+                        msg:
+                            'No platforms connected. Please connect an account first.'
+                                .i18n,
+                        gravity: ToastGravity.BOTTOM,
+                        toastLength: Toast.LENGTH_SHORT,
+                      );
+                    }
+                  });
+                },
+              ),
+              leading: const Icon(Icons.lock),
             ),
-            leading: const Icon(Icons.lock),
-          ),
           ListTile(
             title: const Text('Audio Engine & DSP'),
-            subtitle: const Text(
-              '10-band EQ, crossfade, loudness normalization, exclusive mode & visualizer',
+            subtitle: Text(
+              kIsWeb
+                  ? '10-band EQ, crossfade, loudness normalization & visualizer'
+                  : '10-band EQ, crossfade, loudness normalization, exclusive mode & visualizer',
             ),
             leading: const Icon(Icons.equalizer),
             trailing: const Icon(Icons.chevron_right),
@@ -1898,13 +1910,14 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               );
             },
           ),
-          ListTile(
-            title: Text('Proxy'.i18n),
-            subtitle: Text(settings.proxyAddress ?? 'Not set'.i18n),
-            leading: const Icon(Icons.language),
-            onTap: _editProxy,
-          ),
-          if (!Platform.isIOS)
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Proxy'.i18n),
+              subtitle: Text(settings.proxyAddress ?? 'Not set'.i18n),
+              leading: const Icon(Icons.language),
+              onTap: _editProxy,
+            ),
+          if (!kIsWeb && !Platform.isIOS)
             ListTile(
               title: Text('Enable Discord RPC'.i18n),
               subtitle:
@@ -1923,7 +1936,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 },
               ),
             ),
-          if (!Platform.isIOS && settings.enableDiscordRPC)
+          if (!kIsWeb && !Platform.isIOS && settings.enableDiscordRPC)
             ListTile(
               title: const Text('Discord "Listening to" text'),
               subtitle: const Text(
@@ -1952,29 +1965,31 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 },
               ),
             ),
-          if (!Platform.isIOS &&
+          if (!kIsWeb &&
+              !Platform.isIOS &&
               settings.enableDiscordRPC &&
               settings.discordRpcDisplayMode == 'custom')
             const _DiscordCustomTemplateEditor(),
-          ListTile(
-            title: Text('Crop artwork for media controls'.i18n),
-            subtitle: Text(
-              'Crops cover art to a square before sending it to platform media controls.'
-                  .i18n,
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Crop artwork for media controls'.i18n),
+              subtitle: Text(
+                'Crops cover art to a square before sending it to platform media controls.'
+                    .i18n,
+              ),
+              leading: const Icon(Icons.crop),
+              trailing: Switch(
+                value: settings.cropMediaArtwork,
+                onChanged: (value) async {
+                  setState(() => settings.cropMediaArtwork = value);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    GetIt.I<AudioPlayerHandler>().refreshMediaMetadata();
+                  }
+                },
+              ),
             ),
-            leading: const Icon(Icons.crop),
-            trailing: Switch(
-              value: settings.cropMediaArtwork,
-              onChanged: (value) async {
-                setState(() => settings.cropMediaArtwork = value);
-                await settings.save();
-                if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
-                  GetIt.I<AudioPlayerHandler>().refreshMediaMetadata();
-                }
-              },
-            ),
-          ),
-          if (Platform.isLinux || Platform.isWindows || Platform.isMacOS)
+          if (kIsWeb || Platform.isLinux || Platform.isWindows || Platform.isMacOS)
             ListTile(
               title: Text('Spacebar playback control'.i18n),
               subtitle: Text(
@@ -2129,18 +2144,19 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               },
             ),
           ),
-          ListTile(
-            title: Text('Ignore interruptions'.i18n),
-            subtitle: Text('Requires app restart to apply!'.i18n),
-            leading: const Icon(Icons.not_interested),
-            trailing: Switch(
-              value: settings.ignoreInterruptions,
-              onChanged: (bool v) async {
-                setState(() => settings.ignoreInterruptions = v);
-                await settings.save();
-              },
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Ignore interruptions'.i18n),
+              subtitle: Text('Requires app restart to apply!'.i18n),
+              leading: const Icon(Icons.not_interested),
+              trailing: Switch(
+                value: settings.ignoreInterruptions,
+                onChanged: (bool v) async {
+                  setState(() => settings.ignoreInterruptions = v);
+                  await settings.save();
+                },
+              ),
             ),
-          ),
           ListTile(
             title: Text('Disable Eastereggs'.i18n),
             leading: const Icon(Icons.egg),
@@ -2152,15 +2168,16 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               },
             ),
           ),
-          ListTile(
-            title: Text('Application Log'.i18n),
-            leading: const Icon(Icons.sticky_note_2),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => const ApplicationLogViewer(),
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Application Log'.i18n),
+              leading: const Icon(Icons.sticky_note_2),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const ApplicationLogViewer(),
+                ),
               ),
             ),
-          ),
           const FreezerDivider(),
           ListTile(
             title: Text(

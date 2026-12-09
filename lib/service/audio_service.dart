@@ -663,6 +663,7 @@ class AudioPlayerHandler {
     Uri sourceUri,
     Map<String, String>? headers,
   ) async {
+    if (kIsWeb) return sourceUri;
     final appDirectory = await getTemporaryDirectory();
     final cacheDirectory = Directory(
       p.join(appDirectory.path, 'media_artwork'),

@@ -26,10 +26,10 @@ import '../utils/seasonal_track_matcher.dart';
 export 'play_pause_button.dart';
 
 bool get _isDesktopPlatform =>
-    !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.windows ||
-        defaultTargetPlatform == TargetPlatform.linux);
+    kIsWeb ||
+    defaultTargetPlatform == TargetPlatform.macOS ||
+    defaultTargetPlatform == TargetPlatform.windows ||
+    defaultTargetPlatform == TargetPlatform.linux;
 
 class PlayerBar extends StatefulWidget {
   const PlayerBar({super.key});

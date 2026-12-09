@@ -1142,10 +1142,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   return LayoutBuilder(
                     builder: (context, constraints) {
                       final isDesktop =
-                          !kIsWeb &&
-                          (defaultTargetPlatform == TargetPlatform.macOS ||
-                              defaultTargetPlatform == TargetPlatform.windows ||
-                              defaultTargetPlatform == TargetPlatform.linux);
+                          kIsWeb ||
+                          defaultTargetPlatform == TargetPlatform.macOS ||
+                          defaultTargetPlatform == TargetPlatform.windows ||
+                          defaultTargetPlatform == TargetPlatform.linux;
                       final useDesktopLayout =
                           isDesktop &&
                           constraints.maxWidth >= 900 &&

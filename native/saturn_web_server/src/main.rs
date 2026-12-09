@@ -281,6 +281,7 @@ async fn proxy_handler(
         Err(e) => return (StatusCode::BAD_REQUEST, format!("Body read error: {e}")).into_response(),
     };
 
+    let is_body_method = matches!(method, Method::POST | Method::PUT | Method::PATCH);
     let mut upstream_req = state.client.request(method, target);
 
     // Forward selected safe headers from browser request first
@@ -299,6 +300,7 @@ async fn proxy_handler(
     }
 
     // Apply custom headers packed into X-Saturn-Headers (JSON map), overriding browser defaults
+    let mut has_user_agent = false;
     if let Some(packed) = req_headers.get("x-saturn-headers") {
         if let Ok(packed_str) = packed.to_str() {
             if let Ok(map) = serde_json::from_str::<HashMap<String, String>>(packed_str) {
@@ -310,6 +312,9 @@ async fn proxy_handler(
                     ) {
                         continue;
                     }
+                    if lower == "user-agent" {
+                        has_user_agent = true;
+                    }
                     if let (Ok(hn), Ok(hv)) = (
                         HeaderName::from_bytes(k.as_bytes()),
                         HeaderValue::from_str(&v),
@@ -320,9 +325,15 @@ async fn proxy_handler(
             }
         }
     }
+    if !has_user_agent {
+        upstream_req = upstream_req.header(reqwest::header::USER_AGENT, "Saturn/1.0");
+    }
 
     if !body_bytes.is_empty() {
         upstream_req = upstream_req.body(body_bytes);
+    } else if is_body_method {
+        // Deezer auth/API endpoints reject body-less POSTs without Content-Length: 0 (HTTP 411).
+        upstream_req = upstream_req.header(reqwest::header::CONTENT_LENGTH, "0");
     }
 
     let upstream_resp = match upstream_req.send().await {

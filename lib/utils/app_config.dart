@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show appFlavor;
 import 'package:universal_io/io.dart';
 import 'package:path/path.dart' as p;
@@ -28,6 +29,9 @@ Future<Directory>? _cachedFlavorSupportDirectory;
 /// use their current settings, database, and downloads. Canary and dev get
 /// dedicated subdirectories on every desktop platform.
 Future<Directory> getFlavorSupportDirectory() {
+  if (kIsWeb) {
+    return Future<Directory>.value(Directory('/saturn_web'));
+  }
   return _cachedFlavorSupportDirectory ??= () async {
     final base = await getApplicationSupportDirectory();
     final directory = appBuildFlavor == 'stable'

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
@@ -250,34 +251,36 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               ),
               const SizedBox(height: 8),
             ],
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Exclusive Audio Output'),
-              subtitle: Text(
-                _exclusive
-                    ? (_exclusiveActive
-                        ? 'Active — direct hardware DAC access (system mixer bypassed)'
-                        : 'Requested — will lock selected hardware device while playing')
-                    : 'Direct hardware DAC access (ALSA hw / WASAPI Exclusive / Android AAudio)',
+            if (!kIsWeb) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Exclusive Audio Output'),
+                subtitle: Text(
+                  _exclusive
+                      ? (_exclusiveActive
+                          ? 'Active — direct hardware DAC access (system mixer bypassed)'
+                          : 'Requested — will lock selected hardware device while playing')
+                      : 'Direct hardware DAC access (ALSA hw / WASAPI Exclusive / Android AAudio)',
+                ),
+                value: _exclusive,
+                onChanged: (v) {
+                  setState(() => _exclusive = v);
+                  _applyAndSave();
+                },
               ),
-              value: _exclusive,
-              onChanged: (v) {
-                setState(() => _exclusive = v);
-                _applyAndSave();
-              },
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Bit-Perfect Bypass'),
-              subtitle: const Text(
-                'Bypasses EQ, normalization, and crossfade to preserve raw source PCM',
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Bit-Perfect Bypass'),
+                subtitle: const Text(
+                  'Bypasses EQ, normalization, and crossfade to preserve raw source PCM',
+                ),
+                value: _bitPerfect,
+                onChanged: (v) {
+                  setState(() => _bitPerfect = v);
+                  _applyAndSave();
+                },
               ),
-              value: _bitPerfect,
-              onChanged: (v) {
-                setState(() => _bitPerfect = v);
-                _applyAndSave();
-              },
-            ),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Audio Visualizer'),

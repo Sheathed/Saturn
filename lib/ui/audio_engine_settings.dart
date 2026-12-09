@@ -6,6 +6,7 @@ import 'package:get_it/get_it.dart';
 import '../service/audio_engine/saturn_audio_engine.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
+import 'audio_visualizer.dart';
 
 const List<String> kEqBandLabels = [
   '31',
@@ -38,6 +39,8 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late bool _exclusive;
   late bool _bitPerfect;
   late bool _visualizer;
+  late String _visualizerStyle;
+  late String _visualizerPlacement;
   String? _outputDevice;
   List<AudioOutputDevice> _devices = const [];
   bool _exclusiveActive = false;
@@ -73,6 +76,8 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     _exclusive = settings.enableExclusiveMode;
     _bitPerfect = settings.enableBitPerfectMode;
     _visualizer = settings.enableVisualizer;
+    _visualizerStyle = settings.visualizerStyle;
+    _visualizerPlacement = settings.visualizerPlacement;
     _outputDevice = settings.audioOutputDevice;
     _exclusiveActive = _handler?.isExclusiveActive ?? false;
     _loadOutputDevices();
@@ -110,6 +115,9 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     settings.audioOutputDevice = _outputDevice;
     settings.enableBitPerfectMode = _bitPerfect;
     settings.enableVisualizer = _visualizer;
+    settings.visualizerStyle = _visualizerStyle;
+    settings.visualizerPlacement = _visualizerPlacement;
+    notifyVisualizerConfigChanged();
     _handler?.applyAudioEngineSettings();
     _scheduleStatusRefresh();
     _saveDebounce?.cancel();
@@ -276,13 +284,57 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Audio Visualizer'),
-              subtitle: const Text('60fps real-time FFT spectrum in player'),
+              subtitle: const Text(
+                'Real-time FFT spectrum themed to your app & album art colors',
+              ),
               value: _visualizer,
               onChanged: (v) {
                 setState(() => _visualizer = v);
                 _applyAndSave();
               },
             ),
+            if (_visualizer) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('Style', style: theme.textTheme.labelMedium),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: VisualizerStyle.values.map((s) {
+                  final selected = _visualizerStyle == s.id;
+                  return ChoiceChip(
+                    label: Text(s.label),
+                    selected: selected,
+                    onSelected: (_) {
+                      setState(() => _visualizerStyle = s.id);
+                      _applyAndSave();
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('Placement', style: theme.textTheme.labelMedium),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: VisualizerPlacement.values.map((p) {
+                  final selected = _visualizerPlacement == p.id;
+                  return ChoiceChip(
+                    label: Text(p.label),
+                    selected: selected,
+                    onSelected: (_) {
+                      setState(() => _visualizerPlacement = p.id);
+                      _applyAndSave();
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+            ],
             const Divider(),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

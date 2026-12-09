@@ -18,6 +18,7 @@ import '../platform/platform_registry.dart';
 import '../platform/music_platform.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
+import 'audio_visualizer.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/cached_image.dart';
@@ -2556,6 +2557,30 @@ class _LyricsScreenState extends State<LyricsScreen>
           )
         else if (!widget.embedded && _bgGradient != null)
           Container(decoration: BoxDecoration(gradient: _bgGradient)),
+
+        // Ambient Audio Visualizer (standalone lyrics view; embedded desktop
+        // lyrics already sit over PlayerScreen's full-bleed background visualizer)
+        if (!widget.embedded)
+          ValueListenableBuilder<int>(
+            valueListenable: visualizerConfigNotifier,
+            builder: (context, _, _) {
+              final placement = VisualizerPlacement.fromId(
+                settings.visualizerPlacement,
+              );
+              if (!settings.enableVisualizer || !placement.showsInBackground) {
+                return const SizedBox.shrink();
+              }
+              return Positioned.fill(
+                child: IgnorePointer(
+                  child: SaturnAudioVisualizer(
+                    backgroundMode: true,
+                    bandCount: 40,
+                    style: VisualizerStyle.fromId(settings.visualizerStyle),
+                  ),
+                ),
+              );
+            },
+          ),
 
         // Main Lyrics Body
         Padding(

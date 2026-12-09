@@ -1086,6 +1086,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                 ),
+              ValueListenableBuilder<int>(
+                valueListenable: visualizerConfigNotifier,
+                builder: (context, _, _) {
+                  final placement = VisualizerPlacement.fromId(
+                    settings.visualizerPlacement,
+                  );
+                  if (!settings.enableVisualizer ||
+                      !placement.showsInBackground) {
+                    return const SizedBox.shrink();
+                  }
+                  return Positioned.fill(
+                    child: IgnorePointer(
+                      child: SaturnAudioVisualizer(
+                        backgroundMode: true,
+                        bandCount: 44,
+                        style: VisualizerStyle.fromId(settings.visualizerStyle),
+                      ),
+                    ),
+                  );
+                },
+              ),
               StreamBuilder<MediaItem?>(
                 stream: _displayItemStream,
                 initialData: audioHandler.mediaItem.value,
@@ -1321,13 +1342,31 @@ class PlayerScreenDesktop extends StatelessWidget {
                                   ),
                             ),
                       const SizedBox(height: 12),
-                      if (settings.enableVisualizer) ...[
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 24),
-                          child: SaturnAudioVisualizer(height: 36),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
+                      ValueListenableBuilder<int>(
+                        valueListenable: visualizerConfigNotifier,
+                        builder: (context, _, _) {
+                          final placement = VisualizerPlacement.fromId(
+                            settings.visualizerPlacement,
+                          );
+                          if (!settings.enableVisualizer ||
+                              !placement.showsInline) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              left: 24,
+                              right: 24,
+                              bottom: 8,
+                            ),
+                            child: SaturnAudioVisualizer(
+                              height: 36,
+                              style: VisualizerStyle.fromId(
+                                settings.visualizerStyle,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       const SeekBar(11, horizontalPadding: 24),
                       const SizedBox(height: 8),
                       PlaybackControls(48, horizontalPadding: 16),

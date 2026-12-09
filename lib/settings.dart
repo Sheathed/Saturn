@@ -51,6 +51,10 @@ class Settings {
   late bool enableBitPerfectMode;
   @JsonKey(defaultValue: true)
   late bool enableVisualizer;
+  @JsonKey(defaultValue: 'bars')
+  String visualizerStyle = 'bars';
+  @JsonKey(defaultValue: 'background')
+  String visualizerPlacement = 'background';
   @JsonKey(defaultValue: false)
   late bool eastereggsDisabled;
   @JsonKey(defaultValue: true)

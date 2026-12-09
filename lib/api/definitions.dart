@@ -1819,11 +1819,13 @@ class HomePage {
   }
 
   Future exists() async {
+    if (kIsWeb) return false;
     String path = await _getPath();
     return await File(path).exists();
   }
 
   Future save() async {
+    if (kIsWeb) return;
     String path = await _getPath();
     final jsonString = jsonEncode(toJson());
     // Offload file writing to background isolate
@@ -1831,6 +1833,7 @@ class HomePage {
   }
 
   Future<HomePage> load() async {
+    if (kIsWeb) return HomePage();
     String path = await _getPath();
     // Offload file reading to background isolate
     String fileContent = await compute(_readFileString, path);
@@ -1839,6 +1842,7 @@ class HomePage {
   }
 
   Future wipe() async {
+    if (kIsWeb) return;
     await File(await _getPath()).delete();
   }
 

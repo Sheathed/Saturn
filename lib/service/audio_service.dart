@@ -2408,9 +2408,11 @@ class AudioPlayerHandler {
   ) async {
     // A restored queue can contain hundreds of items. Share these platform
     // lookups instead of sending one storage and connectivity call per item.
-    final storageDirectory = Platform.isAndroid || Platform.isIOS
-        ? getExternalStorageDirectory()
-        : getFlavorSupportDirectory();
+    final storageDirectory = kIsWeb
+        ? Future<Directory?>.value(null)
+        : (Platform.isAndroid || Platform.isIOS
+            ? getExternalStorageDirectory()
+            : getFlavorSupportDirectory());
     Future<int>? cachedQualityCode;
     Future<int> qualityCode() => cachedQualityCode ??= _preferredQualityCode();
     // Resolve in chunks and yield between them. Firing hundreds of file
@@ -2541,24 +2543,28 @@ class AudioPlayerHandler {
     Future<Directory?>? storageDirectory,
     Future<int> Function()? qualityCode,
   }) async {
-    String offlinePath = '';
-    //Check if offline
-    final Directory? directory =
-        await (storageDirectory ??
-            (Platform.isAndroid || Platform.isIOS
-                ? getExternalStorageDirectory()
-                : getFlavorSupportDirectory()));
-    offlinePath = p.join(directory!.path, 'offline/');
-
     final platformId = Track.fromMediaItem(mediaItem).platformId;
-    File f = File(p.join(offlinePath, platformId, mediaItem.id));
-    final legacyFile = File(p.join(offlinePath, mediaItem.id));
-    var offlineExists = await f.exists();
-    if (!offlineExists && await legacyFile.exists()) {
-      f = legacyFile;
-      offlineExists = true;
+    File? f;
+    var offlineExists = false;
+    if (!kIsWeb) {
+      //Check if offline
+      final Directory? directory =
+          await (storageDirectory ??
+              (Platform.isAndroid || Platform.isIOS
+                  ? getExternalStorageDirectory()
+                  : getFlavorSupportDirectory()));
+      if (directory != null) {
+        final offlinePath = p.join(directory.path, 'offline/');
+        f = File(p.join(offlinePath, platformId, mediaItem.id));
+        final legacyFile = File(p.join(offlinePath, mediaItem.id));
+        offlineExists = await f.exists();
+        if (!offlineExists && await legacyFile.exists()) {
+          f = legacyFile;
+          offlineExists = true;
+        }
+      }
     }
-    if (offlineExists) {
+    if (offlineExists && f != null) {
       // Offline stream
       try {
         await downloadManager.recoverOfflineTrackMetadata(

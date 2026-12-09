@@ -32,7 +32,10 @@ class RustAudioEngine implements SaturnAudioEngine {
   AudioProcessingState _processingState = AudioProcessingState.idle;
   bool _playing = false;
   Duration _position = Duration.zero;
+  Duration _lastEmittedPosition = Duration.zero;
+  DateTime _lastEmittedAt = DateTime.now();
   Duration _bufferedPosition = Duration.zero;
+  Duration _lastEmittedBuffered = Duration.zero;
   Duration? _duration;
   double _speed = 1.0;
   double _volume = 1.0;
@@ -160,12 +163,28 @@ class RustAudioEngine implements SaturnAudioEngine {
         ref.durationMs > 0 ? Duration(milliseconds: ref.durationMs) : _duration;
     final nextSr = ref.sampleRate > 0 ? ref.sampleRate : _sampleRate;
 
+    final now = DateTime.now();
+    final expectedPos =
+        _playing && _processingState == AudioProcessingState.ready
+            ? _lastEmittedPosition +
+                Duration(
+                  milliseconds:
+                      (now.difference(_lastEmittedAt).inMilliseconds * _speed)
+                          .round(),
+                )
+            : _lastEmittedPosition;
+    final positionDiscontinuity =
+        (nextPos - expectedPos).abs() >= const Duration(milliseconds: 1200);
+    final bufferedMoved =
+        (nextBuf - _lastEmittedBuffered).abs() >= const Duration(seconds: 2);
+
     final changed =
         nextState != _processingState ||
         nextPlaying != _playing ||
-        (nextPos - _position).abs() >= const Duration(milliseconds: 200) ||
         nextDur != _duration ||
-        nextSr != _sampleRate;
+        nextSr != _sampleRate ||
+        positionDiscontinuity ||
+        bufferedMoved;
 
     _processingState = nextState;
     _playing = nextPlaying;
@@ -175,6 +194,9 @@ class RustAudioEngine implements SaturnAudioEngine {
     _sampleRate = nextSr;
 
     if (changed) {
+      _lastEmittedPosition = nextPos;
+      _lastEmittedAt = now;
+      _lastEmittedBuffered = nextBuf;
       _emitSnapshot();
     }
 

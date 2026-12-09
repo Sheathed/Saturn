@@ -7,7 +7,8 @@
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="description" content="Saturn Music Player">
-  <meta name="theme-color" content="#0E0E12">
+  <meta name="theme-color" content="#141218" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FEF7FF" media="(prefers-color-scheme: light)">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -22,12 +23,25 @@
 
   <style>
     :root {
-      --bg: #0e0e12;
-      --accent: #7c5cff;
-      --accent-soft: rgba(124, 92, 255, 0.22);
-      --accent-glow: rgba(168, 130, 255, 0.14);
-      --text: #f3f3f7;
-      --muted: rgba(243, 243, 247, 0.56);
+      --md-surface: #141218;
+      --md-surface-container: #211f26;
+      --md-surface-container-highest: #36343b;
+      --md-outline-variant: #49454f;
+      --md-primary: #d0bcff;
+      --md-on-surface: #e6e0e9;
+      --md-on-surface-variant: #cac4d0;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --md-surface: #fef7ff;
+        --md-surface-container: #f3edf7;
+        --md-surface-container-highest: #e6e0e9;
+        --md-outline-variant: #cac4d0;
+        --md-primary: #6750a4;
+        --md-on-surface: #1d1b20;
+        --md-on-surface-variant: #49454f;
+      }
     }
 
     html, body {
@@ -36,9 +50,9 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: var(--bg);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      color: var(--text);
+      background-color: var(--md-surface);
+      font-family: "Roboto", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--md-on-surface);
       -webkit-font-smoothing: antialiased;
     }
 
@@ -50,128 +64,96 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background:
-        radial-gradient(620px circle at 50% 42%, var(--accent-glow), transparent 65%),
-        radial-gradient(900px circle at 20% 85%, rgba(64, 156, 255, 0.08), transparent 60%),
-        var(--bg);
-      transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
-                  transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
-      will-change: opacity, transform;
+      gap: 24px;
+      background-color: var(--md-surface);
+      transition: opacity 280ms cubic-bezier(0.2, 0, 0, 1);
+      will-change: opacity;
     }
 
     #saturn-splash.saturn-splash-hidden {
       opacity: 0;
-      transform: scale(1.03);
       pointer-events: none;
     }
 
-    .saturn-emblem {
-      position: relative;
-      width: 132px;
-      height: 132px;
+    .m3-icon-container {
+      width: 96px;
+      height: 96px;
+      border-radius: 28px;
+      background-color: var(--md-surface-container);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 26px;
-    }
-
-    .saturn-orbit {
-      position: absolute;
-      inset: 0;
-      border-radius: 50%;
-      border: 1.5px solid rgba(255, 255, 255, 0.08);
-      border-top-color: var(--accent);
-      border-right-color: rgba(124, 92, 255, 0.45);
-      animation: saturn-spin 1.8s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
-      box-shadow: 0 0 32px var(--accent-soft);
-    }
-
-    .saturn-orbit-inner {
-      position: absolute;
-      inset: 12px;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-bottom-color: rgba(186, 164, 255, 0.6);
-      animation: saturn-spin-rev 3.1s linear infinite;
-    }
-
-    .saturn-logo {
-      width: 72px;
-      height: 72px;
-      border-radius: 20px;
-      object-fit: cover;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 24px var(--accent-soft);
-      animation: saturn-breathe 2.6s ease-in-out infinite;
-    }
-
-    .saturn-title {
-      font-size: 24px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      margin: 0 0 8px 0;
-      color: var(--text);
-    }
-
-    .saturn-status {
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--muted);
-      letter-spacing: 0.02em;
-      margin: 0 0 22px 0;
-      min-height: 18px;
-    }
-
-    .saturn-bar-track {
-      width: 180px;
-      height: 3px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.30);
       overflow: hidden;
-      position: relative;
     }
 
-    .saturn-bar-fill {
+    .m3-icon-container img {
+      width: 68px;
+      height: 68px;
+      object-fit: contain;
+    }
+
+    .m3-title {
+      margin: 0;
+      font-size: 22px;
+      line-height: 28px;
+      font-weight: 500;
+      letter-spacing: 0;
+      color: var(--md-on-surface);
+    }
+
+    /* Authentic Material 3 indeterminate LinearProgressIndicator */
+    .m3-linear-progress {
+      position: relative;
+      width: 200px;
+      height: 4px;
+      border-radius: 999px;
+      background-color: var(--md-surface-container-highest);
+      overflow: hidden;
+    }
+
+    .m3-linear-progress .m3-bar {
       position: absolute;
       top: 0;
       bottom: 0;
-      width: 42%;
+      left: 0;
+      background-color: var(--md-primary);
       border-radius: 999px;
-      background: linear-gradient(90deg, transparent, var(--accent), #b79eff, transparent);
-      animation: saturn-slide 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      transform-origin: left center;
+      will-change: left, right;
     }
 
-    @keyframes saturn-spin {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
+    .m3-linear-progress .m3-bar-1 {
+      animation: m3-indeterminate-1 2.1s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
     }
 
-    @keyframes saturn-spin-rev {
-      from { transform: rotate(360deg); }
-      to { transform: rotate(0deg); }
+    .m3-linear-progress .m3-bar-2 {
+      animation: m3-indeterminate-2 2.1s cubic-bezier(0.165, 0.84, 0.44, 1) 1.15s infinite;
     }
 
-    @keyframes saturn-breathe {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.045); }
+    @keyframes m3-indeterminate-1 {
+      0% { left: -35%; right: 100%; }
+      60% { left: 100%; right: -90%; }
+      100% { left: 100%; right: -90%; }
     }
 
-    @keyframes saturn-slide {
-      0% { left: -45%; }
-      100% { left: 105%; }
+    @keyframes m3-indeterminate-2 {
+      0% { left: -200%; right: 100%; }
+      60% { left: 107%; right: -8%; }
+      100% { left: 107%; right: -8%; }
     }
   </style>
 </head>
 <body>
-  <div id="saturn-splash" aria-label="Loading Saturn">
-    <div class="saturn-emblem">
-      <div class="saturn-orbit"></div>
-      <div class="saturn-orbit-inner"></div>
-      <img class="saturn-logo" src="icons/Icon-192.png" alt="Saturn">
+  <div id="saturn-splash" role="progressbar" aria-label="Loading Saturn">
+    <div class="m3-icon-container">
+      <img src="icons/Icon-192.png" alt="Saturn">
     </div>
-    <h1 class="saturn-title">SATURN</h1>
-    <p id="saturn-splash-status" class="saturn-status">Connecting to Saturn…</p>
-    <div class="saturn-bar-track">
-      <div class="saturn-bar-fill"></div>
+    <h1 class="m3-title">Saturn</h1>
+    <div class="m3-linear-progress">
+      <div class="m3-bar m3-bar-1"></div>
+      <div class="m3-bar m3-bar-2"></div>
     </div>
   </div>
 
@@ -186,18 +168,10 @@
         el.classList.add('saturn-splash-hidden');
         setTimeout(function () {
           if (el && el.parentNode) el.parentNode.removeChild(el);
-        }, 420);
+        }, 300);
       }
 
       window.addEventListener('flutter-first-frame', dismissSplash);
-
-      // Update status subtly if loading takes a couple seconds
-      setTimeout(function () {
-        var s = document.getElementById('saturn-splash-status');
-        if (s && !dismissed) s.textContent = 'Starting audio engine…';
-      }, 1800);
-
-      // Expose manual hook so Flutter can also dismiss explicitly if needed
       window.__saturnDismissSplash = dismissSplash;
     })();
   </script>

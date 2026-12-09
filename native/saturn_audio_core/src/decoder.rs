@@ -154,8 +154,16 @@ impl DecodedDeck {
     }
 
     pub fn set_target_sample_rate(&self, sr: u32, bit_perfect: bool) {
-        self.target_sample_rate.store(sr.max(8000), Ordering::Relaxed);
+        let clamped = sr.max(8000);
+        let prev = self.target_sample_rate.swap(clamped, Ordering::Relaxed);
         self.bit_perfect.store(bit_perfect, Ordering::Relaxed);
+        if prev != clamped {
+            // Flush any PCM already buffered at the previous sample rate so it
+            // isn't played back at the wrong pitch/speed (e.g. 48kHz PCM on a
+            // 44.1kHz bit-perfect AAudio stream).
+            let cur_ms = self.position_ms();
+            self.request_seek(cur_ms);
+        }
     }
 
     pub fn effective_loudness_db(&self) -> Option<f32> {

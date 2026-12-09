@@ -67,6 +67,12 @@ class RPCButton {
 
 enum DiscordActivityType { playing, streaming, listening, watching, competing }
 
+/// Controls what Discord shows in the member list after "Listening to ...":
+/// - [name] (`0`): "Listening to Saturn"
+/// - [state] (`1`): "Listening to <artist>"
+/// - [details] (`2`): "Listening to <song title>"
+enum DiscordStatusDisplayType { name, state, details }
+
 class DiscordPresenceActivity {
   final String? details;
   final String? state;
@@ -74,6 +80,7 @@ class DiscordPresenceActivity {
   final RPCAssets? assets;
   final List<RPCButton>? buttons;
   final DiscordActivityType activityType;
+  final DiscordStatusDisplayType statusDisplayType;
 
   const DiscordPresenceActivity({
     this.details,
@@ -82,6 +89,7 @@ class DiscordPresenceActivity {
     this.assets,
     this.buttons,
     this.activityType = DiscordActivityType.listening,
+    this.statusDisplayType = DiscordStatusDisplayType.details,
   });
 
   int get _typeCode {
@@ -99,8 +107,22 @@ class DiscordPresenceActivity {
     }
   }
 
+  int get _statusDisplayTypeCode {
+    switch (statusDisplayType) {
+      case DiscordStatusDisplayType.name:
+        return 0;
+      case DiscordStatusDisplayType.state:
+        return 1;
+      case DiscordStatusDisplayType.details:
+        return 2;
+    }
+  }
+
   Map<String, dynamic> toJson() {
-    final map = <String, dynamic>{'type': _typeCode};
+    final map = <String, dynamic>{
+      'type': _typeCode,
+      'status_display_type': _statusDisplayTypeCode,
+    };
     if (details != null && details!.isNotEmpty) map['details'] = details;
     if (state != null && state!.isNotEmpty) map['state'] = state;
     if (timestamps != null) {

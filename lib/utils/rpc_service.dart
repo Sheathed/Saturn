@@ -84,6 +84,7 @@ class DiscordRPCService {
         ),
       ],
       activityType: DiscordActivityType.listening,
+      statusDisplayType: DiscordStatusDisplayType.details,
     );
     await _backend.setActivity(activity);
   }

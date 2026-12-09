@@ -544,6 +544,19 @@ class SaturnPlaylistPlayer {
       _loadingTrack = true;
       _streamRecoveryAttempts = 0;
       _pendingInitialPosition = Duration.zero;
+      _processingStateSubject.add(AudioProcessingState.loading);
+      _positionSubject.add(startPos);
+      _playerEventSubject.add(
+        SaturnPlayerEvent(
+          processingState: AudioProcessingState.loading,
+          playing: _desiredPlaying,
+          position: startPos,
+          bufferedPosition: Duration.zero,
+          duration: _sources[_currentIndex!].tag.duration,
+          speed: _speed,
+          currentIndex: _currentIndex,
+        ),
+      );
       final fresh = await _resolveFreshSource(_currentIndex!);
       if (_disposed || gen != _loadGeneration) return;
       _loadingTrack = false;

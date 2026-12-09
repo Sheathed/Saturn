@@ -11,6 +11,7 @@ import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../../utils/format_utils.dart';
 import '../../utils/json_isolate.dart';
+import '../../utils/web_backend.dart';
 import '../stream_provider.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_music_javascript.dart';
@@ -244,7 +245,7 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     return YoutubeExplode(
       httpClient: YoutubeHttpClient(
         _AuthenticatedHttpClient(
-          http.Client(),
+          WebBackend.createHttpClient(),
           authenticated ? _cookieGetter : null,
           authenticated ? _visitorDataGetter : null,
         ),

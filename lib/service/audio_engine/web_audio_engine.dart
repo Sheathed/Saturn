@@ -183,6 +183,35 @@ class WebAudioEngine implements SaturnAudioEngine {
       }).toJS,
     );
 
+    el.addEventListener(
+      'playing',
+      ((web.Event _) {
+        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        if (!isActive || _disposed) return;
+        _playing = true;
+        if (_processingState != AudioProcessingState.ready) {
+          _processingState = AudioProcessingState.ready;
+        }
+        _emitSnapshot();
+      }).toJS,
+    );
+
+    el.addEventListener(
+      'timeupdate',
+      ((web.Event _) {
+        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        if (!isActive || _disposed) return;
+        if (!el.paused &&
+            el.readyState >= 3 &&
+            (_processingState == AudioProcessingState.loading ||
+                _processingState == AudioProcessingState.buffering)) {
+          _playing = true;
+          _processingState = AudioProcessingState.ready;
+          _emitSnapshot();
+        }
+      }).toJS,
+    );
+
     return el;
   }
 

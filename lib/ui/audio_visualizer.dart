@@ -159,7 +159,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
         _peaks[i] = math.max(0.0, _peaks[i] - peakFall);
       }
     }
-    _phase = (_phase + 0.014 * dtScale) % (math.pi * 2);
+    _phase += 0.014 * dtScale;
     setState(() {
       _frameTick++;
     });

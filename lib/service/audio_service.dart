@@ -2133,7 +2133,9 @@ class AudioPlayerHandler {
     Logger.root.info('starting Saturn unified Rust audio engine...');
     configureDesktopAudioPlayer();
 
-    _player = SaturnPlaylistPlayer();
+    _player = SaturnPlaylistPlayer(
+      sourceResolver: (item) => _getTrackAudioSource(item),
+    );
     await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
     await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
     await _loadEmptyPlaylist();
@@ -3125,6 +3127,7 @@ class AudioPlayerHandler {
         sources,
         initialIndex: target,
         initialPosition: position,
+        preload: false,
       );
       queue.add(List.unmodifiable(currentQueue));
     } catch (_) {

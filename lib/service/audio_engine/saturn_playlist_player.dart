@@ -59,12 +59,19 @@ class SaturnSequenceState {
 class SaturnPlaylistPlayer {
   final SaturnAudioEngine engine;
 
+  /// Optional fresh-source resolver invoked right before playback opens a
+  /// track (resolves by `(platformId, id)` or local offline file path so
+  /// restored/paused tracks never hit expired stream URLs).
+  final Future<SaturnAudioSource?> Function(MediaItem item)? sourceResolver;
+
   final List<SaturnAudioSource> _sources = [];
   int? _currentIndex;
   LoopMode _loopMode = LoopMode.off;
   double _volume = 1.0;
   double _speed = 1.0;
   bool _disposed = false;
+  bool _deckLoaded = false;
+  Duration _pendingInitialPosition = Duration.zero;
 
   final _playerEventSubject = BehaviorSubject<SaturnPlayerEvent>.seeded(
     const SaturnPlayerEvent(),
@@ -80,7 +87,7 @@ class SaturnPlaylistPlayer {
 
   final List<StreamSubscription<dynamic>> _subs = [];
 
-  SaturnPlaylistPlayer({SaturnAudioEngine? engine})
+  SaturnPlaylistPlayer({SaturnAudioEngine? engine, this.sourceResolver})
     : engine = engine ?? HybridAudioEngine();
 
   Future<void> initialize({required String appTitle, String? appId}) async {
@@ -167,8 +174,14 @@ class SaturnPlaylistPlayer {
 
   int? get currentIndex => _currentIndex;
   bool get playing => engine.playing;
-  AudioProcessingState get processingState => engine.processingState;
-  Duration get position => engine.position;
+  AudioProcessingState get processingState =>
+      !_deckLoaded && _currentIndex != null
+          ? AudioProcessingState.ready
+          : engine.processingState;
+  Duration get position =>
+      !_deckLoaded && _currentIndex != null
+          ? _pendingInitialPosition
+          : engine.position;
   Duration get bufferedPosition => engine.bufferedPosition;
   Duration? get duration => engine.duration ?? audioSource?.tag.duration;
   double get speed => _speed;
@@ -199,11 +212,27 @@ class SaturnPlaylistPlayer {
     return null;
   }
 
+  Future<SaturnAudioSource> _resolveFreshSource(int index) async {
+    final existing = _sources[index];
+    final resolver = sourceResolver;
+    if (resolver != null) {
+      try {
+        final fresh = await resolver(existing.tag);
+        if (fresh != null && index < _sources.length) {
+          _sources[index] = fresh;
+          return fresh;
+        }
+      } catch (_) {}
+    }
+    return existing;
+  }
+
   Future<void> _syncNextDeck() async {
-    if (_disposed) return;
+    if (_disposed || !_deckLoaded) return;
     final nextIdx = _computeNextIndex();
     if (nextIdx != null && nextIdx >= 0 && nextIdx < _sources.length) {
-      await engine.setNextTrack(_sources[nextIdx]);
+      final fresh = await _resolveFreshSource(nextIdx);
+      await engine.setNextTrack(fresh);
     } else {
       await engine.setNextTrack(null);
     }
@@ -221,6 +250,8 @@ class SaturnPlaylistPlayer {
 
     if (_sources.isEmpty) {
       _currentIndex = null;
+      _deckLoaded = false;
+      _pendingInitialPosition = Duration.zero;
       _currentIndexSubject.add(null);
       await engine.stop();
       return;
@@ -232,12 +263,34 @@ class SaturnPlaylistPlayer {
     _durationSubject.add(_sources[clampedIdx].tag.duration);
 
     if (preload) {
+      _deckLoaded = true;
+      _pendingInitialPosition = Duration.zero;
+      final fresh = await _resolveFreshSource(clampedIdx);
       await engine.setTrack(
-        _sources[clampedIdx],
+        fresh,
         initialPosition: initialPosition,
         autoPlay: false,
       );
       await _syncNextDeck();
+    } else {
+      // Lazy restore (e.g. app startup): keep paused at initialPosition with
+      // zero network I/O until the user actually presses Play.
+      _deckLoaded = false;
+      _pendingInitialPosition = initialPosition;
+      await engine.stop();
+      _processingStateSubject.add(AudioProcessingState.ready);
+      _positionSubject.add(initialPosition);
+      _playerEventSubject.add(
+        SaturnPlayerEvent(
+          processingState: AudioProcessingState.ready,
+          playing: false,
+          position: initialPosition,
+          bufferedPosition: Duration.zero,
+          duration: _sources[clampedIdx].tag.duration,
+          speed: _speed,
+          currentIndex: _currentIndex,
+        ),
+      );
     }
   }
 
@@ -317,8 +370,14 @@ class SaturnPlaylistPlayer {
   Future<void> play() async {
     if (_currentIndex != null &&
         _currentIndex! < _sources.length &&
-        engine.processingState == AudioProcessingState.idle) {
-      await engine.setTrack(_sources[_currentIndex!], autoPlay: true);
+        (!_deckLoaded ||
+            engine.processingState == AudioProcessingState.idle ||
+            engine.processingState == AudioProcessingState.error)) {
+      final startPos = _pendingInitialPosition;
+      _deckLoaded = true;
+      _pendingInitialPosition = Duration.zero;
+      final fresh = await _resolveFreshSource(_currentIndex!);
+      await engine.setTrack(fresh, initialPosition: startPos, autoPlay: true);
       await _syncNextDeck();
       return;
     }
@@ -327,7 +386,11 @@ class SaturnPlaylistPlayer {
 
   Future<void> pause() => engine.pause();
 
-  Future<void> stop() => engine.stop();
+  Future<void> stop() {
+    _deckLoaded = false;
+    _pendingInitialPosition = Duration.zero;
+    return engine.stop();
+  }
 
   Future<void> seek(Duration? position, {int? index}) async {
     final targetPos = position ?? Duration.zero;
@@ -336,12 +399,31 @@ class SaturnPlaylistPlayer {
       _currentIndex = index;
       _currentIndexSubject.add(_currentIndex);
       _durationSubject.add(_sources[index].tag.duration);
+      _deckLoaded = true;
+      _pendingInitialPosition = Duration.zero;
+      final fresh = await _resolveFreshSource(index);
       await engine.setTrack(
-        _sources[index],
+        fresh,
         initialPosition: targetPos,
         autoPlay: wasPlaying,
       );
       await _syncNextDeck();
+      return;
+    }
+    if (!_deckLoaded && _currentIndex != null) {
+      _pendingInitialPosition = targetPos;
+      _positionSubject.add(targetPos);
+      _playerEventSubject.add(
+        SaturnPlayerEvent(
+          processingState: AudioProcessingState.ready,
+          playing: false,
+          position: targetPos,
+          bufferedPosition: Duration.zero,
+          duration: duration,
+          speed: _speed,
+          currentIndex: _currentIndex,
+        ),
+      );
       return;
     }
     await engine.seek(targetPos);

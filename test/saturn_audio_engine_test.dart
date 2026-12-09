@@ -65,6 +65,42 @@ void main() {
 
       await player.dispose();
     });
+
+    test('lazy startup restore stays ready and resolves fresh source on play', () async {
+      int resolveCalls = 0;
+      final player = SaturnPlaylistPlayer(
+        sourceResolver: (item) async {
+          resolveCalls++;
+          return SaturnAudioSource(
+            uri: Uri.parse('https://fresh.example.com/${item.id}.flac'),
+            tag: item,
+          );
+        },
+      );
+      final stale = SaturnAudioSource(
+        uri: Uri.parse('https://expired.example.com/1.flac'),
+        tag: const MediaItem(id: '1', title: 'Restored Track'),
+      );
+
+      await player.setAudioSources(
+        [stale],
+        initialIndex: 0,
+        initialPosition: const Duration(seconds: 42),
+        preload: false,
+      );
+      expect(player.processingState, AudioProcessingState.ready);
+      expect(player.position, const Duration(seconds: 42));
+      expect(resolveCalls, 0);
+
+      await player.play();
+      expect(resolveCalls, 1);
+      expect(
+        player.audioSource?.uri.toString(),
+        'https://fresh.example.com/1.flac',
+      );
+
+      await player.dispose();
+    });
   });
 
   group('DiscordPresenceActivity', () {

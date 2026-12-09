@@ -168,18 +168,27 @@ impl AudioMixer {
     }
 
     pub fn snapshot(&self) -> MixerStateSnapshot {
-        let (pos, buf, dur, sr) = if let Some(ref a) = self.deck_a {
+        let (pos, buf, dur, sr, effective_state) = if let Some(ref a) = self.deck_a {
+            let mut st = self.processing_state;
+            if st == ProcessingState::Loading || st == ProcessingState::Buffering {
+                if a.failed.try_lock().map(|g| g.is_some()).unwrap_or(false) {
+                    st = ProcessingState::Error;
+                } else if a.ready.load(Ordering::Acquire) {
+                    st = ProcessingState::Ready;
+                }
+            }
             (
                 a.position_ms(),
                 a.buffered_ms.load(Ordering::Relaxed),
                 a.duration_ms.load(Ordering::Relaxed),
                 a.sample_rate.load(Ordering::Relaxed),
+                st,
             )
         } else {
-            (0, 0, 0, self.sample_rate)
+            (0, 0, 0, self.sample_rate, self.processing_state)
         };
         MixerStateSnapshot {
-            processing_state: self.processing_state,
+            processing_state: effective_state,
             playing: self.playing,
             position_ms: pos,
             buffered_ms: buf,

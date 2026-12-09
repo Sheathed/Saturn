@@ -34,6 +34,7 @@ import '../settings.dart';
 import '../platform/platform_registry.dart';
 import '../platform/platform_settings.dart';
 import '../lyrics/lyrics_registry.dart';
+import '../ui/audio_engine_settings.dart';
 import '../ui/login_screen.dart';
 import '../translations.i18n.dart';
 import '../ui/downloads_screen.dart';
@@ -1881,31 +1882,34 @@ class _GeneralSettingsState extends State<GeneralSettings> {
             ),
             leading: const Icon(Icons.lock),
           ),
-          if (Platform.isAndroid)
-            ListTile(
-              title: Text('Enable equalizer'.i18n),
-              subtitle: Text(
-                'Might enable some equalizer apps to work. Requires restart of Saturn'
-                    .i18n,
-              ),
-              leading: const Icon(Icons.equalizer),
-              trailing: Switch(
-                value: settings.enableEqualizer,
-                onChanged: (v) async {
-                  setState(() => settings.enableEqualizer = v);
-                  settings.save();
-                },
-              ),
+          ListTile(
+            title: const Text('Audio Engine & DSP'),
+            subtitle: const Text(
+              '10-band EQ, crossfade, loudness normalization, exclusive mode & visualizer',
             ),
+            leading: const Icon(Icons.equalizer),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => const AudioEngineDspSheet(),
+              );
+            },
+          ),
           ListTile(
             title: Text('Proxy'.i18n),
             subtitle: Text(settings.proxyAddress ?? 'Not set'.i18n),
             leading: const Icon(Icons.language),
             onTap: _editProxy,
           ),
-          if (!Platform.isAndroid && !Platform.isIOS)
+          if (!Platform.isIOS)
             ListTile(
               title: Text('Enable Discord RPC'.i18n),
+              subtitle:
+                  Platform.isAndroid
+                      ? const Text('Uses local Discord app (no OAuth required)')
+                      : null,
               leading: const Icon(Icons.discord),
               trailing: Switch(
                 value: settings.enableDiscordRPC,

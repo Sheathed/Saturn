@@ -7,17 +7,11 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:audio_service/audio_service.dart';
-import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
-import 'package:audio_service_mpris/audio_service_mpris.dart';
-import 'package:audio_session/audio_session.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_discord_rpc/flutter_discord_rpc.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -25,6 +19,11 @@ import 'package:rxdart/rxdart.dart';
 import 'package:scrobblenaut/scrobblenaut.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:saturn/utils/rpc_service.dart';
+
+import 'audio_engine/saturn_audio_engine.dart';
+import 'audio_engine/saturn_playlist_player.dart';
+import 'saturn_audio_models.dart';
+export 'saturn_audio_models.dart';
 
 import '../api/cache.dart';
 import '../api/download.dart';
@@ -45,39 +44,7 @@ import '../utils/mediaitem_converter.dart';
 import '../utils/format_utils.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
-  AudioPlayerHandler? handler;
-  if (Platform.isLinux) {
-    AudioServiceMpris.init(
-      dBusName: 'Saturn',
-      identity: 'Saturn',
-      desktopEntry: 's.s.saturn',
-      canGoNext: true,
-      canGoPrevious: true,
-      canPlay: true,
-      canPause: true,
-      canControl: true,
-      onRaiseRequest: () => unawaited(_raiseWindowFromMpris()),
-      onQuitRequest: () => unawaited(_quitFromMpris()),
-    );
-  }
-  handler = await AudioService.init(
-    builder: () => AudioPlayerHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 's.s.saturn.audio',
-      androidNotificationChannelName: 'Saturn',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
-      androidNotificationClickStartsActivity: true,
-      androidNotificationChannelDescription: 'Saturn',
-      androidNotificationIcon: 'drawable/ic_logo',
-      androidResumeOnClick: true,
-      // Keep session artwork small enough for MediaSession clients such as
-      // Wear OS, which receive the artwork bitmap through the session bundle.
-      artDownscaleWidth: 384,
-      artDownscaleHeight: 384,
-    ),
-  );
-  return handler;
+  return AudioPlayerHandler();
 }
 
 Future<void> _raiseWindowFromMpris() async {
@@ -141,8 +108,16 @@ class RadioState {
       );
 }
 
-class AudioPlayerHandler extends BaseAudioHandler
-    with QueueHandler, SeekHandler {
+class AudioPlayerHandler {
+  final BehaviorSubject<PlaybackState> playbackState =
+      BehaviorSubject<PlaybackState>.seeded(PlaybackState());
+  final BehaviorSubject<List<MediaItem>> queue =
+      BehaviorSubject<List<MediaItem>>.seeded(const []);
+  final BehaviorSubject<MediaItem?> mediaItem =
+      BehaviorSubject<MediaItem?>.seeded(null);
+  final BehaviorSubject<String> queueTitle = BehaviorSubject<String>.seeded('');
+  StreamSubscription<OsMediaControlEvent>? _osControlSub;
+
   AudioPlayerHandler() {
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       if (results.any((result) => result != ConnectivityResult.none)) {
@@ -212,9 +187,38 @@ class AudioPlayerHandler extends BaseAudioHandler
   // Completes when the saved queue has been loaded (or when it's confirmed there is none).
   final Completer<void> _queueReadyCompleter = Completer<void>();
   bool get isQueueReady => _queueReadyCompleter.isCompleted;
-  late AudioPlayer _player;
+  late SaturnPlaylistPlayer _player;
 
-  AudioPlayer get player => _player;
+  SaturnPlaylistPlayer get player => _player;
+
+  /// Applies crossfade, loudness normalization, 10-band EQ, exclusive mode,
+  /// and bit-perfect settings to Saturn's native Rust / Android audio engine.
+  Future<void> applyAudioEngineSettings() async {
+    if (!_playerInitializedCompleter.isCompleted) return;
+    final eng = _player.engine;
+    await eng.setCrossfadeSeconds(settings.crossfadeSeconds);
+    await eng.setNormalization(
+      enabled: settings.enableNormalization,
+      targetLufs: settings.normalizationTargetLufs,
+    );
+    await eng.setEqualizer(
+      enabled: settings.enableEqualizer,
+      bandGainsDb:
+          settings.equalizerBands.length == 10
+              ? settings.equalizerBands
+              : List<double>.filled(10, 0.0),
+    );
+    await eng.setBitPerfectMode(settings.enableBitPerfectMode);
+    await eng.setExclusiveMode(settings.enableExclusiveMode);
+  }
+
+  /// Zero-latency 60fps FFT spectrum bands (`0.0..1.0`) for the audio visualizer.
+  List<double> getVisualizerBands({int bandCount = 32}) {
+    if (!_playerInitializedCompleter.isCompleted) {
+      return List<double>.filled(bandCount.clamp(1, 64), 0.0);
+    }
+    return _player.engine.getVisualizerBands(bandCount: bandCount);
+  }
 
   /// The queue item may not contain a duration even after the player has
   /// loaded the stream. Prefer its metadata when valid, then use the duration
@@ -351,15 +355,15 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   void _updateRadioPlayoutClock({
     bool? playing,
-    ProcessingState? processingState,
+    AudioProcessingState? processingState,
   }) {
     if (_radioStreamPositionZero == null) return;
     final active = playing ?? _player.playing;
     final state = processingState ?? _player.processingState;
-    if (state == ProcessingState.buffering && active) {
+    if (state == AudioProcessingState.buffering && active) {
       _radioReanchorAfterBuffering = true;
     }
-    if (active && state == ProcessingState.ready) {
+    if (active && state == AudioProcessingState.ready) {
       if (_radioReanchorAfterBuffering) {
         // A resumed live stream should use the station's current live time,
         // rather than wait for the player's stale position to catch up.
@@ -400,7 +404,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   bool _captureRadioStreamClock() {
     if (!isRadio) return false;
-    if (!_player.playing || _player.processingState != ProcessingState.ready) {
+    if (!_player.playing || _player.processingState != AudioProcessingState.ready) {
       return false;
     }
     if (_radioStreamPositionZero != null) return false;
@@ -485,7 +489,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
     }
 
-    final sources = List<AudioSource>.of(_player.audioSources);
+    final sources = List<SaturnAudioSource>.of(_player.audioSources);
     final loadedCount = math.min(sources.length, currentQueue.length);
     final indexesToReplace = <int>[];
     for (var index = 0; index < loadedCount; index++) {
@@ -493,7 +497,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       final source = sources[index];
       if (queuedTrack.id == track.id &&
           queuedTrack.platformId == track.platformId &&
-          source is UriAudioSource &&
+          source is SaturnAudioSource &&
           source.uri.scheme.toLowerCase() == 'file') {
         indexesToReplace.add(index);
       }
@@ -513,7 +517,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         );
         if (requestId != _playRequestId) return;
         if (replacement == null) continue;
-        if (replacement is UriAudioSource && replacement.tag is MediaItem) {
+        if (replacement is SaturnAudioSource && replacement.tag is MediaItem) {
           currentQueue[replacementIndex] = replacement.tag as MediaItem;
         }
         sources[replacementIndex] = replacement;
@@ -897,7 +901,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       final audibleTime = _radioAudibleTime;
       if (currentState.nowPlaying?.id != track.id &&
           _player.playing &&
-          _player.processingState == ProcessingState.ready &&
+          _player.processingState == AudioProcessingState.ready &&
           audibleTime != null &&
           audibleTime.isBefore(start) &&
           !start.isAfter(DateTime.now().toUtc())) {
@@ -1008,7 +1012,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   Future<void>? _disposeRequest;
   Future<void> _playCommandTail = Future<void>.value();
-  Future<List<AudioSource>>? _pendingQueueSources;
+  Future<List<SaturnAudioSource>>? _pendingQueueSources;
   int _queueGeneration = 0;
   int _nextTrackPrefetchGeneration = -1;
   final Map<String, ({DateTime? expiresAt, bool failed})>
@@ -1025,8 +1029,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   int _lastSavedPositionMs = 0;
   int _lastSavedQueueIndex = -1;
 
-  AndroidEqualizer equalizer = AndroidEqualizer();
-
   Future<void> _init() async {
     if (Platform.isAndroid) await _androidRuntimeReady.future;
     await _startSession();
@@ -1042,12 +1044,64 @@ class AudioPlayerHandler extends BaseAudioHandler
       });
     });
     _playerInitializedCompleter.complete();
+    unawaited(applyAudioEngineSettings());
+
+    // Subscribe to unified OS media control events (souvlaki on Desktop, Media3 on Android)
+    _osControlSub?.cancel();
+    _osControlSub = _player.osControlEvents.listen((event) {
+      switch (event.action) {
+        case OsMediaControlAction.play:
+          unawaited(play());
+          break;
+        case OsMediaControlAction.pause:
+          unawaited(pause());
+          break;
+        case OsMediaControlAction.togglePlayPause:
+          if (playbackState.value.playing) {
+            unawaited(pause());
+          } else {
+            unawaited(play());
+          }
+          break;
+        case OsMediaControlAction.stop:
+          unawaited(stop());
+          break;
+        case OsMediaControlAction.next:
+          unawaited(skipToNext());
+          break;
+        case OsMediaControlAction.previous:
+          unawaited(skipToPrevious());
+          break;
+        case OsMediaControlAction.seek:
+          if (event.seekPosition != null) {
+            unawaited(seek(event.seekPosition!));
+          }
+          break;
+        case OsMediaControlAction.raiseWindow:
+          unawaited(_raiseWindowFromMpris());
+          break;
+        case OsMediaControlAction.quit:
+          unawaited(_quitFromMpris());
+          break;
+      }
+    });
 
     // Keep podcast speed as a preference, and apply it only while an episode
     // is active. Serialize updates so a delayed setSpeed from the previous
     // item cannot override the speed for the newly selected item.
     mediaItem.listen((item) {
       _schedulePlaybackSpeedForCurrentItem();
+      if (item != null && _playerInitializedCompleter.isCompleted) {
+        unawaited(
+          _player.engine.updateOsMediaMetadata(
+            title: item.title,
+            artist: item.artist,
+            album: item.album,
+            artUrl: item.artUri?.toString(),
+            duration: item.duration,
+          ),
+        );
+      }
       if (_radioStateSubject.value != null &&
           (item == null || !isRadioItem(item))) {
         _stopRadioPolling();
@@ -1098,7 +1152,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       _captureRadioStreamClock();
       _updateRadioPlayoutClock(
         playing: event.playing,
-        processingState: event.playbackEvent.processingState,
+        processingState: event.processingState,
       );
       _broadcastState(event);
     }, onError: _playbackError);
@@ -1119,7 +1173,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     // its source. Reapply on ready so loading a normal track cannot restore a
     // podcast's old speed after the earlier reset.
     _player.processingStateStream.listen((state) {
-      if (state == ProcessingState.ready) {
+      if (state == AudioProcessingState.ready) {
         _schedulePlaybackSpeedForCurrentItem();
       }
     });
@@ -1160,10 +1214,10 @@ class AudioPlayerHandler extends BaseAudioHandler
         unawaited(_loadMoreAtQueueEnd());
       }
       // With just_audio's concatenated sources, a seamless track boundary can
-      // change currentIndex without emitting another ProcessingState.ready.
+      // change currentIndex without emitting another AudioProcessingState.ready.
       // Refresh the active stream details here as well so the quality badge
       // is populated for naturally advanced tracks.
-      if (_player.processingState == ProcessingState.ready) {
+      if (_player.processingState == AudioProcessingState.ready) {
         _onSelectedSourceReady(queueIndex);
       }
     });
@@ -1215,20 +1269,14 @@ class AudioPlayerHandler extends BaseAudioHandler
       Logger.root.fine(
         'AudioService: _player processingStateStream emitted: $state (repeatMode=${playbackState.value.repeatMode}, handlingCompletion=$_isHandlingCompletion)',
       );
-      if (state == ProcessingState.ready) {
+      if (state == AudioProcessingState.ready) {
         // A damaged stream may briefly become ready after each retry. Keep
         // its retry budget until a different track is selected.
         _onSelectedSourceReady(currentIndex);
       }
-      if (state == ProcessingState.completed) {
+      if (state == AudioProcessingState.completed) {
         _handlePlayerCompleted();
       }
-    });
-
-    _player.androidAudioSessionIdStream.listen((session) {
-      if (!settings.enableEqualizer && Platform.isAndroid) return;
-
-      equalizer.setEnabled(false);
     });
 
     // Throttle position updates to avoid spamming the main thread
@@ -1240,7 +1288,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       // Safety net: if the completed event was dropped (e.g. it raced the
       // arming of the new source), pick the track end up on the next tick.
-      if (_player.processingState == ProcessingState.completed) {
+      if (_player.processingState == AudioProcessingState.completed) {
         _handlePlayerCompleted();
       }
       if (mediaItem.value == null || !playbackState.value.playing) {
@@ -1376,7 +1424,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
   }
 
-  @override
   Future<void> play() async {
     Logger.root.info('AudioService: play callback received');
     // A cold Android media-resumption callback can arrive while _init is still
@@ -1416,7 +1463,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       await _playTrackAtIndex(currentIndex, autoPlay: true);
       return;
     }
-    if (_player.processingState == ProcessingState.completed ||
+    if (_player.processingState == AudioProcessingState.completed ||
         _playerAtTrackEnd()) {
       await _playTrackAtIndex(
         currentIndex,
@@ -1428,7 +1475,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     unawaited(_player.play());
   }
 
-  @override
   Future<void> playFromMediaId(
     String mediaId, [
     Map<String, dynamic>? extras,
@@ -1490,13 +1536,11 @@ class AudioPlayerHandler extends BaseAudioHandler
   ///
   /// audio_service exposes prepare and prepareFromMediaId as distinct resume
   /// callbacks. Restore the queue before Android asks the handler to play.
-  @override
   Future<void> prepare() async {
     Logger.root.info('AudioService: prepare() called (media resumption)');
     await _ensureQueueLoaded();
   }
 
-  @override
   Future<void> prepareFromMediaId(
     String mediaId, [
     Map<String, dynamic>? extras,
@@ -1530,7 +1574,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> playMediaItem(MediaItem mediaItem) async {
     final track = Track.fromMediaItem(mediaItem);
     await playFromTrackList(
@@ -1550,7 +1593,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _queueReadyCompleter.future;
   }
 
-  @override
   Future<void> pause() async {
     final isRadioActive = isRadioItem(mediaItem.value) || isRadio;
     _playbackRequested = false;
@@ -1583,7 +1625,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     unawaited(_saveQueueToFile());
   }
 
-  @override
   Future<void> stop() async {
     _playbackRequested = false;
     Logger.root.info('stopping player');
@@ -1596,11 +1637,16 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     await _saveQueueToFile(flush: true);
     await _player.stop();
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!Platform.isIOS) {
       final rpc = await DiscordRPCService.getInstance();
-      rpc.clearRPC();
+      unawaited(rpc.clearRPC());
     }
-    await super.stop();
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: false,
+        processingState: AudioProcessingState.idle,
+      ),
+    );
     Logger.root.info('queue saved');
   }
 
@@ -1613,12 +1659,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     return (position);
   }
 
-  @override
   Future<void> addQueueItem(MediaItem mediaItem) async {
     await addQueueItems([mediaItem]);
   }
 
-  @override
   Future<void> addQueueItems(List<MediaItem> mediaItems) =>
       _addQueueItems(mediaItems);
 
@@ -1672,13 +1716,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> insertQueueItem(int index, MediaItem mediaItem) async {
     if (index == -1) index = currentIndex + 1;
     index = index.clamp(0, currentQueue.length);
     final source = await _getTrackAudioSource(mediaItem);
     if (source == null) return;
-    final updatedItem = source is UriAudioSource && source.tag is MediaItem
+    final updatedItem = source is SaturnAudioSource && source.tag is MediaItem
         ? source.tag as MediaItem
         : mediaItem;
     _rearranging = true;
@@ -1719,7 +1762,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> updateQueue(List<MediaItem> queue) async {
     _queueGeneration++;
     _pendingQueueSources = null;
@@ -1769,7 +1811,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await removeSavedQueueFile();
   }
 
-  @override
   Future<void> removeQueueItem(MediaItem mediaItem) async {
     final idx = currentQueue.indexOf(mediaItem);
     if (idx != -1) {
@@ -1777,7 +1818,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> removeQueueItemAt(int index) async {
     if (index < 0 || index >= currentQueue.length) return;
     _rearranging = true;
@@ -1843,15 +1883,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> skipToNext() async {
     if (currentQueue.isEmpty) return;
     final nextIndex = currentIndex + 1;
     if (nextIndex < currentQueue.length &&
         _playerQueueCanSeekTo(nextIndex) &&
         _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
+        _player.processingState != AudioProcessingState.idle &&
+        _player.processingState != AudioProcessingState.loading) {
       _playbackRequested = true;
       await _player.seekToNext();
       _addToHistory(currentQueue[nextIndex]);
@@ -1865,8 +1904,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (playbackState.value.repeatMode == AudioServiceRepeatMode.all &&
         _playerQueueCanSeekTo(0) &&
         _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
+        _player.processingState != AudioProcessingState.idle &&
+        _player.processingState != AudioProcessingState.loading) {
       _playbackRequested = true;
       await _player.seek(Duration.zero, index: 0);
       _addToHistory(currentQueue.first);
@@ -1887,12 +1926,11 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> skipToPrevious() async {
     if (currentQueue.isEmpty) return;
     if (_player.position.inSeconds > 5 &&
-        _player.processingState != ProcessingState.idle) {
-      if (_player.processingState == ProcessingState.loading) {
+        _player.processingState != AudioProcessingState.idle) {
+      if (_player.processingState == AudioProcessingState.loading) {
         await _playTrackAtIndex(currentIndex, autoPlay: true);
       } else {
         await _player.seek(Duration.zero);
@@ -1906,8 +1944,8 @@ class AudioPlayerHandler extends BaseAudioHandler
         : 0;
     if (_playerQueueCanSeekTo(previousIndex) &&
         _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
+        _player.processingState != AudioProcessingState.idle &&
+        _player.processingState != AudioProcessingState.loading) {
       _playbackRequested = true;
       if (currentIndex == 0 && previousIndex == currentQueue.length - 1) {
         await _player.seek(Duration.zero, index: previousIndex);
@@ -1921,20 +1959,19 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _playTrackAtIndex(previousIndex, autoPlay: true);
   }
 
-  @override
   Future<void> skipToQueueItem(int index) async {
     if (index < 0 || index >= currentQueue.length) return;
     if (index == currentIndex &&
-        (_player.processingState == ProcessingState.completed ||
-            _player.processingState == ProcessingState.idle ||
+        (_player.processingState == AudioProcessingState.completed ||
+            _player.processingState == AudioProcessingState.idle ||
             _playerAtTrackEnd())) {
       await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
       return;
     }
     if (_playerQueueCanSeekTo(index) &&
         _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
+        _player.processingState != AudioProcessingState.idle &&
+        _player.processingState != AudioProcessingState.loading) {
       _playbackRequested = true;
       await _player.seek(Duration.zero, index: index);
       _addToHistory(currentQueue[index]);
@@ -1944,12 +1981,11 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _playTrackAtIndex(index, autoPlay: true);
   }
 
-  @override
   Future<void> seek(Duration position) async {
     _currentTrackSeekCount++;
     // After the queue ended (or a stop) the native player is idle and would
     // silently ignore seek(). Reload the selected track at that position.
-    if (_player.processingState == ProcessingState.idle &&
+    if (_player.processingState == AudioProcessingState.idle &&
         currentQueue.isNotEmpty &&
         currentIndex >= 0 &&
         currentIndex < currentQueue.length &&
@@ -1965,7 +2001,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     unawaited(_broadcastState(_player.playerEvent));
   }
 
-  @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
     playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
     // The window is only ever a few tracks long, so wrapping at the end of the
@@ -1975,7 +2010,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
   }
 
-  @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
     _shuffleModeEnabled = shuffleMode == AudioServiceShuffleMode.all;
     if (_shuffleModeEnabled &&
@@ -2052,7 +2086,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> saveQueueToFile({bool flush = false}) =>
       _saveQueueToFile(flush: flush);
 
-  @override
   Future<void> onTaskRemoved() async {
     // Android may remove the Activity task while audio is still playing.
     // Keep the started media service and its player alive in that case; the
@@ -2062,7 +2095,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await dispose();
   }
 
-  @override
   Future<void> onNotificationDeleted() async {
     // Android can remove the notification while a failed source is being
     // retried. The handler must stay alive until that recovery completes.
@@ -2070,7 +2102,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await dispose();
   }
 
-  @override
   Future<List<MediaItem>> getChildren(
     String parentMediaId, [
     Map<String, dynamic>? options,
@@ -2088,7 +2119,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   final Map<String, BehaviorSubject<Map<String, dynamic>>> _childrenSubjects =
       {};
 
-  @override
   ValueStream<Map<String, dynamic>> subscribeToChildren(String parentMediaId) {
     return _childrenSubjects.putIfAbsent(
       parentMediaId,
@@ -2098,30 +2128,6 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   void notifyChildrenChanged([String parentMediaId = 'root']) {
     _childrenSubjects[parentMediaId]?.add(<String, dynamic>{});
-    try {
-      unawaited(
-        AudioServicePlatform.instance
-            .notifyChildrenChanged(
-              NotifyChildrenChangedRequest(
-                parentMediaId: parentMediaId,
-                options: const <String, dynamic>{},
-              ),
-            )
-            .catchError((Object error, StackTrace stackTrace) {
-              if (error is UnimplementedError) return;
-              Logger.root.warning(
-                'Failed to notify children changed for $parentMediaId',
-                error,
-                stackTrace,
-              );
-            }),
-      );
-    } catch (e) {
-      if (e is UnimplementedError) return;
-      Logger.root.warning(
-        'Failed to notify children changed for $parentMediaId: $e',
-      );
-    }
   }
 
   //----------------------------------------------
@@ -2129,52 +2135,18 @@ class AudioPlayerHandler extends BaseAudioHandler
   //----------------------------------------------
 
   Future<void> _startSession() async {
-    Logger.root.info('starting audio service...');
-
-    final session = await AudioSession.instance;
-    await session.configure(const AudioSessionConfiguration.music());
-
+    Logger.root.info('starting Saturn unified Rust audio engine...');
     configureDesktopAudioPlayer();
 
-    if (settings.ignoreInterruptions == true) {
-      _player = AudioPlayer(
-        useProxyForRequestHeaders: false,
-        useLazyPreparation: true,
-        handleInterruptions: false,
-        audioPipeline: Platform.isAndroid
-            ? AudioPipeline(androidAudioEffects: [equalizer])
-            : null,
-      );
-      // Handle audio interruptions. (ignore)
-      session.interruptionEventStream.listen((_) {
-        debugPrint('becoming interrupted');
-      });
-      // Handle unplugged headphones. (ignore)
-      session.becomingNoisyEventStream.listen((_) {
-        debugPrint('becoming noisy');
-      });
-    } else {
-      _player = AudioPlayer(
-        useProxyForRequestHeaders: false,
-        useLazyPreparation: true,
-        audioPipeline: Platform.isAndroid
-            ? AudioPipeline(androidAudioEffects: [equalizer])
-            : null,
-      );
-    }
-
+    _player = SaturnPlaylistPlayer();
+    await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
     await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
     await _loadEmptyPlaylist();
-    Logger.root.info('audio player initialized!');
-    if (Platform.isAndroid) {
-      equalizer.setEnabled(false);
-    }
+    Logger.root.info('Saturn audio engine initialized!');
   }
 
-  bool? _lastMprisRadio;
-
   /// Broadcasts the current state to all clients.
-  Future<void> _broadcastState(PlayerEvent event) async {
+  Future<void> _broadcastState(SaturnPlayerEvent event) async {
     final keepAlive = _recoveringPlayerError && _playbackRequested;
     final playing = _player.playing || keepAlive;
 
@@ -2221,14 +2193,6 @@ class AudioPlayerHandler extends BaseAudioHandler
       ],
     };
 
-    if (Platform.isLinux && _lastMprisRadio != isRadioActive) {
-      _lastMprisRadio = isRadioActive;
-      final mpris = Mpris();
-      mpris.canPause = true;
-      mpris.canGoNext = !isRadioActive;
-      mpris.canGoPrevious = !isRadioActive;
-    }
-
     final nextState = playbackState.value.copyWith(
       controls: controls,
       systemActions: systemActions,
@@ -2237,21 +2201,16 @@ class AudioPlayerHandler extends BaseAudioHandler
           : const [0, 1, 2],
       processingState: _requestedIndex >= 0
           ? AudioProcessingState.loading
-          : keepAlive && _player.processingState == ProcessingState.idle
+          : keepAlive && _player.processingState == AudioProcessingState.idle
           ? AudioProcessingState.buffering
-          : (isRadioActive && _player.processingState == ProcessingState.idle)
+          : (isRadioActive &&
+                _player.processingState == AudioProcessingState.idle)
           ? AudioProcessingState.ready
           : (_player.audioSource == null &&
                 currentQueue.isNotEmpty &&
                 !_player.playing)
           ? AudioProcessingState.ready
-          : const {
-              ProcessingState.idle: AudioProcessingState.idle,
-              ProcessingState.loading: AudioProcessingState.loading,
-              ProcessingState.buffering: AudioProcessingState.buffering,
-              ProcessingState.ready: AudioProcessingState.ready,
-              ProcessingState.completed: AudioProcessingState.completed,
-            }[_player.processingState]!,
+          : _player.processingState,
       playing: playing,
       updatePosition: _requestedIndex >= 0
           ? Duration.zero
@@ -2263,7 +2222,8 @@ class AudioPlayerHandler extends BaseAudioHandler
           : isRadioActive
           ? (hasRadioClock && playing ? radioBufferedPosition : Duration.zero)
           : _player.bufferedPosition,
-      speed: isRadioActive && _player.processingState != ProcessingState.ready
+      speed: isRadioActive &&
+              _player.processingState != AudioProcessingState.ready
           ? 0.0
           : _player.speed,
       queueIndex: currentIndex,
@@ -2282,9 +2242,17 @@ class AudioPlayerHandler extends BaseAudioHandler
             prev.bufferedPosition == nextState.bufferedPosition);
     if (!stateUnchanged) {
       playbackState.add(nextState);
+      if (_playerInitializedCompleter.isCompleted) {
+        unawaited(
+          _player.engine.updateOsPlaybackState(
+            playing: nextState.playing,
+            position: nextState.updatePosition,
+          ),
+        );
+      }
     }
 
-    if (!Platform.isAndroid && !Platform.isIOS && mediaItem.value != null) {
+    if (!Platform.isIOS && mediaItem.value != null) {
       final positionMs = _player.position.inMilliseconds;
       if (!playing) {
         if (_lastRpcPlaying != false) {
@@ -2324,7 +2292,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  Future<List<AudioSource>> _itemsToSources(List<MediaItem> mediaItems) async {
+  Future<List<SaturnAudioSource>> _itemsToSources(List<MediaItem> mediaItems) async {
     // A restored queue can contain hundreds of items. Share these platform
     // lookups instead of sending one storage and connectivity call per item.
     final storageDirectory = Platform.isAndroid || Platform.isIOS
@@ -2335,7 +2303,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Resolve in chunks and yield between them. Firing hundreds of file
     // checks at once floods the event loop with completions and drops frames.
     const chunkSize = 24;
-    final resolved = <AudioSource?>[];
+    final resolved = <SaturnAudioSource?>[];
     for (var start = 0; start < mediaItems.length; start += chunkSize) {
       final end = math.min(start + chunkSize, mediaItems.length);
       resolved.addAll(
@@ -2361,14 +2329,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     for (var i = 0; i < resolved.length; i++) {
       final source = resolved[i]!;
-      if (source is UriAudioSource && source.tag is MediaItem) {
+      if (source is SaturnAudioSource && source.tag is MediaItem) {
         mediaItems[i] = source.tag as MediaItem;
       }
     }
-    return resolved.cast<AudioSource>();
+    return resolved.cast<SaturnAudioSource>();
   }
 
-  Future<AudioSource?> _getTrackAudioSource(
+  Future<SaturnAudioSource?> _getTrackAudioSource(
     MediaItem mediaItem, {
     Future<Directory?>? storageDirectory,
     Future<int> Function()? qualityCode,
@@ -2471,7 +2439,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         }
       }
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return AudioSource.uri(Uri.file(f.path), tag: updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(Uri.file(f.path), updatedMediaItem);
     }
 
     //Live radio stream
@@ -2503,7 +2471,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       currentExtras['streamUrl'] = url;
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return AudioSource.uri(Uri.parse(url), tag: updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(Uri.parse(url), updatedMediaItem);
     }
 
     //Show episode direct link
@@ -2527,7 +2495,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       currentExtras['streamUrl'] = url;
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return AudioSource.uri(Uri.parse(url), tag: updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(Uri.parse(url), updatedMediaItem);
     }
 
     try {
@@ -2553,7 +2521,7 @@ class AudioPlayerHandler extends BaseAudioHandler
           currentExtras['qualityFormat'] = 'FLAC';
         }
         final updated = mediaItem.copyWith(extras: currentExtras);
-        return AudioSource.uri(directUri, tag: updated);
+        return PlatformAudioSourceFactory.forUri(directUri, updated);
       }
       final selectedQualityCode =
           await (qualityCode?.call() ?? _preferredQualityCode());
@@ -2596,7 +2564,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (_requestedIndex >= 0 ||
         index != currentIndex ||
         _player.currentIndex != index ||
-        _player.processingState != ProcessingState.ready) {
+        _player.processingState != AudioProcessingState.ready) {
       return;
     }
     _schedulePlaybackSpeedForCurrentItem();
@@ -2868,7 +2836,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> _startSourceLoad(
-    List<AudioSource> sources,
+    List<SaturnAudioSource> sources,
     int index,
     int requestId, {
     Duration position = Duration.zero,
@@ -2911,7 +2879,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       return false;
     }
     final source = sources[index];
-    return source is UriAudioSource &&
+    return source is SaturnAudioSource &&
         source.tag is MediaItem &&
         (source.tag as MediaItem).id == currentQueue[index].id;
   }
@@ -2926,7 +2894,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     // for skips within that prefix and must not cause a playlist replacement.
     for (var i = 0; i < sources.length; i++) {
       final source = sources[i];
-      if (source is! UriAudioSource || source.tag is! MediaItem) {
+      if (source is! SaturnAudioSource || source.tag is! MediaItem) {
         return false;
       }
       if ((source.tag as MediaItem).id != currentQueue[i].id) {
@@ -3046,8 +3014,8 @@ class AudioPlayerHandler extends BaseAudioHandler
           canSeekLoadedQueue = _playerQueueCanSeekTo(playerPos);
         }
         if (canSeekLoadedQueue &&
-            _player.processingState != ProcessingState.idle &&
-            _player.processingState != ProcessingState.loading &&
+            _player.processingState != AudioProcessingState.idle &&
+            _player.processingState != AudioProcessingState.loading &&
             playerPos >= 0) {
           await _player.seek(targetPosition, index: playerPos);
           if (requestId != _playRequestId) return;
@@ -3058,16 +3026,16 @@ class AudioPlayerHandler extends BaseAudioHandler
             pendingSources != null ||
             playerPos < 0 ||
             _player.audioSource == null ||
-            _player.processingState == ProcessingState.loading ||
+            _player.processingState == AudioProcessingState.loading ||
             (canSeekLoadedQueue &&
-                _player.processingState == ProcessingState.idle)) {
+                _player.processingState == AudioProcessingState.idle)) {
           // Reuse existing sources when interrupting a native load. Queue
           // paging appends new sources separately above.
-          final List<AudioSource> sources;
+          final List<SaturnAudioSource> sources;
           if (pendingSources != null) {
             sources = await pendingSources;
           } else if (_playerQueueHasMatchingPrefix()) {
-            sources = List<AudioSource>.of(_player.audioSources);
+            sources = List<SaturnAudioSource>.of(_player.audioSources);
           } else {
             sources = await _itemsToSources(currentQueue);
           }
@@ -3601,7 +3569,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         if (requestId != _playRequestId || !_playbackRequested) return;
         try {
           final retryPosition = _player.position;
-          final retrySources = List<AudioSource>.of(_player.audioSources);
+          final retrySources = List<SaturnAudioSource>.of(_player.audioSources);
           if (isRadioItem(mediaItem.value)) {
             _resetRadioStreamClock();
           } else if (failedIndex >= 0 && failedIndex < currentQueue.length) {
@@ -3636,7 +3604,7 @@ class AudioPlayerHandler extends BaseAudioHandler
             } else {
               retrySources[failedIndex] = refreshedSource;
             }
-            if (refreshedSource is UriAudioSource &&
+            if (refreshedSource is SaturnAudioSource &&
                 refreshedSource.tag is MediaItem) {
               currentQueue[failedIndex] = refreshedSource.tag as MediaItem;
               queue.add(List.unmodifiable(currentQueue));
@@ -3907,6 +3875,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _unavailableStreamSub.cancel();
     await _offlineTracksRemovedSub.cancel();
     await _connectivitySub.cancel();
+    await _osControlSub?.cancel();
+    _osControlSub = null;
     await _playerVolumeSub?.cancel();
     _playerVolumeSaveTimer?.cancel();
     if (_playerVolumeSavePending) await settings.save();
@@ -4397,8 +4367,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     // A completed/idle player may still have the same queue installed, but a
     // normal queue seek does not reliably restart its final item. Reinstall
     // that item at zero so tapping it behaves like a fresh play request.
-    if (_player.processingState == ProcessingState.completed ||
-        _player.processingState == ProcessingState.idle ||
+    if (_player.processingState == AudioProcessingState.completed ||
+        _player.processingState == AudioProcessingState.idle ||
         (index == currentIndex && _playerAtTrackEnd())) {
       await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
       return;

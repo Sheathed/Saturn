@@ -4,11 +4,9 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   app_links
-  audio_service_win
   connectivity_plus
   disk_space_2
   dynamic_color
-  media_kit_libs_windows_audio
   permission_handler_windows
   share_plus
   url_launcher_windows
@@ -18,7 +16,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
-  flutter_discord_rpc
   flutter_local_notifications_windows
   jni
 )

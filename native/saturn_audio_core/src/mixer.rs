@@ -1,0 +1,342 @@
+//! Dual-deck real-time PCM mixer with:
+//! - True gapless track transitions
+//! - Equal-power crossfade (`cos` / `sin`)
+//! - Loudness normalization + soft-knee limiter
+//! - 10-band EQ
+//! - Bit-perfect bypass mode
+//! - Lock-free 60fps FFT visualizer tap
+
+use crate::decoder::{DecodedDeck, TrackSpec};
+use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer};
+use std::f32::consts::FRAC_PI_2;
+use std::sync::atomic::Ordering;
+
+/// Matches `AudioProcessingState` in Dart (`saturn_audio_models.dart`).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessingState {
+    Idle = 0,
+    Loading = 1,
+    Buffering = 2,
+    Ready = 3,
+    Completed = 4,
+    Error = 5,
+}
+
+pub struct MixerStateSnapshot {
+    pub processing_state: ProcessingState,
+    pub playing: bool,
+    pub position_ms: u64,
+    pub buffered_ms: u64,
+    pub duration_ms: u64,
+    pub sample_rate: u32,
+    pub track_completed_seq: u64,
+    pub next_transition_seq: u64,
+    pub error_seq: u64,
+    pub last_error: Option<String>,
+}
+
+pub struct AudioMixer {
+    pub sample_rate: u32,
+    pub playing: bool,
+    pub volume: f32,
+    pub speed: f32,
+    pub crossfade_sec: f32,
+    pub bit_perfect: bool,
+    pub exclusive_mode: bool,
+
+    deck_a: Option<DecodedDeck>,
+    deck_b: Option<DecodedDeck>,
+
+    /// Crossfade progress `0.0..=1.0` when actively fading A -> B.
+    crossfade_active: bool,
+    crossfade_elapsed_frames: u64,
+    crossfade_total_frames: u64,
+
+    pub eq: TenBandEqualizer,
+    pub normalizer: LoudnessNormalizer,
+    pub visualizer: FftVisualizer,
+
+    pub track_completed_seq: u64,
+    pub next_transition_seq: u64,
+    pub error_seq: u64,
+    pub last_error: Option<String>,
+    processing_state: ProcessingState,
+}
+
+impl AudioMixer {
+    pub fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8000);
+        Self {
+            sample_rate: sr,
+            playing: false,
+            volume: 1.0,
+            speed: 1.0,
+            crossfade_sec: 0.0,
+            bit_perfect: false,
+            exclusive_mode: false,
+            deck_a: None,
+            deck_b: None,
+            crossfade_active: false,
+            crossfade_elapsed_frames: 0,
+            crossfade_total_frames: 0,
+            eq: TenBandEqualizer::new(sr),
+            normalizer: LoudnessNormalizer::new(),
+            visualizer: FftVisualizer::new(),
+            track_completed_seq: 0,
+            next_transition_seq: 0,
+            error_seq: 0,
+            last_error: None,
+            processing_state: ProcessingState::Idle,
+        }
+    }
+
+    pub fn set_output_sample_rate(&mut self, sr: u32) {
+        let sr = sr.max(8000);
+        self.sample_rate = sr;
+        self.eq.set_sample_rate(sr);
+        if let Some(ref a) = self.deck_a {
+            a.set_target_sample_rate(sr, self.bit_perfect);
+        }
+        if let Some(ref b) = self.deck_b {
+            b.set_target_sample_rate(sr, self.bit_perfect);
+        }
+    }
+
+    pub fn set_track(&mut self, spec: TrackSpec, auto_play: bool) {
+        self.crossfade_active = false;
+        self.crossfade_elapsed_frames = 0;
+        self.crossfade_total_frames = 0;
+        self.deck_a = Some(DecodedDeck::spawn(spec, self.sample_rate, self.bit_perfect));
+        self.normalizer.reset_for_new_track();
+        self.eq.reset();
+        self.playing = auto_play;
+        self.processing_state = ProcessingState::Loading;
+        self.last_error = None;
+    }
+
+    pub fn set_next_track(&mut self, spec: Option<TrackSpec>) {
+        self.crossfade_active = false;
+        self.deck_b = spec.map(|s| DecodedDeck::spawn(s, self.sample_rate, self.bit_perfect));
+    }
+
+    pub fn play(&mut self) {
+        self.playing = true;
+        if self.deck_a.is_some() && self.processing_state == ProcessingState::Completed {
+            if let Some(ref a) = self.deck_a {
+                a.request_seek(0);
+            }
+            self.processing_state = ProcessingState::Buffering;
+        }
+    }
+
+    pub fn pause(&mut self) {
+        self.playing = false;
+    }
+
+    pub fn stop(&mut self) {
+        self.playing = false;
+        self.crossfade_active = false;
+        self.deck_a = None;
+        self.deck_b = None;
+        self.visualizer.clear();
+        self.processing_state = ProcessingState::Idle;
+    }
+
+    pub fn seek_ms(&mut self, position_ms: u64) {
+        self.crossfade_active = false;
+        self.crossfade_elapsed_frames = 0;
+        if let Some(ref a) = self.deck_a {
+            a.request_seek(position_ms);
+            self.processing_state = ProcessingState::Buffering;
+        }
+    }
+
+    pub fn active_source_sample_rate(&self) -> Option<u32> {
+        self.deck_a
+            .as_ref()
+            .map(|a| a.sample_rate.load(Ordering::Relaxed))
+    }
+
+    pub fn snapshot(&self) -> MixerStateSnapshot {
+        let (pos, buf, dur, sr) = if let Some(ref a) = self.deck_a {
+            (
+                a.position_ms(),
+                a.buffered_ms.load(Ordering::Relaxed),
+                a.duration_ms.load(Ordering::Relaxed),
+                a.sample_rate.load(Ordering::Relaxed),
+            )
+        } else {
+            (0, 0, 0, self.sample_rate)
+        };
+        MixerStateSnapshot {
+            processing_state: self.processing_state,
+            playing: self.playing,
+            position_ms: pos,
+            buffered_ms: buf,
+            duration_ms: dur,
+            sample_rate: sr,
+            track_completed_seq: self.track_completed_seq,
+            next_transition_seq: self.next_transition_seq,
+            error_seq: self.error_seq,
+            last_error: self.last_error.clone(),
+        }
+    }
+
+    /// Render interleaved stereo `f32` PCM frames into `out`.
+    /// Called by the OS audio sink callback (`cpal` / `alsa` / `wasapi` / Android `AudioTrack`).
+    pub fn render_stereo(&mut self, out: &mut [f32]) {
+        let frames = out.len() / 2;
+        if !self.playing || self.deck_a.is_none() {
+            out.fill(0.0);
+            if !self.playing {
+                // Gently decay visualizer while paused
+                for _ in 0..frames.min(128) {
+                    self.visualizer.push_mono(0.0);
+                }
+            }
+            return;
+        }
+
+        // Check for decode failure on Deck A
+        if let Some(ref a) = self.deck_a {
+            if let Ok(mut err_guard) = a.failed.try_lock() {
+                if let Some(err) = err_guard.take() {
+                    self.last_error = Some(err);
+                    self.error_seq += 1;
+                    self.processing_state = ProcessingState::Error;
+                    self.playing = false;
+                    out.fill(0.0);
+                    return;
+                }
+            }
+        }
+
+        let crossfade_enabled = !self.bit_perfect && self.crossfade_sec > 0.05;
+
+        for f in 0..frames {
+            // Check if we should begin crossfading into Deck B
+            if crossfade_enabled && !self.crossfade_active && self.deck_b.is_some() {
+                let should_start_fade = self.deck_a.as_ref().and_then(|a| a.remaining_ms()).map(|rem| {
+                    let fade_ms = (self.crossfade_sec * 1000.0) as u64;
+                    rem <= fade_ms && rem > 100
+                }).unwrap_or(false);
+
+                let b_ready = self
+                    .deck_b
+                    .as_ref()
+                    .map(|b| b.ready.load(Ordering::Acquire))
+                    .unwrap_or(false);
+
+                if should_start_fade && b_ready {
+                    self.crossfade_active = true;
+                    self.crossfade_elapsed_frames = 0;
+                    self.crossfade_total_frames =
+                        ((self.crossfade_sec * self.sample_rate as f32) as u64).max(1);
+                }
+            }
+
+            let frame_a = self.deck_a.as_ref().and_then(|a| a.pop_stereo_frame());
+
+            let (mut l, mut r) = match frame_a {
+                Some((la, ra)) => {
+                    self.processing_state = ProcessingState::Ready;
+                    if self.crossfade_active {
+                        let t = (self.crossfade_elapsed_frames as f32
+                            / self.crossfade_total_frames.max(1) as f32)
+                            .clamp(0.0, 1.0);
+                        let (gain_a, gain_b) = equal_power_gains(t);
+                        let (lb, rb) = self
+                            .deck_b
+                            .as_ref()
+                            .and_then(|b| b.pop_stereo_frame())
+                            .unwrap_or((0.0, 0.0));
+                        self.crossfade_elapsed_frames += 1;
+
+                        if self.crossfade_elapsed_frames >= self.crossfade_total_frames {
+                            self.promote_deck_b();
+                        }
+                        (la * gain_a + lb * gain_b, ra * gain_a + rb * gain_b)
+                    } else {
+                        (la, ra)
+                    }
+                }
+                None => {
+                    // Deck A is either buffering or hit EOF
+                    let a_eof = self
+                        .deck_a
+                        .as_ref()
+                        .map(|a| a.eof.load(Ordering::Acquire) && a.is_buffer_empty())
+                        .unwrap_or(true);
+                    if a_eof {
+                        if self.deck_b.is_some() {
+                            // True gapless promotion to Deck B!
+                            self.promote_deck_b();
+                            self.deck_a
+                                .as_ref()
+                                .and_then(|a| a.pop_stereo_frame())
+                                .unwrap_or((0.0, 0.0))
+                        } else {
+                            self.processing_state = ProcessingState::Completed;
+                            self.playing = false;
+                            self.track_completed_seq += 1;
+                            out[f * 2..].fill(0.0);
+                            return;
+                        }
+                    } else {
+                        self.processing_state = ProcessingState::Buffering;
+                        (0.0, 0.0)
+                    }
+                }
+            };
+
+            if !self.bit_perfect {
+                let track_loudness = self.deck_a.as_ref().and_then(|a| a.spec.loudness_db);
+                (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
+                (l, r) = self.eq.process_stereo(l, r);
+                l *= self.volume;
+                r *= self.volume;
+            }
+
+            self.visualizer.push_mono(0.5 * (l + r));
+            out[f * 2] = l;
+            out[f * 2 + 1] = r;
+        }
+    }
+
+    fn promote_deck_b(&mut self) {
+        self.deck_a = self.deck_b.take();
+        self.crossfade_active = false;
+        self.crossfade_elapsed_frames = 0;
+        self.crossfade_total_frames = 0;
+        self.normalizer.reset_for_new_track();
+        self.next_transition_seq += 1;
+    }
+}
+
+/// Equal-power crossfade gains (`cos(t * pi/2)`, `sin(t * pi/2)`), maintaining
+/// constant perceived energy (`gain_a^2 + gain_b^2 == 1.0`) across the entire fade.
+#[inline]
+pub fn equal_power_gains(t: f32) -> (f32, f32) {
+    let clamped = t.clamp(0.0, 1.0);
+    let angle = clamped * FRAC_PI_2;
+    (angle.cos(), angle.sin())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_power_crossfade_preserves_constant_energy() {
+        for i in 0..=100 {
+            let t = i as f32 / 100.0;
+            let (a, b) = equal_power_gains(t);
+            let power = a * a + b * b;
+            assert!(
+                (power - 1.0).abs() < 1e-5,
+                "Equal-power violation at t={t}: a^2+b^2={power}"
+            );
+        }
+    }
+}

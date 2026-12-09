@@ -1,0 +1,405 @@
+import 'dart:async';
+
+import 'package:rxdart/rxdart.dart';
+
+import '../saturn_audio_models.dart';
+import 'hybrid_audio_engine.dart';
+import 'saturn_audio_engine.dart';
+
+/// Event emitted when playback state or position changes.
+class SaturnPlayerEvent {
+  final AudioProcessingState processingState;
+  final bool playing;
+  final Duration position;
+  final Duration bufferedPosition;
+  final Duration? duration;
+  final double speed;
+  final int? currentIndex;
+
+  const SaturnPlayerEvent({
+    this.processingState = AudioProcessingState.idle,
+    this.playing = false,
+    this.position = Duration.zero,
+    this.bufferedPosition = Duration.zero,
+    this.duration,
+    this.speed = 1.0,
+    this.currentIndex,
+  });
+}
+
+class SaturnPlayerError {
+  final String message;
+  final int? index;
+
+  const SaturnPlayerError(this.message, {this.index});
+
+  @override
+  String toString() => message;
+}
+
+class SaturnSequenceState {
+  final List<SaturnAudioSource> sequence;
+  final int? currentIndex;
+
+  const SaturnSequenceState(this.sequence, this.currentIndex);
+
+  SaturnAudioSource? get currentSource {
+    final idx = currentIndex;
+    if (idx == null || idx < 0 || idx >= sequence.length) return null;
+    return sequence[idx];
+  }
+}
+
+/// Playlist-aware player sitting directly on top of [SaturnAudioEngine]
+/// (`HybridAudioEngine`: Rust `saturn_audio_core` + Android Media3 DRM fallback).
+///
+/// Manages the ordered list of [SaturnAudioSource]s, automatically preloads the
+/// next track onto Rust Deck B for true gapless & equal-power crossfade, and
+/// cleanly handles seamless Deck A -> Deck B transitions.
+class SaturnPlaylistPlayer {
+  final SaturnAudioEngine engine;
+
+  final List<SaturnAudioSource> _sources = [];
+  int? _currentIndex;
+  LoopMode _loopMode = LoopMode.off;
+  double _volume = 1.0;
+  double _speed = 1.0;
+  bool _disposed = false;
+
+  final _playerEventSubject = BehaviorSubject<SaturnPlayerEvent>.seeded(
+    const SaturnPlayerEvent(),
+  );
+  final _processingStateSubject = BehaviorSubject<AudioProcessingState>.seeded(
+    AudioProcessingState.idle,
+  );
+  final _currentIndexSubject = BehaviorSubject<int?>.seeded(null);
+  final _durationSubject = BehaviorSubject<Duration?>.seeded(null);
+  final _positionSubject = BehaviorSubject<Duration>.seeded(Duration.zero);
+  final _volumeSubject = BehaviorSubject<double>.seeded(1.0);
+  final _errorController = StreamController<SaturnPlayerError>.broadcast();
+
+  final List<StreamSubscription<dynamic>> _subs = [];
+
+  SaturnPlaylistPlayer({SaturnAudioEngine? engine})
+    : engine = engine ?? HybridAudioEngine();
+
+  Future<void> initialize({required String appTitle, String? appId}) async {
+    await engine.initialize(appTitle: appTitle, appId: appId);
+
+    _subs.add(
+      engine.stateStream.listen((snap) {
+        if (_disposed) return;
+        _processingStateSubject.add(snap.processingState);
+        _positionSubject.add(snap.position);
+        if (snap.duration != null) {
+          _durationSubject.add(snap.duration);
+        }
+        _playerEventSubject.add(
+          SaturnPlayerEvent(
+            processingState: snap.processingState,
+            playing: snap.playing,
+            position: snap.position,
+            bufferedPosition: snap.bufferedPosition,
+            duration: snap.duration,
+            speed: snap.speed,
+            currentIndex: _currentIndex,
+          ),
+        );
+      }),
+    );
+
+    _subs.add(
+      engine.nextTrackTransitionStream.listen((_) {
+        if (_disposed) return;
+        // Rust seamlessly promoted Deck B -> Deck A (gapless or crossfade)
+        final nextIdx = _computeNextIndex();
+        if (nextIdx != null && nextIdx < _sources.length) {
+          _currentIndex = nextIdx;
+          _currentIndexSubject.add(_currentIndex);
+          _durationSubject.add(_sources[nextIdx].tag.duration);
+          unawaited(_syncNextDeck());
+        }
+      }),
+    );
+
+    _subs.add(
+      engine.trackCompletedStream.listen((_) {
+        if (_disposed) return;
+        if (_loopMode == LoopMode.one && _currentIndex != null) {
+          unawaited(seek(Duration.zero).then((_) => play()));
+          return;
+        }
+        // If there was no preloaded next deck (e.g. end of queue or DRM track),
+        // advance if another track exists, otherwise stay in completed state.
+        final nextIdx = _computeNextIndex();
+        if (nextIdx != null && nextIdx < _sources.length) {
+          _currentIndex = nextIdx;
+          _currentIndexSubject.add(_currentIndex);
+          unawaited(
+            engine.setTrack(_sources[nextIdx], autoPlay: true).then((_) {
+              return _syncNextDeck();
+            }),
+          );
+        } else {
+          _processingStateSubject.add(AudioProcessingState.completed);
+        }
+      }),
+    );
+
+    _subs.add(
+      engine.errorStream.listen((msg) {
+        if (_disposed) return;
+        _errorController.add(SaturnPlayerError(msg, index: _currentIndex));
+      }),
+    );
+  }
+
+  List<SaturnAudioSource> get audioSources => List.unmodifiable(_sources);
+  SaturnAudioSource? get audioSource =>
+      _currentIndex != null &&
+              _currentIndex! >= 0 &&
+              _currentIndex! < _sources.length
+          ? _sources[_currentIndex!]
+          : null;
+
+  SaturnSequenceState get sequenceState =>
+      SaturnSequenceState(List.unmodifiable(_sources), _currentIndex);
+
+  int? get currentIndex => _currentIndex;
+  bool get playing => engine.playing;
+  AudioProcessingState get processingState => engine.processingState;
+  Duration get position => engine.position;
+  Duration get bufferedPosition => engine.bufferedPosition;
+  Duration? get duration => engine.duration ?? audioSource?.tag.duration;
+  double get speed => _speed;
+  double get volume => _volume;
+  LoopMode get loopMode => _loopMode;
+  SaturnPlayerEvent get playerEvent => _playerEventSubject.value;
+
+  Stream<SaturnPlayerEvent> get playerEventStream => _playerEventSubject.stream;
+  Stream<bool> get playingStream =>
+      _playerEventSubject.stream.map((e) => e.playing).distinct();
+  Stream<SaturnSequenceState> get sequenceStateStream =>
+      _currentIndexSubject.stream.map((_) => sequenceState);
+  Stream<AudioProcessingState> get processingStateStream =>
+      _processingStateSubject.stream.distinct();
+  Stream<int?> get currentIndexStream => _currentIndexSubject.stream;
+  Stream<Duration?> get durationStream => _durationSubject.stream.distinct();
+  Stream<Duration> get positionStream => _positionSubject.stream;
+  Stream<double> get volumeStream => _volumeSubject.stream.distinct();
+  Stream<SaturnPlayerError> get errorStream => _errorController.stream;
+  Stream<OsMediaControlEvent> get osControlEvents => engine.osControlEvents;
+
+  int? _computeNextIndex() {
+    final idx = _currentIndex;
+    if (idx == null || _sources.isEmpty) return null;
+    if (_loopMode == LoopMode.one) return idx;
+    if (idx + 1 < _sources.length) return idx + 1;
+    if (_loopMode == LoopMode.all) return 0;
+    return null;
+  }
+
+  Future<void> _syncNextDeck() async {
+    if (_disposed) return;
+    final nextIdx = _computeNextIndex();
+    if (nextIdx != null && nextIdx >= 0 && nextIdx < _sources.length) {
+      await engine.setNextTrack(_sources[nextIdx]);
+    } else {
+      await engine.setNextTrack(null);
+    }
+  }
+
+  Future<void> setAudioSources(
+    List<SaturnAudioSource> sources, {
+    int? initialIndex = 0,
+    Duration initialPosition = Duration.zero,
+    bool preload = true,
+  }) async {
+    _sources
+      ..clear()
+      ..addAll(sources);
+
+    if (_sources.isEmpty) {
+      _currentIndex = null;
+      _currentIndexSubject.add(null);
+      await engine.stop();
+      return;
+    }
+
+    final clampedIdx = (initialIndex ?? 0).clamp(0, _sources.length - 1);
+    _currentIndex = clampedIdx;
+    _currentIndexSubject.add(_currentIndex);
+    _durationSubject.add(_sources[clampedIdx].tag.duration);
+
+    if (preload) {
+      await engine.setTrack(
+        _sources[clampedIdx],
+        initialPosition: initialPosition,
+        autoPlay: false,
+      );
+      await _syncNextDeck();
+    }
+  }
+
+  Future<void> addAudioSources(List<SaturnAudioSource> sources) async {
+    if (sources.isEmpty) return;
+    final wasEmpty = _sources.isEmpty;
+    _sources.addAll(sources);
+    if (wasEmpty) {
+      _currentIndex = 0;
+      _currentIndexSubject.add(0);
+    }
+    await _syncNextDeck();
+  }
+
+  Future<void> insertAudioSource(int index, SaturnAudioSource source) async {
+    final clamped = index.clamp(0, _sources.length);
+    _sources.insert(clamped, source);
+    if (_currentIndex != null && clamped <= _currentIndex!) {
+      _currentIndex = _currentIndex! + 1;
+      _currentIndexSubject.add(_currentIndex);
+    }
+    await _syncNextDeck();
+  }
+
+  Future<void> removeAudioSourceAt(int index) async {
+    if (index < 0 || index >= _sources.length) return;
+    _sources.removeAt(index);
+    if (_sources.isEmpty) {
+      _currentIndex = null;
+      _currentIndexSubject.add(null);
+      await engine.stop();
+      return;
+    }
+    if (_currentIndex != null) {
+      if (index < _currentIndex!) {
+        _currentIndex = _currentIndex! - 1;
+        _currentIndexSubject.add(_currentIndex);
+      } else if (index == _currentIndex!) {
+        _currentIndex = _currentIndex!.clamp(0, _sources.length - 1);
+        _currentIndexSubject.add(_currentIndex);
+        await engine.setTrack(_sources[_currentIndex!], autoPlay: playing);
+      }
+    }
+    await _syncNextDeck();
+  }
+
+  Future<void> moveAudioSource(int oldIndex, int newIndex) async {
+    if (oldIndex < 0 ||
+        oldIndex >= _sources.length ||
+        newIndex < 0 ||
+        newIndex >= _sources.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    final moved = _sources.removeAt(oldIndex);
+    _sources.insert(newIndex, moved);
+    if (_currentIndex != null) {
+      if (_currentIndex == oldIndex) {
+        _currentIndex = newIndex;
+      } else if (oldIndex < _currentIndex! && newIndex >= _currentIndex!) {
+        _currentIndex = _currentIndex! - 1;
+      } else if (oldIndex > _currentIndex! && newIndex <= _currentIndex!) {
+        _currentIndex = _currentIndex! + 1;
+      }
+      _currentIndexSubject.add(_currentIndex);
+    }
+    await _syncNextDeck();
+  }
+
+  Future<void> clearAudioSources() async {
+    _sources.clear();
+    _currentIndex = null;
+    _currentIndexSubject.add(null);
+    await engine.stop();
+  }
+
+  Future<void> play() async {
+    if (_currentIndex != null &&
+        _currentIndex! < _sources.length &&
+        engine.processingState == AudioProcessingState.idle) {
+      await engine.setTrack(_sources[_currentIndex!], autoPlay: true);
+      await _syncNextDeck();
+      return;
+    }
+    await engine.play();
+  }
+
+  Future<void> pause() => engine.pause();
+
+  Future<void> stop() => engine.stop();
+
+  Future<void> seek(Duration? position, {int? index}) async {
+    final targetPos = position ?? Duration.zero;
+    if (index != null && index >= 0 && index < _sources.length) {
+      final wasPlaying = engine.playing;
+      _currentIndex = index;
+      _currentIndexSubject.add(_currentIndex);
+      _durationSubject.add(_sources[index].tag.duration);
+      await engine.setTrack(
+        _sources[index],
+        initialPosition: targetPos,
+        autoPlay: wasPlaying,
+      );
+      await _syncNextDeck();
+      return;
+    }
+    await engine.seek(targetPos);
+  }
+
+  Future<void> seekToNext() async {
+    final nextIdx = _computeNextIndex();
+    if (nextIdx != null) {
+      await seek(Duration.zero, index: nextIdx);
+    }
+  }
+
+  Future<void> seekToPrevious() async {
+    final idx = _currentIndex;
+    if (idx == null || _sources.isEmpty) return;
+    if (idx > 0) {
+      await seek(Duration.zero, index: idx - 1);
+    } else if (_loopMode == LoopMode.all) {
+      await seek(Duration.zero, index: _sources.length - 1);
+    } else {
+      await seek(Duration.zero);
+    }
+  }
+
+  Future<void> setLoopMode(LoopMode mode) async {
+    _loopMode = mode;
+    await _syncNextDeck();
+  }
+
+  Future<void> setShuffleModeEnabled(bool enabled) async {
+    // Queue shuffle order is managed directly by AudioPlayerHandler.
+  }
+
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+    _volumeSubject.add(_volume);
+    await engine.setVolume(_volume);
+  }
+
+  Future<void> setSpeed(double speed) async {
+    _speed = speed.clamp(0.25, 4.0);
+    await engine.setSpeed(_speed);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    for (final sub in _subs) {
+      await sub.cancel();
+    }
+    _subs.clear();
+    await engine.dispose();
+    await _playerEventSubject.close();
+    await _processingStateSubject.close();
+    await _currentIndexSubject.close();
+    await _durationSubject.close();
+    await _positionSubject.close();
+    await _volumeSubject.close();
+    await _errorController.close();
+  }
+}

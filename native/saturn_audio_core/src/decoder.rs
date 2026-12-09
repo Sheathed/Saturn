@@ -1,0 +1,926 @@
+//! Streaming audio source reader & `symphonia` decoder for Saturn.
+//!
+//! Supports:
+//! - Local filesystem paths (`file://` or raw path)
+//! - HTTP / HTTPS progressive streams (including `http://127.0.0.1` proxy URLs)
+//! - Inline Deezer Blowfish-CBC stripe decryption (no local HTTP proxy needed)
+//! - HLS (`.m3u8`) playlists (master + media playlists + `#EXT-X-MAP` init segment)
+//! - All `symphonia` codecs (FLAC, MP3, AAC/M4A, Vorbis/Ogg, Opus/WebM/MKV, WAV, ALAC)
+
+use crate::blowfish::{DeezerDecryptingReader, DEEZER_STRIPE_SIZE};
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
+
+/// Configuration for a single track loaded into a decoder deck.
+#[derive(Clone, Debug)]
+pub struct TrackSpec {
+    pub uri: String,
+    pub headers: Vec<(String, String)>,
+    pub deezer_key: Option<Vec<u8>>,
+    pub loudness_db: Option<f32>,
+    pub initial_position_ms: u64,
+    pub is_hls: bool,
+}
+
+/// Shared PCM buffer between the background decode thread and the real-time mixer.
+pub struct DecodedDeck {
+    pub spec: TrackSpec,
+    buffer: Arc<(Mutex<DeckBuffer>, Condvar)>,
+    cancel: Arc<AtomicBool>,
+    seek_request_ms: Arc<Mutex<Option<u64>>>,
+    pub sample_rate: Arc<AtomicU32>,
+    pub duration_ms: Arc<AtomicU64>,
+    pub buffered_ms: Arc<AtomicU64>,
+    pub ready: Arc<AtomicBool>,
+    pub eof: Arc<AtomicBool>,
+    pub failed: Arc<Mutex<Option<String>>>,
+    target_sample_rate: Arc<AtomicU32>,
+    bit_perfect: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct DeckBuffer {
+    /// Interleaved stereo `f32` samples (L, R, L, R, ...) at `output_sample_rate`.
+    samples: VecDeque<f32>,
+    /// Current playback frame offset corresponding to the front of `samples`.
+    front_frame: u64,
+    /// Total frames decoded so far (for `buffered_ms`).
+    decoded_frames: u64,
+    /// Sample rate of the PCM currently stored in `samples`.
+    pcm_sample_rate: u32,
+}
+
+const MAX_BUFFER_FRAMES: usize = 48_000 * 6; // ~6 seconds of stereo PCM
+
+impl DecodedDeck {
+    pub fn spawn(spec: TrackSpec, target_sample_rate: u32, bit_perfect: bool) -> Self {
+        let buffer = Arc::new((
+            Mutex::new(DeckBuffer {
+                samples: VecDeque::with_capacity(48_000 * 4),
+                front_frame: (spec.initial_position_ms * target_sample_rate.max(8000) as u64) / 1000,
+                decoded_frames: 0,
+                pcm_sample_rate: target_sample_rate.max(8000),
+            }),
+            Condvar::new(),
+        ));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let seek_request_ms = Arc::new(Mutex::new(None));
+        let sample_rate = Arc::new(AtomicU32::new(target_sample_rate.max(8000)));
+        let duration_ms = Arc::new(AtomicU64::new(0));
+        let buffered_ms = Arc::new(AtomicU64::new(0));
+        let ready = Arc::new(AtomicBool::new(false));
+        let eof = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(Mutex::new(None));
+        let target_sr = Arc::new(AtomicU32::new(target_sample_rate.max(8000)));
+        let bp = Arc::new(AtomicBool::new(bit_perfect));
+
+        let t_spec = spec.clone();
+        let t_buf = Arc::clone(&buffer);
+        let t_cancel = Arc::clone(&cancel);
+        let t_seek = Arc::clone(&seek_request_ms);
+        let t_sr = Arc::clone(&sample_rate);
+        let t_dur = Arc::clone(&duration_ms);
+        let t_buffered = Arc::clone(&buffered_ms);
+        let t_ready = Arc::clone(&ready);
+        let t_eof = Arc::clone(&eof);
+        let t_failed = Arc::clone(&failed);
+        let t_target_sr = Arc::clone(&target_sr);
+        let t_bp = Arc::clone(&bp);
+
+        let handle = thread::Builder::new()
+            .name("saturn-decoder".into())
+            .spawn(move || {
+                let res = decode_loop(
+                    &t_spec,
+                    &t_buf,
+                    &t_cancel,
+                    &t_seek,
+                    &t_sr,
+                    &t_dur,
+                    &t_buffered,
+                    &t_ready,
+                    &t_eof,
+                    &t_target_sr,
+                    &t_bp,
+                );
+                if let Err(err) = res {
+                    if !t_cancel.load(Ordering::Relaxed) {
+                        *t_failed.lock().unwrap() = Some(err);
+                        t_eof.store(true, Ordering::Release);
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            spec,
+            buffer,
+            cancel,
+            seek_request_ms,
+            sample_rate,
+            duration_ms,
+            buffered_ms,
+            ready,
+            eof,
+            failed,
+            target_sample_rate: target_sr,
+            bit_perfect: bp,
+            thread: handle,
+        }
+    }
+
+    pub fn set_target_sample_rate(&self, sr: u32, bit_perfect: bool) {
+        self.target_sample_rate.store(sr.max(8000), Ordering::Relaxed);
+        self.bit_perfect.store(bit_perfect, Ordering::Relaxed);
+    }
+
+    pub fn request_seek(&self, position_ms: u64) {
+        *self.seek_request_ms.lock().unwrap() = Some(position_ms);
+        self.eof.store(false, Ordering::Release);
+        let (lock, cvar) = &*self.buffer;
+        if let Ok(mut guard) = lock.lock() {
+            guard.samples.clear();
+            let sr = guard.pcm_sample_rate.max(8000) as u64;
+            guard.front_frame = (position_ms * sr) / 1000;
+            cvar.notify_all();
+        }
+    }
+
+    pub fn position_ms(&self) -> u64 {
+        let (lock, _) = &*self.buffer;
+        if let Ok(guard) = lock.try_lock() {
+            let sr = guard.pcm_sample_rate.max(8000) as u64;
+            return (guard.front_frame * 1000) / sr;
+        }
+        0
+    }
+
+    pub fn remaining_ms(&self) -> Option<u64> {
+        let dur = self.duration_ms.load(Ordering::Relaxed);
+        if dur == 0 {
+            return None;
+        }
+        let pos = self.position_ms();
+        Some(dur.saturating_sub(pos))
+    }
+
+    /// Pop one stereo frame `(l, r)` for the audio mixer. Returns `None` if buffering or EOF.
+    pub fn pop_stereo_frame(&self) -> Option<(f32, f32)> {
+        let (lock, cvar) = &*self.buffer;
+        let mut guard = lock.try_lock().ok()?;
+        if guard.samples.len() < 2 {
+            return None;
+        }
+        let l = guard.samples.pop_front()?;
+        let r = guard.samples.pop_front()?;
+        guard.front_frame += 1;
+        if guard.samples.len() < MAX_BUFFER_FRAMES {
+            cvar.notify_one();
+        }
+        Some((l, r))
+    }
+
+    pub fn is_buffer_empty(&self) -> bool {
+        let (lock, _) = &*self.buffer;
+        lock.try_lock().map(|g| g.samples.len() < 2).unwrap_or(false)
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+        let (_, cvar) = &*self.buffer;
+        cvar.notify_all();
+    }
+}
+
+impl Drop for DecodedDeck {
+    fn drop(&mut self) {
+        self.cancel();
+        // Detach thread if it's blocked on network I/O so Drop never stalls the UI/audio thread.
+        let _ = self.thread.take();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_loop(
+    spec: &TrackSpec,
+    buffer: &Arc<(Mutex<DeckBuffer>, Condvar)>,
+    cancel: &Arc<AtomicBool>,
+    seek_request_ms: &Arc<Mutex<Option<u64>>>,
+    sample_rate_out: &Arc<AtomicU32>,
+    duration_ms_out: &Arc<AtomicU64>,
+    buffered_ms_out: &Arc<AtomicU64>,
+    ready_out: &Arc<AtomicBool>,
+    eof_out: &Arc<AtomicBool>,
+    target_sr_atomic: &Arc<AtomicU32>,
+    bit_perfect_atomic: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    if spec.is_hls || spec.uri.to_ascii_lowercase().contains(".m3u8") {
+        return decode_hls_playlist(
+            spec,
+            buffer,
+            cancel,
+            sample_rate_out,
+            duration_ms_out,
+            buffered_ms_out,
+            ready_out,
+            eof_out,
+            target_sr_atomic,
+            bit_perfect_atomic,
+        );
+    }
+
+    let (source, ext_hint) = open_media_source(spec)?;
+    let mss = MediaSourceStream::new(source, Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = ext_hint {
+        hint.with_extension(&ext);
+    }
+
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions {
+                enable_gapless: true,
+                ..Default::default()
+            },
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| format!("Unsupported or invalid audio stream: {e}"))?;
+
+    let mut format = probed.format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| "No playable audio track found".to_string())?;
+    let track_id = track.id;
+    let codec_params = track.codec_params.clone();
+    let src_sr = codec_params.sample_rate.unwrap_or(44100);
+    sample_rate_out.store(src_sr, Ordering::Relaxed);
+
+    if let (Some(n_frames), Some(sr)) = (codec_params.n_frames, codec_params.sample_rate) {
+        if sr > 0 {
+            let dur_ms = (n_frames * 1000) / sr as u64;
+            duration_ms_out.store(dur_ms, Ordering::Relaxed);
+        }
+    }
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&codec_params, &DecoderOptions::default())
+        .map_err(|e| format!("Failed to initialize codec decoder: {e}"))?;
+
+    if spec.initial_position_ms > 0 {
+        let secs = spec.initial_position_ms / 1000;
+        let frac = (spec.initial_position_ms % 1000) as f64 / 1000.0;
+        let _ = format.seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time: Time::new(secs, frac),
+                track_id: Some(track_id),
+            },
+        );
+        decoder.reset();
+    }
+
+    let mut resampler = LinearStereoResampler::new();
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        // Handle pending seek request
+        if let Some(seek_ms) = seek_request_ms.lock().unwrap().take() {
+            let secs = seek_ms / 1000;
+            let frac = (seek_ms % 1000) as f64 / 1000.0;
+            if format
+                .seek(
+                    SeekMode::Accurate,
+                    SeekTo::Time {
+                        time: Time::new(secs, frac),
+                        track_id: Some(track_id),
+                    },
+                )
+                .is_ok()
+            {
+                decoder.reset();
+                resampler.reset();
+                let (lock, _) = &**buffer;
+                if let Ok(mut guard) = lock.lock() {
+                    guard.samples.clear();
+                    let out_sr = effective_output_sr(src_sr, target_sr_atomic, bit_perfect_atomic);
+                    guard.pcm_sample_rate = out_sr;
+                    guard.front_frame = (seek_ms * out_sr as u64) / 1000;
+                    guard.decoded_frames = guard.front_frame;
+                }
+            }
+        }
+
+        // Backpressure: wait if ring buffer already has enough decoded PCM
+        {
+            let (lock, cvar) = &**buffer;
+            let mut guard = lock.lock().unwrap();
+            while guard.samples.len() >= MAX_BUFFER_FRAMES * 2 && !cancel.load(Ordering::Acquire) {
+                if seek_request_ms.lock().unwrap().is_some() {
+                    break;
+                }
+                let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
+                guard = g;
+            }
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+        }
+
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                eof_out.store(true, Ordering::Release);
+                return Ok(());
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(e) => {
+                // Treat end-of-stream errors gracefully if we already decoded audio
+                if ready_out.load(Ordering::Relaxed) {
+                    eof_out.store(true, Ordering::Release);
+                    return Ok(());
+                }
+                return Err(format!("Packet read error: {e}"));
+            }
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                eof_out.store(true, Ordering::Release);
+                return Ok(());
+            }
+            Err(e) => return Err(format!("Decode error: {e}")),
+        };
+
+        let pkt_sr = decoded.spec().rate;
+        let channels = decoded.spec().channels.count().max(1);
+        sample_rate_out.store(pkt_sr, Ordering::Relaxed);
+
+        let buf = sample_buf.get_or_insert_with(|| {
+            SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
+        });
+        if buf.capacity() < decoded.frames() * channels {
+            *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+        }
+        buf.copy_interleaved_ref(decoded);
+        let interleaved = buf.samples();
+
+        let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
+        let stereo_out = resampler.process(interleaved, channels, pkt_sr, out_sr);
+
+        {
+            let (lock, _) = &**buffer;
+            let mut guard = lock.lock().unwrap();
+            guard.pcm_sample_rate = out_sr;
+            guard.samples.extend(stereo_out.iter().copied());
+            guard.decoded_frames += (stereo_out.len() / 2) as u64;
+            let buffered = (guard.decoded_frames * 1000) / out_sr.max(8000) as u64;
+            buffered_ms_out.store(buffered, Ordering::Relaxed);
+        }
+        ready_out.store(true, Ordering::Release);
+    }
+}
+
+fn effective_output_sr(
+    src_sr: u32,
+    target_sr_atomic: &Arc<AtomicU32>,
+    bit_perfect_atomic: &Arc<AtomicBool>,
+) -> u32 {
+    if bit_perfect_atomic.load(Ordering::Relaxed) {
+        src_sr.max(8000)
+    } else {
+        target_sr_atomic.load(Ordering::Relaxed).max(8000)
+    }
+}
+
+/// Basic HLS `.m3u8` playlist reader for non-DRM SoundCloud / live radio streams.
+#[allow(clippy::too_many_arguments)]
+fn decode_hls_playlist(
+    spec: &TrackSpec,
+    buffer: &Arc<(Mutex<DeckBuffer>, Condvar)>,
+    cancel: &Arc<AtomicBool>,
+    sample_rate_out: &Arc<AtomicU32>,
+    duration_ms_out: &Arc<AtomicU64>,
+    buffered_ms_out: &Arc<AtomicU64>,
+    ready_out: &Arc<AtomicBool>,
+    eof_out: &Arc<AtomicBool>,
+    target_sr_atomic: &Arc<AtomicU32>,
+    bit_perfect_atomic: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let agent = build_http_agent();
+    let playlist_text = fetch_text(&agent, &spec.uri, &spec.headers)?;
+    let (segments, init_segment, total_dur_ms) =
+        parse_m3u8_segments(&agent, &spec.uri, &playlist_text, &spec.headers)?;
+    if total_dur_ms > 0 {
+        duration_ms_out.store(total_dur_ms, Ordering::Relaxed);
+    }
+
+    let init_bytes = if let Some(init_url) = init_segment {
+        fetch_bytes(&agent, &init_url, &spec.headers).ok()
+    } else {
+        None
+    };
+
+    let mut resampler = LinearStereoResampler::new();
+    for seg_url in segments {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let seg_bytes = match fetch_bytes(&agent, &seg_url, &spec.headers) {
+            Ok(b) => b,
+            Err(_) => continue,
+        };
+        let combined = if let Some(ref init) = init_bytes {
+            let mut v = Vec::with_capacity(init.len() + seg_bytes.len());
+            v.extend_from_slice(init);
+            v.extend_from_slice(&seg_bytes);
+            v
+        } else {
+            seg_bytes
+        };
+
+        let cursor = Cursor::new(combined);
+        let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = guess_ext_from_uri(&seg_url) {
+            hint.with_extension(&ext);
+        }
+        let probed = match symphonia::default::get_probe().format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        ) {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let mut format = probed.format;
+        let Some(track) = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        else {
+            continue;
+        };
+        let track_id = track.id;
+        let Ok(mut decoder) =
+            symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())
+        else {
+            continue;
+        };
+
+        let mut sample_buf: Option<SampleBuffer<f32>> = None;
+        while !cancel.load(Ordering::Acquire) {
+            let packet = match format.next_packet() {
+                Ok(p) => p,
+                Err(_) => break,
+            };
+            if packet.track_id() != track_id {
+                continue;
+            }
+            let Ok(decoded) = decoder.decode(&packet) else {
+                continue;
+            };
+            let pkt_sr = decoded.spec().rate;
+            let channels = decoded.spec().channels.count().max(1);
+            sample_rate_out.store(pkt_sr, Ordering::Relaxed);
+
+            let buf = sample_buf.get_or_insert_with(|| {
+                SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
+            });
+            if buf.capacity() < decoded.frames() * channels {
+                *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+            }
+            buf.copy_interleaved_ref(decoded);
+            let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
+            let stereo_out = resampler.process(buf.samples(), channels, pkt_sr, out_sr);
+
+            let (lock, cvar) = &**buffer;
+            let mut guard = lock.lock().unwrap();
+            while guard.samples.len() >= MAX_BUFFER_FRAMES * 2 && !cancel.load(Ordering::Acquire) {
+                let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
+                guard = g;
+            }
+            guard.pcm_sample_rate = out_sr;
+            guard.samples.extend(stereo_out.iter().copied());
+            guard.decoded_frames += (stereo_out.len() / 2) as u64;
+            buffered_ms_out.store(
+                (guard.decoded_frames * 1000) / out_sr.max(8000) as u64,
+                Ordering::Relaxed,
+            );
+            ready_out.store(true, Ordering::Release);
+        }
+    }
+
+    eof_out.store(true, Ordering::Release);
+    Ok(())
+}
+
+fn build_http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .build()
+}
+
+fn fetch_text(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<String, String> {
+    let mut req = agent.get(url);
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    let resp = req.call().map_err(|e| format!("HTTP GET failed: {e}"))?;
+    resp.into_string().map_err(|e| format!("HTTP read failed: {e}"))
+}
+
+fn fetch_bytes(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
+    let mut req = agent.get(url);
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    let resp = req.call().map_err(|e| format!("HTTP GET failed: {e}"))?;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("HTTP body read failed: {e}"))?;
+    Ok(buf)
+}
+
+fn parse_m3u8_segments(
+    agent: &ureq::Agent,
+    base_url: &str,
+    text: &str,
+    headers: &[(String, String)],
+) -> Result<(Vec<String>, Option<String>, u64), String> {
+    // Handle master playlist by selecting the first variant stream
+    if text.contains("#EXT-X-STREAM-INF") {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                let variant_url = resolve_relative_url(base_url, trimmed);
+                let sub = fetch_text(agent, &variant_url, headers)?;
+                return parse_m3u8_segments(agent, &variant_url, &sub, headers);
+            }
+        }
+    }
+
+    let mut segments = Vec::new();
+    let mut init_segment = None;
+    let mut total_secs = 0.0_f64;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("#EXTINF:") {
+            if let Some(num) = rest.split(',').next() {
+                if let Ok(sec) = num.trim().parse::<f64>() {
+                    total_secs += sec;
+                }
+            }
+        } else if trimmed.starts_with("#EXT-X-MAP:") {
+            if let Some(start) = trimmed.find("URI=\"") {
+                let rest = &trimmed[start + 5..];
+                if let Some(end) = rest.find('"') {
+                    init_segment = Some(resolve_relative_url(base_url, &rest[..end]));
+                }
+            }
+        } else if !trimmed.starts_with('#') {
+            segments.push(resolve_relative_url(base_url, trimmed));
+        }
+    }
+
+    Ok((segments, init_segment, (total_secs * 1000.0) as u64))
+}
+
+fn resolve_relative_url(base: &str, rel: &str) -> String {
+    if rel.starts_with("http://") || rel.starts_with("https://") {
+        return rel.to_string();
+    }
+    if rel.starts_with('/') {
+        if let Some(scheme_end) = base.find("://") {
+            let after_scheme = &base[scheme_end + 3..];
+            if let Some(path_start) = after_scheme.find('/') {
+                return format!("{}{}", &base[..scheme_end + 3 + path_start], rel);
+            }
+        }
+    }
+    match base.rfind('/') {
+        Some(idx) => format!("{}/{}", &base[..idx], rel),
+        None => rel.to_string(),
+    }
+}
+
+fn open_media_source(spec: &TrackSpec) -> Result<(Box<dyn MediaSource>, Option<String>), String> {
+    let ext = guess_ext_from_uri(&spec.uri);
+    if let Some(path) = spec.uri.strip_prefix("file://") {
+        let decoded_path = percent_decode(path);
+        let file = File::open(&decoded_path)
+            .map_err(|e| format!("Cannot open local file {decoded_path}: {e}"))?;
+        return Ok((Box::new(file), ext));
+    }
+    if !spec.uri.starts_with("http://") && !spec.uri.starts_with("https://") {
+        let file = File::open(&spec.uri)
+            .map_err(|e| format!("Cannot open local file {}: {e}", spec.uri))?;
+        return Ok((Box::new(file), ext));
+    }
+
+    let http_src = HttpMediaSource::open(
+        spec.uri.clone(),
+        spec.headers.clone(),
+        spec.deezer_key.clone(),
+    )?;
+    Ok((Box::new(http_src), ext))
+}
+
+fn guess_ext_from_uri(uri: &str) -> Option<String> {
+    let clean = uri.split('?').next().unwrap_or(uri);
+    let dot = clean.rfind('.')?;
+    let ext = clean[dot + 1..].to_ascii_lowercase();
+    match ext.as_str() {
+        "flac" | "mp3" | "m4a" | "aac" | "ogg" | "opus" | "webm" | "mkv" | "wav" | "mp4" => {
+            Some(ext)
+        }
+        _ => None,
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Seekable HTTP/HTTPS `MediaSource` with optional inline Deezer Blowfish stripe decryption.
+struct HttpMediaSource {
+    agent: ureq::Agent,
+    url: String,
+    headers: Vec<(String, String)>,
+    deezer_key: Option<Vec<u8>>,
+    total_len: Option<u64>,
+    pos: u64,
+    reader: Option<Box<dyn Read + Send + Sync>>,
+}
+
+impl HttpMediaSource {
+    fn open(
+        url: String,
+        headers: Vec<(String, String)>,
+        deezer_key: Option<Vec<u8>>,
+    ) -> Result<Self, String> {
+        let agent = build_http_agent();
+        let mut src = Self {
+            agent,
+            url,
+            headers,
+            deezer_key,
+            total_len: None,
+            pos: 0,
+            reader: None,
+        };
+        src.connect_at(0)?;
+        Ok(src)
+    }
+
+    fn connect_at(&mut self, offset: u64) -> Result<(), String> {
+        // For Deezer Blowfish streams, align range requests down to a 2048-byte stripe boundary
+        let aligned_offset = if self.deezer_key.is_some() {
+            (offset / DEEZER_STRIPE_SIZE as u64) * DEEZER_STRIPE_SIZE as u64
+        } else {
+            offset
+        };
+        let skip_bytes = (offset - aligned_offset) as usize;
+
+        let mut req = self.agent.get(&self.url);
+        for (k, v) in &self.headers {
+            req = req.set(k, v);
+        }
+        if aligned_offset > 0 {
+            req = req.set("Range", &format!("bytes={aligned_offset}-"));
+        }
+        let resp = req
+            .call()
+            .map_err(|e| format!("HTTP stream open failed: {e}"))?;
+
+        if self.total_len.is_none() {
+            if let Some(cr) = resp.header("Content-Range") {
+                if let Some(total) = cr.split('/').nth(1).and_then(|s| s.parse::<u64>().ok()) {
+                    self.total_len = Some(total);
+                }
+            } else if let Some(cl) = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok())
+            {
+                self.total_len = Some(aligned_offset + cl);
+            }
+        }
+
+        let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_reader());
+        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.deezer_key {
+            Box::new(DeezerDecryptingReader::new(
+                raw_reader,
+                key.clone(),
+                aligned_offset,
+            ))
+        } else {
+            raw_reader
+        };
+
+        if skip_bytes > 0 {
+            let mut discard = vec![0u8; skip_bytes];
+            reader
+                .read_exact(&mut discard)
+                .map_err(|e| format!("Failed to align seek stream: {e}"))?;
+        }
+
+        self.pos = offset;
+        self.reader = Some(reader);
+        Ok(())
+    }
+}
+
+impl Read for HttpMediaSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.reader.is_none() {
+            self.connect_at(self.pos)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        }
+        let n = self.reader.as_mut().unwrap().read(buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for HttpMediaSource {
+    fn seek(&mut self, style: SeekFrom) -> io::Result<u64> {
+        let target = match style {
+            SeekFrom::Start(n) => n as i64,
+            SeekFrom::Current(delta) => self.pos as i64 + delta,
+            SeekFrom::End(delta) => {
+                let len = self.total_len.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::Unsupported, "Stream length unknown")
+                })?;
+                len as i64 + delta
+            }
+        };
+        if target < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Negative seek position",
+            ));
+        }
+        let target = target as u64;
+        if target != self.pos {
+            self.connect_at(target)
+                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        }
+        Ok(self.pos)
+    }
+}
+
+impl MediaSource for HttpMediaSource {
+    fn is_seekable(&self) -> bool {
+        self.total_len.is_some()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.total_len
+    }
+}
+
+/// Fast stereo linear-interpolation resampler with continuous phase across packets.
+struct LinearStereoResampler {
+    phase: f64,
+    prev_l: f32,
+    prev_r: f32,
+    initialized: bool,
+}
+
+impl LinearStereoResampler {
+    fn new() -> Self {
+        Self {
+            phase: 0.0,
+            prev_l: 0.0,
+            prev_r: 0.0,
+            initialized: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.phase = 0.0;
+        self.prev_l = 0.0;
+        self.prev_r = 0.0;
+        self.initialized = false;
+    }
+
+    fn process(&mut self, input: &[f32], channels: usize, in_sr: u32, out_sr: u32) -> Vec<f32> {
+        let in_frames = input.len() / channels;
+        if in_frames == 0 {
+            return Vec::new();
+        }
+        if in_sr == out_sr {
+            let mut out = Vec::with_capacity(in_frames * 2);
+            for f in 0..in_frames {
+                let l = input[f * channels];
+                let r = if channels >= 2 {
+                    input[f * channels + 1]
+                } else {
+                    l
+                };
+                out.push(l);
+                out.push(r);
+            }
+            return out;
+        }
+
+        let step = in_sr as f64 / out_sr as f64;
+        let est_out = ((in_frames as f64) / step).ceil() as usize + 4;
+        let mut out = Vec::with_capacity(est_out * 2);
+
+        if !self.initialized {
+            self.prev_l = input[0];
+            self.prev_r = if channels >= 2 { input[1] } else { input[0] };
+            self.initialized = true;
+        }
+
+        while self.phase < in_frames as f64 {
+            let idx = self.phase.floor() as isize;
+            let frac = (self.phase - idx as f64) as f32;
+
+            let (l0, r0) = if idx <= 0 {
+                (self.prev_l, self.prev_r)
+            } else {
+                let i = (idx as usize - 1).min(in_frames - 1);
+                let l = input[i * channels];
+                let r = if channels >= 2 {
+                    input[i * channels + 1]
+                } else {
+                    l
+                };
+                (l, r)
+            };
+            let i1 = (idx.max(0) as usize).min(in_frames - 1);
+            let l1 = input[i1 * channels];
+            let r1 = if channels >= 2 {
+                input[i1 * channels + 1]
+            } else {
+                l1
+            };
+
+            out.push(l0 + (l1 - l0) * frac);
+            out.push(r0 + (r1 - r0) * frac);
+            self.phase += step;
+        }
+
+        self.phase -= in_frames as f64;
+        let last = in_frames - 1;
+        self.prev_l = input[last * channels];
+        self.prev_r = if channels >= 2 {
+            input[last * channels + 1]
+        } else {
+            self.prev_l
+        };
+        out
+    }
+}

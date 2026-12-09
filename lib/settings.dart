@@ -14,8 +14,8 @@ import 'package:path_provider/path_provider.dart' show getDownloadsDirectory;
 
 import 'api/download.dart';
 import 'main.dart';
-import 'package:audio_service/audio_service.dart';
 import 'service/audio_service.dart';
+import 'service/saturn_audio_models.dart';
 import 'ui/app_theme.dart';
 import 'ui/cached_image.dart';
 
@@ -34,6 +34,20 @@ class Settings {
   late bool ignoreInterruptions;
   @JsonKey(defaultValue: false)
   late bool enableEqualizer;
+  @JsonKey(defaultValue: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+  late List<double> equalizerBands;
+  @JsonKey(defaultValue: 0.0)
+  late double crossfadeSeconds;
+  @JsonKey(defaultValue: true)
+  late bool enableNormalization;
+  @JsonKey(defaultValue: -14.0)
+  late double normalizationTargetLufs;
+  @JsonKey(defaultValue: false)
+  late bool enableExclusiveMode;
+  @JsonKey(defaultValue: false)
+  late bool enableBitPerfectMode;
+  @JsonKey(defaultValue: true)
+  late bool enableVisualizer;
   @JsonKey(defaultValue: false)
   late bool eastereggsDisabled;
   @JsonKey(defaultValue: true)

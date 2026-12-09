@@ -1,0 +1,511 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:ffi/ffi.dart';
+import 'package:logging/logging.dart';
+
+import '../saturn_audio_models.dart';
+import 'saturn_audio_core_ffi.dart';
+import 'saturn_audio_engine.dart';
+
+/// `SaturnAudioEngine` backed by Saturn's native Rust `saturn_audio_core` library.
+///
+/// Handles decoding (`symphonia`), HTTP/HLS/local streaming, inline Blowfish
+/// decryption, gapless + equal-power crossfade mixing, loudness normalization,
+/// 10-band EQ, 60fps FFT visualizer, exclusive/bit-perfect output sinks, and
+/// desktop OS media controls (`souvlaki`).
+class RustAudioEngine implements SaturnAudioEngine {
+  static final _log = Logger('RustAudioEngine');
+
+  SaturnAudioCoreFfi? _ffi;
+  Pointer<Void> _handle = nullptr;
+  Pointer<SaturnEngineStateC>? _stateBuf;
+  Pointer<SaturnOsControlEventC>? _osEventBuf;
+  Pointer<Float>? _vizBuf;
+
+  Timer? _pollTimer;
+  bool _disposed = false;
+
+  AudioProcessingState _processingState = AudioProcessingState.idle;
+  bool _playing = false;
+  Duration _position = Duration.zero;
+  Duration _bufferedPosition = Duration.zero;
+  Duration? _duration;
+  double _speed = 1.0;
+  double _volume = 1.0;
+  int? _sampleRate;
+
+  int _lastCompletedSeq = 0;
+  int _lastNextTransitionSeq = 0;
+  int _lastErrorSeq = 0;
+
+  final _stateController = StreamController<AudioEngineSnapshot>.broadcast();
+  final _completedController = StreamController<void>.broadcast();
+  final _nextTransitionController = StreamController<void>.broadcast();
+  final _errorController = StreamController<String>.broadcast();
+  final _osControlController =
+      StreamController<OsMediaControlEvent>.broadcast();
+
+  @override
+  bool get playing => _playing;
+
+  @override
+  AudioProcessingState get processingState => _processingState;
+
+  @override
+  Duration get position => _position;
+
+  @override
+  Duration get bufferedPosition => _bufferedPosition;
+
+  @override
+  Duration? get duration => _duration;
+
+  @override
+  double get speed => _speed;
+
+  @override
+  double get volume => _volume;
+
+  @override
+  Stream<AudioEngineSnapshot> get stateStream => _stateController.stream;
+
+  @override
+  Stream<void> get trackCompletedStream => _completedController.stream;
+
+  @override
+  Stream<void> get nextTrackTransitionStream =>
+      _nextTransitionController.stream;
+
+  @override
+  Stream<String> get errorStream => _errorController.stream;
+
+  @override
+  Stream<OsMediaControlEvent> get osControlEvents =>
+      _osControlController.stream;
+
+  bool get isNativeAvailable => _ffi != null && _handle != nullptr;
+
+  @override
+  Future<void> initialize({required String appTitle, String? appId}) async {
+    if (_disposed) return;
+    _ffi = SaturnAudioCoreFfi.tryLoad();
+    if (_ffi == null) {
+      _log.warning(
+        'saturn_audio_core native library not found; running in no-op fallback mode',
+      );
+      return;
+    }
+
+    _handle = _ffi!.engineCreate();
+    if (_handle == nullptr) {
+      _log.severe('saturn_engine_create returned null');
+      return;
+    }
+
+    _stateBuf = calloc<SaturnEngineStateC>();
+    _osEventBuf = calloc<SaturnOsControlEventC>();
+    _vizBuf = calloc<Float>(64);
+
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      final dbusName = (appId ?? 's.s.saturn').toNativeUtf8();
+      final displayName = appTitle.toNativeUtf8();
+      try {
+        _ffi!.osControlsInit(_handle, dbusName, displayName);
+      } finally {
+        calloc.free(dbusName);
+        calloc.free(displayName);
+      }
+    }
+
+    // Poll native state & OS media control events at 10Hz (lightweight, zero callback crashes).
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => _pollNative(),
+    );
+  }
+
+  void _pollNative() {
+    if (_disposed || !isNativeAvailable) return;
+    final ffi = _ffi!;
+    final statePtr = _stateBuf!;
+    final osPtr = _osEventBuf!;
+
+    // Drain any OS media control events (MPRIS / SMTC / NowPlaying)
+    while (ffi.osControlsPollEvent(_handle, osPtr) != 0) {
+      final code = osPtr.ref.code;
+      final seekMs = osPtr.ref.seekMs;
+      final event = _mapOsEvent(code, seekMs);
+      if (event != null) {
+        _osControlController.add(event);
+      }
+    }
+
+    if (ffi.getState(_handle, statePtr) == 0) return;
+    final ref = statePtr.ref;
+
+    final nextState = _mapProcessingState(ref.processingState);
+    final nextPlaying = ref.playing != 0;
+    final nextPos = Duration(milliseconds: ref.positionMs);
+    final nextBuf = Duration(milliseconds: ref.bufferedMs);
+    final nextDur =
+        ref.durationMs > 0 ? Duration(milliseconds: ref.durationMs) : _duration;
+    final nextSr = ref.sampleRate > 0 ? ref.sampleRate : _sampleRate;
+
+    final changed =
+        nextState != _processingState ||
+        nextPlaying != _playing ||
+        (nextPos - _position).abs() >= const Duration(milliseconds: 200) ||
+        nextDur != _duration ||
+        nextSr != _sampleRate;
+
+    _processingState = nextState;
+    _playing = nextPlaying;
+    _position = nextPos;
+    _bufferedPosition = nextBuf;
+    _duration = nextDur;
+    _sampleRate = nextSr;
+
+    if (changed) {
+      _emitSnapshot();
+    }
+
+    if (ref.nextTransitionSeq > _lastNextTransitionSeq) {
+      _lastNextTransitionSeq = ref.nextTransitionSeq;
+      _nextTransitionController.add(null);
+    }
+    if (ref.trackCompletedSeq > _lastCompletedSeq) {
+      _lastCompletedSeq = ref.trackCompletedSeq;
+      _completedController.add(null);
+    }
+    if (ref.errorSeq > _lastErrorSeq) {
+      _lastErrorSeq = ref.errorSeq;
+      final errPtr = ffi.getLastError(_handle);
+      final msg =
+          errPtr == nullptr ? 'Audio playback error' : errPtr.toDartString();
+      _errorController.add(msg);
+    }
+  }
+
+  void _emitSnapshot() {
+    if (_stateController.isClosed) return;
+    _stateController.add(
+      AudioEngineSnapshot(
+        processingState: _processingState,
+        playing: _playing,
+        position: _position,
+        bufferedPosition: _bufferedPosition,
+        duration: _duration,
+        speed: _speed,
+        volume: _volume,
+        sampleRate: _sampleRate,
+      ),
+    );
+  }
+
+  static AudioProcessingState _mapProcessingState(int code) {
+    switch (code) {
+      case 1:
+        return AudioProcessingState.loading;
+      case 2:
+        return AudioProcessingState.buffering;
+      case 3:
+        return AudioProcessingState.ready;
+      case 4:
+        return AudioProcessingState.completed;
+      case 5:
+        return AudioProcessingState.error;
+      default:
+        return AudioProcessingState.idle;
+    }
+  }
+
+  static OsMediaControlEvent? _mapOsEvent(int code, int seekMs) {
+    switch (code) {
+      case 1:
+        return const OsMediaControlEvent(OsMediaControlAction.play);
+      case 2:
+        return const OsMediaControlEvent(OsMediaControlAction.pause);
+      case 3:
+        return const OsMediaControlEvent(OsMediaControlAction.togglePlayPause);
+      case 4:
+        return const OsMediaControlEvent(OsMediaControlAction.stop);
+      case 5:
+        return const OsMediaControlEvent(OsMediaControlAction.next);
+      case 6:
+        return const OsMediaControlEvent(OsMediaControlAction.previous);
+      case 7:
+        return OsMediaControlEvent(
+          OsMediaControlAction.seek,
+          seekPosition: Duration(milliseconds: seekMs.clamp(0, 1 << 50)),
+        );
+      case 8:
+        return const OsMediaControlEvent(OsMediaControlAction.raiseWindow);
+      case 9:
+        return const OsMediaControlEvent(OsMediaControlAction.quit);
+      default:
+        return null;
+    }
+  }
+
+  @override
+  Future<void> setTrack(
+    SaturnAudioSource source, {
+    Duration initialPosition = Duration.zero,
+    bool autoPlay = false,
+  }) async {
+    _duration = source.tag.duration;
+    _position = initialPosition;
+    _processingState = AudioProcessingState.loading;
+    _playing = autoPlay;
+    _emitSnapshot();
+
+    if (!isNativeAvailable) return;
+    final uriPtr = source.uri.toString().toNativeUtf8();
+    final headersPtr =
+        source.headers.isEmpty
+            ? nullptr
+            : jsonEncode(source.headers).toNativeUtf8();
+    Pointer<Uint8> keyPtr = nullptr;
+    final keyLen = source.deezerKey?.length ?? 0;
+    if (keyLen > 0) {
+      keyPtr = calloc<Uint8>(keyLen);
+      keyPtr.asTypedList(keyLen).setAll(0, source.deezerKey!);
+    }
+
+    try {
+      _ffi!.setTrack(
+        _handle,
+        uriPtr,
+        headersPtr,
+        keyPtr,
+        keyLen,
+        source.loudnessDb ?? 0.0,
+        source.loudnessDb != null ? 1 : 0,
+        initialPosition.inMilliseconds,
+        source.isHls ? 1 : 0,
+        autoPlay ? 1 : 0,
+      );
+    } finally {
+      calloc.free(uriPtr);
+      if (headersPtr != nullptr) calloc.free(headersPtr);
+      if (keyPtr != nullptr) calloc.free(keyPtr);
+    }
+  }
+
+  @override
+  Future<void> setNextTrack(SaturnAudioSource? source) async {
+    if (!isNativeAvailable) return;
+    if (source == null) {
+      _ffi!.setNextTrack(_handle, nullptr, nullptr, nullptr, 0, 0.0, 0, 0);
+      return;
+    }
+    final uriPtr = source.uri.toString().toNativeUtf8();
+    final headersPtr =
+        source.headers.isEmpty
+            ? nullptr
+            : jsonEncode(source.headers).toNativeUtf8();
+    Pointer<Uint8> keyPtr = nullptr;
+    final keyLen = source.deezerKey?.length ?? 0;
+    if (keyLen > 0) {
+      keyPtr = calloc<Uint8>(keyLen);
+      keyPtr.asTypedList(keyLen).setAll(0, source.deezerKey!);
+    }
+    try {
+      _ffi!.setNextTrack(
+        _handle,
+        uriPtr,
+        headersPtr,
+        keyPtr,
+        keyLen,
+        source.loudnessDb ?? 0.0,
+        source.loudnessDb != null ? 1 : 0,
+        source.isHls ? 1 : 0,
+      );
+    } finally {
+      calloc.free(uriPtr);
+      if (headersPtr != nullptr) calloc.free(headersPtr);
+      if (keyPtr != nullptr) calloc.free(keyPtr);
+    }
+  }
+
+  @override
+  Future<void> play() async {
+    _playing = true;
+    if (isNativeAvailable) _ffi!.play(_handle);
+    _emitSnapshot();
+  }
+
+  @override
+  Future<void> pause() async {
+    _playing = false;
+    if (isNativeAvailable) _ffi!.pause(_handle);
+    _emitSnapshot();
+  }
+
+  @override
+  Future<void> stop() async {
+    _playing = false;
+    _processingState = AudioProcessingState.idle;
+    _position = Duration.zero;
+    if (isNativeAvailable) _ffi!.stop(_handle);
+    _emitSnapshot();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    final clamped = position < Duration.zero ? Duration.zero : position;
+    _position = clamped;
+    if (isNativeAvailable) _ffi!.seekMs(_handle, clamped.inMilliseconds);
+    _emitSnapshot();
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+    if (isNativeAvailable) _ffi!.setVolume(_handle, _volume);
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    _speed = speed.clamp(0.25, 4.0);
+    if (isNativeAvailable) _ffi!.setSpeed(_handle, _speed);
+    _emitSnapshot();
+  }
+
+  @override
+  Future<void> setCrossfadeSeconds(double seconds) async {
+    if (isNativeAvailable) {
+      _ffi!.setCrossfadeSec(_handle, seconds.clamp(0.0, 12.0));
+    }
+  }
+
+  @override
+  Future<void> setNormalization({
+    required bool enabled,
+    required double targetLufs,
+  }) async {
+    if (isNativeAvailable) {
+      _ffi!.setNormalization(_handle, enabled ? 1 : 0, targetLufs);
+    }
+  }
+
+  @override
+  Future<void> setEqualizer({
+    required bool enabled,
+    required List<double> bandGainsDb,
+  }) async {
+    if (!isNativeAvailable) return;
+    final ptr = calloc<Float>(bandGainsDb.length);
+    try {
+      for (int i = 0; i < bandGainsDb.length; i++) {
+        ptr[i] = bandGainsDb[i].clamp(-12.0, 12.0);
+      }
+      _ffi!.setEqualizer(_handle, enabled ? 1 : 0, ptr, bandGainsDb.length);
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  @override
+  Future<void> setExclusiveMode(bool enabled) async {
+    if (isNativeAvailable) {
+      _ffi!.setExclusiveMode(_handle, enabled ? 1 : 0);
+    }
+  }
+
+  @override
+  Future<void> setBitPerfectMode(bool enabled) async {
+    if (isNativeAvailable) {
+      _ffi!.setBitPerfectMode(_handle, enabled ? 1 : 0);
+    }
+  }
+
+  @override
+  List<double> getVisualizerBands({int bandCount = 32}) {
+    final count = bandCount.clamp(1, 64);
+    if (!isNativeAvailable || _vizBuf == null) {
+      return List<double>.filled(count, 0.0);
+    }
+    final ok = _ffi!.getVisualizerBands(_handle, _vizBuf!, count);
+    if (ok == 0) return List<double>.filled(count, 0.0);
+    return List<double>.generate(count, (i) => _vizBuf![i].clamp(0.0, 1.0));
+  }
+
+  @override
+  Future<void> updateOsMediaMetadata({
+    required String title,
+    String? artist,
+    String? album,
+    String? artUrl,
+    Duration? duration,
+  }) async {
+    if (!isNativeAvailable) return;
+    final tPtr = title.toNativeUtf8();
+    final arPtr = artist != null ? artist.toNativeUtf8() : nullptr;
+    final alPtr = album != null ? album.toNativeUtf8() : nullptr;
+    final covPtr = artUrl != null ? artUrl.toNativeUtf8() : nullptr;
+    try {
+      _ffi!.osControlsSetMetadata(
+        _handle,
+        tPtr,
+        arPtr,
+        alPtr,
+        covPtr,
+        duration?.inMilliseconds ?? 0,
+      );
+    } finally {
+      calloc.free(tPtr);
+      if (arPtr != nullptr) calloc.free(arPtr);
+      if (alPtr != nullptr) calloc.free(alPtr);
+      if (covPtr != nullptr) calloc.free(covPtr);
+    }
+  }
+
+  @override
+  Future<void> updateOsPlaybackState({
+    required bool playing,
+    required Duration position,
+  }) async {
+    if (!isNativeAvailable) return;
+    _ffi!.osControlsSetPlayback(
+      _handle,
+      playing ? 1 : 0,
+      position.inMilliseconds,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+
+    if (isNativeAvailable) {
+      _ffi!.engineDestroy(_handle);
+      _handle = nullptr;
+    }
+    if (_stateBuf != null) {
+      calloc.free(_stateBuf!);
+      _stateBuf = null;
+    }
+    if (_osEventBuf != null) {
+      calloc.free(_osEventBuf!);
+      _osEventBuf = null;
+    }
+    if (_vizBuf != null) {
+      calloc.free(_vizBuf!);
+      _vizBuf = null;
+    }
+
+    await _stateController.close();
+    await _completedController.close();
+    await _nextTransitionController.close();
+    await _errorController.close();
+    await _osControlController.close();
+  }
+}

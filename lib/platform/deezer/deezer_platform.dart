@@ -33,7 +33,7 @@ import 'deezer_quick_access_screen.dart';
 import 'package:simple_icons/simple_icons.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:fluttericon/typicons_icons.dart';
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:get_it/get_it.dart';
 import '../../service/audio_service.dart';
 import '../platform_settings.dart';

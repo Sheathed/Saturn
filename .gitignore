@@ -70,3 +70,6 @@ lib/utils/env.g.dart
 # Possible translations remnants
 translations/saturn.zip
 translations/Saturn (translations).zip
+
+# Rust native build artifacts
+native/saturn_audio_core/target/

@@ -14,6 +14,18 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..language = json['language'] as String?
       ..ignoreInterruptions = json['ignoreInterruptions'] as bool? ?? false
       ..enableEqualizer = json['enableEqualizer'] as bool? ?? false
+      ..equalizerBands =
+          (json['equalizerBands'] as List<dynamic>?)
+              ?.map((e) => (e as num).toDouble())
+              .toList() ??
+          [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      ..crossfadeSeconds = (json['crossfadeSeconds'] as num?)?.toDouble() ?? 0.0
+      ..enableNormalization = json['enableNormalization'] as bool? ?? true
+      ..normalizationTargetLufs =
+          (json['normalizationTargetLufs'] as num?)?.toDouble() ?? -14.0
+      ..enableExclusiveMode = json['enableExclusiveMode'] as bool? ?? false
+      ..enableBitPerfectMode = json['enableBitPerfectMode'] as bool? ?? false
+      ..enableVisualizer = json['enableVisualizer'] as bool? ?? true
       ..eastereggsDisabled = json['eastereggsDisabled'] as bool? ?? false
       ..spacebarPlaybackToggle = json['spacebarPlaybackToggle'] as bool? ?? true
       ..playerVolume = (json['playerVolume'] as num?)?.toDouble() ?? 1.0
@@ -143,6 +155,13 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'language': instance.language,
   'ignoreInterruptions': instance.ignoreInterruptions,
   'enableEqualizer': instance.enableEqualizer,
+  'equalizerBands': instance.equalizerBands,
+  'crossfadeSeconds': instance.crossfadeSeconds,
+  'enableNormalization': instance.enableNormalization,
+  'normalizationTargetLufs': instance.normalizationTargetLufs,
+  'enableExclusiveMode': instance.enableExclusiveMode,
+  'enableBitPerfectMode': instance.enableBitPerfectMode,
+  'enableVisualizer': instance.enableVisualizer,
   'eastereggsDisabled': instance.eastereggsDisabled,
   'spacebarPlaybackToggle': instance.spacebarPlaybackToggle,
   'playerVolume': instance.playerVolume,

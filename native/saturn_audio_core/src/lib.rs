@@ -1,0 +1,571 @@
+//! Saturn unified native audio core (`saturn_audio_core`).
+//!
+//! Exposes a clean C ABI (`extern "C"`) consumed directly by Dart via `dart:ffi`
+//! on Linux, Windows, macOS, and Android.
+
+pub mod blowfish;
+pub mod decoder;
+pub mod discord_ipc;
+pub mod dsp;
+pub mod mixer;
+pub mod os_controls;
+pub mod sink;
+
+use crate::decoder::TrackSpec;
+use crate::mixer::AudioMixer;
+use crate::os_controls::{OsControlCode, OsMediaControls};
+use crate::sink::{start_audio_sink, AudioSinkHandle};
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int};
+use std::path::Path;
+use std::ptr;
+use std::slice;
+use std::sync::{Arc, Mutex};
+
+pub struct SaturnEngineHandle {
+    mixer: Arc<Mutex<AudioMixer>>,
+    sink: Option<AudioSinkHandle>,
+    os_controls: Option<OsMediaControls>,
+    last_error_cache: Mutex<Option<CString>>,
+}
+
+#[repr(C)]
+pub struct SaturnEngineStateC {
+    pub processing_state: u32,
+    pub playing: u8,
+    pub position_ms: u64,
+    pub buffered_ms: u64,
+    pub duration_ms: u64,
+    pub sample_rate: u32,
+    pub track_completed_seq: u64,
+    pub next_transition_seq: u64,
+    pub error_seq: u64,
+}
+
+#[repr(C)]
+pub struct SaturnOsControlEventC {
+    pub code: u32,
+    pub seek_ms: i64,
+}
+
+fn cstr_to_string(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .ok()
+        .map(|s| s.to_string())
+}
+
+fn parse_headers_json(headers_json: *const c_char) -> Vec<(String, String)> {
+    let Some(raw) = cstr_to_string(headers_json) else {
+        return Vec::new();
+    };
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    serde_json::from_str::<std::collections::HashMap<String, String>>(&raw)
+        .map(|m| m.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// Create a new Saturn audio engine instance and start the default output sink.
+#[no_mangle]
+pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
+    let mixer = Arc::new(Mutex::new(AudioMixer::new(48000)));
+    let sink = start_audio_sink(Arc::clone(&mixer), false, None).ok();
+    let handle = Box::new(SaturnEngineHandle {
+        mixer,
+        sink,
+        os_controls: None,
+        last_error_cache: Mutex::new(None),
+    });
+    Box::into_raw(handle)
+}
+
+/// Destroy an engine instance and cleanly stop all threads & audio sinks.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_destroy(handle: *mut SaturnEngineHandle) {
+    if handle.is_null() {
+        return;
+    }
+    let mut boxed = Box::from_raw(handle);
+    if let Ok(mut guard) = boxed.mixer.lock() {
+        guard.stop();
+    }
+    boxed.sink = None;
+    boxed.os_controls = None;
+}
+
+/// Initialize desktop OS media controls (MPRIS / SMTC / NowPlaying).
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_os_controls_init(
+    handle: *mut SaturnEngineHandle,
+    dbus_name: *const c_char,
+    display_name: *const c_char,
+) -> c_int {
+    let Some(engine) = handle.as_mut() else {
+        return 0;
+    };
+    let d_name = cstr_to_string(dbus_name).unwrap_or_else(|| "s.s.saturn".to_string());
+    let title = cstr_to_string(display_name).unwrap_or_else(|| "Saturn".to_string());
+    match OsMediaControls::new(&d_name, &title) {
+        Ok(ctrl) => {
+            engine.os_controls = Some(ctrl);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_os_controls_set_metadata(
+    handle: *mut SaturnEngineHandle,
+    title: *const c_char,
+    artist: *const c_char,
+    album: *const c_char,
+    cover_url: *const c_char,
+    duration_ms: u64,
+) {
+    let Some(engine) = handle.as_mut() else {
+        return;
+    };
+    let Some(ctrl) = engine.os_controls.as_mut() else {
+        return;
+    };
+    let t = cstr_to_string(title);
+    let ar = cstr_to_string(artist);
+    let al = cstr_to_string(album);
+    let cov = cstr_to_string(cover_url);
+    ctrl.set_metadata(
+        t.as_deref(),
+        ar.as_deref(),
+        al.as_deref(),
+        cov.as_deref(),
+        duration_ms,
+    );
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_os_controls_set_playback(
+    handle: *mut SaturnEngineHandle,
+    playing: u8,
+    position_ms: u64,
+) {
+    let Some(engine) = handle.as_mut() else {
+        return;
+    };
+    if let Some(ctrl) = engine.os_controls.as_mut() {
+        ctrl.set_playback(playing != 0, position_ms);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_os_controls_poll_event(
+    handle: *mut SaturnEngineHandle,
+    out_event: *mut SaturnOsControlEventC,
+) -> c_int {
+    let (Some(engine), Some(out)) = (handle.as_ref(), out_event.as_mut()) else {
+        return 0;
+    };
+    if let Some(ctrl) = engine.os_controls.as_ref() {
+        if let Some(ev) = ctrl.poll_event() {
+            out.code = ev.code as u32;
+            out.seek_ms = ev.seek_ms;
+            return 1;
+        }
+    }
+    out.code = OsControlCode::None as u32;
+    out.seek_ms = 0;
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_track(
+    handle: *mut SaturnEngineHandle,
+    uri: *const c_char,
+    headers_json: *const c_char,
+    deezer_key_ptr: *const u8,
+    deezer_key_len: usize,
+    loudness_db: f32,
+    has_loudness: u8,
+    initial_position_ms: u64,
+    is_hls: u8,
+    auto_play: u8,
+) -> c_int {
+    let Some(engine) = handle.as_mut() else {
+        return 0;
+    };
+    let Some(uri_str) = cstr_to_string(uri) else {
+        return 0;
+    };
+    let headers = parse_headers_json(headers_json);
+    let deezer_key = if !deezer_key_ptr.is_null() && deezer_key_len > 0 {
+        Some(slice::from_raw_parts(deezer_key_ptr, deezer_key_len).to_vec())
+    } else {
+        None
+    };
+
+    let spec = TrackSpec {
+        uri: uri_str,
+        headers,
+        deezer_key,
+        loudness_db: if has_loudness != 0 {
+            Some(loudness_db)
+        } else {
+            None
+        },
+        initial_position_ms,
+        is_hls: is_hls != 0,
+    };
+
+    if let Ok(mut guard) = engine.mixer.lock() {
+        guard.set_track(spec, auto_play != 0);
+        if engine.sink.is_none() {
+            let exclusive = guard.exclusive_mode;
+            drop(guard);
+            engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, None).ok();
+        }
+        return 1;
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_next_track(
+    handle: *mut SaturnEngineHandle,
+    uri: *const c_char,
+    headers_json: *const c_char,
+    deezer_key_ptr: *const u8,
+    deezer_key_len: usize,
+    loudness_db: f32,
+    has_loudness: u8,
+    is_hls: u8,
+) -> c_int {
+    let Some(engine) = handle.as_mut() else {
+        return 0;
+    };
+    let spec = cstr_to_string(uri).filter(|s| !s.is_empty()).map(|uri_str| {
+        let headers = parse_headers_json(headers_json);
+        let deezer_key = if !deezer_key_ptr.is_null() && deezer_key_len > 0 {
+            Some(slice::from_raw_parts(deezer_key_ptr, deezer_key_len).to_vec())
+        } else {
+            None
+        };
+        TrackSpec {
+            uri: uri_str,
+            headers,
+            deezer_key,
+            loudness_db: if has_loudness != 0 {
+                Some(loudness_db)
+            } else {
+                None
+            },
+            initial_position_ms: 0,
+            is_hls: is_hls != 0,
+        }
+    });
+
+    if let Ok(mut guard) = engine.mixer.lock() {
+        guard.set_next_track(spec);
+        return 1;
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_play(handle: *mut SaturnEngineHandle) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.play();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_pause(handle: *mut SaturnEngineHandle) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.pause();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_stop(handle: *mut SaturnEngineHandle) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.stop();
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_seek_ms(handle: *mut SaturnEngineHandle, position_ms: u64) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.seek_ms(position_ms);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_volume(handle: *mut SaturnEngineHandle, volume: f32) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.volume = volume.clamp(0.0, 1.0);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_speed(handle: *mut SaturnEngineHandle, speed: f32) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.speed = speed.clamp(0.25, 4.0);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_crossfade_sec(
+    handle: *mut SaturnEngineHandle,
+    seconds: f32,
+) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.crossfade_sec = seconds.clamp(0.0, 12.0);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_normalization(
+    handle: *mut SaturnEngineHandle,
+    enabled: u8,
+    target_lufs: f32,
+) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.normalizer.enabled = enabled != 0;
+            guard.normalizer.target_lufs = target_lufs.clamp(-24.0, -6.0);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_equalizer(
+    handle: *mut SaturnEngineHandle,
+    enabled: u8,
+    gains_ptr: *const f32,
+    gains_len: usize,
+) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.eq.enabled = enabled != 0;
+            if !gains_ptr.is_null() && gains_len > 0 {
+                let gains = slice::from_raw_parts(gains_ptr, gains_len);
+                guard.eq.set_gains(gains);
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_exclusive_mode(
+    handle: *mut SaturnEngineHandle,
+    enabled: u8,
+) -> c_int {
+    let Some(engine) = handle.as_mut() else {
+        return 0;
+    };
+    let want_excl = enabled != 0;
+    let pref_sr = {
+        let Ok(mut guard) = engine.mixer.lock() else {
+            return 0;
+        };
+        guard.exclusive_mode = want_excl;
+        if guard.bit_perfect {
+            guard.active_source_sample_rate()
+        } else {
+            None
+        }
+    };
+    engine.sink = None;
+    engine.sink = start_audio_sink(Arc::clone(&engine.mixer), want_excl, pref_sr).ok();
+    if engine.sink.is_some() { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_bit_perfect_mode(
+    handle: *mut SaturnEngineHandle,
+    enabled: u8,
+) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.bit_perfect = enabled != 0;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_get_state(
+    handle: *mut SaturnEngineHandle,
+    out_state: *mut SaturnEngineStateC,
+) -> c_int {
+    let (Some(engine), Some(out)) = (handle.as_ref(), out_state.as_mut()) else {
+        return 0;
+    };
+    let Ok(guard) = engine.mixer.lock() else {
+        return 0;
+    };
+    let snap = guard.snapshot();
+    out.processing_state = snap.processing_state as u32;
+    out.playing = if snap.playing { 1 } else { 0 };
+    out.position_ms = snap.position_ms;
+    out.buffered_ms = snap.buffered_ms;
+    out.duration_ms = snap.duration_ms;
+    out.sample_rate = snap.sample_rate;
+    out.track_completed_seq = snap.track_completed_seq;
+    out.next_transition_seq = snap.next_transition_seq;
+    out.error_seq = snap.error_seq;
+    if let Some(err) = snap.last_error {
+        if let Ok(cs) = CString::new(err) {
+            *engine.last_error_cache.lock().unwrap() = Some(cs);
+        }
+    }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_get_last_error(
+    handle: *mut SaturnEngineHandle,
+) -> *const c_char {
+    let Some(engine) = handle.as_ref() else {
+        return ptr::null();
+    };
+    let guard = engine.last_error_cache.lock().unwrap();
+    guard.as_ref().map(|c| c.as_ptr()).unwrap_or(ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
+    handle: *mut SaturnEngineHandle,
+    out_bands: *mut f32,
+    band_count: usize,
+) -> c_int {
+    if handle.is_null() || out_bands.is_null() || band_count == 0 {
+        return 0;
+    }
+    let engine = &*handle;
+    let Ok(mut guard) = engine.mixer.try_lock() else {
+        return 0;
+    };
+    let out_slice = slice::from_raw_parts_mut(out_bands, band_count.min(64));
+    guard.visualizer.compute_bands(out_slice);
+    1
+}
+
+/// Pull-PCM export for Android 14+ `MIXER_BEHAVIOR_BIT_PERFECT` `AudioTrack`.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_render_pcm(
+    handle: *mut SaturnEngineHandle,
+    out_stereo_f32: *mut f32,
+    frames: usize,
+) -> c_int {
+    if handle.is_null() || out_stereo_f32.is_null() || frames == 0 {
+        return 0;
+    }
+    let engine = &*handle;
+    let out = slice::from_raw_parts_mut(out_stereo_f32, frames * 2);
+    if let Ok(mut guard) = engine.mixer.lock() {
+        guard.render_stereo(out);
+        1
+    } else {
+        out.fill(0.0);
+        0
+    }
+}
+
+// ============================================================================
+// Native Blowfish-CBC Deezer Decryptor C ABI
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_deezer_decrypt_chunk(
+    key_ptr: *const u8,
+    key_len: usize,
+    data_ptr: *const u8,
+    data_len: usize,
+    out_ptr: *mut u8,
+) -> c_int {
+    if key_ptr.is_null() || data_ptr.is_null() || out_ptr.is_null() || data_len == 0 {
+        return 0;
+    }
+    let key = slice::from_raw_parts(key_ptr, key_len);
+    let data = slice::from_raw_parts(data_ptr, data_len);
+    let out = slice::from_raw_parts_mut(out_ptr, data_len);
+    out.copy_from_slice(data);
+    if blowfish::decrypt_stripe_in_place(key, out).is_ok() {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_deezer_decrypt_file(
+    key_ptr: *const u8,
+    key_len: usize,
+    input_path: *const c_char,
+    output_path: *const c_char,
+) -> c_int {
+    if key_ptr.is_null() || input_path.is_null() || output_path.is_null() {
+        return 0;
+    }
+    let key = slice::from_raw_parts(key_ptr, key_len);
+    let (Some(inp), Some(outp)) = (cstr_to_string(input_path), cstr_to_string(output_path)) else {
+        return 0;
+    };
+    if blowfish::decrypt_deezer_file(key, Path::new(&inp), Path::new(&outp)).is_ok() {
+        1
+    } else {
+        0
+    }
+}
+
+// ============================================================================
+// Native Desktop Discord IPC C ABI
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_discord_connect(app_id: *const c_char) -> c_int {
+    let Some(id) = cstr_to_string(app_id) else {
+        return 0;
+    };
+    if discord_ipc::global_connect(&id) { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "C" fn saturn_discord_is_connected() -> c_int {
+    if discord_ipc::global_is_connected() { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_discord_set_activity(activity_json: *const c_char) -> c_int {
+    let Some(json) = cstr_to_string(activity_json) else {
+        return 0;
+    };
+    if discord_ipc::global_set_activity(&json) { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "C" fn saturn_discord_clear_activity() -> c_int {
+    if discord_ipc::global_clear_activity() { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "C" fn saturn_discord_disconnect() {
+    discord_ipc::global_disconnect();
+}

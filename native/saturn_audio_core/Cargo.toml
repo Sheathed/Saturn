@@ -1,0 +1,47 @@
+[package]
+name = "saturn_audio_core"
+version = "0.1.0"
+edition = "2021"
+description = "Saturn unified Rust audio engine, DSP, Blowfish decryptor, OS media controls, and Discord IPC"
+
+[lib]
+name = "saturn_audio_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Decoding (pure Rust: FLAC, MP3, AAC, ISOMP4, OGG, Vorbis, WAV, ALAC, MKV/WebM)
+symphonia = { version = "0.5", features = ["all"] }
+
+# Audio output (cross-platform default)
+cpal = "0.15"
+
+# HTTP streaming (lightweight, pure-rust TLS via rustls)
+ureq = { version = "2.10", default-features = false, features = ["tls", "gzip"] }
+
+# Native Blowfish-CBC for Deezer stripe decryption
+blowfish = "0.9"
+cbc = "0.1"
+cipher = "0.4"
+
+# Serialization for Discord IPC JSON payloads & metadata
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Logging
+log = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.9"
+souvlaki = "0.7"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wasapi = "0.16"
+souvlaki = "0.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+souvlaki = "0.7"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -8,7 +8,7 @@ import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:audio_service/audio_service.dart' show MediaItem;
+import 'package:saturn/service/saturn_audio_models.dart' show MediaItem;
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:share_plus/share_plus.dart';

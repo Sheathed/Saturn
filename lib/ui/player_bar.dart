@@ -2,7 +2,7 @@ import 'dart:ui';
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:fluttertoast/fluttertoast.dart';

@@ -5,14 +5,13 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:marquee/marquee.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:silky_scroll/silky_scroll.dart';
@@ -27,6 +26,7 @@ import '../service/audio_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'app_theme.dart';
+import 'audio_visualizer.dart';
 import 'cached_image.dart';
 import 'elements.dart';
 import 'toast.dart';
@@ -1255,6 +1255,13 @@ class PlayerScreenDesktop extends StatelessWidget {
                                   ),
                             ),
                       const SizedBox(height: 12),
+                      if (settings.enableVisualizer) ...[
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 24),
+                          child: SaturnAudioVisualizer(height: 36),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       const SeekBar(11, horizontalPadding: 24),
                       const SizedBox(height: 8),
                       PlaybackControls(48, horizontalPadding: 16),

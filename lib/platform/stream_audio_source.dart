@@ -1,51 +1,63 @@
 import 'dart:io';
 
-import 'package:audio_service/audio_service.dart';
-import 'package:just_audio/just_audio.dart';
-
 import '../api/definitions.dart';
+import '../service/saturn_audio_models.dart';
 import 'stream_provider.dart';
 
-/// Chooses the native source type for a platform stream. The service only
-/// supplies the local proxy URL and queue metadata.
+/// Chooses the [SaturnAudioSource] descriptor for a platform stream.
+/// All non-DRM streams play through Saturn's unified Rust engine (`saturn_audio_core`),
+/// while Widevine DRM SoundCloud streams on Android route to the thin Media3 DRM fallback.
 class PlatformAudioSourceFactory {
-  static AudioSource forUri(Uri uri, MediaItem item) {
-    if ((Platform.isAndroid || Platform.isIOS) &&
-        uri.path.toLowerCase().endsWith('.m3u8')) {
-      return HlsAudioSource(uri, tag: item);
-    }
-    return AudioSource.uri(uri, tag: item);
+  static SaturnAudioSource forUri(
+    Uri uri,
+    MediaItem item, {
+    Map<String, String> headers = const {},
+    List<int>? deezerKey,
+    double? loudnessDb,
+  }) {
+    final isHls = uri.path.toLowerCase().endsWith('.m3u8');
+    return SaturnAudioSource(
+      uri: uri,
+      tag: item,
+      headers: headers,
+      format: isHls ? 'HLS' : null,
+      deezerKey: deezerKey,
+      loudnessDb: loudnessDb ?? _extractLoudnessDb(item),
+    );
   }
 
-  static AudioSource forProvider({
+  static SaturnAudioSource forProvider({
     required StreamProvider provider,
     required Track track,
     required Uri streamUri,
     required Uri licenseUri,
     required MediaItem item,
   }) {
-    if (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS) {
-      return AudioSource.uri(streamUri, tag: item);
+    final loudnessDb = _extractLoudnessDb(item);
+    if (!Platform.isAndroid) {
+      return SaturnAudioSource(
+        uri: streamUri,
+        tag: item,
+        loudnessDb: loudnessDb,
+      );
     }
-    // Queue construction must stay local and cheap. Resolving a stream here
-    // used to perform network requests for every queued SoundCloud track,
-    // making initial playback and skips wait on unrelated tracks. The proxy
-    // resolves the selected track when its stream is opened.
     final hint = provider.playbackHint(track, licenseUri);
-    final config = hint?.drm;
-    final drm = Platform.isAndroid && config != null
-        ? DrmConfiguration(
-            licenseUrl: config.licenseUrl,
-            licenseHeaders: config.licenseHeaders,
-          )
-        : null;
-    switch (hint?.format.toUpperCase()) {
-      case 'HLS':
-        return HlsAudioSource(streamUri, tag: item, drm: drm);
-      case 'DASH':
-        return DashAudioSource(streamUri, tag: item, drm: drm);
-      default:
-        return AudioSource.uri(streamUri, tag: item);
-    }
+    return SaturnAudioSource(
+      uri: streamUri,
+      tag: item,
+      format: hint?.format.toUpperCase(),
+      drm: hint?.drm,
+      loudnessDb: loudnessDb,
+    );
+  }
+
+  static double? _extractLoudnessDb(MediaItem item) {
+    final raw =
+        item.extras?['loudnessDb'] ??
+        item.extras?['gain'] ??
+        item.extras?['trackGain'];
+    if (raw is num) return raw.toDouble();
+    if (raw is String) return double.tryParse(raw);
+    return null;
   }
 }

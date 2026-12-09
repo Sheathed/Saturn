@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 

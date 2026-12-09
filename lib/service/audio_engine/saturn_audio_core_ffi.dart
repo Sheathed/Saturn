@@ -1,0 +1,441 @@
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+/// Native C struct matching `SaturnEngineStateC` in `native/saturn_audio_core/src/lib.rs`.
+final class SaturnEngineStateC extends Struct {
+  @Uint32()
+  external int processingState;
+
+  @Uint8()
+  external int playing;
+
+  @Uint64()
+  external int positionMs;
+
+  @Uint64()
+  external int bufferedMs;
+
+  @Uint64()
+  external int durationMs;
+
+  @Uint32()
+  external int sampleRate;
+
+  @Uint64()
+  external int trackCompletedSeq;
+
+  @Uint64()
+  external int nextTransitionSeq;
+
+  @Uint64()
+  external int errorSeq;
+}
+
+/// Native C struct matching `SaturnOsControlEventC` in `native/saturn_audio_core/src/lib.rs`.
+final class SaturnOsControlEventC extends Struct {
+  @Uint32()
+  external int code;
+
+  @Int64()
+  external int seekMs;
+}
+
+/// Direct `dart:ffi` loader & bindings for `saturn_audio_core`.
+class SaturnAudioCoreFfi {
+  static SaturnAudioCoreFfi? _instance;
+  static bool _loadAttempted = false;
+
+  final DynamicLibrary _lib;
+
+  // Engine lifecycle
+  late final Pointer<Void> Function() engineCreate;
+  late final void Function(Pointer<Void>) engineDestroy;
+
+  // OS media controls (souvlaki)
+  late final int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>)
+      osControlsInit;
+  late final void Function(
+    Pointer<Void>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    int,
+  ) osControlsSetMetadata;
+  late final void Function(Pointer<Void>, int, int) osControlsSetPlayback;
+  late final int Function(Pointer<Void>, Pointer<SaturnOsControlEventC>)
+      osControlsPollEvent;
+
+  // Playback & deck control
+  late final int Function(
+    Pointer<Void>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Uint8>,
+    int,
+    double,
+    int,
+    int,
+    int,
+    int,
+  ) setTrack;
+  late final int Function(
+    Pointer<Void>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Uint8>,
+    int,
+    double,
+    int,
+    int,
+  ) setNextTrack;
+  late final void Function(Pointer<Void>) play;
+  late final void Function(Pointer<Void>) pause;
+  late final void Function(Pointer<Void>) stop;
+  late final void Function(Pointer<Void>, int) seekMs;
+  late final void Function(Pointer<Void>, double) setVolume;
+  late final void Function(Pointer<Void>, double) setSpeed;
+
+  // DSP & exclusive mode
+  late final void Function(Pointer<Void>, double) setCrossfadeSec;
+  late final void Function(Pointer<Void>, int, double) setNormalization;
+  late final void Function(Pointer<Void>, int, Pointer<Float>, int)
+      setEqualizer;
+  late final int Function(Pointer<Void>, int) setExclusiveMode;
+  late final void Function(Pointer<Void>, int) setBitPerfectMode;
+
+  // State & visualizer
+  late final int Function(Pointer<Void>, Pointer<SaturnEngineStateC>) getState;
+  late final Pointer<Utf8> Function(Pointer<Void>) getLastError;
+  late final int Function(Pointer<Void>, Pointer<Float>, int)
+      getVisualizerBands;
+
+  // Native Blowfish-CBC Deezer decryptor
+  late final int Function(
+    Pointer<Uint8>,
+    int,
+    Pointer<Uint8>,
+    int,
+    Pointer<Uint8>,
+  ) deezerDecryptChunk;
+  late final int Function(
+    Pointer<Uint8>,
+    int,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+  ) deezerDecryptFile;
+
+  // Native Desktop Discord IPC
+  late final int Function(Pointer<Utf8>) discordConnect;
+  late final int Function() discordIsConnected;
+  late final int Function(Pointer<Utf8>) discordSetActivity;
+  late final int Function() discordClearActivity;
+  late final void Function() discordDisconnect;
+
+  SaturnAudioCoreFfi._(this._lib) {
+    engineCreate = _lib
+        .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
+          'saturn_engine_create',
+        );
+    engineDestroy = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>),
+          void Function(Pointer<Void>)
+        >('saturn_engine_destroy');
+
+    osControlsInit = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>),
+          int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>)
+        >('saturn_engine_os_controls_init');
+    osControlsSetMetadata = _lib
+        .lookupFunction<
+          Void Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Uint64,
+          ),
+          void Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            int,
+          )
+        >('saturn_engine_os_controls_set_metadata');
+    osControlsSetPlayback = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Uint8, Uint64),
+          void Function(Pointer<Void>, int, int)
+        >('saturn_engine_os_controls_set_playback');
+    osControlsPollEvent = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<SaturnOsControlEventC>),
+          int Function(Pointer<Void>, Pointer<SaturnOsControlEventC>)
+        >('saturn_engine_os_controls_poll_event');
+
+    setTrack = _lib
+        .lookupFunction<
+          Int32 Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Uint8>,
+            IntPtr,
+            Float,
+            Uint8,
+            Uint64,
+            Uint8,
+            Uint8,
+          ),
+          int Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Uint8>,
+            int,
+            double,
+            int,
+            int,
+            int,
+            int,
+          )
+        >('saturn_engine_set_track');
+    setNextTrack = _lib
+        .lookupFunction<
+          Int32 Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Uint8>,
+            IntPtr,
+            Float,
+            Uint8,
+            Uint8,
+          ),
+          int Function(
+            Pointer<Void>,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+            Pointer<Uint8>,
+            int,
+            double,
+            int,
+            int,
+          )
+        >('saturn_engine_set_next_track');
+    play = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>),
+          void Function(Pointer<Void>)
+        >('saturn_engine_play');
+    pause = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>),
+          void Function(Pointer<Void>)
+        >('saturn_engine_pause');
+    stop = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>),
+          void Function(Pointer<Void>)
+        >('saturn_engine_stop');
+    seekMs = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Uint64),
+          void Function(Pointer<Void>, int)
+        >('saturn_engine_seek_ms');
+    setVolume = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Float),
+          void Function(Pointer<Void>, double)
+        >('saturn_engine_set_volume');
+    setSpeed = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Float),
+          void Function(Pointer<Void>, double)
+        >('saturn_engine_set_speed');
+
+    setCrossfadeSec = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Float),
+          void Function(Pointer<Void>, double)
+        >('saturn_engine_set_crossfade_sec');
+    setNormalization = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Uint8, Float),
+          void Function(Pointer<Void>, int, double)
+        >('saturn_engine_set_normalization');
+    setEqualizer = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Uint8, Pointer<Float>, IntPtr),
+          void Function(Pointer<Void>, int, Pointer<Float>, int)
+        >('saturn_engine_set_equalizer');
+    setExclusiveMode = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Uint8),
+          int Function(Pointer<Void>, int)
+        >('saturn_engine_set_exclusive_mode');
+    setBitPerfectMode = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Uint8),
+          void Function(Pointer<Void>, int)
+        >('saturn_engine_set_bit_perfect_mode');
+
+    getState = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<SaturnEngineStateC>),
+          int Function(Pointer<Void>, Pointer<SaturnEngineStateC>)
+        >('saturn_engine_get_state');
+    getLastError = _lib
+        .lookupFunction<
+          Pointer<Utf8> Function(Pointer<Void>),
+          Pointer<Utf8> Function(Pointer<Void>)
+        >('saturn_engine_get_last_error');
+    getVisualizerBands = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<Float>, IntPtr),
+          int Function(Pointer<Void>, Pointer<Float>, int)
+        >('saturn_engine_get_visualizer_bands');
+
+    deezerDecryptChunk = _lib
+        .lookupFunction<
+          Int32 Function(
+            Pointer<Uint8>,
+            IntPtr,
+            Pointer<Uint8>,
+            IntPtr,
+            Pointer<Uint8>,
+          ),
+          int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<Uint8>)
+        >('saturn_deezer_decrypt_chunk');
+    deezerDecryptFile = _lib
+        .lookupFunction<
+          Int32 Function(
+            Pointer<Uint8>,
+            IntPtr,
+            Pointer<Utf8>,
+            Pointer<Utf8>,
+          ),
+          int Function(Pointer<Uint8>, int, Pointer<Utf8>, Pointer<Utf8>)
+        >('saturn_deezer_decrypt_file');
+
+    discordConnect = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Utf8>),
+          int Function(Pointer<Utf8>)
+        >('saturn_discord_connect');
+    discordIsConnected = _lib.lookupFunction<Int32 Function(), int Function()>(
+      'saturn_discord_is_connected',
+    );
+    discordSetActivity = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Utf8>),
+          int Function(Pointer<Utf8>)
+        >('saturn_discord_set_activity');
+    discordClearActivity = _lib
+        .lookupFunction<Int32 Function(), int Function()>(
+          'saturn_discord_clear_activity',
+        );
+    discordDisconnect = _lib.lookupFunction<Void Function(), void Function()>(
+      'saturn_discord_disconnect',
+    );
+  }
+
+  /// Try to load `saturn_audio_core` dynamically. Returns `null` if the native
+  /// library is not present (e.g. in pure Dart unit tests).
+  static SaturnAudioCoreFfi? tryLoad() {
+    if (_instance != null) return _instance;
+    if (_loadAttempted) return null;
+    _loadAttempted = true;
+
+    final candidates = _librarySearchPaths();
+    for (final path in candidates) {
+      try {
+        final lib = DynamicLibrary.open(path);
+        _instance = SaturnAudioCoreFfi._(lib);
+        return _instance;
+      } catch (_) {
+        // Try next candidate
+      }
+    }
+    return null;
+  }
+
+  static List<String> _librarySearchPaths() {
+    if (Platform.isLinux) {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      return [
+        '$exeDir/lib/libsaturn_audio_core.so',
+        'libsaturn_audio_core.so',
+        'native/saturn_audio_core/target/release/libsaturn_audio_core.so',
+        'native/saturn_audio_core/target/debug/libsaturn_audio_core.so',
+      ];
+    }
+    if (Platform.isWindows) {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      return [
+        '$exeDir\\saturn_audio_core.dll',
+        'saturn_audio_core.dll',
+        'native\\saturn_audio_core\\target\\release\\saturn_audio_core.dll',
+      ];
+    }
+    if (Platform.isMacOS) {
+      return [
+        'libsaturn_audio_core.dylib',
+        'native/saturn_audio_core/target/release/libsaturn_audio_core.dylib',
+      ];
+    }
+    if (Platform.isAndroid) {
+      return ['libsaturn_audio_core.so'];
+    }
+    return const [];
+  }
+
+  /// High-level helper to decrypt a 2048-byte Deezer stripe using native Rust Blowfish.
+  Uint8List decryptDeezerChunk(List<int> key, List<int> data) {
+    final keyPtr = calloc<Uint8>(key.length);
+    final dataPtr = calloc<Uint8>(data.length);
+    final outPtr = calloc<Uint8>(data.length);
+    try {
+      keyPtr.asTypedList(key.length).setAll(0, key);
+      dataPtr.asTypedList(data.length).setAll(0, data);
+      final ok = deezerDecryptChunk(
+        keyPtr,
+        key.length,
+        dataPtr,
+        data.length,
+        outPtr,
+      );
+      if (ok == 0) {
+        throw StateError('Native Rust Blowfish stripe decryption failed');
+      }
+      return Uint8List.fromList(outPtr.asTypedList(data.length));
+    } finally {
+      calloc.free(keyPtr);
+      calloc.free(dataPtr);
+      calloc.free(outPtr);
+    }
+  }
+
+  /// High-level helper to decrypt an entire Deezer file in native Rust.
+  bool decryptDeezerFile(List<int> key, String inputPath, String outputPath) {
+    final keyPtr = calloc<Uint8>(key.length);
+    final inPtr = inputPath.toNativeUtf8();
+    final outPtr = outputPath.toNativeUtf8();
+    try {
+      keyPtr.asTypedList(key.length).setAll(0, key);
+      return deezerDecryptFile(keyPtr, key.length, inPtr, outPtr) != 0;
+    } finally {
+      calloc.free(keyPtr);
+      calloc.free(inPtr);
+      calloc.free(outPtr);
+    }
+  }
+}

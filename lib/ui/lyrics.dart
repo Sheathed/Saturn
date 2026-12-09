@@ -1354,7 +1354,14 @@ class _LyricsScreenState extends State<LyricsScreen>
           (isInInstrumentalGap &&
               previousPosition.inSeconds != position.inSeconds);
       _currentPosition = position;
-      _positionNotifier.value = position;
+      final synced = lyrics!.syncedLyrics!;
+      final activeHasWords =
+          newIndex >= 0 &&
+          newIndex < synced.length &&
+          (synced[newIndex].words?.isNotEmpty == true);
+      if (indexChanged || activeHasWords) {
+        _positionNotifier.value = position;
+      }
       if (indexChanged || updateInstrumentalCard) {
         if (mounted) {
           setState(() {
@@ -2992,15 +2999,13 @@ class _LyricsScreenState extends State<LyricsScreen>
                   child: _isUserScrolling
                       ? ClipRRect(
                           borderRadius: BorderRadius.circular(24),
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                            child: Material(
-                              color: (isDark ? Colors.black : Colors.white)
-                                  .withValues(alpha: isDark ? 0.40 : 0.70),
-                              child: InkWell(
-                                onTap: _scrollToCurrentSyncTarget,
-                                borderRadius: BorderRadius.circular(24),
-                                child: Container(
+                          child: Material(
+                            color: (isDark ? Colors.black : Colors.white)
+                                .withValues(alpha: isDark ? 0.72 : 0.88),
+                            child: InkWell(
+                              onTap: _scrollToCurrentSyncTarget,
+                              borderRadius: BorderRadius.circular(24),
+                              child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 18,
                                     vertical: 10,
@@ -3036,8 +3041,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                                 ),
                               ),
                             ),
-                          ),
-                        )
+                          )
                       : const SizedBox.shrink(),
                 ),
               ),

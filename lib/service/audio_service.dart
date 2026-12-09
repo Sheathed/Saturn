@@ -1289,7 +1289,9 @@ class AudioPlayerHandler {
             final queuedItem = currentQueue[currentIndex];
             if (queuedItem.id == current.id) {
               currentQueue[currentIndex] = updated;
-              queue.add(List.unmodifiable(currentQueue));
+              // Do not re-emit a brand-new `List.unmodifiable(currentQueue)`
+              // on duration discovery — it forces O(N) queue comparisons and
+              // full `_DesktopQueueTab` rebuilds on every track skip.
               unawaited(_saveQueueToFile());
             }
           }

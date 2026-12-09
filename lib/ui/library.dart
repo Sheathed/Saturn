@@ -770,6 +770,12 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
   Sorting _sort = Sorting(sourceType: SortSourceTypes.ALBUMS);
   final ScrollController _scrollController = ScrollController();
 
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   List<Album> get _sorted {
     List<Album> albums = List.from(_albums ?? []);
     if (albums.isNotEmpty) {
@@ -1093,6 +1099,12 @@ class _LibraryArtistsState extends State<LibraryArtists> {
   bool _loading = true;
   bool _error = false;
   final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   List<Artist> get _sorted {
     List<Artist> artists = List.from(_artists);
@@ -1865,6 +1877,12 @@ class _LibraryShowsState extends State<LibraryShows> {
   Sorting _sort = Sorting(sourceType: SortSourceTypes.SHOWS);
   final ScrollController _scrollController = ScrollController();
   String _filter = '';
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   List<Show> get _sorted {
     List<Show> shows = List.from(

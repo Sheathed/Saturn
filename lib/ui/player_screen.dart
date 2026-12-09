@@ -1112,8 +1112,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                   return LayoutBuilder(
                     builder: (context, constraints) {
-                      //Responsive
-                      ScreenUtil.init(context, minTextAdapt: true);
                       final isDesktop =
                           !kIsWeb &&
                           (defaultTargetPlatform == TargetPlatform.macOS ||
@@ -1124,12 +1122,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           constraints.maxWidth >= 900 &&
                           constraints.maxHeight >= 600;
                       if (useDesktopLayout) {
-                        // This screen reads the current MediaItem in build.
-                        // Returning the same canonical const widget prevents
-                        // it from rebuilding when the outer stream emits a
-                        // new track.
+                        // Non-const so title/artist/actions refresh on track
+                        // change, while const BigAlbumArt & _DesktopPlayerTabs
+                        // stay mounted without rebuilding.
+                        // ignore: prefer_const_constructors
                         return PlayerScreenDesktop();
                       }
+                      // Responsive ScreenUtil metrics are only used by mobile/compact layouts.
+                      ScreenUtil.init(context, minTextAdapt: true);
                       // The player can be hosted in a route or dialog whose
                       // constraints do not match the actual desktop window.
                       // Use the window aspect ratio so compact but wide
@@ -1571,11 +1571,15 @@ class _DesktopRepeatButton extends StatefulWidget {
 
 class _DesktopRepeatButtonState extends State<_DesktopRepeatButton> {
   final AudioPlayerHandler _handler = GetIt.I<AudioPlayerHandler>();
+  late final Stream<AudioServiceRepeatMode> _repeatModeStream = _handler
+      .playbackState
+      .map((s) => s.repeatMode)
+      .distinct();
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<AudioServiceRepeatMode>(
-      stream: _handler.playbackState.map((s) => s.repeatMode).distinct(),
+      stream: _repeatModeStream,
       initialData: _handler.playbackState.value.repeatMode,
       builder: (context, snapshot) {
         final mode = _handler.getLoopMode();

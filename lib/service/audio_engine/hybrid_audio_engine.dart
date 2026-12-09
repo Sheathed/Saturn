@@ -335,6 +335,19 @@ class HybridAudioEngine implements SaturnAudioEngine {
   }
 
   @override
+  Future<void> updateOsQueue({
+    required List<MediaItem> queue,
+    required int currentIndex,
+  }) async {
+    if (Platform.isAndroid) {
+      await _android.updateSessionQueue(
+        queue: queue,
+        currentIndex: currentIndex,
+      );
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     for (final sub in _subs) {
       await sub.cancel();

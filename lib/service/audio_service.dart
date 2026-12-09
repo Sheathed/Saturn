@@ -1127,6 +1127,11 @@ class AudioPlayerHandler {
             unawaited(_player.setVolume(event.volume!));
           }
           break;
+        case OsMediaControlAction.skipToQueueItem:
+          if (event.queueIndex != null) {
+            unawaited(skipToQueueItem(event.queueIndex!));
+          }
+          break;
       }
     });
 
@@ -1145,6 +1150,14 @@ class AudioPlayerHandler {
             duration: item.duration,
           ),
         );
+        if (currentQueue.isNotEmpty) {
+          unawaited(
+            _player.engine.updateOsQueue(
+              queue: currentQueue,
+              currentIndex: currentIndex,
+            ),
+          );
+        }
       }
       if (_radioStateSubject.value != null &&
           (item == null || !isRadioItem(item))) {

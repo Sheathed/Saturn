@@ -36,6 +36,7 @@ enum OsMediaControlAction {
   setShuffle,
   setRepeat,
   setVolume,
+  skipToQueueItem,
 }
 
 class OsMediaControlEvent {
@@ -44,6 +45,7 @@ class OsMediaControlEvent {
   final bool? shuffleEnabled;
   final AudioServiceRepeatMode? repeatMode;
   final double? volume;
+  final int? queueIndex;
 
   const OsMediaControlEvent(
     this.action, {
@@ -51,6 +53,7 @@ class OsMediaControlEvent {
     this.shuffleEnabled,
     this.repeatMode,
     this.volume,
+    this.queueIndex,
   });
 }
 
@@ -135,6 +138,12 @@ abstract class SaturnAudioEngine {
     required AudioServiceRepeatMode repeatMode,
     required double volume,
   });
+
+  /// Push the active queue window to OS media controls (WearOS / Android Auto).
+  Future<void> updateOsQueue({
+    required List<MediaItem> queue,
+    required int currentIndex,
+  }) async {}
 
   Future<void> dispose();
 }

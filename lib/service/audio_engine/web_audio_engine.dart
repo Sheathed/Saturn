@@ -752,6 +752,12 @@ class WebAudioEngine implements SaturnAudioEngine {
   }) async {}
 
   @override
+  Future<void> updateOsQueue({
+    required List<MediaItem> queue,
+    required int currentIndex,
+  }) async {}
+
+  @override
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;

@@ -13,6 +13,10 @@ use std::thread::JoinHandle;
 
 pub struct AudioSinkHandle {
     cpal_stream: Option<cpal::Stream>,
+    #[cfg(target_os = "android")]
+    aaudio_stream: Option<ndk::audio::AudioStream>,
+    #[cfg(target_os = "android")]
+    android_session_id: i32,
     stop_flag: Option<Arc<AtomicBool>>,
     worker: Option<JoinHandle<()>>,
     pub sample_rate: u32,
@@ -41,6 +45,17 @@ impl Drop for AudioSinkHandle {
             let _ = handle.join();
         }
         self.cpal_stream = None;
+        #[cfg(target_os = "android")]
+        {
+            if let Some(s) = self.aaudio_stream.take() {
+                let _ = s.request_stop();
+                drop(s);
+            }
+            if self.android_session_id > 0 {
+                notify_android_audio_session(self.android_session_id, false);
+                self.android_session_id = 0;
+            }
+        }
     }
 }
 
@@ -52,6 +67,13 @@ pub fn start_audio_sink(
     exclusive: bool,
     preferred_sample_rate: Option<u32>,
 ) -> Result<AudioSinkHandle, String> {
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(handle) = start_android_aaudio_sink(Arc::clone(&mixer), preferred_sample_rate) {
+            return Ok(handle);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     if exclusive {
         if let Ok(handle) = start_linux_alsa_exclusive(Arc::clone(&mixer), preferred_sample_rate) {
@@ -194,9 +216,133 @@ fn start_cpal_sink(
 
     Ok(AudioSinkHandle {
         cpal_stream: Some(stream),
+        #[cfg(target_os = "android")]
+        aaudio_stream: None,
+        #[cfg(target_os = "android")]
+        android_session_id: 0,
         stop_flag: None,
         worker: None,
         sample_rate,
+    })
+}
+
+#[cfg(target_os = "android")]
+fn notify_android_audio_session(session_id: i32, opened: bool) {
+    if session_id <= 0 {
+        return;
+    }
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    if vm_ptr.is_null() {
+        return;
+    }
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm_ptr.cast()) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let app_ctx = unsafe { jni::objects::JObject::from_raw(ctx.context().cast()) };
+    let _ = (|| -> jni::errors::Result<()> {
+        let loader = env
+            .call_method(&app_ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+            .l()?;
+        let class_name = env.new_string("s.s.saturn.SaturnMediaSessionService")?;
+        let cls_obj = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[jni::objects::JValue::Object(&class_name)],
+            )?
+            .l()?;
+        let cls = jni::objects::JClass::from(cls_obj);
+        env.call_static_method(
+            cls,
+            "onAudioSessionChanged",
+            "(IZ)V",
+            &[
+                jni::objects::JValue::Int(session_id),
+                jni::objects::JValue::Bool(if opened { 1 } else { 0 }),
+            ],
+        )?;
+        Ok(())
+    })();
+    std::mem::forget(app_ctx);
+}
+
+#[cfg(target_os = "android")]
+fn start_android_aaudio_sink(
+    mixer: Arc<Mutex<AudioMixer>>,
+    preferred_sample_rate: Option<u32>,
+) -> Result<AudioSinkHandle, String> {
+    use ndk::audio::{
+        AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioPerformanceMode,
+        AudioSharingMode, AudioStreamBuilder, AudioUsage, SessionId,
+    };
+
+    let mut builder = AudioStreamBuilder::new()
+        .map_err(|e| format!("Failed to create AAudioStreamBuilder: {e:?}"))?
+        .direction(AudioDirection::Output)
+        .channel_count(2)
+        .format(AudioFormat::PCM_Float)
+        .usage(AudioUsage::Media)
+        .content_type(AudioContentType::Music)
+        .performance_mode(AudioPerformanceMode::PowerSaving)
+        .sharing_mode(AudioSharingMode::Shared)
+        // Allocate a real Android AudioEffect session ID so Poweramp EQ / Wavelet / JamesDSP attach cleanly.
+        .session_id(None);
+
+    if let Some(sr) = preferred_sample_rate {
+        if sr >= 8000 && sr <= 384_000 {
+            builder = builder.sample_rate(sr as i32);
+        }
+    }
+
+    let mixer_cb = Arc::clone(&mixer);
+    let stream = builder
+        .data_callback(Box::new(move |_stream, audio_data, num_frames| {
+            let frames = num_frames.max(0) as usize;
+            if frames > 0 && !audio_data.is_null() {
+                let out = unsafe {
+                    std::slice::from_raw_parts_mut(audio_data as *mut f32, frames * 2)
+                };
+                if let Ok(mut guard) = mixer_cb.lock() {
+                    guard.render_stereo(out);
+                } else {
+                    out.fill(0.0);
+                }
+            }
+            AudioCallbackResult::Continue
+        }))
+        .open_stream()
+        .map_err(|e| format!("Failed to open Android AAudio stream: {e:?}"))?;
+
+    let actual_sr = stream.sample_rate().max(8000) as u32;
+    let session_id = match stream.session_id() {
+        SessionId::Allocated(id) => id.get(),
+        SessionId::None => 0,
+    };
+
+    if let Ok(mut guard) = mixer.lock() {
+        guard.set_output_sample_rate(actual_sr);
+    }
+
+    stream
+        .request_start()
+        .map_err(|e| format!("Failed to start Android AAudio stream: {e:?}"))?;
+
+    if session_id > 0 {
+        notify_android_audio_session(session_id, true);
+    }
+
+    Ok(AudioSinkHandle {
+        cpal_stream: None,
+        aaudio_stream: Some(stream),
+        android_session_id: session_id,
+        stop_flag: None,
+        worker: None,
+        sample_rate: actual_sr,
     })
 }
 

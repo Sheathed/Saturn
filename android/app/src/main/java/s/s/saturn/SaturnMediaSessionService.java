@@ -3,44 +3,118 @@ package s.s.saturn;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.media.audiofx.AudioEffect;
 import android.net.Uri;
-import android.os.Bundle;
+import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.LruCache;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.SimpleBasePlayer;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
- * Thin AndroidX Media3 MediaSessionService for Saturn.
+ * AndroidX Media3 MediaSessionService for Saturn.
  *
- * Owns the foreground playback notification, lockscreen controls, Bluetooth /
- * headset media buttons, and Android Auto session, forwarding all transport
- * commands directly to Saturn's Dart/Rust playback controller.
+ * Owns the foreground playback notification (with Saturn's custom icon and cached
+ * embedded artwork bytes for WearOS/lockscreen), full browsable queue, Bluetooth /
+ * WearOS / Android Auto media controls, WakeLock hygiene, and AudioEffect control
+ * session broadcasts for external equalizers (Poweramp EQ, Wavelet, JamesDSP).
  */
+@OptIn(markerClass = UnstableApi.class)
 public class SaturnMediaSessionService extends MediaSessionService {
     private static volatile SaturnMediaSessionService instance;
+    private static volatile Context appContext;
+    private static volatile int activeAudioSessionId = 0;
+
     private MediaSession mediaSession;
     private SaturnProxyPlayer proxyPlayer;
     private PowerManager.WakeLock wakeLock;
 
+    private static final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static final LruCache<String, byte[]> artCache = new LruCache<>(32);
+
     public interface ControlCallback {
-        void onControl(String action, long seekMs);
+        void onControl(String action, long value);
     }
 
     private static volatile ControlCallback controlCallback;
 
     public static void setControlCallback(@Nullable ControlCallback cb) {
         controlCallback = cb;
+    }
+
+    public static void setAppContext(@Nullable Context ctx) {
+        if (ctx != null) {
+            appContext = ctx.getApplicationContext();
+        }
+    }
+
+    /**
+     * Called via JNI from `saturn_audio_core` whenever Android's Oboe audio stream
+     * opens or closes with an allocated Android audioSessionId.
+     * Broadcasts `ACTION_OPEN/CLOSE_AUDIO_EFFECT_CONTROL_SESSION` so external
+     * equalizers (Poweramp Equalizer, Wavelet, JamesDSP) attach reliably.
+     */
+    public static void onAudioSessionChanged(int sessionId, boolean opened) {
+        if (sessionId <= 0) return;
+        Context ctx = appContext != null ? appContext : instance;
+        if (ctx == null) return;
+        if (opened) {
+            if (activeAudioSessionId > 0 && activeAudioSessionId != sessionId) {
+                broadcastAudioEffectSession(ctx, activeAudioSessionId, false);
+            }
+            activeAudioSessionId = sessionId;
+            broadcastAudioEffectSession(ctx, sessionId, true);
+        } else {
+            if (activeAudioSessionId == sessionId) {
+                activeAudioSessionId = 0;
+            }
+            broadcastAudioEffectSession(ctx, sessionId, false);
+        }
+    }
+
+    private static void broadcastAudioEffectSession(Context ctx, int sessionId, boolean open) {
+        try {
+            Intent intent = new Intent(open
+                    ? AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION
+                    : AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION);
+            intent.putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId);
+            intent.putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.getPackageName());
+            if (open) {
+                intent.putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC);
+            }
+            ctx.sendBroadcast(intent);
+        } catch (Throwable t) {
+            android.util.Log.w("SaturnAudio", "AudioEffect broadcast failed: " + t.getMessage());
+        }
     }
 
     public static void updateMetadata(
@@ -51,9 +125,22 @@ public class SaturnMediaSessionService extends MediaSessionService {
             long durationMs
     ) {
         SaturnMediaSessionService svc = instance;
-        if (svc != null && svc.proxyPlayer != null) {
-            svc.proxyPlayer.updateMetadata(title, artist, album, artUrl, durationMs);
+        if (svc == null || svc.proxyPlayer == null) return;
+        byte[] cachedArt = (artUrl != null && !artUrl.isEmpty()) ? artCache.get(artUrl) : null;
+        svc.proxyPlayer.updateMetadata(title, artist, album, artUrl, cachedArt, durationMs);
+        if (artUrl != null && !artUrl.isEmpty() && cachedArt == null) {
+            loadArtworkAsync(artUrl);
         }
+    }
+
+    public static void updateQueue(
+            @Nullable List<Map<String, Object>> items,
+            int currentIndex,
+            int baseOffset
+    ) {
+        SaturnMediaSessionService svc = instance;
+        if (svc == null || svc.proxyPlayer == null) return;
+        svc.proxyPlayer.updateQueue(items, currentIndex, baseOffset);
     }
 
     public static void updatePlaybackState(boolean playing, long positionMs) {
@@ -67,6 +154,65 @@ public class SaturnMediaSessionService extends MediaSessionService {
         }
     }
 
+    private static void loadArtworkAsync(final String artUrl) {
+        artExecutor.execute(() -> {
+            byte[] bytes = fetchArtworkBytes(artUrl);
+            if (bytes == null || bytes.length == 0) return;
+            artCache.put(artUrl, bytes);
+            mainHandler.post(() -> {
+                SaturnMediaSessionService svc = instance;
+                if (svc != null && svc.proxyPlayer != null) {
+                    svc.proxyPlayer.applyLoadedArtwork(artUrl, bytes);
+                }
+            });
+        });
+    }
+
+    @Nullable
+    private static byte[] fetchArtworkBytes(String artUrl) {
+        InputStream in = null;
+        HttpURLConnection conn = null;
+        try {
+            if (artUrl.startsWith("file://")) {
+                File f = new File(Uri.parse(artUrl).getPath());
+                if (!f.exists()) return null;
+                in = new FileInputStream(f);
+            } else if (artUrl.startsWith("/")) {
+                File f = new File(artUrl);
+                if (!f.exists()) return null;
+                in = new FileInputStream(f);
+            } else if (artUrl.startsWith("http://") || artUrl.startsWith("https://")) {
+                conn = (HttpURLConnection) new URL(artUrl).openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(8000);
+                conn.setInstanceFollowRedirects(true);
+                if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+                in = conn.getInputStream();
+            } else {
+                return null;
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                // Cap at 2MB to stay well within Binder transaction limits
+                if (total > 2 * 1024 * 1024) return null;
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            try {
+                if (in != null) in.close();
+            } catch (Throwable ignored) {
+            }
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private synchronized void updateWakeLock(boolean playing) {
         if (playing) {
             if (wakeLock == null) {
@@ -77,7 +223,6 @@ public class SaturnMediaSessionService extends MediaSessionService {
                 }
             }
             if (wakeLock != null && !wakeLock.isHeld()) {
-                // Safety cap (12h) so a crash can never hold a permanent wakelock.
                 wakeLock.acquire(12L * 60L * 60L * 1000L);
             }
         } else {
@@ -91,6 +236,13 @@ public class SaturnMediaSessionService extends MediaSessionService {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        appContext = getApplicationContext();
+
+        DefaultMediaNotificationProvider notificationProvider =
+                new DefaultMediaNotificationProvider.Builder(this).build();
+        notificationProvider.setSmallIcon(R.drawable.ic_logo);
+        setMediaNotificationProvider(notificationProvider);
+
         proxyPlayer = new SaturnProxyPlayer(Looper.getMainLooper());
         Intent launchIntent = new Intent(this, MainActivity.class);
         launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -103,8 +255,6 @@ public class SaturnMediaSessionService extends MediaSessionService {
         mediaSession = new MediaSession.Builder(this, proxyPlayer)
                 .setSessionActivity(sessionActivity)
                 .build();
-        // Register the session with MediaSessionService so Media3's
-        // MediaNotificationManager posts and updates the foreground media notification.
         addSession(mediaSession);
     }
 
@@ -125,6 +275,10 @@ public class SaturnMediaSessionService extends MediaSessionService {
     @Override
     public void onDestroy() {
         updateWakeLock(false);
+        if (activeAudioSessionId > 0) {
+            broadcastAudioEffectSession(this, activeAudioSessionId, false);
+            activeAudioSessionId = 0;
+        }
         instance = null;
         if (mediaSession != null) {
             mediaSession.release();
@@ -133,16 +287,34 @@ public class SaturnMediaSessionService extends MediaSessionService {
         super.onDestroy();
     }
 
-    private static void dispatchControl(String action, long seekMs) {
+    private static void dispatchControl(String action, long value) {
         ControlCallback cb = controlCallback;
         if (cb != null) {
-            cb.onControl(action, seekMs);
+            cb.onControl(action, value);
+        }
+    }
+
+    private static final class QueueEntry {
+        final String id;
+        final String title;
+        final String artist;
+        final String album;
+        final String artUrl;
+        final long durationMs;
+
+        QueueEntry(String id, String title, String artist, String album, String artUrl, long durationMs) {
+            this.id = id;
+            this.title = title;
+            this.artist = artist;
+            this.album = album;
+            this.artUrl = artUrl;
+            this.durationMs = durationMs;
         }
     }
 
     /**
-     * Lightweight Media3 SimpleBasePlayer reflecting Saturn's Rust engine state
-     * to Android's system media controls and forwarding user actions back to Dart.
+     * Media3 SimpleBasePlayer reflecting Saturn's Rust engine state & queue
+     * to Android system media controls, WearOS, Bluetooth AVRCP, and Android Auto.
      */
     private static final class SaturnProxyPlayer extends SimpleBasePlayer {
         private boolean playing = false;
@@ -152,17 +324,69 @@ public class SaturnMediaSessionService extends MediaSessionService {
         private String artist = "";
         private String album = "";
         private String artUrl = "";
+        @Nullable
+        private byte[] artBytes = null;
+
+        private List<QueueEntry> queueEntries = new ArrayList<>();
+        private int currentWindowIndex = 0;
+        private int queueBaseOffset = 0;
 
         SaturnProxyPlayer(Looper looper) {
             super(looper);
         }
 
-        void updateMetadata(String title, String artist, String album, String artUrl, long durationMs) {
+        void updateMetadata(
+                String title,
+                String artist,
+                String album,
+                String artUrl,
+                @Nullable byte[] cachedArt,
+                long durationMs
+        ) {
             this.title = title != null ? title : "";
             this.artist = artist != null ? artist : "";
             this.album = album != null ? album : "";
-            this.artUrl = artUrl != null ? artUrl : "";
+            String nextArt = artUrl != null ? artUrl : "";
+            if (!nextArt.equals(this.artUrl)) {
+                this.artUrl = nextArt;
+                this.artBytes = cachedArt;
+            } else if (cachedArt != null && this.artBytes == null) {
+                this.artBytes = cachedArt;
+            }
             this.durationMs = Math.max(0, durationMs);
+            invalidateState();
+        }
+
+        void applyLoadedArtwork(String loadedUrl, byte[] bytes) {
+            if (loadedUrl.equals(this.artUrl)) {
+                this.artBytes = bytes;
+                invalidateState();
+            }
+        }
+
+        void updateQueue(@Nullable List<Map<String, Object>> items, int currentIndex, int baseOffset) {
+            List<QueueEntry> parsed = new ArrayList<>();
+            if (items != null) {
+                for (int i = 0; i < items.size(); i++) {
+                    Map<String, Object> m = items.get(i);
+                    String id = m.get("id") != null ? String.valueOf(m.get("id")) : ("q-" + (baseOffset + i));
+                    String t = m.get("title") != null ? String.valueOf(m.get("title")) : "";
+                    String a = m.get("artist") != null ? String.valueOf(m.get("artist")) : "";
+                    String al = m.get("album") != null ? String.valueOf(m.get("album")) : "";
+                    String art = m.get("artUrl") != null ? String.valueOf(m.get("artUrl")) : "";
+                    long dur = 0;
+                    Object dObj = m.get("durationMs");
+                    if (dObj instanceof Number) dur = Math.max(0, ((Number) dObj).longValue());
+                    parsed.add(new QueueEntry(id, t, a, al, art, dur));
+                }
+            }
+            this.queueEntries = parsed;
+            this.queueBaseOffset = Math.max(0, baseOffset);
+            if (!parsed.isEmpty()) {
+                this.currentWindowIndex = Math.max(0, Math.min(currentIndex, parsed.size() - 1));
+            } else {
+                this.currentWindowIndex = 0;
+            }
             invalidateState();
         }
 
@@ -172,37 +396,84 @@ public class SaturnMediaSessionService extends MediaSessionService {
             invalidateState();
         }
 
+        private MediaMetadata buildMetadata(
+                String t,
+                String a,
+                String al,
+                String url,
+                @Nullable byte[] embeddedBytes
+        ) {
+            MediaMetadata.Builder b = new MediaMetadata.Builder()
+                    .setTitle(t)
+                    .setArtist(a)
+                    .setAlbumTitle(al);
+            if (embeddedBytes != null && embeddedBytes.length > 0) {
+                b.setArtworkData(embeddedBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+            } else if (url != null && !url.isEmpty()) {
+                b.setArtworkUri(Uri.parse(url));
+            }
+            return b.build();
+        }
+
         @NonNull
         @Override
         protected State getState() {
-            MediaMetadata.Builder metadataBuilder = new MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setArtist(artist)
-                    .setAlbumTitle(album);
-            if (!artUrl.isEmpty()) {
-                metadataBuilder.setArtworkUri(Uri.parse(artUrl));
+            List<MediaItemData> playlist = new ArrayList<>();
+            int activeIdx = 0;
+
+            if (!queueEntries.isEmpty()) {
+                activeIdx = Math.max(0, Math.min(currentWindowIndex, queueEntries.size() - 1));
+                for (int i = 0; i < queueEntries.size(); i++) {
+                    QueueEntry q = queueEntries.get(i);
+                    boolean isCurrent = (i == activeIdx);
+                    String t = isCurrent && !title.isEmpty() ? title : q.title;
+                    String a = isCurrent && !artist.isEmpty() ? artist : q.artist;
+                    String al = isCurrent && !album.isEmpty() ? album : q.album;
+                    String u = isCurrent && !artUrl.isEmpty() ? artUrl : q.artUrl;
+                    byte[] bytes = isCurrent ? artBytes : (u.isEmpty() ? null : artCache.get(u));
+                    long dur = isCurrent && durationMs > 0 ? durationMs : q.durationMs;
+
+                    MediaMetadata md = buildMetadata(t, a, al, u, bytes);
+                    String uid = q.id + "#" + (queueBaseOffset + i);
+                    playlist.add(new MediaItemData.Builder(uid)
+                            .setMediaItem(new MediaItem.Builder().setMediaId(q.id).setMediaMetadata(md).build())
+                            .setMediaMetadata(md)
+                            .setDurationUs(dur > 0 ? dur * 1000L : C.TIME_UNSET)
+                            .build());
+                }
+            } else {
+                MediaMetadata md = buildMetadata(title, artist, album, artUrl, artBytes);
+                playlist = Collections.singletonList(
+                        new MediaItemData.Builder("saturn-current")
+                                .setMediaItem(new MediaItem.Builder().setMediaId("saturn-current").setMediaMetadata(md).build())
+                                .setMediaMetadata(md)
+                                .setDurationUs(durationMs > 0 ? durationMs * 1000L : C.TIME_UNSET)
+                                .build()
+                );
             }
-            MediaMetadata metadata = metadataBuilder.build();
-            MediaItemData item = new MediaItemData.Builder("saturn-current")
-                    .setMediaItem(new MediaItem.Builder().setMediaId("saturn-current").setMediaMetadata(metadata).build())
-                    .setMediaMetadata(metadata)
-                    .setDurationUs(durationMs > 0 ? durationMs * 1000L : androidx.media3.common.C.TIME_UNSET)
+
+            Player.Commands commands = new Player.Commands.Builder()
+                    .add(Player.COMMAND_PLAY_PAUSE)
+                    .add(Player.COMMAND_STOP)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_BACK)
+                    .add(Player.COMMAND_SEEK_FORWARD)
+                    .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_GET_TIMELINE)
+                    .add(Player.COMMAND_GET_MEDIA_ITEMS_METADATA)
                     .build();
 
             return new State.Builder()
-                    .setAvailableCommands(new Player.Commands.Builder()
-                            .add(Player.COMMAND_PLAY_PAUSE)
-                            .add(Player.COMMAND_STOP)
-                            .add(Player.COMMAND_SEEK_TO_NEXT)
-                            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                            .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                            .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
-                            .add(Player.COMMAND_GET_MEDIA_ITEMS_METADATA)
-                            .build())
+                    .setAvailableCommands(commands)
                     .setPlayWhenReady(playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-                    .setPlaybackState(playing ? STATE_READY : STATE_READY)
-                    .setPlaylist(java.util.Collections.singletonList(item))
-                    .setCurrentMediaItemIndex(0)
+                    .setPlaybackState(STATE_READY)
+                    .setPlaylist(playlist)
+                    .setCurrentMediaItemIndex(activeIdx)
                     .setContentPositionMs(positionMs)
                     .build();
         }
@@ -210,6 +481,9 @@ public class SaturnMediaSessionService extends MediaSessionService {
         @NonNull
         @Override
         protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
+            // Optimistic update so watch/lockscreen responds immediately
+            this.playing = playWhenReady;
+            invalidateState();
             dispatchControl(playWhenReady ? "play" : "pause", 0);
             return Futures.immediateVoidFuture();
         }
@@ -217,6 +491,8 @@ public class SaturnMediaSessionService extends MediaSessionService {
         @NonNull
         @Override
         protected ListenableFuture<?> handleStop() {
+            this.playing = false;
+            invalidateState();
             dispatchControl("stop", 0);
             return Futures.immediateVoidFuture();
         }
@@ -224,12 +500,34 @@ public class SaturnMediaSessionService extends MediaSessionService {
         @NonNull
         @Override
         protected ListenableFuture<?> handleSeek(int mediaItemIndex, long positionMs, int seekCommand) {
-            if (seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
+            if (seekCommand == Player.COMMAND_SEEK_TO_NEXT
+                    || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) {
+                if (!queueEntries.isEmpty() && currentWindowIndex + 1 < queueEntries.size()) {
+                    currentWindowIndex++;
+                    this.positionMs = 0;
+                    invalidateState();
+                }
                 dispatchControl("next", 0);
-            } else if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
+            } else if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS
+                    || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
+                if (this.positionMs <= 3000 && !queueEntries.isEmpty() && currentWindowIndex > 0) {
+                    currentWindowIndex--;
+                }
+                this.positionMs = 0;
+                invalidateState();
                 dispatchControl("previous", 0);
+            } else if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM
+                    && mediaItemIndex >= 0
+                    && mediaItemIndex < queueEntries.size()) {
+                currentWindowIndex = mediaItemIndex;
+                this.positionMs = 0;
+                invalidateState();
+                dispatchControl("skipToQueueItem", queueBaseOffset + mediaItemIndex);
             } else {
-                dispatchControl("seek", Math.max(0, positionMs));
+                long target = positionMs == C.TIME_UNSET ? 0 : Math.max(0, positionMs);
+                this.positionMs = target;
+                invalidateState();
+                dispatchControl("seek", target);
             }
             return Futures.immediateVoidFuture();
         }

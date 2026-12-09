@@ -139,6 +139,11 @@ class _FakeAudioEngine implements SaturnAudioEngine {
     required double volume,
   }) async {}
   @override
+  Future<void> updateOsQueue({
+    required List<MediaItem> queue,
+    required int currentIndex,
+  }) async {}
+  @override
   Future<void> dispose() async {
     await _stateCtrl.close();
     await _doneCtrl.close();

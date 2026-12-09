@@ -41,6 +41,7 @@ public class MainActivity extends FlutterActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        SaturnMediaSessionService.setAppContext(getApplicationContext());
         try {
             nativeInitAndroidContext(getApplicationContext());
         } catch (Throwable t) {
@@ -173,6 +174,19 @@ public class MainActivity extends FlutterActivity {
                     SaturnMediaSessionService.updatePlaybackState(
                             Boolean.TRUE.equals(playing),
                             pos != null ? pos.longValue() : 0L
+                    );
+                    result.success(null);
+                    break;
+                }
+                case "updateQueue": {
+                    @SuppressWarnings("unchecked")
+                    java.util.List<Map<String, Object>> items = call.argument("items");
+                    Number curIdx = call.argument("currentIndex");
+                    Number baseOff = call.argument("baseOffset");
+                    SaturnMediaSessionService.updateQueue(
+                            items,
+                            curIdx != null ? curIdx.intValue() : 0,
+                            baseOff != null ? baseOff.intValue() : 0
                     );
                     result.success(null);
                     break;

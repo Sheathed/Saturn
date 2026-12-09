@@ -382,6 +382,14 @@ class RustAudioEngine implements SaturnAudioEngine {
       if (headersPtr != nullptr) calloc.free(headersPtr);
       if (keyPtr != nullptr) calloc.free(keyPtr);
     }
+    if (autoPlay) _scheduleFastPoll();
+  }
+
+  void _scheduleFastPoll() {
+    if (!isNativeAvailable || _disposed) return;
+    Future<void>.delayed(const Duration(milliseconds: 60), () {
+      if (!_disposed && isNativeAvailable) _pollNative();
+    });
   }
 
   @override
@@ -436,6 +444,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     _updatePollCadence();
     if (isNativeAvailable) _ffi!.play(_handle);
     _emitSnapshot();
+    _scheduleFastPoll();
   }
 
   @override
@@ -466,6 +475,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     _lastEmittedAt = DateTime.now();
     if (isNativeAvailable) _ffi!.seekMs(_handle, clamped.inMilliseconds);
     _emitSnapshot();
+    _scheduleFastPoll();
   }
 
   @override
@@ -607,6 +617,12 @@ class RustAudioEngine implements SaturnAudioEngine {
             : (repeatMode == AudioServiceRepeatMode.all ? 2 : 0);
     _ffi!.osControlsSetModes(_handle, shuffle ? 1 : 0, repeatCode, volume);
   }
+
+  @override
+  Future<void> updateOsQueue({
+    required List<MediaItem> queue,
+    required int currentIndex,
+  }) async {}
 
   @override
   Future<void> dispose() async {

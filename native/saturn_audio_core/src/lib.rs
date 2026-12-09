@@ -780,7 +780,11 @@ pub unsafe extern "C" fn saturn_engine_get_state(
         };
         (snap, switch_target)
     };
-    if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
+    if !snap.playing && engine.sink_sample_rate.load(Ordering::Relaxed) != 0 {
+        // Auto-release the audio sink (and any Linux/Windows exclusive hardware lock)
+        // whenever playback stops naturally (end of queue or error).
+        let _ = engine.sink_tx.send(SinkCmd::Close);
+    } else if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
         engine.last_rate_switch_attempt = desired_sr;
         let _ = engine.sink_tx.send(SinkCmd::Reopen {
             exclusive,

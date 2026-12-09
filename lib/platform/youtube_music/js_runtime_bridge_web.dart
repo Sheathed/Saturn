@@ -5,8 +5,8 @@ external JSAny? _jsEval(JSString code);
 
 /// Browser JavaScript runtime for Flutter Web.
 ///
-/// Evaluates solver scripts directly in the browser's JS engine inside an
-/// isolated scope without spawning a WebView.
+/// The browser already runs a JIT JS engine (V8/SpiderMonkey/JSC), so both
+/// preprocessing and solving execute directly in-process.
 class PlatformJsRuntime {
   bool _closed = false;
 
@@ -16,6 +16,15 @@ class PlatformJsRuntime {
     if (result == null) return '';
     return result.dartify()?.toString() ?? '';
   }
+
+  Future<String?> evalHeavyJit(String modules, String jsCode) async => null;
+
+  Future<String?> loadCachedPreprocessedPlayer(String playerUrl) async => null;
+
+  Future<void> saveCachedPreprocessedPlayer(
+    String playerUrl,
+    String preprocessed,
+  ) async {}
 
   Future<void> reset() async {
     try {

@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const JS_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024; // 8 MB stack for deep JS/AST recursion
-const JS_MEMORY_LIMIT: usize = 128 * 1024 * 1024; // 128 MB heap cap
+const JS_MEMORY_LIMIT: usize = 512 * 1024 * 1024; // 512 MB cap (Meriyah AST of ~2.5 MB base.js peaks ~160-220 MB, then GC reclaims it)
 const JS_MAX_STACK_SIZE: usize = 4 * 1024 * 1024; // 4 MB QuickJS stack limit
 const JS_EVAL_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -203,22 +203,26 @@ impl SaturnJsRuntime {
                 rt.set_memory_limit(JS_MEMORY_LIMIT);
                 rt.set_max_stack_size(JS_MAX_STACK_SIZE);
 
-                // Shared deadline flag checked by QuickJS's interrupt handler.
-                let deadline = Arc::new(std::sync::Mutex::new(None::<Instant>));
+                // Shared deadline epoch-ms checked only every 16,384 interrupt ticks
+                // so hot AST parsing loops never pay a syscall or mutex per iteration.
+                let deadline_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
                 let cancelled = Arc::new(AtomicBool::new(false));
+                let start_instant = Instant::now();
                 {
-                    let deadline_cb = Arc::clone(&deadline);
+                    let deadline_cb = Arc::clone(&deadline_ms);
                     let cancelled_cb = Arc::clone(&cancelled);
+                    let mut ticks: u32 = 0;
                     rt.set_interrupt_handler(Some(Box::new(move || {
+                        ticks = ticks.wrapping_add(1);
+                        if (ticks & 0xFF) != 0 {
+                            return false;
+                        }
                         if cancelled_cb.load(Ordering::Relaxed) {
                             return true;
                         }
-                        if let Ok(guard) = deadline_cb.lock() {
-                            if let Some(limit) = *guard {
-                                if Instant::now() >= limit {
-                                    return true;
-                                }
-                            }
+                        let limit = deadline_cb.load(Ordering::Relaxed);
+                        if limit != 0 && start_instant.elapsed().as_millis() as u64 >= limit {
+                            return true;
                         }
                         false
                     })));
@@ -248,18 +252,18 @@ impl SaturnJsRuntime {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         JsCmd::Eval { code, reply } => {
-                            if let Ok(mut guard) = deadline.lock() {
-                                *guard = Some(Instant::now() + JS_EVAL_TIMEOUT);
-                            }
+                            let limit = start_instant.elapsed().as_millis() as u64
+                                + JS_EVAL_TIMEOUT.as_millis() as u64;
+                            deadline_ms.store(limit, Ordering::Relaxed);
                             let result = ctx.with(|ctx| -> Result<String, String> {
                                 match ctx.eval::<Value, _>(code.as_str()).catch(&ctx) {
                                     Ok(val) => value_to_string(&ctx, val),
                                     Err(err) => Err(format!("{err}")),
                                 }
                             });
-                            if let Ok(mut guard) = deadline.lock() {
-                                *guard = None;
-                            }
+                            deadline_ms.store(0, Ordering::Relaxed);
+                            // Reclaim temporary AST allocations immediately after each solve.
+                            rt.run_gc();
                             let _ = reply.send(result);
                         }
                         JsCmd::Shutdown => {

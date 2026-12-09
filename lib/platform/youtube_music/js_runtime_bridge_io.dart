@@ -1,8 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 
+import 'package:webview_all/webview_all.dart';
+
 import '../../service/audio_engine/saturn_audio_core_ffi.dart';
+import '../../settings.dart';
+import '../../utils/app_config.dart';
+import '../../utils/app_webview_proxy.dart';
 
 String _evalInWorkerIsolate(int handleAddress, String code) {
   final ffi = SaturnAudioCoreFfi.tryLoad();
@@ -20,13 +27,20 @@ Future<String> _runEvalInIsolate(int handleAddress, String code) {
 
 /// Embedded ES2023 JavaScript runtime backed by QuickJS-NG in `saturn_audio_core`.
 ///
-/// Runs evaluation off the Flutter UI isolate via [Isolate.run] while keeping
-/// the underlying QuickJS context persistent on its dedicated 8 MB-stack Rust
-/// worker thread.
+/// - Executes all preprocessed YouTube challenges in-process via Rust QuickJS-NG
+///   (~5 ms, ~3 MB RAM, works on any isolate).
+/// - For the rare (~once per 1–2 weeks) 3 MB `base.js` AST preprocessing pass,
+///   runs a one-shot JIT preprocessor (`node` / `deno` on desktop, or a
+///   short-lived offscreen WebView that closes immediately) and persists the
+///   extracted `preprocessed_player` to disk so subsequent runs never spawn a
+///   WebView or subprocess.
 class PlatformJsRuntime {
   Pointer<Void>? _handle;
   Future<void> _tail = Future.value();
   bool _closed = false;
+
+  static const _cacheFileName = 'ytm_ejs_preprocessed_v1.json';
+  static const _maxCachedPlayers = 4;
 
   Pointer<Void> _ensureHandle() {
     final existing = _handle;
@@ -55,6 +69,171 @@ class PlatformJsRuntime {
     });
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
+  }
+
+  /// Runs a one-shot JIT pass for heavy 3 MB `base.js` AST preprocessing.
+  /// Closes any temporary process/WebView immediately after extracting the
+  /// result so steady-state RAM stays at ~3 MB.
+  Future<String?> evalHeavyJit(String modules, String jsCode) async {
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      final cliResult = await _tryCliJit(modules, jsCode);
+      if (cliResult != null && cliResult.isNotEmpty) return cliResult;
+    }
+    return _tryOneShotWebView(modules, jsCode);
+  }
+
+  Future<String?> _tryCliJit(String modules, String jsCode) async {
+    final script = '$modules\nconsole.log($jsCode);\n';
+    final candidates = <({String exe, List<String> args})>[
+      (exe: 'node', args: const []),
+      (exe: 'deno', args: const ['run', '--no-prompt', '-']),
+    ];
+
+    for (final c in candidates) {
+      Process? proc;
+      try {
+        proc = await Process.start(c.exe, c.args);
+        final stdoutFuture = proc.stdout.transform(utf8.decoder).join();
+        final stderrFuture = proc.stderr.transform(utf8.decoder).join();
+        proc.stdin.write(script);
+        await proc.stdin.close();
+
+        final exitCode = await proc.exitCode.timeout(
+          const Duration(seconds: 15),
+        );
+        final out = (await stdoutFuture).trim();
+        await stderrFuture;
+        if (exitCode == 0 && out.isNotEmpty) {
+          return out;
+        }
+      } catch (_) {
+        proc?.kill(ProcessSignal.sigkill);
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _tryOneShotWebView(String modules, String jsCode) async {
+    OffscreenWebViewSession? session;
+    try {
+      session = await OffscreenWebViewSession.create();
+      final controller = session.controller;
+      await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      final ready = Completer<void>();
+      await controller.setNavigationDelegate(
+        NavigationDelegate(
+          onHttpAuthRequest:
+              !AppWebViewProxy.handlesAuthChallenges ||
+                  settings.proxyUsername == null
+              ? null
+              : AppWebViewProxy.handleHttpAuthRequest,
+          onPageFinished: (_) {
+            if (!ready.isCompleted) ready.complete();
+          },
+        ),
+      );
+      await controller.loadHtmlString(
+        '<!doctype html><html><head></head><body></body></html>',
+        baseUrl: 'https://www.youtube.com/',
+      );
+      await ready.future.timeout(const Duration(seconds: 15));
+
+      final result = await controller
+          .callAsyncJavaScript(
+            r'''
+            const NativeFunction = globalThis.Function;
+            const realGlobal = globalThis;
+            const globals = new Proxy(Object.create(null), {
+              get(target, key) {
+                if (key in target) return target[key];
+                const value = realGlobal[key];
+                return typeof value === 'function' &&
+                    !Object.prototype.hasOwnProperty.call(value, 'prototype')
+                  ? value.bind(realGlobal) : value;
+              },
+              set(target, key, value) { target[key] = value; return true; }
+            });
+            globals.document = Object.create(null);
+            globals.navigator = Object.create(null);
+            globals.location = new URL('https://www.youtube.com/watch?v=yt-dlp-wins');
+            globals.XMLHttpRequest = {prototype: {}};
+            globals.window = globals.self = globals.globalThis = globals;
+            function PlayerFunction(...parts) {
+              const compiled = NativeFunction(
+                'globalThis', 'window', 'self', 'document', 'navigator', 'location',
+                'XMLHttpRequest', 'Function', ...parts);
+              return function(...args) {
+                return compiled.call(globals, globals, globals, globals,
+                  globals.document, globals.navigator, globals.location,
+                  globals.XMLHttpRequest, PlayerFunction, ...args);
+              };
+            }
+            globals.Function = PlayerFunction;
+            const jsc = NativeFunction('Function', modules + '\nreturn jsc;')(PlayerFunction);
+            return (function(jsc) { return eval(code); })(jsc);
+            ''',
+            arguments: {'modules': modules, 'code': jsCode},
+            timeout: const Duration(seconds: 20),
+          )
+          .timeout(const Duration(seconds: 22));
+      return result is String && result.isNotEmpty ? result : null;
+    } catch (_) {
+      return null;
+    } finally {
+      if (session != null) {
+        try {
+          await session.close().timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<File?> _cacheFile() async {
+    try {
+      final dir = await getFlavorSupportDirectory();
+      return File('${dir.path}${Platform.pathSeparator}$_cacheFileName');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> loadCachedPreprocessedPlayer(String playerUrl) async {
+    try {
+      final file = await _cacheFile();
+      if (file == null || !await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        final hit = decoded[playerUrl];
+        if (hit is String && hit.isNotEmpty) return hit;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveCachedPreprocessedPlayer(
+    String playerUrl,
+    String preprocessed,
+  ) async {
+    try {
+      final file = await _cacheFile();
+      if (file == null) return;
+      final map = <String, dynamic>{};
+      if (await file.exists()) {
+        try {
+          final existing = jsonDecode(await file.readAsString());
+          if (existing is Map<String, dynamic>) {
+            map.addAll(existing);
+          }
+        } catch (_) {}
+      }
+      map.remove(playerUrl);
+      map[playerUrl] = preprocessed;
+      while (map.length > _maxCachedPlayers) {
+        map.remove(map.keys.first);
+      }
+      await file.parent.create(recursive: true);
+      await file.writeAsString(jsonEncode(map));
+    } catch (_) {}
   }
 
   Future<void> reset() {

@@ -1,20 +1,29 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/js_challenge.dart';
 
 import 'js_runtime_bridge.dart';
 
-/// Runs YouTube signature and `n`-parameter challenges in Saturn's embedded
+/// Solves YouTube signature and `n`-parameter challenges using Saturn's embedded
 /// QuickJS-NG runtime (via `saturn_audio_core` FFI on native platforms) or the
-/// browser's JS engine on Web — replacing the heavyweight offscreen WebView.
+/// browser's JS engine on Web.
+///
+/// To avoid keeping a ~200 MB offscreen WebView alive while still staying fast
+/// on YouTube's ~3 MB `base.js`, the extracted `preprocessed_player` is cached
+/// on disk per `playerUrl`. The one-time AST preprocessing pass uses a fast
+/// one-shot JIT engine (closed immediately afterwards), and every subsequent
+/// challenge solve runs in-process inside QuickJS-NG (~5 ms, ~3 MB RAM).
 class YouTubeMusicSignatureSolver extends BaseEJSSolver {
   YouTubeMusicSignatureSolver({this.executeOnRootIsolate});
 
   /// Optional legacy executor hook for callers running on background isolates.
-  /// Kept for API compatibility; native QuickJS-NG runs on any isolate.
   final Future<String> Function(String jsCode)? executeOnRootIsolate;
   final _runtime = PlatformJsRuntime();
+  final _memPreprocessed = <String, String>{};
+  final _memPlayer = <String, String>{};
+  final _memSigCache = <(String, String, JSChallengeType), String>{};
   Future<void>? _ready;
 
   Future<void> _initialize() async {
@@ -62,6 +71,117 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
     if (initialized != 'true') {
       throw StateError('YouTube JavaScript solver failed to initialize');
     }
+  }
+
+  @override
+  Future<Map<String, String?>> solveBulk(
+    String playerUrl,
+    Map<JSChallengeType, List<String>> requests,
+  ) async {
+    final uncachedRequests = <JSChallengeType, List<String>>{};
+    final cachedResults = <String, String?>{};
+
+    for (final entry in requests.entries) {
+      final type = entry.key;
+      final uncached = <String>[];
+      for (final challenge in entry.value) {
+        final key = (playerUrl, challenge, type);
+        if (_memSigCache.containsKey(key)) {
+          cachedResults[challenge] = _memSigCache[key]!;
+        } else {
+          uncached.add(challenge);
+        }
+      }
+      if (uncached.isNotEmpty) {
+        uncachedRequests[type] = uncached;
+      }
+    }
+
+    if (uncachedRequests.isEmpty) {
+      return cachedResults;
+    }
+
+    // 1. Check in-memory and disk-persisted preprocessed player cache first.
+    var preprocessed = _memPreprocessed[playerUrl];
+    if (preprocessed == null) {
+      preprocessed = await _runtime.loadCachedPreprocessedPlayer(playerUrl);
+      if (preprocessed != null) {
+        _memPreprocessed[playerUrl] = preprocessed;
+      }
+    }
+
+    late String resultJson;
+    if (preprocessed != null) {
+      // Fast path: run tiny preprocessed solver directly in QuickJS-NG (~5 ms).
+      final jsCall = EJSBuilder.buildJSCall(
+        preprocessed,
+        uncachedRequests,
+        isPreprocessed: true,
+      );
+      resultJson = await executeJavaScript(jsCall);
+    } else {
+      // Rare path (once per playerUrl rotation): preprocess 3 MB base.js.
+      var playerScript = _memPlayer[playerUrl];
+      if (playerScript == null) {
+        final resp = await http.get(Uri.parse(playerUrl));
+        playerScript = _memPlayer[playerUrl] = resp.body;
+      }
+      final jsCall = EJSBuilder.buildJSCall(
+        playerScript,
+        uncachedRequests,
+        isPreprocessed: false,
+      );
+      final modules = await EJSBuilder.getJSModules().timeout(
+        const Duration(seconds: 20),
+      );
+      final jitResult = await _runtime.evalHeavyJit(modules, jsCall);
+      resultJson = (jitResult != null && jitResult.isNotEmpty)
+          ? jitResult
+          : await executeJavaScript(jsCall);
+    }
+
+    final data = jsonDecode(resultJson) as Map<String, dynamic>;
+    if (data['type'] != 'result') {
+      throw StateError('Unexpected EJS response type: ${data['type']}');
+    }
+
+    final extracted = data['preprocessed_player'];
+    if (extracted is String && extracted.isNotEmpty) {
+      _memPreprocessed[playerUrl] = extracted;
+      unawaited(_runtime.saveCachedPreprocessedPlayer(playerUrl, extracted));
+    }
+
+    final responses = data['responses'] as List;
+    for (final response in responses) {
+      if (response['type'] != 'result') {
+        throw StateError(
+          'Unexpected EJS item response type: ${response['type']}',
+        );
+      }
+      final responseData = response['data'] as Map<String, dynamic>;
+      for (final entry in responseData.entries) {
+        final challenge = entry.key;
+        final decoded = entry.value as String?;
+        JSChallengeType? challengeType;
+        for (final typeEntry in uncachedRequests.entries) {
+          if (typeEntry.value.contains(challenge)) {
+            challengeType = typeEntry.key;
+            break;
+          }
+        }
+        if (challengeType != null) {
+          final key = (playerUrl, challenge, challengeType);
+          if (decoded != null) {
+            _memSigCache[key] = decoded;
+            cachedResults[challenge] = decoded;
+          } else {
+            cachedResults[challenge] = null;
+          }
+        }
+      }
+    }
+
+    return cachedResults;
   }
 
   @override

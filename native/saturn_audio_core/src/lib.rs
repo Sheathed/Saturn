@@ -156,6 +156,28 @@ fn parse_headers_json(headers_json: *const c_char) -> Vec<(String, String)> {
 /// down any orphaned previous engine before starting a new one.
 static ACTIVE_ENGINE_PTR: Mutex<usize> = Mutex::new(0);
 
+/// Initializes `ndk-context` with the Android `JavaVM` and application `Context`
+/// so `cpal` / `oboe` can query `AudioManager` and open AAudio/Oboe output streams.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub unsafe extern "system" fn Java_s_s_saturn_MainActivity_nativeInitAndroidContext(
+    env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    context: jni::objects::JObject,
+) {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        if let Ok(vm) = env.get_java_vm() {
+            if let Ok(global_ref) = env.new_global_ref(context) {
+                let vm_ptr = vm.get_java_vm_pointer() as *mut std::ffi::c_void;
+                let ctx_ptr = global_ref.as_raw() as *mut std::ffi::c_void;
+                std::mem::forget(global_ref);
+                ndk_context::initialize_android_context(vm_ptr, ctx_ptr);
+            }
+        }
+    });
+}
+
 /// Create a new Saturn audio engine instance and start the default output sink.
 #[no_mangle]
 pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {

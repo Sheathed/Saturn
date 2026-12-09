@@ -26,6 +26,8 @@ public class MainActivity extends FlutterActivity {
         }
     }
 
+    private static native void nativeInitAndroidContext(android.content.Context context);
+
     private static final String CHANNEL = "s.s.saturn/native";
     private static final String FORM_FACTOR_CHANNEL = "s.s.saturn/form_factor";
     private static final String WEBVIEW_PROXY_CHANNEL = "s.s.saturn/webview_proxy";
@@ -39,6 +41,11 @@ public class MainActivity extends FlutterActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        try {
+            nativeInitAndroidContext(getApplicationContext());
+        } catch (Throwable t) {
+            android.util.Log.e("SaturnAudio", "Failed to init Rust Android context", t);
+        }
         Intent intent = getIntent();
         intentPreload = intent.getStringExtra("preload");
         super.onCreate(savedInstanceState);

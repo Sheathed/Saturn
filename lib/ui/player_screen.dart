@@ -1044,20 +1044,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 Positioned.fill(
                   child: RepaintBoundary(
                     child: ClipRect(
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(
-                          sigmaX: 12,
-                          sigmaY: 12,
-                          tileMode: TileMode.clamp,
-                        ),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            image: DecorationImage(
-                              image: _blurImage!,
-                              fit: BoxFit.cover,
-                              colorFilter: ColorFilter.mode(
-                                Colors.black.withValues(alpha: 0.25),
-                                BlendMode.dstATop,
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: 160,
+                          height: 160,
+                          child: ImageFiltered(
+                            imageFilter: ImageFilter.blur(
+                              sigmaX: 4.5,
+                              sigmaY: 4.5,
+                              tileMode: TileMode.clamp,
+                            ),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                image: DecorationImage(
+                                  image: _blurImage!,
+                                  fit: BoxFit.cover,
+                                  filterQuality: FilterQuality.low,
+                                  colorFilter: ColorFilter.mode(
+                                    Colors.black.withValues(alpha: 0.25),
+                                    BlendMode.dstATop,
+                                  ),
+                                ),
                               ),
                             ),
                           ),

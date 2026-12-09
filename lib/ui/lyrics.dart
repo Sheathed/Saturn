@@ -2510,26 +2510,32 @@ class _LyricsScreenState extends State<LyricsScreen>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(
-                      sigmaX: 30,
-                      sigmaY: 30,
-                      tileMode: TileMode.clamp,
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        image: DecorationImage(
-                          image: _blurImage!,
-                          fit: BoxFit.cover,
-                          colorFilter: ColorFilter.mode(
-                            (isDark ? Colors.black : Colors.white).withValues(
-                              alpha: isDark ? 0.35 : 0.70,
+                  FittedBox(
+                    fit: BoxFit.cover,
+                    child: SizedBox(
+                      width: 160,
+                      height: 160,
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: 5.5,
+                          sigmaY: 5.5,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            image: DecorationImage(
+                              image: _blurImage!,
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.low,
+                              colorFilter: ColorFilter.mode(
+                                (isDark ? Colors.black : Colors.white)
+                                    .withValues(alpha: isDark ? 0.35 : 0.70),
+                                isDark ? BlendMode.darken : BlendMode.lighten,
+                              ),
                             ),
-                            isDark ? BlendMode.darken : BlendMode.lighten,
                           ),
                         ),
                       ),
-                      child: const SizedBox.expand(),
                     ),
                   ),
                   Container(

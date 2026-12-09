@@ -4,6 +4,7 @@ import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -3990,15 +3991,32 @@ class AudioPlayerHandler {
   // written to disk, and writes use a temp file + rename so shutdown cannot
   // leave a partially written playback.json. Only fsync (flush: true) on
   // shutdown so periodic saves never stall disk I/O during playback.
+  Timer? _queueSaveDebounce;
+
   Future<void> _saveQueueToFile({bool flush = false}) {
     if (currentIndex == 0 && queue.value.isEmpty) return Future<void>.value();
     _queueSaveDirty = true;
-    if (flush) _queueSaveFlushRequested = true;
-    final inFlight = _queueSaveFuture;
-    if (inFlight != null) return inFlight;
-    final future = _runQueueSaveLoop();
-    _queueSaveFuture = future;
-    return future;
+    if (flush) {
+      _queueSaveFlushRequested = true;
+      _queueSaveDebounce?.cancel();
+      _queueSaveDebounce = null;
+      final inFlight = _queueSaveFuture;
+      if (inFlight != null) return inFlight;
+      final future = _runQueueSaveLoop();
+      _queueSaveFuture = future;
+      return future;
+    }
+    if (_queueSaveFuture != null) return _queueSaveFuture!;
+    // Debounce routine saves (skip, rewind, 10s ticks) so rapid skipping on a
+    // large shuffled queue never joins/writes multi-MB JSON on every click.
+    _queueSaveDebounce?.cancel();
+    _queueSaveDebounce = Timer(const Duration(milliseconds: 1500), () {
+      _queueSaveDebounce = null;
+      if (_queueSaveFuture == null && _queueSaveDirty) {
+        _queueSaveFuture = _runQueueSaveLoop();
+      }
+    });
+    return Future<void>.value();
   }
 
   Future<void> _runQueueSaveLoop() async {
@@ -4007,39 +4025,40 @@ class AudioPlayerHandler {
         _queueSaveDirty = false;
         final shouldFlush = _queueSaveFlushRequested;
         _queueSaveFlushRequested = false;
-        // Snapshot synchronously so the written state is self-consistent.
-        // MediaItems are immutable, so each item's JSON is encoded once and
-        // reused; this avoids re-encoding (or copying into an isolate) the
-        // whole queue on every skip.
-        final String encoded;
+        // Collect per-item cached JSON strings on the main isolate, then join
+        // and write to disk inside a background isolate so multi-MB shuffled
+        // queues never stall UI frames.
+        final List<String> itemStrings;
+        final String rest;
         try {
-          final itemsJson = currentQueue.map(_encodedQueueItem).join(',');
-          final rest = jsonEncode(<String, dynamic>{
+          itemStrings = [for (final item in currentQueue) _encodedQueueItem(item)];
+          rest = jsonEncode(<String, dynamic>{
             'index': currentIndex,
             'position': _player.position.inMilliseconds,
             'queueSource': (queueSource ?? QueueSource()).toJson(),
             'sourceOffset': _queueSourceOffset,
             'loopMode': playbackState.value.repeatMode.index,
           });
-          encoded =
-              '${rest.substring(0, rest.length - 1)},"queue":[$itemsJson]}';
         } catch (error, stack) {
           Logger.root.warning('Could not encode queue: $error', error, stack);
           continue;
         }
         try {
           final path = await _getQueueFilePath();
-          final tmpFile = File('$path.tmp');
-          await tmpFile.writeAsString(encoded, flush: shouldFlush);
-          try {
-            await tmpFile.rename(path);
-          } catch (_) {
-            // Fallback on filesystems where rename over an existing file fails.
-            await File(path).writeAsString(encoded, flush: shouldFlush);
-            if (await tmpFile.exists()) {
-              await tmpFile.delete();
+          await Isolate.run(() {
+            final encoded =
+                '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
+            final tmpFile = File('$path.tmp');
+            tmpFile.writeAsStringSync(encoded, flush: shouldFlush);
+            try {
+              tmpFile.renameSync(path);
+            } catch (_) {
+              File(path).writeAsStringSync(encoded, flush: shouldFlush);
+              if (tmpFile.existsSync()) {
+                tmpFile.deleteSync();
+              }
             }
-          }
+          });
         } catch (error, stack) {
           Logger.root.warning('Could not save queue: $error', error, stack);
         }

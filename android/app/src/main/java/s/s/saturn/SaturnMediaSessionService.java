@@ -3,6 +3,8 @@ package s.s.saturn;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.audiofx.AudioEffect;
 import android.net.Uri;
 import android.os.Handler;
@@ -201,7 +203,31 @@ public class SaturnMediaSessionService extends MediaSessionService {
                 if (total > 2 * 1024 * 1024) return null;
                 out.write(buf, 0, n);
             }
-            return out.toByteArray();
+            byte[] raw = out.toByteArray();
+            if (raw.length == 0) return null;
+            // Downscale & JPEG-compress to 256x256 (~12-20 KB) so Media3 Binder
+            // IPC never hits TransactionTooLargeException when syncing to WearOS.
+            Bitmap decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+            if (decoded == null) {
+                return raw.length <= 64 * 1024 ? raw : null;
+            }
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            final int maxDim = 256;
+            Bitmap scaled = decoded;
+            if (w > maxDim || h > maxDim) {
+                float scale = Math.min((float) maxDim / w, (float) maxDim / h);
+                int nw = Math.max(1, Math.round(w * scale));
+                int nh = Math.max(1, Math.round(h * scale));
+                scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true);
+                if (scaled != decoded) {
+                    decoded.recycle();
+                }
+            }
+            ByteArrayOutputStream jpegOut = new ByteArrayOutputStream();
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, jpegOut);
+            scaled.recycle();
+            return jpegOut.toByteArray();
         } catch (Throwable ignored) {
             return null;
         } finally {
@@ -430,14 +456,15 @@ public class SaturnMediaSessionService extends MediaSessionService {
                     String a = isCurrent && !artist.isEmpty() ? artist : q.artist;
                     String al = isCurrent && !album.isEmpty() ? album : q.album;
                     String u = isCurrent && !artUrl.isEmpty() ? artUrl : q.artUrl;
-                    byte[] bytes = isCurrent ? artBytes : (u.isEmpty() ? null : artCache.get(u));
+                    // Only embed artworkData bytes on the active item to keep the
+                    // Media3 Binder parcel tiny (< 25 KB) for WearOS & system UI.
+                    byte[] bytes = isCurrent ? artBytes : null;
                     long dur = isCurrent && durationMs > 0 ? durationMs : q.durationMs;
 
                     MediaMetadata md = buildMetadata(t, a, al, u, bytes);
                     String uid = q.id + "#" + (queueBaseOffset + i);
                     playlist.add(new MediaItemData.Builder(uid)
                             .setMediaItem(new MediaItem.Builder().setMediaId(q.id).setMediaMetadata(md).build())
-                            .setMediaMetadata(md)
                             .setDurationUs(dur > 0 ? dur * 1000L : C.TIME_UNSET)
                             .build());
                 }
@@ -446,7 +473,6 @@ public class SaturnMediaSessionService extends MediaSessionService {
                 playlist = Collections.singletonList(
                         new MediaItemData.Builder("saturn-current")
                                 .setMediaItem(new MediaItem.Builder().setMediaId("saturn-current").setMediaMetadata(md).build())
-                                .setMediaMetadata(md)
                                 .setDurationUs(durationMs > 0 ? durationMs * 1000L : C.TIME_UNSET)
                                 .build()
                 );

@@ -390,6 +390,9 @@ class SaturnPlaylistPlayer {
           currentIndex: _currentIndex,
         ),
       );
+      if (engine.playing) {
+        await engine.pause();
+      }
       final fresh = await _resolveFreshSource(clampedIdx);
       if (_disposed || gen != _loadGeneration) return;
       _loadingTrack = false;
@@ -600,6 +603,9 @@ class SaturnPlaylistPlayer {
           currentIndex: _currentIndex,
         ),
       );
+      if (engine.playing) {
+        await engine.pause();
+      }
       final fresh = await _resolveFreshSource(index);
       if (_disposed || gen != _loadGeneration) return;
       _loadingTrack = false;

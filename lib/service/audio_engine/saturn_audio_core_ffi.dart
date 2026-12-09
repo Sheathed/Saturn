@@ -102,6 +102,7 @@ class SaturnAudioCoreFfi {
   // DSP & exclusive mode
   late final void Function(Pointer<Void>, double) setCrossfadeSec;
   late final void Function(Pointer<Void>, int, double) setNormalization;
+  late final void Function(Pointer<Void>, double, int) setActiveTrackLoudness;
   late final void Function(Pointer<Void>, int, Pointer<Float>, int)
       setEqualizer;
   late final int Function(Pointer<Void>, int) setExclusiveMode;
@@ -272,6 +273,11 @@ class SaturnAudioCoreFfi {
           Void Function(Pointer<Void>, Uint8, Float),
           void Function(Pointer<Void>, int, double)
         >('saturn_engine_set_normalization');
+    setActiveTrackLoudness = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Float, Uint8),
+          void Function(Pointer<Void>, double, int)
+        >('saturn_engine_set_active_track_loudness');
     setEqualizer = _lib
         .lookupFunction<
           Void Function(Pointer<Void>, Uint8, Pointer<Float>, IntPtr),

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 
@@ -27,8 +26,7 @@ class AndroidAuto {
       'android.media.browse.CONTENT_STYLE_BROWSABLE_HINT';
   static const contentStyleGroupTitleHint =
       'android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT';
-  static const extraDownloadStatus =
-      'android.media.extra.DOWNLOAD_STATUS';
+  static const extraDownloadStatus = 'android.media.extra.DOWNLOAD_STATUS';
 
   static const contentStyleList = 1;
   static const contentStyleGrid = 2;
@@ -63,7 +61,8 @@ class AndroidAuto {
         url = data.mosaicImages!.first;
       }
     } else if (data is Playlist) {
-      url = data.image?.full ??
+      url =
+          data.image?.full ??
           data.image?.thumb ??
           (data.mosaicImages != null && data.mosaicImages!.isNotEmpty
               ? data.mosaicImages!.first
@@ -91,11 +90,13 @@ class AndroidAuto {
       url = data.logo ?? data.backgroundImage?.thumb;
     } else {
       try {
-        url = (data.imageUrl ??
-            data.picture?.thumb ??
-            data.image?.thumb ??
-            data.art?.thumb ??
-            data.cover?.thumb)?.toString();
+        url =
+            (data.imageUrl ??
+                    data.picture?.thumb ??
+                    data.image?.thumb ??
+                    data.art?.thumb ??
+                    data.cover?.thumb)
+                ?.toString();
       } catch (_) {}
     }
     if (url != null && url.isNotEmpty) {
@@ -128,7 +129,7 @@ class AndroidAuto {
   }
 
   static final Map<String, ({String title, String? subtitle, String? artUrl})>
-      _radioStationCache = {};
+  _radioStationCache = {};
 
   /// Helper to robustly extract (platformId, contentId) from a compound ID string,
   /// sorting by platformId length descending so prefixes like 'youtube_music_'
@@ -206,8 +207,8 @@ class AndroidAuto {
       // If this section is QUICK_ACCESS, load pinned items if available (like desktop/mobile)
       if (section.layout == HomePageSectionLayout.QUICK_ACCESS) {
         try {
-          final pinned =
-              pinnedItems ??= await scopedPlatform.getPinnedHomePageItems();
+          final pinned = pinnedItems ??= await scopedPlatform
+              .getPinnedHomePageItems();
           if (pinned.isNotEmpty) {
             items = pinned;
           }
@@ -236,7 +237,8 @@ class AndroidAuto {
 
         switch (item.type) {
           case HomePageItemType.RADIO:
-            final isMix = (data is LiveRadio && data.isMix) ||
+            final isMix =
+                (data is LiveRadio && data.isMix) ||
                 (data.id != null &&
                     (data.id.toString().startsWith('RD') ||
                         data.id.toString().startsWith('VLRD') ||
@@ -266,7 +268,8 @@ class AndroidAuto {
             break;
 
           case HomePageItemType.PLAYLIST:
-            final isMix = item.playMix ||
+            final isMix =
+                item.playMix ||
                 (data.id != null &&
                     (data.id.toString().startsWith('RD') ||
                         data.id.toString().startsWith('VLRD') ||
@@ -314,7 +317,8 @@ class AndroidAuto {
             break;
 
           case HomePageItemType.TRACK:
-            final isMix = data is Track &&
+            final isMix =
+                data is Track &&
                 data.id != null &&
                 (data.id!.startsWith('RD') ||
                     data.id!.startsWith('VLRD') ||
@@ -382,11 +386,13 @@ class AndroidAuto {
                 artUri: _extractArtUri(data),
                 extras: itemExtras,
               );
-            } else if (item.isPlatformItem('channel') || data is DeezerChannel) {
-              final target = (data is DeezerChannel
-                      ? data.target
-                      : (data.target ?? data.id))
-                  ?.toString();
+            } else if (item.isPlatformItem('channel') ||
+                data is DeezerChannel) {
+              final target =
+                  (data is DeezerChannel
+                          ? data.target
+                          : (data.target ?? data.id))
+                      ?.toString();
               if (target != null && target.isNotEmpty) {
                 mediaItem = MediaItem(
                   id: 'channel_${scopedPlatform.platformId}_$target',
@@ -458,8 +464,9 @@ class AndroidAuto {
             title: p.platformName,
             album: 'Platforms'.i18n,
             displayTitle: p.platformName,
-            displaySubtitle:
-                isActive ? 'Active platform'.i18n : 'Switch or browse'.i18n,
+            displaySubtitle: isActive
+                ? 'Active platform'.i18n
+                : 'Switch or browse'.i18n,
             playable: false,
           );
         }).toList();
@@ -485,8 +492,9 @@ class AndroidAuto {
             title: '${'Switch to'.i18n} ${platform.platformName}',
             album: platform.platformName,
             displayTitle: '${'Switch to'.i18n} ${platform.platformName}',
-            displaySubtitle:
-                isActive ? 'Currently active'.i18n : 'Set as active platform'.i18n,
+            displaySubtitle: isActive
+                ? 'Currently active'.i18n
+                : 'Set as active platform'.i18n,
             playable: true,
           ),
         );
@@ -624,8 +632,9 @@ class AndroidAuto {
       final (scopedPlatform, cleanParentId) = _parsePlatformScopedId(parentId);
 
       // Check if platform provides custom items for this parentId
-      final customItems =
-          await scopedPlatform.getAndroidAutoItems(cleanParentId);
+      final customItems = await scopedPlatform.getAndroidAutoItems(
+        cleanParentId,
+      );
       if (customItems != null && customItems.isNotEmpty) {
         for (final item in customItems) {
           if (item.id.startsWith('${prefix}radio_')) {
@@ -653,8 +662,8 @@ class AndroidAuto {
       if (cleanParentId == 'offline' || cleanParentId == 'offline_playlists') {
         try {
           if (downloadManager.db == null) await downloadManager.init();
-          final List<Playlist> offlinePlaylists =
-              await downloadManager.getOfflinePlaylists();
+          final List<Playlist> offlinePlaylists = await downloadManager
+              .getOfflinePlaylists();
           return offlinePlaylists.map<MediaItem>((p) {
             final countStr = p.trackCount != null
                 ? '${p.trackCount} ${'Tracks'.i18n}'
@@ -671,7 +680,9 @@ class AndroidAuto {
             );
           }).toList();
         } catch (e, stack) {
-          appLogger.warning('Android Auto error loading offline playlists: $e\n$stack');
+          appLogger.warning(
+            'Android Auto error loading offline playlists: $e\n$stack',
+          );
           return [];
         }
       }
@@ -694,8 +705,9 @@ class AndroidAuto {
 
         if (scopedPlatform.platformId == 'deezer') {
           try {
-            final radiosPage =
-                await (scopedPlatform as dynamic).getChannel('channels/radios');
+            final radiosPage = await (scopedPlatform as dynamic).getChannel(
+              'channels/radios',
+            );
             final radioItems = <MediaItem>[];
             for (final section in radiosPage.sections) {
               for (final item in section.items) {
@@ -705,11 +717,12 @@ class AndroidAuto {
                       ? (data.title ?? 'Radio'.i18n)
                       : (data.title ?? 'Radio'.i18n);
                   final subtitle = section.title ?? 'Live Radio'.i18n;
-                  _radioStationCache['${scopedPlatform.platformId}_${data.id}'] = (
-                    title: title,
-                    subtitle: subtitle,
-                    artUrl: data is LiveRadio ? data.imageUrl : null,
-                  );
+                  _radioStationCache['${scopedPlatform.platformId}_${data.id}'] =
+                      (
+                        title: title,
+                        subtitle: subtitle,
+                        artUrl: data is LiveRadio ? data.imageUrl : null,
+                      );
                   radioItems.add(
                     MediaItem(
                       id: '${prefix}radio_${scopedPlatform.platformId}_${data.id}',
@@ -727,7 +740,9 @@ class AndroidAuto {
             }
             if (radioItems.isNotEmpty) return radioItems;
           } catch (e, stack) {
-            appLogger.warning('Deezer radio Android Auto loading failed: $e\n$stack');
+            appLogger.warning(
+              'Deezer radio Android Auto loading failed: $e\n$stack',
+            );
           }
         }
 
@@ -741,16 +756,18 @@ class AndroidAuto {
                 final title = data is LiveRadio
                     ? (data.title ?? 'Radio'.i18n)
                     : (data.title ?? 'Radio'.i18n);
-                final subtitle = (section.title != null && section.title!.isNotEmpty)
+                final subtitle =
+                    (section.title != null && section.title!.isNotEmpty)
                     ? section.title!
                     : (data is LiveRadio && data.description?.isNotEmpty == true
-                        ? data.description!
-                        : 'Live Radio'.i18n);
-                _radioStationCache['${scopedPlatform.platformId}_${data.id}'] = (
-                  title: title,
-                  subtitle: subtitle,
-                  artUrl: data is LiveRadio ? data.imageUrl : null,
-                );
+                          ? data.description!
+                          : 'Live Radio'.i18n);
+                _radioStationCache['${scopedPlatform.platformId}_${data.id}'] =
+                    (
+                      title: title,
+                      subtitle: subtitle,
+                      artUrl: data is LiveRadio ? data.imageUrl : null,
+                    );
                 radioItems.add(
                   MediaItem(
                     id: '${prefix}radio_${scopedPlatform.platformId}_${data.id}',
@@ -803,8 +820,8 @@ class AndroidAuto {
         // 2. Local playlists FIRST (regardless of platform, include all local playlists)
         List<LocalPlaylist> localPlaylists = [];
         try {
-          localPlaylists =
-              await downloadManager.localPlaylistManager.getAllPlaylists();
+          localPlaylists = await downloadManager.localPlaylistManager
+              .getAllPlaylists();
           appLogger.fine(
             'Android Auto: loaded ${localPlaylists.length} local playlists for $parentId',
           );
@@ -816,7 +833,8 @@ class AndroidAuto {
 
         final localGroup = 'Local Playlists'.i18n;
         for (final lp in localPlaylists) {
-          final isOfflined = lp.offline ||
+          final isOfflined =
+              lp.offline ||
               offlinedIds.contains(lp.id) ||
               offlinedIds.contains('local_${lp.id}');
           final countStr = '${lp.trackCount} ${'Tracks'.i18n}';
@@ -844,19 +862,23 @@ class AndroidAuto {
         try {
           onlinePlaylists = await scopedPlatform.getUserPlaylists();
         } catch (e) {
-          appLogger.fine('Failed to fetch online playlists (might be offline): $e');
+          appLogger.fine(
+            'Failed to fetch online playlists (might be offline): $e',
+          );
         }
 
         final playlistsGroup = 'Playlists'.i18n;
         if (onlinePlaylists.isNotEmpty) {
           for (final p in onlinePlaylists) {
-            final isOfflined = offlinedIds.contains(p.id) ||
+            final isOfflined =
+                offlinedIds.contains(p.id) ||
                 offlinedIds.contains('${scopedPlatform.platformId}_${p.id}');
 
             int? count = p.trackCount;
             final titleLower = p.title?.toLowerCase() ?? '';
             if ((count == null || count == 0) &&
-                (titleLower.contains('loved') || titleLower.contains('favorite'))) {
+                (titleLower.contains('loved') ||
+                    titleLower.contains('favorite'))) {
               if (cache.activeLibraryTracks.isNotEmpty) {
                 count = cache.activeLibraryTracks.length;
               }
@@ -924,10 +946,7 @@ class AndroidAuto {
             displaySubtitle: a.artistString ?? '',
             playable: true,
             artUri: _extractArtUri(a),
-            extras: {
-              ...gridItemExtras,
-              contentStyleGroupTitleHint: albumGroup,
-            },
+            extras: {...gridItemExtras, contentStyleGroupTitleHint: albumGroup},
           );
         }).toList();
       }
@@ -960,14 +979,18 @@ class AndroidAuto {
         String artistId;
         if (parentId.startsWith('artist_albums_')) {
           final remainder = parentId.replaceFirst('artist_albums_', '');
-          final (pId, aId) =
-              _extractPlatformAndId(remainder, scopedPlatform.platformId);
+          final (pId, aId) = _extractPlatformAndId(
+            remainder,
+            scopedPlatform.platformId,
+          );
           platformId = pId;
           artistId = aId;
         } else if (parentId.startsWith('artist_')) {
           final remainder = parentId.replaceFirst('artist_', '');
-          final (pId, aId) =
-              _extractPlatformAndId(remainder, scopedPlatform.platformId);
+          final (pId, aId) = _extractPlatformAndId(
+            remainder,
+            scopedPlatform.platformId,
+          );
           platformId = pId;
           artistId = aId;
         } else {
@@ -1058,7 +1081,8 @@ class AndroidAuto {
             final sectionData = await section.loadItems(10);
             for (final entry in sectionData) {
               if (entry is Track) {
-                final isMix = entry.id != null &&
+                final isMix =
+                    entry.id != null &&
                     (entry.id!.startsWith('RD') ||
                         entry.id!.startsWith('VLRD') ||
                         entry.id!.startsWith('mix:'));
@@ -1104,8 +1128,8 @@ class AndroidAuto {
                     title: entry.title ?? '',
                     album: artist.name ?? '',
                     displayTitle: entry.title,
-                    displaySubtitle:
-                        '${entry.trackCount ?? 0} ${'Tracks'.i18n}'.trim(),
+                    displaySubtitle: '${entry.trackCount ?? 0} ${'Tracks'.i18n}'
+                        .trim(),
                     playable: true,
                     artUri: _extractArtUri(entry),
                     extras: {
@@ -1146,8 +1170,10 @@ class AndroidAuto {
       // 11. Episodes for a show
       if (parentId.startsWith('show_')) {
         final remainder = parentId.replaceFirst('show_', '');
-        final (platformId, showId) =
-            _extractPlatformAndId(remainder, scopedPlatform.platformId);
+        final (platformId, showId) = _extractPlatformAndId(
+          remainder,
+          scopedPlatform.platformId,
+        );
         final platform = PlatformManager.instance.getPlatform(platformId);
         final page = await platform.getShowEpisodesPage(showId, limit: 30);
         return page.episodes.map<MediaItem>((e) {
@@ -1179,8 +1205,10 @@ class AndroidAuto {
       // 14. Channels / Sub-pages (genres, category pages, etc.)
       if (parentId.startsWith('channel_')) {
         final remainder = parentId.replaceFirst('channel_', '');
-        final (platformId, target) =
-            _extractPlatformAndId(remainder, scopedPlatform.platformId);
+        final (platformId, target) = _extractPlatformAndId(
+          remainder,
+          scopedPlatform.platformId,
+        );
         final platform = PlatformManager.instance.getPlatform(platformId);
         final page = await platform.getChannel(target);
         return await _buildHomePageMediaItems(page, platform);
@@ -1188,7 +1216,9 @@ class AndroidAuto {
 
       return [];
     } catch (e, stack) {
-      appLogger.warning('Android Auto error loading screen $parentId: $e\n$stack');
+      appLogger.warning(
+        'Android Auto error loading screen $parentId: $e\n$stack',
+      );
       return [];
     }
   }
@@ -1249,14 +1279,17 @@ class AndroidAuto {
       // 3b. Play mix
       if (id.startsWith('${prefix}mix_')) {
         final remainder = id.replaceFirst('${prefix}mix_', '');
-        final (platformId, rawId) =
-            _extractPlatformAndId(remainder, active.platformId);
+        final (platformId, rawId) = _extractPlatformAndId(
+          remainder,
+          active.platformId,
+        );
         final cleanId = rawId.startsWith('mix:')
             ? rawId.substring(4)
             : (rawId.startsWith('radio:')
-                ? rawId.substring(6)
-                : (rawId.startsWith('VL') ? rawId.substring(2) : rawId));
-        final cached = _radioStationCache['${platformId}_$rawId'] ??
+                  ? rawId.substring(6)
+                  : (rawId.startsWith('VL') ? rawId.substring(2) : rawId));
+        final cached =
+            _radioStationCache['${platformId}_$rawId'] ??
             _radioStationCache[rawId] ??
             _radioStationCache[cleanId];
         await GetIt.I<AudioPlayerHandler>().playMix(
@@ -1305,7 +1338,8 @@ class AndroidAuto {
           active.platformId,
         );
 
-        final cached = _radioStationCache['${platformId}_$stationId'] ??
+        final cached =
+            _radioStationCache['${platformId}_$stationId'] ??
             _radioStationCache[stationId] ??
             _radioStationCache[stripped];
 
@@ -1326,8 +1360,8 @@ class AndroidAuto {
           final cleanId = stationId.startsWith('mix:')
               ? stationId.substring(4)
               : (stationId.startsWith('VL')
-                  ? stationId.substring(2)
-                  : stationId);
+                    ? stationId.substring(2)
+                    : stationId);
           await GetIt.I<AudioPlayerHandler>().playMix(
             cleanId,
             stationTitle,
@@ -1353,8 +1387,10 @@ class AndroidAuto {
       // 6. Play single track
       if (id.startsWith('${prefix}track_')) {
         final remainder = id.replaceFirst('${prefix}track_', '');
-        final (platformId, rawTrackId) =
-            _extractPlatformAndId(remainder, active.platformId);
+        final (platformId, rawTrackId) = _extractPlatformAndId(
+          remainder,
+          active.platformId,
+        );
 
         if (rawTrackId.startsWith('RD') ||
             rawTrackId.startsWith('VLRD') ||
@@ -1362,8 +1398,8 @@ class AndroidAuto {
           final cleanId = rawTrackId.startsWith('mix:')
               ? rawTrackId.substring(4)
               : (rawTrackId.startsWith('VL')
-                  ? rawTrackId.substring(2)
-                  : rawTrackId);
+                    ? rawTrackId.substring(2)
+                    : rawTrackId);
           await GetIt.I<AudioPlayerHandler>().playMix(
             cleanId,
             'Mix'.i18n,
@@ -1394,15 +1430,16 @@ class AndroidAuto {
       if (id.startsWith('${prefix}offline_playlist_')) {
         if (downloadManager.db == null) await downloadManager.init();
         final remainder = id.replaceFirst('${prefix}offline_playlist_', '');
-        final (platformId, playlistId) =
-            _extractPlatformAndId(remainder, 'deezer');
+        final (platformId, playlistId) = _extractPlatformAndId(
+          remainder,
+          'deezer',
+        );
         final p = await downloadManager.getOfflinePlaylist(
           playlistId,
           platformId: platformId,
         );
         if (p != null && p.tracks != null && p.tracks!.isNotEmpty) {
-          final sort =
-              Sorting.forPlaylist(playlistId, platformId: platformId);
+          final sort = Sorting.forPlaylist(playlistId, platformId: platformId);
           final sortedTracks = _applyUserSort(p.tracks!, sort);
           final sortedPlaylist = Playlist(
             id: p.id,
@@ -1418,8 +1455,8 @@ class AndroidAuto {
             sortedPlaylist,
             sortedTracks[0].id ?? '',
             sort: sort,
-            initialTrackLimit: sort != null &&
-                    (sort.reverse || sort.type != SortType.DEFAULT)
+            initialTrackLimit:
+                sort != null && (sort.reverse || sort.type != SortType.DEFAULT)
                 ? 100
                 : null,
           );
@@ -1434,16 +1471,16 @@ class AndroidAuto {
         final localId = id.startsWith('${prefix}local_playlist_')
             ? id.replaceFirst('${prefix}local_playlist_', '')
             : id.replaceFirst('${prefix}playlist_local_', '');
-        final localPlaylist =
-            await downloadManager.localPlaylistManager.getPlaylist(localId);
+        final localPlaylist = await downloadManager.localPlaylistManager
+            .getPlaylist(localId);
         if (localPlaylist != null && localPlaylist.trackIds.isNotEmpty) {
           final sort = Sorting.forPlaylist(localId, platformId: 'local');
 
           List<Track> tracks;
-          if (sort != null &&
-              (sort.reverse || sort.type != SortType.DEFAULT)) {
-            final fullPlaylist =
-                await downloadManager.getFullLocalPlaylist(localId);
+          if (sort != null && (sort.reverse || sort.type != SortType.DEFAULT)) {
+            final fullPlaylist = await downloadManager.getFullLocalPlaylist(
+              localId,
+            );
             tracks = fullPlaylist?.tracks ?? [];
             tracks = _applyUserSort(tracks, sort);
           } else {
@@ -1469,7 +1506,8 @@ class AndroidAuto {
               playlist,
               tracks[0].id ?? '',
               sort: sort,
-              initialTrackLimit: sort != null &&
+              initialTrackLimit:
+                  sort != null &&
                       (sort.reverse || sort.type != SortType.DEFAULT)
                   ? 100
                   : null,
@@ -1485,8 +1523,10 @@ class AndroidAuto {
         String playlistId;
         if (id.startsWith('${prefix}playlist_')) {
           final remainder = id.replaceFirst('${prefix}playlist_', '');
-          final (pId, plId) =
-              _extractPlatformAndId(remainder, active.platformId);
+          final (pId, plId) = _extractPlatformAndId(
+            remainder,
+            active.platformId,
+          );
           platformId = pId;
           playlistId = plId;
         } else {
@@ -1499,8 +1539,8 @@ class AndroidAuto {
           final cleanId = playlistId.startsWith('mix:')
               ? playlistId.substring(4)
               : (playlistId.startsWith('VL')
-                  ? playlistId.substring(2)
-                  : playlistId);
+                    ? playlistId.substring(2)
+                    : playlistId);
           await GetIt.I<AudioPlayerHandler>().playMix(
             cleanId,
             'Mix'.i18n,
@@ -1511,17 +1551,17 @@ class AndroidAuto {
 
         if (platformId == 'local') {
           if (downloadManager.db == null) await downloadManager.init();
-          final localPlaylist =
-              await downloadManager.localPlaylistManager.getPlaylist(playlistId);
+          final localPlaylist = await downloadManager.localPlaylistManager
+              .getPlaylist(playlistId);
           if (localPlaylist != null && localPlaylist.trackIds.isNotEmpty) {
-            final sort =
-                Sorting.forPlaylist(playlistId, platformId: 'local');
+            final sort = Sorting.forPlaylist(playlistId, platformId: 'local');
 
             List<Track> tracks;
             if (sort != null &&
                 (sort.reverse || sort.type != SortType.DEFAULT)) {
-              final fullPlaylist =
-                  await downloadManager.getFullLocalPlaylist(playlistId);
+              final fullPlaylist = await downloadManager.getFullLocalPlaylist(
+                playlistId,
+              );
               tracks = fullPlaylist?.tracks ?? [];
               tracks = _applyUserSort(tracks, sort);
             } else {
@@ -1545,7 +1585,8 @@ class AndroidAuto {
                 playlist,
                 tracks[0].id ?? '',
                 sort: sort,
-                initialTrackLimit: sort != null &&
+                initialTrackLimit:
+                    sort != null &&
                         (sort.reverse || sort.type != SortType.DEFAULT)
                     ? 100
                     : null,
@@ -1558,8 +1599,8 @@ class AndroidAuto {
         final platform = PlatformManager.instance.getPlatform(platformId);
         Playlist? p;
         final sort = Sorting.forPlaylist(playlistId, platformId: platformId);
-        final needsFullSort = sort != null &&
-            (sort.reverse || sort.type != SortType.DEFAULT);
+        final needsFullSort =
+            sort != null && (sort.reverse || sort.type != SortType.DEFAULT);
         try {
           p = needsFullSort
               ? await platform.getFullPlaylist(playlistId)
@@ -1613,8 +1654,10 @@ class AndroidAuto {
         String albumId;
         if (id.startsWith('${prefix}album_')) {
           final remainder = id.replaceFirst('${prefix}album_', '');
-          final (pId, aId) =
-              _extractPlatformAndId(remainder, active.platformId);
+          final (pId, aId) = _extractPlatformAndId(
+            remainder,
+            active.platformId,
+          );
           platformId = pId;
           albumId = aId;
         } else {
@@ -1638,8 +1681,10 @@ class AndroidAuto {
         String stlId;
         if (id.startsWith('${prefix}stl_')) {
           final remainder = id.replaceFirst('${prefix}stl_', '');
-          final (pId, sId) =
-              _extractPlatformAndId(remainder, active.platformId);
+          final (pId, sId) = _extractPlatformAndId(
+            remainder,
+            active.platformId,
+          );
           platformId = pId;
           stlId = sId;
         } else {
@@ -1654,8 +1699,10 @@ class AndroidAuto {
       // 12. Play podcast episode
       if (id.startsWith('${prefix}episode_')) {
         final remainder = id.replaceFirst('${prefix}episode_', '');
-        final (platformId, rest) =
-            _extractPlatformAndId(remainder, active.platformId);
+        final (platformId, rest) = _extractPlatformAndId(
+          remainder,
+          active.platformId,
+        );
         final separator = rest.indexOf('_');
         if (separator > 0) {
           final showId = rest.substring(0, separator);
@@ -1665,7 +1712,8 @@ class AndroidAuto {
           final episodes = page.episodes;
           if (episodes.isNotEmpty) {
             final epIndex = episodes.indexWhere((e) => e.id == episodeId);
-            final show = episodes.first.show ??
+            final show =
+                episodes.first.show ??
                 Show(id: showId, name: 'Podcast', platformId: platformId);
             await GetIt.I<AudioPlayerHandler>().playShowEpisode(
               show,
@@ -1679,7 +1727,9 @@ class AndroidAuto {
       }
     } catch (e, stack) {
       if (kDebugMode) {
-        appLogger.warning('Android Auto: item playback failed for $id: $e\n$stack');
+        appLogger.warning(
+          'Android Auto: item playback failed for $id: $e\n$stack',
+        );
       }
     }
   }

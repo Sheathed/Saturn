@@ -691,6 +691,7 @@ class YouTubeMusicStreamProvider extends StreamProvider {
         'size': stream.size.totalBytes,
         if (track.duration != null && track.duration! > Duration.zero)
           'durationMilliseconds': track.duration!.inMilliseconds,
+        if (track.loudnessDb != null) 'loudnessDb': track.loudnessDb,
       },
     );
   }
@@ -783,6 +784,19 @@ class YouTubeMusicStreamProvider extends StreamProvider {
       }
 
       if (playerRes == null) return null;
+
+      // Capture YouTube Music per-track loudnessDb (offset relative to -14 LUFS)
+      // so Saturn's static loudness normalizer matches Deezer & SoundCloud.
+      final playerConfig = playerRes['playerConfig'] as Map<String, dynamic>?;
+      final audioConfig = playerConfig?['audioConfig'] as Map<String, dynamic>?;
+      final rawLoudness = audioConfig?['loudnessDb'];
+      final ytLoudnessOffset =
+          rawLoudness is num
+              ? rawLoudness.toDouble()
+              : double.tryParse(rawLoudness?.toString() ?? '');
+      if (ytLoudnessOffset != null && ytLoudnessOffset.isFinite) {
+        track.loudnessDb = -14.0 + ytLoudnessOffset;
+      }
 
       final videoDetails = playerRes['videoDetails'] as Map<String, dynamic>?;
       final isExternallyHosted =

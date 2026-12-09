@@ -30,6 +30,9 @@ class Track {
   bool? offline;
   String? qualityFormat;
   int? qualityBitrate;
+  /// Integrated track loudness in LUFS (e.g. `-8.6` LUFS), derived from
+  /// Deezer `GAIN`, SoundCloud `loudnessNormalization.inputI`, or YTM `loudnessDb`.
+  double? loudnessDb;
   LyricsFull? lyrics;
   bool? favorite;
   bool pinned;
@@ -94,6 +97,7 @@ class Track {
     this.offline,
     this.qualityFormat,
     this.qualityBitrate,
+    this.loudnessDb,
     this.lyrics,
     this.favorite,
     this.pinned = false,
@@ -191,6 +195,7 @@ class Track {
       'displayArtistName': displayArtistName,
       if (qualityFormat != null) 'qualityFormat': qualityFormat,
       if (qualityBitrate != null) 'qualityBitrate': qualityBitrate,
+      if (loudnessDb != null) 'loudnessDb': loudnessDb,
     },
   );
 
@@ -283,6 +288,10 @@ class Track {
       qualityBitrate: int.tryParse(
         mi.extras?['qualityBitrate']?.toString() ?? '',
       ),
+      loudnessDb:
+          mi.extras?['loudnessDb'] is num
+              ? (mi.extras!['loudnessDb'] as num).toDouble()
+              : double.tryParse(mi.extras?['loudnessDb']?.toString() ?? ''),
       explicit: explicit,
       navigableArtists: navigableArtists,
       playbackDetails: playbackDetails,
@@ -338,6 +347,16 @@ class Track {
       lyrics: LyricsFull(id: json['LYRICS_ID']?.toString() ?? ''),
       favorite: favorite,
       diskNumber: int.tryParse((json['DISK_NUMBER'] ?? '1').toString()) ?? 1,
+      loudnessDb: () {
+        final raw = json['GAIN'] ?? json['gain'];
+        final gain =
+            raw is num
+                ? raw.toDouble()
+                : double.tryParse(raw?.toString() ?? '');
+        if (gain == null || !gain.isFinite) return null;
+        // Deezer GAIN is ReplayGain track gain relative to -18.0 LUFS.
+        return -18.0 - gain;
+      }(),
       explicit: (json['EXPLICIT_LYRICS'].toString() == '1') ? true : false,
       addedDate: () {
         final val =

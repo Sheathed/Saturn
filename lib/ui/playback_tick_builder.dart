@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:flutter/widgets.dart';
 
 import '../service/audio_service.dart';

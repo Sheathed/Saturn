@@ -355,6 +355,23 @@ pub unsafe extern "C" fn saturn_engine_set_normalization(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_active_track_loudness(
+    handle: *mut SaturnEngineHandle,
+    loudness_db: f32,
+    has_loudness: u8,
+) {
+    if let Some(engine) = handle.as_mut() {
+        if let Ok(mut guard) = engine.mixer.lock() {
+            guard.set_active_track_loudness(if has_loudness != 0 {
+                Some(loudness_db)
+            } else {
+                None
+            });
+        }
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn saturn_engine_set_equalizer(
     handle: *mut SaturnEngineHandle,
     enabled: u8,

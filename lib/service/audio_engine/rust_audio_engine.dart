@@ -394,6 +394,17 @@ class RustAudioEngine implements SaturnAudioEngine {
   }
 
   @override
+  Future<void> setActiveTrackLoudness(double? loudnessDb) async {
+    if (isNativeAvailable) {
+      _ffi!.setActiveTrackLoudness(
+        _handle,
+        loudnessDb ?? 0.0,
+        loudnessDb != null ? 1 : 0,
+      );
+    }
+  }
+
+  @override
   Future<void> setEqualizer({
     required bool enabled,
     required List<double> bandGainsDb,

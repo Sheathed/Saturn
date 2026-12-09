@@ -203,10 +203,9 @@ class AudioPlayerHandler {
     );
     await eng.setEqualizer(
       enabled: settings.enableEqualizer,
-      bandGainsDb:
-          settings.equalizerBands.length == 10
-              ? settings.equalizerBands
-              : List<double>.filled(10, 0.0),
+      bandGainsDb: settings.equalizerBands.length == 10
+          ? settings.equalizerBands
+          : List<double>.filled(10, 0.0),
     );
     await eng.setBitPerfectMode(settings.enableBitPerfectMode);
     await eng.setExclusiveMode(settings.enableExclusiveMode);
@@ -404,7 +403,8 @@ class AudioPlayerHandler {
 
   bool _captureRadioStreamClock() {
     if (!isRadio) return false;
-    if (!_player.playing || _player.processingState != AudioProcessingState.ready) {
+    if (!_player.playing ||
+        _player.processingState != AudioProcessingState.ready) {
       return false;
     }
     if (_radioStreamPositionZero != null) return false;
@@ -497,7 +497,6 @@ class AudioPlayerHandler {
       final source = sources[index];
       if (queuedTrack.id == track.id &&
           queuedTrack.platformId == track.platformId &&
-          source is SaturnAudioSource &&
           source.uri.scheme.toLowerCase() == 'file') {
         indexesToReplace.add(index);
       }
@@ -517,9 +516,7 @@ class AudioPlayerHandler {
         );
         if (requestId != _playRequestId) return;
         if (replacement == null) continue;
-        if (replacement is SaturnAudioSource && replacement.tag is MediaItem) {
-          currentQueue[replacementIndex] = replacement.tag as MediaItem;
-        }
+        currentQueue[replacementIndex] = replacement.tag;
         sources[replacementIndex] = replacement;
       }
       await _player.setAudioSources(
@@ -1721,9 +1718,7 @@ class AudioPlayerHandler {
     index = index.clamp(0, currentQueue.length);
     final source = await _getTrackAudioSource(mediaItem);
     if (source == null) return;
-    final updatedItem = source is SaturnAudioSource && source.tag is MediaItem
-        ? source.tag as MediaItem
-        : mediaItem;
+    final updatedItem = source.tag;
     _rearranging = true;
     try {
       final hadPlayerQueue = _player.audioSource != null;
@@ -2222,8 +2217,8 @@ class AudioPlayerHandler {
           : isRadioActive
           ? (hasRadioClock && playing ? radioBufferedPosition : Duration.zero)
           : _player.bufferedPosition,
-      speed: isRadioActive &&
-              _player.processingState != AudioProcessingState.ready
+      speed:
+          isRadioActive && _player.processingState != AudioProcessingState.ready
           ? 0.0
           : _player.speed,
       queueIndex: currentIndex,
@@ -2292,7 +2287,9 @@ class AudioPlayerHandler {
     }
   }
 
-  Future<List<SaturnAudioSource>> _itemsToSources(List<MediaItem> mediaItems) async {
+  Future<List<SaturnAudioSource>> _itemsToSources(
+    List<MediaItem> mediaItems,
+  ) async {
     // A restored queue can contain hundreds of items. Share these platform
     // lookups instead of sending one storage and connectivity call per item.
     final storageDirectory = Platform.isAndroid || Platform.isIOS
@@ -2329,9 +2326,7 @@ class AudioPlayerHandler {
     }
     for (var i = 0; i < resolved.length; i++) {
       final source = resolved[i]!;
-      if (source is SaturnAudioSource && source.tag is MediaItem) {
-        mediaItems[i] = source.tag as MediaItem;
-      }
+      mediaItems[i] = source.tag;
     }
     return resolved.cast<SaturnAudioSource>();
   }
@@ -2439,7 +2434,10 @@ class AudioPlayerHandler {
         }
       }
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return PlatformAudioSourceFactory.forUri(Uri.file(f.path), updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(
+        Uri.file(f.path),
+        updatedMediaItem,
+      );
     }
 
     //Live radio stream
@@ -2471,7 +2469,10 @@ class AudioPlayerHandler {
       }
       currentExtras['streamUrl'] = url;
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return PlatformAudioSourceFactory.forUri(Uri.parse(url), updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(
+        Uri.parse(url),
+        updatedMediaItem,
+      );
     }
 
     //Show episode direct link
@@ -2495,7 +2496,10 @@ class AudioPlayerHandler {
       }
       currentExtras['streamUrl'] = url;
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return PlatformAudioSourceFactory.forUri(Uri.parse(url), updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(
+        Uri.parse(url),
+        updatedMediaItem,
+      );
     }
 
     try {
@@ -2619,10 +2623,19 @@ class AudioPlayerHandler {
       if (response.bitrate != null && response.bitrate! > 0) {
         extras['qualityBitrate'] = response.bitrate;
       }
+      final resolvedLoudness = response.meta['loudnessDb'];
+      if (resolvedLoudness is num && resolvedLoudness.isFinite) {
+        final lufs = resolvedLoudness.toDouble();
+        extras['loudnessDb'] = lufs;
+        if (_playerInitializedCompleter.isCompleted) {
+          unawaited(_player.engine.setActiveTrackLoudness(lufs));
+        }
+      }
       if (extras['qualityFormat'] ==
               currentQueue[index].extras?['qualityFormat'] &&
           extras['qualityBitrate'] ==
-              currentQueue[index].extras?['qualityBitrate']) {
+              currentQueue[index].extras?['qualityBitrate'] &&
+          extras['loudnessDb'] == currentQueue[index].extras?['loudnessDb']) {
         return;
       }
       final updated = currentQueue[index].copyWith(extras: extras);
@@ -2879,9 +2892,7 @@ class AudioPlayerHandler {
       return false;
     }
     final source = sources[index];
-    return source is SaturnAudioSource &&
-        source.tag is MediaItem &&
-        (source.tag as MediaItem).id == currentQueue[index].id;
+    return (source.tag).id == currentQueue[index].id;
   }
 
   bool _playerQueueHasMatchingPrefix() {
@@ -2894,10 +2905,7 @@ class AudioPlayerHandler {
     // for skips within that prefix and must not cause a playlist replacement.
     for (var i = 0; i < sources.length; i++) {
       final source = sources[i];
-      if (source is! SaturnAudioSource || source.tag is! MediaItem) {
-        return false;
-      }
-      if ((source.tag as MediaItem).id != currentQueue[i].id) {
+      if ((source.tag).id != currentQueue[i].id) {
         return false;
       }
     }
@@ -3604,11 +3612,8 @@ class AudioPlayerHandler {
             } else {
               retrySources[failedIndex] = refreshedSource;
             }
-            if (refreshedSource is SaturnAudioSource &&
-                refreshedSource.tag is MediaItem) {
-              currentQueue[failedIndex] = refreshedSource.tag as MediaItem;
-              queue.add(List.unmodifiable(currentQueue));
-            }
+            currentQueue[failedIndex] = refreshedSource.tag;
+            queue.add(List.unmodifiable(currentQueue));
           }
           await _player.setAudioSources(
             retrySources,

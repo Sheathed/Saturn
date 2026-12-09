@@ -246,6 +246,10 @@ class HybridAudioEngine implements SaturnAudioEngine {
   }) => _rust.setNormalization(enabled: enabled, targetLufs: targetLufs);
 
   @override
+  Future<void> setActiveTrackLoudness(double? loudnessDb) =>
+      _rust.setActiveTrackLoudness(loudnessDb);
+
+  @override
   Future<void> setEqualizer({
     required bool enabled,
     required List<double> bandGainsDb,

@@ -369,6 +369,19 @@ class SoundCloudApi {
       trackNumber: trackNumber,
       diskNumber: 1,
       favorite: source['user_favorite'] == true,
+      loudnessDb: () {
+        final norm =
+            source['loudnessNormalization'] ?? source['loudness_normalization'];
+        if (norm is Map) {
+          final raw = norm['inputI'] ?? norm['input_i'];
+          final lufs =
+              raw is num
+                  ? raw.toDouble()
+                  : double.tryParse(raw?.toString() ?? '');
+          if (lufs != null && lufs.isFinite) return lufs;
+        }
+        return null;
+      }(),
       unavailable: isUnavailable,
       unavailableReason: unavailableReason,
       explicit: false,

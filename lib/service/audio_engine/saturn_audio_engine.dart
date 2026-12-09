@@ -93,6 +93,7 @@ abstract class SaturnAudioEngine {
     required bool enabled,
     required double targetLufs,
   });
+  Future<void> setActiveTrackLoudness(double? loudnessDb);
   Future<void> setEqualizer({
     required bool enabled,
     required List<double> bandGainsDb,

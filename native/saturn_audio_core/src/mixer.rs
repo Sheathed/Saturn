@@ -158,6 +158,15 @@ impl AudioMixer {
             .map(|a| a.sample_rate.load(Ordering::Relaxed))
     }
 
+    pub fn set_active_track_loudness(&mut self, loudness_db: Option<f32>) {
+        if let Some(ref mut a) = self.deck_a {
+            a.spec.loudness_db = loudness_db;
+            if let Ok(mut guard) = a.detected_loudness_db.lock() {
+                *guard = loudness_db;
+            }
+        }
+    }
+
     pub fn snapshot(&self) -> MixerStateSnapshot {
         let (pos, buf, dur, sr) = if let Some(ref a) = self.deck_a {
             (

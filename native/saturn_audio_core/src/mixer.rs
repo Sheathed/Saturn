@@ -232,6 +232,109 @@ impl AudioMixer {
 
         let crossfade_enabled = !self.bit_perfect && self.crossfade_sec > 0.05;
 
+        // Fast-path: when not crossfading, batch-pop Deck A under a single mutex
+        // lock per callback so there are zero per-sample lock-contention dropouts.
+        if !crossfade_enabled && !self.crossfade_active {
+            let popped = self
+                .deck_a
+                .as_ref()
+                .map(|a| a.pop_stereo_frames(out))
+                .unwrap_or(0);
+            if popped == frames {
+                self.processing_state = ProcessingState::Ready;
+                if !self.bit_perfect {
+                    let track_loudness =
+                        self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+                    for f in 0..frames {
+                        let mut l = out[f * 2];
+                        let mut r = out[f * 2 + 1];
+                        (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
+                        (l, r) = self.eq.process_stereo(l, r);
+                        l *= self.volume;
+                        r *= self.volume;
+                        self.visualizer.push_mono(0.5 * (l + r));
+                        out[f * 2] = l;
+                        out[f * 2 + 1] = r;
+                    }
+                } else {
+                    for f in 0..frames {
+                        self.visualizer.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                    }
+                }
+                return;
+            }
+            // Partial pop: process the popped prefix, then handle the remaining
+            // frames (EOF promotion / buffering) in the per-frame loop below.
+            if popped > 0 {
+                self.processing_state = ProcessingState::Ready;
+                if !self.bit_perfect {
+                    let track_loudness =
+                        self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+                    for f in 0..popped {
+                        let mut l = out[f * 2];
+                        let mut r = out[f * 2 + 1];
+                        (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
+                        (l, r) = self.eq.process_stereo(l, r);
+                        l *= self.volume;
+                        r *= self.volume;
+                        self.visualizer.push_mono(0.5 * (l + r));
+                        out[f * 2] = l;
+                        out[f * 2 + 1] = r;
+                    }
+                } else {
+                    for f in 0..popped {
+                        self.visualizer.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                    }
+                }
+            }
+            for f in popped..frames {
+                let frame_a = self.deck_a.as_ref().and_then(|a| a.pop_stereo_frame());
+                let (mut l, mut r) = match frame_a {
+                    Some((la, ra)) => {
+                        self.processing_state = ProcessingState::Ready;
+                        (la, ra)
+                    }
+                    None => {
+                        let a_eof = self
+                            .deck_a
+                            .as_ref()
+                            .map(|a| a.eof.load(Ordering::Acquire) && a.is_buffer_empty())
+                            .unwrap_or(true);
+                        if a_eof {
+                            if self.deck_b.is_some() {
+                                self.promote_deck_b();
+                                self.deck_a
+                                    .as_ref()
+                                    .and_then(|a| a.pop_stereo_frame())
+                                    .unwrap_or((0.0, 0.0))
+                            } else {
+                                self.processing_state = ProcessingState::Completed;
+                                self.playing = false;
+                                self.track_completed_seq += 1;
+                                out[f * 2..].fill(0.0);
+                                return;
+                            }
+                        } else {
+                            self.processing_state = ProcessingState::Buffering;
+                            (0.0, 0.0)
+                        }
+                    }
+                };
+                if !self.bit_perfect {
+                    let track_loudness =
+                        self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+                    (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
+                    (l, r) = self.eq.process_stereo(l, r);
+                    l *= self.volume;
+                    r *= self.volume;
+                }
+                self.visualizer.push_mono(0.5 * (l + r));
+                out[f * 2] = l;
+                out[f * 2 + 1] = r;
+            }
+            return;
+        }
+
         for f in 0..frames {
             // Check if we should begin crossfading into Deck B
             if crossfade_enabled && !self.crossfade_active && self.deck_b.is_some() {

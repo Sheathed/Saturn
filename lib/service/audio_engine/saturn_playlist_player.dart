@@ -74,7 +74,11 @@ class SaturnPlaylistPlayer {
   bool _loadingTrack = false;
   bool _desiredPlaying = false;
   int _loadGeneration = 0;
+  DateTime? _pausedAt;
+  int _streamRecoveryAttempts = 0;
   Duration _pendingInitialPosition = Duration.zero;
+
+  static const Duration _staleStreamThreshold = Duration(minutes: 5);
 
   final _playerEventSubject = BehaviorSubject<SaturnPlayerEvent>.seeded(
     const SaturnPlayerEvent(),
@@ -133,6 +137,7 @@ class SaturnPlaylistPlayer {
         final nextIdx = _computeNextIndex();
         if (nextIdx != null && nextIdx < _sources.length) {
           _currentIndex = nextIdx;
+          _streamRecoveryAttempts = 0;
           _currentIndexSubject.add(_currentIndex);
           _durationSubject.add(_sources[nextIdx].tag.duration);
           unawaited(_syncNextDeck());
@@ -175,6 +180,39 @@ class SaturnPlaylistPlayer {
     _subs.add(
       engine.errorStream.listen((msg) {
         if (_disposed) return;
+        // If an HTTP stream expired mid-playback (e.g. after a long pause or
+        // system sleep), transparently refresh the signed URL once and resume
+        // at the current position instead of stopping or skipping.
+        final idx = _currentIndex;
+        final src = audioSource;
+        final isHttp =
+            src != null &&
+            (src.uri.scheme == 'http' || src.uri.scheme == 'https');
+        if (_desiredPlaying &&
+            isHttp &&
+            sourceResolver != null &&
+            idx != null &&
+            _streamRecoveryAttempts < 1 &&
+            !_loadingTrack) {
+          _streamRecoveryAttempts++;
+          final resumePos = engine.position;
+          final gen = ++_loadGeneration;
+          _loadingTrack = true;
+          unawaited(
+            _resolveFreshSource(idx).then((fresh) async {
+              if (_disposed || gen != _loadGeneration) return;
+              _loadingTrack = false;
+              await engine.setTrack(
+                fresh,
+                initialPosition: resumePos,
+                autoPlay: _desiredPlaying,
+              );
+              if (_disposed || gen != _loadGeneration) return;
+              await _syncNextDeck();
+            }),
+          );
+          return;
+        }
         _errorController.add(SaturnPlayerError(msg, index: _currentIndex));
       }),
     );
@@ -290,6 +328,8 @@ class SaturnPlaylistPlayer {
       final gen = ++_loadGeneration;
       _deckLoaded = true;
       _loadingTrack = true;
+      _streamRecoveryAttempts = 0;
+      _pausedAt = null;
       _pendingInitialPosition = Duration.zero;
       _processingStateSubject.add(AudioProcessingState.loading);
       _positionSubject.add(initialPosition);
@@ -426,20 +466,34 @@ class SaturnPlaylistPlayer {
 
   Future<void> play() async {
     _desiredPlaying = true;
+    final pausedAt = _pausedAt;
+    _pausedAt = null;
     if (_loadingTrack) {
       // A track load (from setAudioSources / seek(index:)) is already in flight
       // and will pass `autoPlay: _desiredPlaying` (true) once resolved.
       return;
     }
+    final src = audioSource;
+    final isHttp =
+        src != null && (src.uri.scheme == 'http' || src.uri.scheme == 'https');
+    final staleHttpResume =
+        _deckLoaded &&
+        isHttp &&
+        sourceResolver != null &&
+        pausedAt != null &&
+        DateTime.now().difference(pausedAt) >= _staleStreamThreshold;
+
     if (_currentIndex != null &&
         _currentIndex! < _sources.length &&
-        (!_deckLoaded ||
+        (staleHttpResume ||
+            !_deckLoaded ||
             engine.processingState == AudioProcessingState.idle ||
             engine.processingState == AudioProcessingState.error)) {
       final gen = ++_loadGeneration;
-      final startPos = _pendingInitialPosition;
+      final startPos = staleHttpResume ? engine.position : _pendingInitialPosition;
       _deckLoaded = true;
       _loadingTrack = true;
+      _streamRecoveryAttempts = 0;
       _pendingInitialPosition = Duration.zero;
       final fresh = await _resolveFreshSource(_currentIndex!);
       if (_disposed || gen != _loadGeneration) return;
@@ -458,6 +512,7 @@ class SaturnPlaylistPlayer {
 
   Future<void> pause() {
     _desiredPlaying = false;
+    _pausedAt ??= DateTime.now();
     return engine.pause();
   }
 
@@ -466,6 +521,8 @@ class SaturnPlaylistPlayer {
     _deckLoaded = false;
     _loadingTrack = false;
     _desiredPlaying = false;
+    _pausedAt = null;
+    _streamRecoveryAttempts = 0;
     _pendingInitialPosition = Duration.zero;
     return engine.stop();
   }
@@ -481,6 +538,8 @@ class SaturnPlaylistPlayer {
       _durationSubject.add(_sources[index].tag.duration);
       _deckLoaded = true;
       _loadingTrack = true;
+      _streamRecoveryAttempts = 0;
+      _pausedAt = null;
       _pendingInitialPosition = Duration.zero;
       _processingStateSubject.add(AudioProcessingState.loading);
       _positionSubject.add(targetPos);

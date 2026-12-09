@@ -207,6 +207,33 @@ impl DecodedDeck {
         Some((l, r))
     }
 
+    /// Pop up to `out.len() / 2` stereo frames under a single mutex lock,
+    /// avoiding per-sample `try_lock` contention dropouts in the audio callback.
+    pub fn pop_stereo_frames(&self, out: &mut [f32]) -> usize {
+        let max_frames = out.len() / 2;
+        if max_frames == 0 {
+            return 0;
+        }
+        let (lock, cvar) = &*self.buffer;
+        let mut guard = match lock.try_lock() {
+            Ok(g) => g,
+            Err(_) => return 0,
+        };
+        let avail_frames = guard.samples.len() / 2;
+        let take_frames = avail_frames.min(max_frames);
+        if take_frames == 0 {
+            return 0;
+        }
+        for i in 0..(take_frames * 2) {
+            out[i] = guard.samples.pop_front().unwrap_or(0.0);
+        }
+        guard.front_frame += take_frames as u64;
+        if guard.samples.len() < MAX_BUFFER_FRAMES {
+            cvar.notify_one();
+        }
+        take_frames
+    }
+
     pub fn is_buffer_empty(&self) -> bool {
         let (lock, _) = &*self.buffer;
         lock.try_lock().map(|g| g.samples.len() < 2).unwrap_or(false)
@@ -415,9 +442,20 @@ fn decode_loop(
                 decoder.reset();
                 continue;
             }
+            Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::ConnectionAborted => {
+                // Mid-stream HTTP reconnect failed (e.g. expired signed CDN URL).
+                // Report as an error so Dart can refresh the URL and resume instead
+                // of silently skipping to the next track.
+                return Err(format!("Stream connection expired: {e}"));
+            }
             Err(e) => {
-                // Treat end-of-stream errors gracefully if we already decoded audio
-                if has_decoded_any {
+                // Only treat trailing errors as normal EOF if we are actually near
+                // the end of the track (or duration is unknown). Mid-track errors
+                // should surface so Dart can re-resolve a fresh URL.
+                let dur_ms = duration_ms_out.load(Ordering::Relaxed);
+                let buf_ms = buffered_ms_out.load(Ordering::Relaxed);
+                let near_end = dur_ms == 0 || buf_ms + 3000 >= dur_ms;
+                if has_decoded_any && near_end {
                     eof_out.store(true, Ordering::Release);
                     if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
                         return Ok(());
@@ -964,16 +1002,58 @@ impl Read for HttpMediaSource {
                     .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
             }
         }
-        let n = self.reader.as_mut().unwrap().read(buf)?;
-        if self.stream_pos as usize == self.header_cache.len()
-            && self.header_cache.len() < HEADER_CACHE_LIMIT
-        {
-            let room = HEADER_CACHE_LIMIT - self.header_cache.len();
-            self.header_cache.extend_from_slice(&buf[..n.min(room)]);
+        for attempt in 0..2 {
+            let read_res = self.reader.as_mut().unwrap().read(buf);
+            match read_res {
+                Ok(0) => {
+                    let premature_eof = self
+                        .total_len
+                        .map(|len| self.pos < len)
+                        .unwrap_or(false);
+                    if premature_eof && attempt == 0 {
+                        // Idle TCP connection closed by remote CDN before EOF:
+                        // transparently reconnect with HTTP Range at `self.pos`.
+                        self.reader = None;
+                        self.connect_at(self.pos)
+                            .map_err(|e| io::Error::new(io::ErrorKind::ConnectionAborted, e))?;
+                        continue;
+                    }
+                    if premature_eof {
+                        return Err(io::Error::new(
+                            io::ErrorKind::ConnectionAborted,
+                            "HTTP stream ended prematurely before Content-Length",
+                        ));
+                    }
+                    return Ok(0);
+                }
+                Ok(n) => {
+                    if self.stream_pos as usize == self.header_cache.len()
+                        && self.header_cache.len() < HEADER_CACHE_LIMIT
+                    {
+                        let room = HEADER_CACHE_LIMIT - self.header_cache.len();
+                        self.header_cache.extend_from_slice(&buf[..n.min(room)]);
+                    }
+                    self.stream_pos += n as u64;
+                    self.pos += n as u64;
+                    return Ok(n);
+                }
+                Err(e) if attempt == 0 => {
+                    // Socket reset / broken pipe / timeout after idle pause:
+                    // transparently reconnect with HTTP Range at `self.pos`.
+                    self.reader = None;
+                    self.connect_at(self.pos).map_err(|conn_err| {
+                        io::Error::new(
+                            io::ErrorKind::ConnectionAborted,
+                            format!("{e} (reconnect failed: {conn_err})"),
+                        )
+                    })?;
+                }
+                Err(e) => {
+                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, e));
+                }
+            }
         }
-        self.stream_pos += n as u64;
-        self.pos += n as u64;
-        Ok(n)
+        Ok(0)
     }
 }
 

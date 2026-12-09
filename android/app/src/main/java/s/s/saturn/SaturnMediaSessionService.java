@@ -1,7 +1,9 @@
 package s.s.saturn;
 
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -59,6 +61,9 @@ public class SaturnMediaSessionService extends MediaSessionService {
         if (svc != null && svc.proxyPlayer != null) {
             svc.updateWakeLock(playing);
             svc.proxyPlayer.updatePlayback(playing, positionMs);
+            if (svc.mediaSession != null) {
+                svc.onUpdateNotification(svc.mediaSession, playing);
+            }
         }
     }
 
@@ -87,7 +92,20 @@ public class SaturnMediaSessionService extends MediaSessionService {
         super.onCreate();
         instance = this;
         proxyPlayer = new SaturnProxyPlayer(Looper.getMainLooper());
-        mediaSession = new MediaSession.Builder(this, proxyPlayer).build();
+        Intent launchIntent = new Intent(this, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent sessionActivity = PendingIntent.getActivity(
+                this,
+                0,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        mediaSession = new MediaSession.Builder(this, proxyPlayer)
+                .setSessionActivity(sessionActivity)
+                .build();
+        // Register the session with MediaSessionService so Media3's
+        // MediaNotificationManager posts and updates the foreground media notification.
+        addSession(mediaSession);
     }
 
     @Nullable
@@ -133,6 +151,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
         private String title = "Saturn";
         private String artist = "";
         private String album = "";
+        private String artUrl = "";
 
         SaturnProxyPlayer(Looper looper) {
             super(looper);
@@ -142,6 +161,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
             this.title = title != null ? title : "";
             this.artist = artist != null ? artist : "";
             this.album = album != null ? album : "";
+            this.artUrl = artUrl != null ? artUrl : "";
             this.durationMs = Math.max(0, durationMs);
             invalidateState();
         }
@@ -155,11 +175,14 @@ public class SaturnMediaSessionService extends MediaSessionService {
         @NonNull
         @Override
         protected State getState() {
-            MediaMetadata metadata = new MediaMetadata.Builder()
+            MediaMetadata.Builder metadataBuilder = new MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(artist)
-                    .setAlbumTitle(album)
-                    .build();
+                    .setAlbumTitle(album);
+            if (!artUrl.isEmpty()) {
+                metadataBuilder.setArtworkUri(Uri.parse(artUrl));
+            }
+            MediaMetadata metadata = metadataBuilder.build();
             MediaItemData item = new MediaItemData.Builder("saturn-current")
                     .setMediaItem(new MediaItem.Builder().setMediaId("saturn-current").setMediaMetadata(metadata).build())
                     .setMediaMetadata(metadata)

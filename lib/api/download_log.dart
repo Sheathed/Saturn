@@ -1,6 +1,6 @@
 import '../utils/app_config.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 

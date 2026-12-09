@@ -1,9 +1,10 @@
 import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
+import '../utils/web_backend.dart';
 import 'package:json_annotation/json_annotation.dart';
 import 'package:path/path.dart' as p;
 
@@ -205,6 +206,10 @@ class Cache {
   }
 
   static Future wipe() async {
+    if (kIsWeb) {
+      await WebBackend.deleteState('metacache');
+      return;
+    }
     String cacheFilePath = await Cache.getPath();
     if (await File(cacheFilePath).exists()) {
       await File(cacheFilePath).delete();
@@ -212,6 +217,19 @@ class Cache {
   }
 
   static Future<Cache> load() async {
+    if (kIsWeb) {
+      final raw = WebBackend.readState('metacache');
+      if (raw == null || raw.isEmpty) {
+        final c = Cache();
+        await c.save();
+        return c;
+      }
+      try {
+        return Cache.fromJson(jsonDecode(raw));
+      } catch (_) {
+        return Cache();
+      }
+    }
     File file = File(await Cache.getPath());
     //Doesn't exist, create new
     if (!(await file.exists())) {
@@ -254,12 +272,15 @@ class Cache {
           if (history.length > 500) {
             history.removeRange(0, history.length - 500);
           }
-          final path = await Cache.getPath();
-          final tmp = File('$path.tmp');
-          await tmp.writeAsString(
-            jsonEncode(toJson(), toEncodable: _encodeJsonModel),
-          );
-          await tmp.rename(path);
+          final encoded = jsonEncode(toJson(), toEncodable: _encodeJsonModel);
+          if (kIsWeb) {
+            await WebBackend.writeState('metacache', encoded);
+          } else {
+            final path = await Cache.getPath();
+            final tmp = File('$path.tmp');
+            await tmp.writeAsString(encoded);
+            await tmp.rename(path);
+          }
         } catch (e, stack) {
           // A failed save must not wedge future saves.
           // ignore: avoid_print

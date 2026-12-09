@@ -1,7 +1,7 @@
 import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -39,6 +39,7 @@ import 'smooth_scroll_config.dart';
 import 'tiles.dart';
 import '../utils/app_config.dart';
 import '../utils/desktop_window_state.dart';
+import '../utils/web_backend.dart';
 import '../utils/logging.dart';
 import '../utils/seasonal_track_matcher.dart';
 
@@ -84,10 +85,18 @@ Timer? _desktopQueuePositionSaveTimer;
 Future<void> _ensureDesktopQueuePositionLoaded() {
   return _desktopQueuePositionLoad ??= () async {
     try {
-      final directory = await getFlavorSupportDirectory();
-      final file = File('${directory.path}/desktop_queue_position.json');
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
+      String? raw;
+      if (kIsWeb) {
+        raw = WebBackend.readState('desktop_queue_position');
+      } else {
+        final directory = await getFlavorSupportDirectory();
+        final file = File('${directory.path}/desktop_queue_position.json');
+        if (await file.exists()) {
+          raw = await file.readAsString();
+        }
+      }
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
         if (decoded is Map) {
           final index = decoded['index'];
           final offset = decoded['offset'];
@@ -117,15 +126,17 @@ void _scheduleDesktopQueuePositionSave() {
 Future<void> _writeDesktopQueuePosition() async {
   if (!_desktopQueuePositionLoaded || !_desktopQueueHasAnchor) return;
   try {
+    final encoded = jsonEncode({
+      'index': _desktopQueueAnchorIndex,
+      'offset': _desktopQueueAnchorOffset,
+    });
+    if (kIsWeb) {
+      await WebBackend.writeState('desktop_queue_position', encoded);
+      return;
+    }
     final directory = await getFlavorSupportDirectory();
     final file = File('${directory.path}/desktop_queue_position.json');
-    await file.writeAsString(
-      jsonEncode({
-        'index': _desktopQueueAnchorIndex,
-        'offset': _desktopQueueAnchorOffset,
-      }),
-      flush: true,
-    );
+    await file.writeAsString(encoded, flush: true);
   } catch (_) {
     // Keep queue scrolling usable if the position cannot be persisted.
   }

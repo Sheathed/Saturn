@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'dart:io' as io;
-import 'dart:isolate';
+import 'package:universal_io/io.dart' as io;
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
+import '../../utils/background_run.dart';
 import 'youtube_music_auth.dart';
 
 /// Low-level HTTP client for YouTube Music's Innertube API.
@@ -267,7 +267,7 @@ class YouTubeMusicClient {
 
       final bytes = response.bodyBytes;
       if (bytes.length > _isolateDecodeThreshold) {
-        return await Isolate.run(
+        return await runInBackground(
           () => jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,
         );
       }

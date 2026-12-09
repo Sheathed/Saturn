@@ -2,7 +2,7 @@ import 'app_config.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:developer';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
@@ -76,6 +76,7 @@ class LogQueueManager {
 
 Future<void> initializeLogging() async {
   _ensureLoggingConfigured();
+  if (kIsWeb) return;
 
   final String path = p.join(
     (await getFlavorSupportDirectory()).path,

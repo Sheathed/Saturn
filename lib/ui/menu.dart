@@ -4,7 +4,7 @@ import 'package:saturn/platform/platform_registry.dart';
 // ignore_for_file: use_build_context_synchronously
 
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';

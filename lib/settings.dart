@@ -1,10 +1,11 @@
 import 'utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:ui';
 
 import 'package:external_path/external_path.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -17,6 +18,7 @@ import 'main.dart';
 import 'service/audio_service.dart';
 import 'ui/app_theme.dart';
 import 'ui/cached_image.dart';
+import 'utils/web_backend.dart';
 
 part 'settings.g.dart';
 
@@ -408,6 +410,17 @@ class Settings {
 
   //Load settings/init
   Future<Settings> loadSettings() async {
+    if (kIsWeb) {
+      final raw = WebBackend.readState('settings');
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          return Settings.fromJson(jsonDecode(raw));
+        } catch (_) {}
+      }
+      final s = Settings.fromJson({});
+      await s.save();
+      return s;
+    }
     String path = await getPath();
     File f = File(path);
     if (await f.exists()) {
@@ -429,6 +442,10 @@ class Settings {
 
   Future save() async {
     if (preventSave) return;
+    if (kIsWeb) {
+      await WebBackend.writeState('settings', jsonEncode(toJson()));
+      return;
+    }
     File f = File(await getPath());
     await f.writeAsString(jsonEncode(toJson()));
     await downloadManager.updateServiceSettings();

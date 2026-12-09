@@ -1,7 +1,7 @@
 import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:saturn/service/saturn_audio_models.dart';
 import '../api/download_log.dart';

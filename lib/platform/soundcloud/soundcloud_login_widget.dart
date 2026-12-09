@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';

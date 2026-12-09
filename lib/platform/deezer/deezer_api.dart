@@ -1,7 +1,7 @@
 import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;

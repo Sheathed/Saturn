@@ -1,21 +1,24 @@
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:palette_generator_master/palette_generator_master.dart';
 import '../translations.i18n.dart';
+import '../utils/web_backend.dart';
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
 ImageProvider<Object> imageProviderForSource(String source) {
   final uri = Uri.tryParse(source);
   if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-    return CachedNetworkImageProvider(source);
+    final resolved = kIsWeb ? WebBackend.proxyImageUrl(source) : source;
+    return CachedNetworkImageProvider(resolved);
   }
-  if (uri != null && uri.scheme == 'file') {
+  if (!kIsWeb && uri != null && uri.scheme == 'file') {
     return FileImage(File.fromUri(uri));
   }
   return AssetImage(source);
@@ -191,7 +194,7 @@ class _CachedImageState extends State<CachedImage> {
     }
 
     return CachedNetworkImage(
-      imageUrl: widget.url,
+      imageUrl: kIsWeb ? WebBackend.proxyImageUrl(widget.url) : widget.url,
       width: effectiveWidth,
       height: effectiveHeight,
       memCacheWidth: cacheWidth,

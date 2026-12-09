@@ -1,9 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:universal_io/io.dart';
 
-import '../../service/audio_engine/saturn_audio_core_ffi.dart';
+import 'deezer_decryptor_ffi_io.dart'
+    if (dart.library.js_interop) 'deezer_decryptor_ffi_web.dart' as native_ffi;
 
 class DeezerDecryptor {
   /// Decrypts a Deezer file by decrypting every 3rd 2048-byte chunk using
@@ -14,10 +16,12 @@ class DeezerDecryptor {
     String outputFilename,
   ) async {
     final key = await getKey(trackId);
-    final ffi = SaturnAudioCoreFfi.tryLoad();
-    if (ffi != null) {
-      final ok = ffi.decryptDeezerFile(key, inputFilename, outputFilename);
-      if (ok) return;
+    if (native_ffi.tryDecryptDeezerFileNative(
+      key,
+      inputFilename,
+      outputFilename,
+    )) {
+      return;
     }
 
     // Fallback streaming path using chunk decryptor if direct file call unavailable
@@ -64,12 +68,10 @@ class DeezerDecryptor {
     if (_cachedSecret != null) return _cachedSecret!;
 
     try {
-      final htmlClient = HttpClient();
-      final htmlReq = await htmlClient.getUrl(
+      final htmlRes = await http.get(
         Uri.parse('https://www.deezer.com/en/channels/explore'),
       );
-      final htmlRes = await htmlReq.close();
-      final htmlStr = await htmlRes.transform(utf8.decoder).join();
+      final htmlStr = htmlRes.body;
 
       final jsUrlMatch = RegExp(
         r'src="([^"]*app-web[^"]*)"',
@@ -81,9 +83,8 @@ class DeezerDecryptor {
         jsUrl = 'https:${jsUrl.startsWith('//') ? jsUrl : '//$jsUrl'}';
       }
 
-      final jsReq = await htmlClient.getUrl(Uri.parse(jsUrl));
-      final jsRes = await jsReq.close();
-      final jsStr = await jsRes.transform(utf8.decoder).join();
+      final jsRes = await http.get(Uri.parse(jsUrl));
+      final jsStr = jsRes.body;
 
       final hexRegex = RegExp(
         r'%5B0x[0-9a-fA-F]{1,2}(?:%2C0x[0-9a-fA-F]{1,2}){7}%5D',
@@ -171,12 +172,6 @@ class DeezerChunkDecryptor {
   DeezerChunkDecryptor(List<int> key) : _key = List<int>.unmodifiable(key);
 
   Uint8List decrypt(List<int> data) {
-    final ffi = SaturnAudioCoreFfi.tryLoad();
-    if (ffi == null) {
-      throw StateError(
-        'saturn_audio_core native library is required for Deezer decryption',
-      );
-    }
-    return ffi.decryptDeezerChunk(_key, data);
+    return native_ffi.decryptDeezerChunkNative(_key, data);
   }
 }

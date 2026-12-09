@@ -1,11 +1,12 @@
 import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:disk_space_2/disk_space_2.dart' as disk_space_2;
 import 'package:universal_disk_space/universal_disk_space.dart';
 import 'package:filesize/filesize.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -13,7 +14,6 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../ui/toast.dart';
 import '../platform/music_platform.dart';
@@ -26,8 +26,8 @@ import '../router/app_router.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/file_utils.dart';
-import '../api/download_service_dart.dart';
-import '../api/download_isolate.dart';
+import '../api/download_native_bridge_io.dart'
+    if (dart.library.js_interop) '../api/download_native_bridge_web.dart';
 import '../api/download_log.dart';
 import '../utils/logging.dart';
 import '../utils/format_utils.dart';
@@ -386,6 +386,7 @@ class DownloadManager {
   }
 
   Future _doInit() async {
+    if (kIsWeb) return;
     // Initialize download log early
     _downloadLog = DownloadLog();
     await _downloadLog!.open();
@@ -398,8 +399,7 @@ class DownloadManager {
       _downloadLog!.log(
         '[DownloadManager] Initializing FFI database for desktop',
       );
-      sqfliteFfiInit();
-      databaseFactory = databaseFactoryFfi;
+      initDesktopSqfliteFfi();
     }
 
     String dbPath = p.join(await getFlavorDatabaseDirectory(), 'offline2.db');

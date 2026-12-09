@@ -93,6 +93,8 @@ dependencies:
   palette_generator_master: ^1.1.0
   dynamic_color: ^2.1.0
   material_color_utilities: ^0.13.0
+  universal_io: ^2.2.2
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

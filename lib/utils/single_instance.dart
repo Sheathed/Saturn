@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:windows_single_instance/windows_single_instance.dart';
 import 'package:unix_single_instance/unix_single_instance.dart';
 import 'package:window_manager/window_manager.dart';

@@ -1,6 +1,6 @@
 import '../utils/app_config.dart';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:logging/logging.dart';
 
 import 'package:saturn/service/saturn_audio_models.dart';

@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart' show appFlavor;
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show getDatabasesPath;

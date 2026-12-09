@@ -1,10 +1,11 @@
 import 'package:window_manager/window_manager.dart';
 
 import '../utils/app_config.dart';
+import '../utils/background_run.dart';
+import '../utils/web_backend.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
+import 'package:universal_io/io.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -597,7 +598,7 @@ class AudioPlayerHandler {
     // Publish immediately so skip/rewind updates the UI on the very next frame
     // without waiting for background HTTP artwork download & 512x512 PNG crop.
     mediaItem.add(published);
-    if (settings.cropMediaArtwork && published.artUri != null) {
+    if (!kIsWeb && settings.cropMediaArtwork && published.artUri != null) {
       unawaited(_publishItemWithCroppedArtwork(published, generation));
     }
   }
@@ -4050,21 +4051,27 @@ class AudioPlayerHandler {
           continue;
         }
         try {
-          final path = await _getQueueFilePath();
-          await Isolate.run(() {
+          if (kIsWeb) {
             final encoded =
                 '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
-            final tmpFile = File('$path.tmp');
-            tmpFile.writeAsStringSync(encoded, flush: shouldFlush);
-            try {
-              tmpFile.renameSync(path);
-            } catch (_) {
-              File(path).writeAsStringSync(encoded, flush: shouldFlush);
-              if (tmpFile.existsSync()) {
-                tmpFile.deleteSync();
+            await WebBackend.writeState('playback', encoded);
+          } else {
+            final path = await _getQueueFilePath();
+            await runInBackground(() {
+              final encoded =
+                  '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
+              final tmpFile = File('$path.tmp');
+              tmpFile.writeAsStringSync(encoded, flush: shouldFlush);
+              try {
+                tmpFile.renameSync(path);
+              } catch (_) {
+                File(path).writeAsStringSync(encoded, flush: shouldFlush);
+                if (tmpFile.existsSync()) {
+                  tmpFile.deleteSync();
+                }
               }
-            }
-          });
+            });
+          }
         } catch (error, stack) {
           Logger.root.warning('Could not save queue: $error', error, stack);
         }
@@ -4099,7 +4106,9 @@ class AudioPlayerHandler {
     await _shuffleIndicesSubject.close();
     await stop();
     await _player.dispose();
-    await StreamProxyServer.instance.stop();
+    if (!kIsWeb) {
+      await StreamProxyServer.instance.stop();
+    }
   }
 
   //Restore queue & playback info from path. Keep one in-flight restore so
@@ -4110,10 +4119,17 @@ class AudioPlayerHandler {
   Future<void> _loadQueueFromFile() async {
     Logger.root.info('looking for saved queue file...');
     try {
-      File f = File(await _getQueueFilePath());
-      if (await f.exists()) {
+      String? content;
+      if (kIsWeb) {
+        content = WebBackend.readState('playback');
+      } else {
+        File f = File(await _getQueueFilePath());
+        if (await f.exists()) {
+          content = await f.readAsString();
+        }
+      }
+      if (content != null && content.isNotEmpty) {
         Logger.root.info('saved queue file found, loading...');
-        final content = await f.readAsString();
         final Map<String, dynamic> json = jsonDecode(content);
         List<MediaItem> savedQueue = (json['queue'] ?? []).map<MediaItem>((mi) {
           var item = MediaItemConverter.mediaItemFromMap(mi);

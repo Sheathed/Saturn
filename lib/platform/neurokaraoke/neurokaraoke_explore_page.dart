@@ -12,7 +12,7 @@ import '../../ui/tiles.dart';
 import '../../ui/menu.dart';
 import 'neurokaraoke_api.dart';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';

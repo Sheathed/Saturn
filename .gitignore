@@ -52,7 +52,6 @@ coverage/
 pubspec.lock
 
 # Web related
-lib/generated_plugin_registrant.dart
 
 # Symbolication related
 app.*.symbols
@@ -73,3 +72,5 @@ translations/Saturn (translations).zip
 
 # Rust native build artifacts
 native/saturn_audio_core/target/
+native/saturn_web_server/target/
+saturn_web_data/

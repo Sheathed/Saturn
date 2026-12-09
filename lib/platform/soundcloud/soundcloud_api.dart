@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import '../../api/definitions.dart';
 import '../music_platform.dart';

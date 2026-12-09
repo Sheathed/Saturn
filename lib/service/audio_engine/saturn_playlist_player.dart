@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:rxdart/rxdart.dart';
 
 import '../saturn_audio_models.dart';
-import 'hybrid_audio_engine.dart';
+import 'audio_engine_factory.dart';
 import 'saturn_audio_engine.dart';
 
 /// Event emitted when playback state or position changes.
@@ -96,7 +96,7 @@ class SaturnPlaylistPlayer {
   final List<StreamSubscription<dynamic>> _subs = [];
 
   SaturnPlaylistPlayer({SaturnAudioEngine? engine, this.sourceResolver})
-    : engine = engine ?? HybridAudioEngine();
+    : engine = engine ?? createPlatformAudioEngine();
 
   Future<void> initialize({required String appTitle, String? appId}) async {
     await engine.initialize(appTitle: appTitle, appId: appId);

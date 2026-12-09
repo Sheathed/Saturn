@@ -1,0 +1,24 @@
+services:
+  saturn-web:
+    build:
+      context: ../..
+      dockerfile: native/saturn_web_server/Dockerfile
+    container_name: saturn-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SATURN_HOST: "0.0.0.0"
+      SATURN_PORT: "8080"
+      SATURN_WEB_DIR: "/app/web"
+      SATURN_DATA_DIR: "/data"
+      # Site-wide shared logins, settings, theme, and saved state
+      # (designed for personal self-hosting behind your SSO / auth reverse proxy)
+      SATURN_SHARED_MODE: "true"
+      # Optional: seed Deezer ARL automatically on first boot
+      # SATURN_DEEZER_ARL: ""
+    volumes:
+      - saturn_web_data:/data
+
+volumes:
+  saturn_web_data:

@@ -1,6 +1,6 @@
 import '../utils/app_config.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:filesize/filesize.dart';
 import 'package:material_ui/material_ui.dart';

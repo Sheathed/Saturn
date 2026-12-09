@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:ui';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get_it/get_it.dart';
@@ -43,9 +44,10 @@ import 'utils/logging.dart';
 import 'utils/app_http_proxy.dart';
 import 'utils/app_webview_proxy.dart';
 import 'utils/update_service.dart';
+import 'utils/web_backend.dart';
 
 bool get _supportsDesktopSpacebar =>
-    !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+    kIsWeb || Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
 bool _textEntryHasFocus() {
   final context = FocusManager.instance.primaryFocus?.context;
@@ -67,7 +69,19 @@ late Future<void> Function() logOut;
 bool _mobileOrientationConfigured = false;
 
 void main() async {
+  if (kIsWeb) {
+    await http.runWithClient(_runSaturnMain, WebBackend.createHttpClient);
+  } else {
+    await _runSaturnMain();
+  }
+}
+
+Future<void> _runSaturnMain() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  if (kIsWeb) {
+    await WebBackend.init();
+  }
 
   // Set up global error handling
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -120,16 +134,18 @@ void main() async {
     );
   };
 
-  // Initialize single instance service
-  final singleInstanceService = await SingleInstanceService.getInstance();
-  await singleInstanceService.initialize();
+  // Initialize single instance service (desktop native only)
+  if (!kIsWeb) {
+    final singleInstanceService = await SingleInstanceService.getInstance();
+    await singleInstanceService.initialize();
 
-  // Only continue if this is the first instance
-  // Note: For Windows, this is handled in initialize()
-  if (!Platform.isWindows) {
-    final isFirstInstance = await singleInstanceService.isFirstInstance();
-    if (!isFirstInstance) {
-      exit(0);
+    // Only continue if this is the first instance
+    // Note: For Windows, this is handled in initialize()
+    if (!Platform.isWindows) {
+      final isFirstInstance = await singleInstanceService.isFirstInstance();
+      if (!isFirstInstance) {
+        exit(0);
+      }
     }
   }
 
@@ -148,7 +164,7 @@ void main() async {
   // resumption starts this same Dart entry point without an Activity, and must
   // not wait for a permission dialog before it can prepare playback.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (PlatformDispatcher.instance.views.isNotEmpty) {
+    if (!kIsWeb && PlatformDispatcher.instance.views.isNotEmpty) {
       unawaited(() async {
         if (!_mobileOrientationConfigured) {
           await _configureMobileOrientation();
@@ -278,31 +294,35 @@ Future<void> prepareRun() async {
   await initializeLogging();
   Logger.root.info('Starting Saturn App...');
 
-  // Run directory migration before loading settings
-  Logger.root.info('Running directory migration...');
-  final migrationSuccess = await DirectoryMigration.migrate();
-  if (migrationSuccess) {
-    Logger.root.info('Directory migration completed successfully');
-  } else {
-    Logger.root.warning('Directory migration completed with errors');
+  if (!kIsWeb) {
+    // Run directory migration before loading settings
+    Logger.root.info('Running directory migration...');
+    final migrationSuccess = await DirectoryMigration.migrate();
+    if (migrationSuccess) {
+      Logger.root.info('Directory migration completed successfully');
+    } else {
+      Logger.root.warning('Directory migration completed with errors');
+    }
   }
 
   settings = await Settings().loadSettings();
-  AppHttpProxy.configure(
-    settings.proxyAddress,
-    username: settings.proxyUsername,
-    password: settings.proxyPassword,
-  );
-  try {
-    await AppWebViewProxy.configure(
+  if (!kIsWeb) {
+    AppHttpProxy.configure(
       settings.proxyAddress,
       username: settings.proxyUsername,
       password: settings.proxyPassword,
     );
-  } on MissingPluginException {
-    // A background media-resumption engine has no Activity or WebView.
-  } on PlatformException catch (error) {
-    Logger.root.warning('WebView proxy configuration failed: ${error.code}');
+    try {
+      await AppWebViewProxy.configure(
+        settings.proxyAddress,
+        username: settings.proxyUsername,
+        password: settings.proxyPassword,
+      );
+    } on MissingPluginException {
+      // A background media-resumption engine has no Activity or WebView.
+    } on PlatformException catch (error) {
+      Logger.root.warning('WebView proxy configuration failed: ${error.code}');
+    }
   }
   cache = await Cache.load();
 
@@ -323,9 +343,11 @@ Future<void> prepareRun() async {
     'Active platform: ${PlatformManager.instance.activePlatformId}',
   );
 
-  // Every platform uses the local stream proxy. Binding to port zero keeps
-  // separate app installs/processes from contending for the same loopback port.
-  await StreamProxyServer.instance.start();
+  // Every native platform uses the local stream proxy. On Web, streams are
+  // proxied and decrypted by saturn_web_server on /api/stream.
+  if (!kIsWeb) {
+    await StreamProxyServer.instance.start();
+  }
 
   if (Platform.isAndroid) AudioPlayerHandler.markAndroidRuntimeReady();
 }
@@ -519,7 +541,7 @@ class _AppInitializerState extends State<AppInitializer> {
 
   Future<void> _init() async {
     //Set display mode
-    if ((settings.displayMode ?? -1) >= 0) {
+    if (!kIsWeb && (settings.displayMode ?? -1) >= 0) {
       FlutterDisplayMode.supported.then((modes) async {
         if (modes.length - 1 >= settings.displayMode!.toInt()) {
           FlutterDisplayMode.setPreferredMode(
@@ -540,7 +562,9 @@ class _AppInitializerState extends State<AppInitializer> {
     GetIt.I<AudioPlayerHandler>().authorizeLastFM();
 
     //Start with parameters
-    _setupDeepLinks();
+    if (!kIsWeb) {
+      _setupDeepLinks();
+    }
     if (Platform.isAndroid) {
       unawaited(_loadPreloadInfo());
     }
@@ -548,7 +572,7 @@ class _AppInitializerState extends State<AppInitializer> {
       unawaited(_prepareQuickActions());
     }
 
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
       // Initialize tray service
       final trayService = await TrayService.getInstance();
       await trayService.initialize();

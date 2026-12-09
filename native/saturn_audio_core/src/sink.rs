@@ -116,6 +116,7 @@ fn list_linux_alsa_devices() -> Vec<OutputDeviceInfo> {
 struct AlsaReservation {
     conn: dbus::blocking::Connection,
     bus_name: String,
+    card_index: u32,
 }
 
 #[cfg(target_os = "linux")]
@@ -123,6 +124,38 @@ impl Drop for AlsaReservation {
     fn drop(&mut self) {
         let _ = self.conn.release_name(&self.bus_name);
         self.conn.channel().flush();
+    }
+}
+
+/// Wait until WirePlumber / PulseAudio has re-acquired `org.freedesktop.ReserveDevice1.Audio<card>`
+/// after Saturn released it, so a subsequent shared PipeWire stream routes to the restored sink.
+#[cfg(target_os = "linux")]
+pub fn wait_for_linux_pipewire_reclaim(card_index: u32) {
+    use std::time::Duration;
+    let Ok(conn) = dbus::blocking::Connection::new_session() else {
+        thread::sleep(Duration::from_millis(300));
+        return;
+    };
+    let bus_name = format!("org.freedesktop.ReserveDevice1.Audio{card_index}");
+    let proxy = conn.with_proxy(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        Duration::from_millis(300),
+    );
+    for _ in 0..35 {
+        if let Ok((has_owner,)) = proxy.method_call::<(bool,), _, _, _>(
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            (&bus_name,),
+        ) {
+            if has_owner {
+                // WirePlumber reclaimed the bus name; give it a moment to finish
+                // recreating the PipeWire sink node before cpal connects.
+                thread::sleep(Duration::from_millis(150));
+                return;
+            }
+        }
+        thread::sleep(Duration::from_millis(30));
     }
 }
 
@@ -140,6 +173,8 @@ pub struct AudioSinkHandle {
     alsa_reservation: Option<AlsaReservation>,
     pub sample_rate: u32,
     pub exclusive_active: bool,
+    #[cfg(target_os = "linux")]
+    pub exclusive_card_index: Option<u32>,
 }
 
 impl AudioSinkHandle {
@@ -167,6 +202,11 @@ impl Drop for AudioSinkHandle {
         self.cpal_stream = None;
         #[cfg(target_os = "linux")]
         {
+            // Give the kernel ALSA / USB-Audio driver a brief moment to finish closing
+            // the PCM fd and resetting USB altset before notifying WirePlumber via D-Bus.
+            if self.alsa_reservation.is_some() {
+                thread::sleep(std::time::Duration::from_millis(50));
+            }
             // Release D-Bus ReserveDevice1 reservation AFTER the ALSA PCM thread has
             // exited and closed the hardware fd, so PipeWire/WirePlumber reclaims it cleanly.
             self.alsa_reservation = None;
@@ -386,6 +426,8 @@ fn start_cpal_sink(
         alsa_reservation: None,
         sample_rate,
         exclusive_active: false,
+        #[cfg(target_os = "linux")]
+        exclusive_card_index: None,
     })
 }
 
@@ -589,24 +631,64 @@ fn render_to_channels(
 /// Keeping the returned `Connection` alive holds the bus name until dropped.
 #[cfg(target_os = "linux")]
 fn reserve_linux_alsa_card(card_index: u32) -> Option<AlsaReservation> {
+    use dbus::blocking::stdintf::org_freedesktop_dbus::RequestNameReply;
     use std::time::Duration;
 
     let conn = dbus::blocking::Connection::new_session().ok()?;
     let bus_name = format!("org.freedesktop.ReserveDevice1.Audio{card_index}");
     let obj_path = format!("/org/freedesktop/ReserveDevice1/Audio{card_index}");
 
-    // Ask the current owner (PipeWire/WirePlumber/PulseAudio, priority 0) to release the card.
-    let proxy = conn.with_proxy(&bus_name, &obj_path, Duration::from_millis(500));
-    let _ = proxy.method_call::<(bool,), _, _, _>(
-        "org.freedesktop.ReserveDevice1",
-        "RequestRelease",
-        (10_i32,),
-    );
+    // Spec-compliant ReserveDevice1 handshake (avoids racing NameLost against RequestRelease):
+    // 1. Try acquiring without replacing (`replace_existing = false, do_not_queue = true`).
+    match conn.request_name(&bus_name, true, false, true) {
+        Ok(RequestNameReply::PrimaryOwner) | Ok(RequestNameReply::AlreadyOwner) => {
+            conn.channel().flush();
+            return Some(AlsaReservation {
+                conn,
+                bus_name,
+                card_index,
+            });
+        }
+        _ => {}
+    }
 
-    // Acquire the reservation bus name so PipeWire does not reclaim the card mid-playback.
-    let _ = conn.request_name(&bus_name, true, true, false);
+    // 2. Someone (WirePlumber / PulseAudio) owns the card — ask them politely to release it.
+    let proxy = conn.with_proxy(&bus_name, &obj_path, Duration::from_millis(500));
+    let released = proxy
+        .method_call::<(bool,), _, _, _>(
+            "org.freedesktop.ReserveDevice1",
+            "RequestRelease",
+            (10_i32,),
+        )
+        .map(|(ok,)| ok)
+        .unwrap_or(false);
+
+    if released {
+        // 3. Wait briefly for WirePlumber to finish tearing down its ALSA node and
+        // release the bus name cleanly, instead of forcibly stealing mid-teardown.
+        for _ in 0..20 {
+            if let Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) =
+                conn.request_name(&bus_name, true, false, true)
+            {
+                conn.channel().flush();
+                return Some(AlsaReservation {
+                    conn,
+                    bus_name,
+                    card_index,
+                });
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Fallback: take ownership cleanly with `do_not_queue = true`.
+    let _ = conn.request_name(&bus_name, true, true, true);
     conn.channel().flush();
-    Some(AlsaReservation { conn, bus_name })
+    Some(AlsaReservation {
+        conn,
+        bus_name,
+        card_index,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -794,6 +876,7 @@ fn start_linux_alsa_exclusive(
         })
         .map_err(|e| format!("Failed to spawn ALSA exclusive thread: {e}"))?;
 
+    let card_index = reservation.as_ref().map(|r| r.card_index);
     Ok(AudioSinkHandle {
         cpal_stream: None,
         stop_flag: Some(stop_flag),
@@ -801,6 +884,7 @@ fn start_linux_alsa_exclusive(
         alsa_reservation: reservation,
         sample_rate: actual_sr,
         exclusive_active: true,
+        exclusive_card_index: card_index,
     })
 }
 

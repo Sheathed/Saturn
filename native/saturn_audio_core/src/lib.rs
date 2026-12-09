@@ -83,14 +83,20 @@ fn spawn_sink_worker(
                     } => {
                         let was_exclusive =
                             sink.as_ref().map(|s| s.exclusive_active).unwrap_or(false);
+                        #[cfg(target_os = "linux")]
+                        let prev_card_index = sink.as_ref().and_then(|s| s.exclusive_card_index);
                         sink = None;
                         sink_sr.store(0, Ordering::Relaxed);
                         sink_exclusive_active.store(false, Ordering::Relaxed);
-                        // Give PipeWire/WirePlumber a moment to reclaim the released ALSA card
+                        // Wait for WirePlumber/PipeWire to reclaim the released ALSA card
                         // before opening a shared PipeWire sink.
                         #[cfg(target_os = "linux")]
                         if was_exclusive && !exclusive {
-                            thread::sleep(std::time::Duration::from_millis(250));
+                            if let Some(card_idx) = prev_card_index {
+                                crate::sink::wait_for_linux_pipewire_reclaim(card_idx);
+                            } else {
+                                thread::sleep(std::time::Duration::from_millis(250));
+                            }
                         }
                         let _ = was_exclusive;
                         let is_playing = mixer.lock().map(|g| g.playing).unwrap_or(false);

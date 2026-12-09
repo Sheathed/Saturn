@@ -501,41 +501,57 @@ class PlayerBarState extends State<PlayerBar> {
                           ),
                         ],
                       ),
-                      // Right: inset duration + quality centered between controls & volume (matches OG Saturn-PC)
+                      // Right: inset duration + quality centered between controls & volume, volume pinned to right edge
                       Expanded(
                         flex: 1,
                         child: Row(
                           children: [
-                            const Spacer(),
-                            if (!transport) ...[
-                              PlaybackTickBuilder(
-                                audioHandler: audioHandler,
-                                interval: const Duration(milliseconds: 500),
-                                builder: (context) {
-                                  final pos = _formatPosition(
-                                    audioHandler.player.position,
-                                  );
-                                  final dur = audioHandler.effectiveDuration;
-                                  final label =
-                                      dur != null && dur > Duration.zero
-                                          ? '$pos / ${_formatPosition(dur)}'
-                                          : pos;
-                                  return Text(
-                                    label,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: foreground.withValues(alpha: 0.88),
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
+                            Expanded(
+                              child: Center(
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (!transport) ...[
+                                        PlaybackTickBuilder(
+                                          audioHandler: audioHandler,
+                                          interval: const Duration(
+                                            milliseconds: 500,
+                                          ),
+                                          builder: (context) {
+                                            final pos = _formatPosition(
+                                              audioHandler.player.position,
+                                            );
+                                            final dur =
+                                                audioHandler.effectiveDuration;
+                                            final label =
+                                                dur != null &&
+                                                    dur > Duration.zero
+                                                ? '$pos / ${_formatPosition(dur)}'
+                                                : pos;
+                                            return Text(
+                                              label,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: foreground.withValues(
+                                                  alpha: 0.88,
+                                                ),
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                        const SizedBox(width: 16),
                                       ],
-                                    ),
-                                  );
-                                },
+                                      const QualityInfoWidget(),
+                                    ],
+                                  ),
+                                ),
                               ),
-                              const SizedBox(width: 16),
-                            ],
-                            const Flexible(child: QualityInfoWidget()),
-                            const Spacer(),
+                            ),
                             const SizedBox(width: 8),
                             const DesktopVolumeControl(),
                           ],

@@ -2566,11 +2566,7 @@ class _LyricsScreenState extends State<LyricsScreen>
               child: ValueListenableBuilder<int>(
                 valueListenable: visualizerConfigNotifier,
                 builder: (context, _, _) {
-                  final placement = VisualizerPlacement.fromId(
-                    settings.visualizerPlacement,
-                  );
-                  if (!settings.enableVisualizer ||
-                      !placement.showsInBackground) {
+                  if (!settings.enableVisualizer) {
                     return const SizedBox.shrink();
                   }
                   return SaturnAudioVisualizer(

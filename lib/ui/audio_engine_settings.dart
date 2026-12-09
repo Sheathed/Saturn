@@ -40,7 +40,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late bool _bitPerfect;
   late bool _visualizer;
   late String _visualizerStyle;
-  late String _visualizerPlacement;
   String? _outputDevice;
   List<AudioOutputDevice> _devices = const [];
   bool _exclusiveActive = false;
@@ -77,7 +76,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     _bitPerfect = settings.enableBitPerfectMode;
     _visualizer = settings.enableVisualizer;
     _visualizerStyle = settings.visualizerStyle;
-    _visualizerPlacement = settings.visualizerPlacement;
     _outputDevice = settings.audioOutputDevice;
     _exclusiveActive = _handler?.isExclusiveActive ?? false;
     _loadOutputDevices();
@@ -116,7 +114,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     settings.enableBitPerfectMode = _bitPerfect;
     settings.enableVisualizer = _visualizer;
     settings.visualizerStyle = _visualizerStyle;
-    settings.visualizerPlacement = _visualizerPlacement;
     notifyVisualizerConfigChanged();
     _handler?.applyAudioEngineSettings();
     _scheduleStatusRefresh();
@@ -308,26 +305,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                     selected: selected,
                     onSelected: (_) {
                       setState(() => _visualizerStyle = s.id);
-                      _applyAndSave();
-                    },
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text('Placement', style: theme.textTheme.labelMedium),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: VisualizerPlacement.values.map((p) {
-                  final selected = _visualizerPlacement == p.id;
-                  return ChoiceChip(
-                    label: Text(p.label),
-                    selected: selected,
-                    onSelected: (_) {
-                      setState(() => _visualizerPlacement = p.id);
                       _applyAndSave();
                     },
                   );

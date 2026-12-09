@@ -1091,11 +1091,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: ValueListenableBuilder<int>(
                     valueListenable: visualizerConfigNotifier,
                     builder: (context, _, _) {
-                      final placement = VisualizerPlacement.fromId(
-                        settings.visualizerPlacement,
-                      );
-                      if (!settings.enableVisualizer ||
-                          !placement.showsInBackground) {
+                      if (!settings.enableVisualizer) {
                         return const SizedBox.shrink();
                       }
                       return SaturnAudioVisualizer(
@@ -1342,31 +1338,6 @@ class PlayerScreenDesktop extends StatelessWidget {
                                   ),
                             ),
                       const SizedBox(height: 12),
-                      ValueListenableBuilder<int>(
-                        valueListenable: visualizerConfigNotifier,
-                        builder: (context, _, _) {
-                          final placement = VisualizerPlacement.fromId(
-                            settings.visualizerPlacement,
-                          );
-                          if (!settings.enableVisualizer ||
-                              !placement.showsInline) {
-                            return const SizedBox.shrink();
-                          }
-                          return Padding(
-                            padding: const EdgeInsets.only(
-                              left: 24,
-                              right: 24,
-                              bottom: 8,
-                            ),
-                            child: SaturnAudioVisualizer(
-                              height: 36,
-                              style: VisualizerStyle.fromId(
-                                settings.visualizerStyle,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
                       const SeekBar(11, horizontalPadding: 24),
                       const SizedBox(height: 8),
                       PlaybackControls(48, horizontalPadding: 16),

@@ -28,33 +28,8 @@ enum VisualizerStyle {
   }
 }
 
-/// Where the visualizer is displayed in the player & lyrics screens.
-enum VisualizerPlacement {
-  background('background', 'Background'),
-  inline('inline', 'Inline'),
-  both('both', 'Both');
-
-  final String id;
-  final String label;
-  const VisualizerPlacement(this.id, this.label);
-
-  static VisualizerPlacement fromId(String? id) {
-    for (final v in VisualizerPlacement.values) {
-      if (v.id == id) return v;
-    }
-    return VisualizerPlacement.background;
-  }
-
-  bool get showsInBackground =>
-      this == VisualizerPlacement.background ||
-      this == VisualizerPlacement.both;
-
-  bool get showsInline =>
-      this == VisualizerPlacement.inline || this == VisualizerPlacement.both;
-}
-
 /// Notifies mounted player / lyrics screens immediately when visualizer
-/// enablement, style, or placement changes in settings.
+/// enablement or style changes in settings.
 final ValueNotifier<int> visualizerConfigNotifier = ValueNotifier<int>(0);
 
 void notifyVisualizerConfigChanged() {

@@ -446,9 +446,14 @@ class _SaturnAppState extends State<SaturnApp> {
           debugShowCheckedModeBanner: false,
           builder: (context, child) {
             return ValueListenableBuilder<bool>(
-              valueListenable: DesktopWindowState.instance.animationsActive,
-              builder: (context, active, innerChild) =>
-                  TickerMode(enabled: active, child: innerChild!),
+              // Keep Tickers active whenever the window is visible on screen
+              // (even unfocused on a second monitor) so synced lyrics, snow/
+              // seasonal effects, marquee titles, spinners, and transitions
+              // stay smooth. Minimized/occluded/tray still disables all Tickers
+              // for 0.000 ms/s idle GPU.
+              valueListenable: DesktopWindowState.instance.renderingActive,
+              builder: (context, visible, innerChild) =>
+                  TickerMode(enabled: visible, child: innerChild!),
               child: I18n(
                 initialLocale: _locale(),
                 child: child ?? const SizedBox.shrink(),

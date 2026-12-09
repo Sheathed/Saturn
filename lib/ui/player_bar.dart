@@ -20,6 +20,7 @@ import 'cached_image.dart';
 import 'playback_tick_builder.dart';
 import 'player_screen.dart';
 import 'play_pause_button.dart';
+import '../utils/desktop_window_state.dart';
 import '../utils/seasonal_track_matcher.dart';
 
 export 'play_pause_button.dart';
@@ -693,6 +694,8 @@ class _PlayerBarSeasonalDecorationState
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation;
   final Stopwatch _clock = Stopwatch();
+  StreamSubscription<bool>? _playingSub;
+  bool _isPlaying = false;
 
   @override
   void initState() {
@@ -701,33 +704,60 @@ class _PlayerBarSeasonalDecorationState
       vsync: this,
       duration: const Duration(seconds: 1),
     );
-    if (widget.season != null) _startEffectClock();
+    DesktopWindowState.instance.animationsActive.addListener(_syncEffectClock);
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      final handler = GetIt.I<AudioPlayerHandler>();
+      _isPlaying = handler.playbackState.value.playing;
+      _playingSub = handler.playbackState
+          .map((s) => s.playing)
+          .distinct()
+          .listen((playing) {
+            _isPlaying = playing;
+            _syncEffectClock();
+          });
+    }
+    _syncEffectClock();
   }
 
   @override
   void didUpdateWidget(covariant _PlayerBarSeasonalDecoration oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.season == null && widget.season != null) {
-      _startEffectClock();
-    } else if (widget.season == null && oldWidget.season != null) {
-      _stopEffectClock();
+    if (oldWidget.season != widget.season) {
+      if (widget.season == null) {
+        _stopEffectClock(resetClock: true);
+      } else {
+        _syncEffectClock();
+      }
     }
   }
 
-  void _startEffectClock() {
-    _clock.start();
-    if (!_animation.isAnimating) _animation.repeat();
+  void _syncEffectClock() {
+    if (!mounted) return;
+    final shouldRun =
+        widget.season != null &&
+        (_isPlaying || DesktopWindowState.instance.isAnimationsActive);
+    if (shouldRun) {
+      _clock.start();
+      if (!_animation.isAnimating) _animation.repeat();
+    } else {
+      _stopEffectClock(resetClock: widget.season == null);
+    }
   }
 
-  void _stopEffectClock() {
+  void _stopEffectClock({required bool resetClock}) {
     _animation.stop();
-    _clock
-      ..stop()
-      ..reset();
+    _clock.stop();
+    if (resetClock) {
+      _clock.reset();
+    }
   }
 
   @override
   void dispose() {
+    _playingSub?.cancel();
+    DesktopWindowState.instance.animationsActive.removeListener(
+      _syncEffectClock,
+    );
     _animation.dispose();
     super.dispose();
   }

@@ -189,6 +189,8 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation;
   final Stopwatch _clock = Stopwatch();
+  StreamSubscription<bool>? _playingSub;
+  bool _isPlaying = false;
 
   @override
   void initState() {
@@ -197,33 +199,63 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
       vsync: this,
       duration: const Duration(seconds: 1),
     );
-    if (widget.season != null) _startEffectClock();
+    DesktopWindowState.instance.animationsActive.addListener(_syncEffectClock);
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      final handler = GetIt.I<AudioPlayerHandler>();
+      _isPlaying = handler.playbackState.value.playing;
+      _playingSub = handler.playbackState
+          .map((s) => s.playing)
+          .distinct()
+          .listen((playing) {
+            _isPlaying = playing;
+            _syncEffectClock();
+          });
+    }
+    _syncEffectClock();
   }
 
   @override
   void didUpdateWidget(covariant _SeasonalPlayerEffects oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.season == null && widget.season != null) {
-      _startEffectClock();
-    } else if (widget.season == null && oldWidget.season != null) {
-      _stopEffectClock();
+    if (oldWidget.season != widget.season) {
+      if (widget.season == null) {
+        _stopEffectClock(resetClock: true);
+      } else {
+        _syncEffectClock();
+      }
     }
   }
 
-  void _startEffectClock() {
-    _clock.start();
-    if (!_animation.isAnimating) _animation.repeat();
+  void _syncEffectClock() {
+    if (!mounted) return;
+    // Animate whenever a seasonal effect is active and either audio is playing
+    // (including unfocused on a second monitor) or the window is focused.
+    // Pause when both unfocused and paused so idle GPU drops to 0.000 ms/s.
+    final shouldRun =
+        widget.season != null &&
+        (_isPlaying || DesktopWindowState.instance.isAnimationsActive);
+    if (shouldRun) {
+      _clock.start();
+      if (!_animation.isAnimating) _animation.repeat();
+    } else {
+      _stopEffectClock(resetClock: widget.season == null);
+    }
   }
 
-  void _stopEffectClock() {
+  void _stopEffectClock({required bool resetClock}) {
     _animation.stop();
-    _clock
-      ..stop()
-      ..reset();
+    _clock.stop();
+    if (resetClock) {
+      _clock.reset();
+    }
   }
 
   @override
   void dispose() {
+    _playingSub?.cancel();
+    DesktopWindowState.instance.animationsActive.removeListener(
+      _syncEffectClock,
+    );
     _animation.dispose();
     super.dispose();
   }
@@ -711,18 +743,38 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   int _animationRun = 0;
   bool _isHovered = false;
   bool _isPointerDown = false;
+  StreamSubscription<bool>? _playingSub;
+  bool _isPlaying = false;
+
+  bool get _canAnimate =>
+      DesktopWindowState.instance.isRenderingActive &&
+      (_isPlaying || DesktopWindowState.instance.isAnimationsActive);
 
   @override
   void initState() {
     super.initState();
     DesktopWindowState.instance.renderingActive.addListener(
-      _onRenderingActiveChanged,
+      _onActivityChanged,
     );
+    DesktopWindowState.instance.animationsActive.addListener(
+      _onActivityChanged,
+    );
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      final handler = GetIt.I<AudioPlayerHandler>();
+      _isPlaying = handler.playbackState.value.playing;
+      _playingSub = handler.playbackState
+          .map((s) => s.playing)
+          .distinct()
+          .listen((playing) {
+            _isPlaying = playing;
+            _onActivityChanged();
+          });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _startMarquee());
   }
 
-  void _onRenderingActiveChanged() {
-    if (DesktopWindowState.instance.isRenderingActive) {
+  void _onActivityChanged() {
+    if (_canAnimate) {
       _resumeMarquee();
     } else {
       _pauseMarquee();
@@ -739,7 +791,7 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   void _startMarquee() {
-    if (!DesktopWindowState.instance.isRenderingActive) return;
+    if (!_canAnimate) return;
     final run = ++_animationRun;
     unawaited(_animateMarquee(run));
   }
@@ -749,9 +801,7 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   void _resumeMarquee() {
-    if (_isHovered ||
-        _isPointerDown ||
-        !DesktopWindowState.instance.isRenderingActive) {
+    if (_isHovered || _isPointerDown || !_canAnimate) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -795,8 +845,12 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
 
   @override
   void dispose() {
+    _playingSub?.cancel();
     DesktopWindowState.instance.renderingActive.removeListener(
-      _onRenderingActiveChanged,
+      _onActivityChanged,
+    );
+    DesktopWindowState.instance.animationsActive.removeListener(
+      _onActivityChanged,
     );
     _animationRun++;
     _scrollController.dispose();

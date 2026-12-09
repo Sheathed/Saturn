@@ -6,7 +6,12 @@ import 'package:saturn/settings.dart';
 import 'package:saturn/utils/app_config.dart';
 
 export 'package:saturn/service/discord_presence/saturn_discord_presence.dart'
-    show RPCTimestamps, RPCAssets, RPCButton, DiscordActivityType;
+    show
+        RPCTimestamps,
+        RPCAssets,
+        RPCButton,
+        DiscordActivityType,
+        DiscordStatusDisplayType;
 
 /// Unified Discord Rich Presence service backed by:
 /// - Native Rust `discord-ipc-0..9` on Linux / Windows / macOS
@@ -18,6 +23,7 @@ class DiscordRPCService {
   final DiscordPresenceBackend _backend = createDiscordPresenceBackend();
   Timer? _reconnectTimer;
   String? _cachedAppVersion;
+  DiscordPresenceActivity? _lastActivity;
   bool _started = false;
 
   DiscordRPCService._();
@@ -25,6 +31,18 @@ class DiscordRPCService {
   static Future<DiscordRPCService> getInstance() async {
     _instance ??= DiscordRPCService._();
     return _instance!;
+  }
+
+  static DiscordStatusDisplayType statusDisplayTypeFromSetting(String mode) {
+    switch (mode) {
+      case 'name':
+        return DiscordStatusDisplayType.name;
+      case 'state':
+        return DiscordStatusDisplayType.state;
+      case 'details':
+      default:
+        return DiscordStatusDisplayType.details;
+    }
   }
 
   void discordRPCController() {
@@ -36,10 +54,13 @@ class DiscordRPCService {
     _started = true;
     unawaited(_backend.initialize(_applicationId));
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
       if (!settings.enableDiscordRPC) return;
       if (!_backend.isConnected) {
-        unawaited(_backend.initialize(_applicationId));
+        final ok = await _backend.initialize(_applicationId);
+        if (ok && _lastActivity != null) {
+          await _backend.setActivity(_lastActivity!);
+        }
       }
     });
   }
@@ -84,16 +105,21 @@ class DiscordRPCService {
         ),
       ],
       activityType: DiscordActivityType.listening,
-      statusDisplayType: DiscordStatusDisplayType.details,
+      statusDisplayType: statusDisplayTypeFromSetting(
+        settings.discordRpcDisplayMode,
+      ),
     );
+    _lastActivity = activity;
     await _backend.setActivity(activity);
   }
 
   Future<void> clearRPC() async {
+    _lastActivity = null;
     await _backend.clearActivity();
   }
 
   void disconnect() {
+    _lastActivity = null;
     unawaited(_backend.disconnect());
   }
 
@@ -101,6 +127,7 @@ class DiscordRPCService {
     if (!_started) return;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _lastActivity = null;
     unawaited(_backend.disconnect());
     _started = false;
   }

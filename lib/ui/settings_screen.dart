@@ -1915,7 +1915,38 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 value: settings.enableDiscordRPC,
                 onChanged: (v) async {
                   setState(() => settings.enableDiscordRPC = v);
-                  settings.save();
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+                  }
+                },
+              ),
+            ),
+          if (!Platform.isIOS && settings.enableDiscordRPC)
+            ListTile(
+              title: const Text('Discord "Listening to" text'),
+              subtitle: const Text(
+                'Choose what Discord shows in your status line',
+              ),
+              leading: const Icon(Icons.subtitles_outlined),
+              trailing: DropdownButton<String>(
+                value: const {'details', 'state', 'name'}.contains(
+                      settings.discordRpcDisplayMode,
+                    )
+                    ? settings.discordRpcDisplayMode
+                    : 'details',
+                items: const [
+                  DropdownMenuItem(value: 'details', child: Text('Song title')),
+                  DropdownMenuItem(value: 'state', child: Text('Artist')),
+                  DropdownMenuItem(value: 'name', child: Text('Saturn')),
+                ],
+                onChanged: (v) async {
+                  if (v == null) return;
+                  setState(() => settings.discordRpcDisplayMode = v);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+                  }
                 },
               ),
             ),

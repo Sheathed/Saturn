@@ -3879,6 +3879,20 @@ class AudioPlayerHandler {
     return _currentTrackListenedSeconds * 100 >= duration.inSeconds * threshold;
   }
 
+  Future<void> refreshDiscordRPC() async {
+    if (Platform.isIOS) return;
+    _lastRpcTrackId = null;
+    _lastRpcPlaying = null;
+    _lastRpcStartTimeMs = null;
+    final item = mediaItem.value;
+    if (!settings.enableDiscordRPC || item == null || !_player.playing) {
+      final rpc = await DiscordRPCService.getInstance();
+      await rpc.clearRPC();
+      return;
+    }
+    await _updateDiscordRPC(item);
+  }
+
   Future<void> _updateDiscordRPC(MediaItem item) async {
     try {
       final rpc = await DiscordRPCService.getInstance();

@@ -232,6 +232,10 @@ class Settings {
   //Discord RPC
   @JsonKey(defaultValue: false)
   bool enableDiscordRPC = false;
+  /// What Discord displays after "Listening to ...": 'details' (song title),
+  /// 'state' (artist), or 'name' (Saturn).
+  @JsonKey(defaultValue: 'details')
+  String discordRpcDisplayMode = 'details';
 
   //premium
   @JsonKey(defaultValue: false)

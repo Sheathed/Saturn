@@ -134,6 +134,7 @@ class DeezerStreamProvider extends StreamProvider {
   String? _displayFormat(String? apiFormat) {
     if (apiFormat == null || apiFormat.isEmpty) return null;
     if (apiFormat == 'FLAC_24') return _flac24DisplayFormat;
+    if (apiFormat.startsWith('MP3_')) return 'MP3';
     return apiFormat;
   }
 

@@ -3068,9 +3068,11 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
       return const SizedBox.shrink();
     }
 
+    final normalizedFormat =
+        _format!.startsWith('MP3_') ? 'MP3' : _format!;
     final label = (_bitrate != null && _bitrate! > 0)
-        ? '$_format ${_bitrate}kbps'
-        : _format!;
+        ? '$normalizedFormat ${_bitrate}kbps'
+        : normalizedFormat;
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;

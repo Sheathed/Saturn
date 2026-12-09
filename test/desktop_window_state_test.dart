@@ -27,18 +27,23 @@ void main() {
     state.setAppLifecycleState(AppLifecycleState.hidden);
     expect(state.isRenderingActive, isFalse);
 
-    // Unfocused (inactive) desktop windows pause animations and periodic UI ticks.
+    // Unfocused (inactive) desktop windows keep lightweight UI updates active
+    // (renderingActive = true) while pausing 60fps animations (animationsActive = false).
     state.setAppLifecycleState(AppLifecycleState.inactive);
-    expect(state.isRenderingActive, isFalse);
+    expect(state.isRenderingActive, isTrue);
+    expect(state.isAnimationsActive, isFalse);
 
     state.setAppLifecycleState(AppLifecycleState.resumed);
     expect(state.isRenderingActive, isTrue);
+    expect(state.isAnimationsActive, isTrue);
 
     state.setRenderingStateForTesting(unfocused: true);
-    expect(state.isRenderingActive, isFalse);
+    expect(state.isRenderingActive, isTrue);
+    expect(state.isAnimationsActive, isFalse);
 
     state.setRenderingStateForTesting(unfocused: false);
     expect(state.isRenderingActive, isTrue);
+    expect(state.isAnimationsActive, isTrue);
 
     state.setAppLifecycleState(AppLifecycleState.paused);
     expect(state.isRenderingActive, isFalse);

@@ -446,7 +446,7 @@ class _SaturnAppState extends State<SaturnApp> {
           debugShowCheckedModeBanner: false,
           builder: (context, child) {
             return ValueListenableBuilder<bool>(
-              valueListenable: DesktopWindowState.instance.renderingActive,
+              valueListenable: DesktopWindowState.instance.animationsActive,
               builder: (context, active, innerChild) =>
                   TickerMode(enabled: active, child: innerChild!),
               child: I18n(

@@ -119,6 +119,23 @@ public class SaturnMediaSessionService extends MediaSessionService {
         }
     }
 
+    public static boolean isRunning() {
+        return instance != null;
+    }
+
+    // Pending state cache so metadata/queue/playback sent while the service is
+    // still starting (e.g. after a deferred background launch) are applied immediately in onCreate().
+    private static volatile String pendingTitle;
+    private static volatile String pendingArtist;
+    private static volatile String pendingAlbum;
+    private static volatile String pendingArtUrl;
+    private static volatile long pendingDurationMs = 0;
+    private static volatile boolean pendingPlaying = false;
+    private static volatile long pendingPositionMs = 0;
+    private static volatile List<Map<String, Object>> pendingQueueItems;
+    private static volatile int pendingQueueIndex = 0;
+    private static volatile int pendingQueueBaseOffset = 0;
+
     public static void updateMetadata(
             String title,
             String artist,
@@ -126,6 +143,25 @@ public class SaturnMediaSessionService extends MediaSessionService {
             String artUrl,
             long durationMs
     ) {
+        pendingTitle = title;
+        pendingArtist = artist;
+        pendingAlbum = album;
+        pendingArtUrl = artUrl;
+        pendingDurationMs = durationMs;
+
+        // Persist last track metadata for Android Media Resumption (cold start)
+        Context ctx = appContext != null ? appContext : instance;
+        if (ctx != null && title != null && !title.isEmpty()) {
+            ctx.getSharedPreferences("saturn_media_resumption", MODE_PRIVATE)
+                    .edit()
+                    .putString("title", title)
+                    .putString("artist", artist != null ? artist : "")
+                    .putString("album", album != null ? album : "")
+                    .putString("artUrl", artUrl != null ? artUrl : "")
+                    .putLong("durationMs", Math.max(0, durationMs))
+                    .apply();
+        }
+
         SaturnMediaSessionService svc = instance;
         if (svc == null || svc.proxyPlayer == null) return;
         byte[] cachedArt = (artUrl != null && !artUrl.isEmpty()) ? artCache.get(artUrl) : null;
@@ -140,12 +176,17 @@ public class SaturnMediaSessionService extends MediaSessionService {
             int currentIndex,
             int baseOffset
     ) {
+        pendingQueueItems = items;
+        pendingQueueIndex = currentIndex;
+        pendingQueueBaseOffset = baseOffset;
         SaturnMediaSessionService svc = instance;
         if (svc == null || svc.proxyPlayer == null) return;
         svc.proxyPlayer.updateQueue(items, currentIndex, baseOffset);
     }
 
     public static void updatePlaybackState(boolean playing, long positionMs) {
+        pendingPlaying = playing;
+        pendingPositionMs = positionMs;
         SaturnMediaSessionService svc = instance;
         if (svc != null && svc.proxyPlayer != null) {
             svc.updateWakeLock(playing);
@@ -213,7 +254,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
             }
             int w = decoded.getWidth();
             int h = decoded.getHeight();
-            final int maxDim = 256;
+            final int maxDim = 192;
             Bitmap scaled = decoded;
             if (w > maxDim || h > maxDim) {
                 float scale = Math.min((float) maxDim / w, (float) maxDim / h);
@@ -225,7 +266,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
                 }
             }
             ByteArrayOutputStream jpegOut = new ByteArrayOutputStream();
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, jpegOut);
+            scaled.compress(Bitmap.CompressFormat.JPEG, 75, jpegOut);
             scaled.recycle();
             return jpegOut.toByteArray();
         } catch (Throwable ignored) {
@@ -280,8 +321,58 @@ public class SaturnMediaSessionService extends MediaSessionService {
         );
         mediaSession = new MediaSession.Builder(this, proxyPlayer)
                 .setSessionActivity(sessionActivity)
+                .setCallback(new MediaSession.Callback() {
+                    @NonNull
+                    @Override
+                    public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onPlaybackResumption(
+                            @NonNull MediaSession session,
+                            @NonNull MediaSession.ControllerInfo controller
+                    ) {
+                        // Return last played track so Android's Media Resumption carousel
+                        // displays Saturn and resumes playback when tapped.
+                        android.content.SharedPreferences prefs =
+                                getSharedPreferences("saturn_media_resumption", MODE_PRIVATE);
+                        String t = prefs.getString("title", "Saturn");
+                        String a = prefs.getString("artist", "");
+                        String al = prefs.getString("album", "");
+                        String art = prefs.getString("artUrl", "");
+                        MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                                .setTitle(t)
+                                .setArtist(a)
+                                .setAlbumTitle(al);
+                        if (art != null && !art.isEmpty()) {
+                            byte[] cached = artCache.get(art);
+                            if (cached != null) {
+                                mb.setArtworkData(cached, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+                            } else {
+                                mb.setArtworkUri(Uri.parse(art));
+                            }
+                        }
+                        MediaItem item = new MediaItem.Builder()
+                                .setMediaId("saturn-resume")
+                                .setMediaMetadata(mb.build())
+                                .build();
+                        dispatchControl("play", 0);
+                        return Futures.immediateFuture(
+                                new MediaSession.MediaItemsWithStartPosition(
+                                        Collections.singletonList(item), 0, C.TIME_UNSET
+                                )
+                        );
+                    }
+                })
                 .build();
         addSession(mediaSession);
+
+        // Apply any pending metadata/queue/playback state queued while starting
+        if (pendingQueueItems != null) {
+            proxyPlayer.updateQueue(pendingQueueItems, pendingQueueIndex, pendingQueueBaseOffset);
+        }
+        if (pendingTitle != null) {
+            updateMetadata(pendingTitle, pendingArtist, pendingAlbum, pendingArtUrl, pendingDurationMs);
+        }
+        if (pendingPlaying || pendingPositionMs > 0) {
+            updatePlaybackState(pendingPlaying, pendingPositionMs);
+        }
     }
 
     @Nullable

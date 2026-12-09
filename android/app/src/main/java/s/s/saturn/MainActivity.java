@@ -53,6 +53,21 @@ public class MainActivity extends FlutterActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        ensureMediaSessionServiceStarted();
+    }
+
+    private void ensureMediaSessionServiceStarted() {
+        if (SaturnMediaSessionService.isRunning()) return;
+        try {
+            startService(new Intent(this, SaturnMediaSessionService.class));
+        } catch (IllegalStateException e) {
+            android.util.Log.w("SaturnAudio", "Deferred SaturnMediaSessionService start while in background: " + e.getMessage());
+        }
+    }
+
+    @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
         super.configureFlutterEngine(flutterEngine);
 
@@ -148,15 +163,12 @@ public class MainActivity extends FlutterActivity {
         audioBridge.setMethodCallHandler((call, result) -> {
             switch (call.method) {
                 case "initialize": {
-                    try {
-                        startService(new Intent(this, SaturnMediaSessionService.class));
-                    } catch (IllegalStateException e) {
-                        android.util.Log.w("SaturnAudio", "Deferred SaturnMediaSessionService start while in background: " + e.getMessage());
-                    }
+                    ensureMediaSessionServiceStarted();
                     result.success(true);
                     break;
                 }
                 case "updateMetadata": {
+                    ensureMediaSessionServiceStarted();
                     String title = call.argument("title");
                     String artist = call.argument("artist");
                     String album = call.argument("album");
@@ -169,6 +181,7 @@ public class MainActivity extends FlutterActivity {
                     break;
                 }
                 case "updatePlaybackState": {
+                    ensureMediaSessionServiceStarted();
                     Boolean playing = call.argument("playing");
                     Number pos = call.argument("positionMs");
                     SaturnMediaSessionService.updatePlaybackState(
@@ -179,6 +192,7 @@ public class MainActivity extends FlutterActivity {
                     break;
                 }
                 case "updateQueue": {
+                    ensureMediaSessionServiceStarted();
                     @SuppressWarnings("unchecked")
                     java.util.List<Map<String, Object>> items = call.argument("items");
                     Number curIdx = call.argument("currentIndex");

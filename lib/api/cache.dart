@@ -104,12 +104,26 @@ class Cache {
     trackFavoriteRevision.value++;
   }
 
-  //Wrapper to test if track is favorite against cache
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final Map<String, Set<String>> _favoriteTrackSetCache = {};
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final Map<String, int> _favoriteTrackSetLength = {};
+
+  //Wrapper to test if track is favorite against cache in O(1)
   bool checkTrackFavorite(Track t) {
     final tracks = platformLibraryTracks[t.platformId];
     // Once a platform's library is cached, that list is authoritative. This
     // lets an optimistic favorite change override stale Track.favorite data.
-    if (tracks != null) return tracks.contains(t.id);
+    if (tracks != null) {
+      final pid = t.platformId;
+      var set = _favoriteTrackSetCache[pid];
+      if (set == null || _favoriteTrackSetLength[pid] != tracks.length) {
+        set = tracks.toSet();
+        _favoriteTrackSetCache[pid] = set;
+        _favoriteTrackSetLength[pid] = tracks.length;
+      }
+      return set.contains(t.id);
+    }
     return t.favorite ?? false;
   }
 
@@ -127,6 +141,8 @@ class Cache {
     } else {
       tracks.removeWhere((trackId) => trackId == id);
     }
+    _favoriteTrackSetCache.remove(track.platformId);
+    _favoriteTrackSetLength.remove(track.platformId);
     if (wasFavorite != favorite) notifyTrackFavoritesChanged();
   }
 
@@ -235,11 +251,13 @@ class Cache {
       while (_saveAgain) {
         _saveAgain = false;
         try {
+          if (history.length > 500) {
+            history.removeRange(0, history.length - 500);
+          }
           final path = await Cache.getPath();
           final tmp = File('$path.tmp');
           await tmp.writeAsString(
             jsonEncode(toJson(), toEncodable: _encodeJsonModel),
-            flush: true,
           );
           await tmp.rename(path);
         } catch (e, stack) {

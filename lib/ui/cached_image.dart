@@ -107,6 +107,7 @@ class _CachedImageState extends State<CachedImage> {
           circular: false,
           rounded: false,
           fullThumb: widget.fullThumb,
+          fit: widget.fit,
         ),
       );
     }
@@ -122,6 +123,7 @@ class _CachedImageState extends State<CachedImage> {
             circular: false,
             rounded: false,
             fullThumb: widget.fullThumb,
+            fit: widget.fit,
           ),
         ),
       );
@@ -134,13 +136,12 @@ class _CachedImageState extends State<CachedImage> {
       if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
         return null;
       }
-      // BoxFit.cover can crop a wide or tall source before filling the box.
-      // Decode at 3x physical size so common wide or tall artwork still has
-      // enough pixels after BoxFit.cover crops it to the display box.
-      const oversampling = 3.0;
+      // Decode at 1.5x physical size so BoxFit.cover stays sharp on non-square
+      // artwork without allocating 9x uncompressed RGBA textures per tile.
+      const oversampling = 1.5;
       return (logicalSize * devicePixelRatio * oversampling)
           .round()
-          .clamp(1, 4096)
+          .clamp(1, 2048)
           .toInt();
     }
     // Decode to a single target dimension. Supplying both dimensions to the

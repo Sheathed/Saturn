@@ -436,8 +436,9 @@ class _LibraryTracksState extends State<LibraryTracks> {
               platformId,
               () => <String>[],
             );
+            final cachedSet = cached.toSet();
             for (final id in ids) {
-              if (!cached.contains(id)) cached.add(id);
+              if (cachedSet.add(id)) cached.add(id);
             }
           } else {
             cache.platformLibraryTracks[platformId] = ids;
@@ -878,7 +879,6 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                 cache.sorts[index] = _sort;
               }
               await cache.save();
-              await _load();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
               PopupMenuItem(
@@ -1529,6 +1529,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
               }
 
               await cache.save();
+              await _load();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
               PopupMenuItem(
@@ -1801,7 +1802,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                                 context: context,
                                 onRemove: () => setState(() {
                                   playlists.remove(playlist);
-                                  _playlists!.remove(playlist);
+                                  _playlists?.remove(playlist);
                                 }),
                               ),
                             ),
@@ -1826,7 +1827,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                             context: context,
                             onRemove: () => setState(() {
                               playlists.remove(playlist);
-                              _playlists!.remove(playlist);
+                              _playlists?.remove(playlist);
                             }),
                           ),
                         );

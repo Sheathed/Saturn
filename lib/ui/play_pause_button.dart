@@ -17,6 +17,12 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
   double get _buttonExtent => widget.size + 16 > 48 ? widget.size + 16 : 48;
 
   late AnimationController _controller;
+  late final Stream<PlaybackState> _playbackStateStream =
+      GetIt.I<AudioPlayerHandler>().playbackState.distinct(
+        (prev, next) =>
+            prev.playing == next.playing &&
+            prev.processingState == next.processingState,
+      );
   late Animation<double> _animation;
 
   @override
@@ -42,11 +48,8 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
   Widget build(BuildContext context) {
     final audioHandler = GetIt.I<AudioPlayerHandler>();
     return StreamBuilder(
-      stream: audioHandler.playbackState.distinct(
-        (prev, next) =>
-            prev.playing == next.playing &&
-            prev.processingState == next.processingState,
-      ),
+      stream: _playbackStateStream,
+      initialData: audioHandler.playbackState.value,
       builder: (context, snapshot) {
         final playbackState = audioHandler.playbackState.value;
         final playing = playbackState.playing;

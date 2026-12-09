@@ -298,17 +298,45 @@ class SaturnPlaylistPlayer {
     return existing;
   }
 
-  Future<void> _syncNextDeck() async {
+  Future<void> _syncNextDeck({bool force = false}) async {
     if (_disposed || !_deckLoaded) return;
     final nextIdx = _computeNextIndex();
     if (nextIdx != null && nextIdx >= 0 && nextIdx < _sources.length) {
+      final targetId = _sources[nextIdx].tag.id;
+      if (!force && _preloadedNextTrackId == targetId) {
+        return;
+      }
       final fresh = await _resolveFreshSource(nextIdx);
       _preloadedNextTrackId = fresh.tag.id;
       await engine.setNextTrack(fresh);
     } else {
+      if (!force && _preloadedNextTrackId == null) {
+        return;
+      }
       _preloadedNextTrackId = null;
       await engine.setNextTrack(null);
     }
+  }
+
+  /// Replaces the playlist order in-place without reloading or interrupting the
+  /// currently playing Deck A (used when toggling shuffle).
+  Future<void> reorderSourcesKeepingCurrent(
+    List<SaturnAudioSource> sources, {
+    required int currentIndex,
+  }) async {
+    _sources
+      ..clear()
+      ..addAll(sources);
+    if (_sources.isEmpty) {
+      _currentIndex = null;
+      _currentIndexSubject.add(null);
+      await _syncNextDeck(force: true);
+      return;
+    }
+    final clampedIdx = currentIndex.clamp(0, _sources.length - 1);
+    _currentIndex = clampedIdx;
+    _currentIndexSubject.add(_currentIndex);
+    await _syncNextDeck();
   }
 
   Future<void> setAudioSources(

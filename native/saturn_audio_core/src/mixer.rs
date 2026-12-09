@@ -6,7 +6,7 @@
 //! - Bit-perfect bypass mode
 //! - Lock-free 60fps FFT visualizer tap
 
-use crate::decoder::{DecodedDeck, TrackSpec};
+use crate::decoder::DecodedDeck;
 use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::atomic::Ordering;
@@ -108,28 +108,33 @@ impl AudioMixer {
         }
     }
 
-    pub fn set_track(&mut self, spec: TrackSpec, auto_play: bool) {
+    pub fn swap_track(&mut self, deck: DecodedDeck, auto_play: bool) -> Option<DecodedDeck> {
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.crossfade_total_frames = 0;
-        self.deck_a = Some(DecodedDeck::spawn(spec, self.sample_rate, self.bit_perfect));
+        let old = self.deck_a.replace(deck);
         self.normalizer.reset_for_new_track();
         self.eq.reset();
         self.fade_gain = 0.0;
         self.playing = auto_play;
         self.processing_state = ProcessingState::Loading;
         self.last_error = None;
+        old
     }
 
-    pub fn set_next_track(&mut self, spec: Option<TrackSpec>) {
+    pub fn swap_next_track(&mut self, deck: Option<DecodedDeck>) -> Option<DecodedDeck> {
         // Never abort or swap Deck B while an equal-power crossfade is actively
         // in progress (e.g. user toggles shuffle or reorders the queue mid-fade).
         // Let the current fade finish smoothly; once Deck B promotes to Deck A,
         // Dart's `nextTrackTransitionStream` immediately syncs the new next deck.
         if self.crossfade_active {
-            return;
+            return deck;
         }
-        self.deck_b = spec.map(|s| DecodedDeck::spawn(s, self.sample_rate, self.bit_perfect));
+        std::mem::replace(&mut self.deck_b, deck)
+    }
+
+    pub fn is_crossfade_active(&self) -> bool {
+        self.crossfade_active
     }
 
     pub fn play(&mut self) {

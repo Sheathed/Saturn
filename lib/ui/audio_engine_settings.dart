@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
@@ -35,6 +37,16 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late bool _exclusive;
   late bool _bitPerfect;
   late bool _visualizer;
+  Timer? _saveDebounce;
+
+  @override
+  void dispose() {
+    if (_saveDebounce?.isActive == true) {
+      _saveDebounce?.cancel();
+      settings.save();
+    }
+    super.dispose();
+  }
 
   AudioPlayerHandler? get _handler =>
       GetIt.I.isRegistered<AudioPlayerHandler>()
@@ -66,8 +78,11 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     settings.enableExclusiveMode = _exclusive;
     settings.enableBitPerfectMode = _bitPerfect;
     settings.enableVisualizer = _visualizer;
-    settings.save();
     _handler?.applyAudioEngineSettings();
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 300), () {
+      settings.save();
+    });
   }
 
   @override

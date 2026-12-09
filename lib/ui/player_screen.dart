@@ -66,11 +66,10 @@ bool _queueHasMixedPlatforms(List<MediaItem> items) {
   return hasMultiplePlatforms;
 }
 
+final Expando<Track> _sharedQueueTrackCache = Expando<Track>('queueTrack');
+
 // Keep desktop queue position across player routes and app restarts.
 double _desktopQueueScrollOffset = 0;
-int _desktopQueueWindowStart = 0;
-int _desktopQueueWindowEnd = 100;
-const int _desktopQueueWindowSize = 100;
 // Queue rows use the compact 48 px artwork tile plus a small vertical inset.
 // Keep the virtual list and its placeholders at this same compact height so
 // windowed rendering does not introduce visible gaps between tracks.
@@ -96,12 +95,6 @@ Future<void> _ensureDesktopQueuePositionLoaded() {
             _desktopQueueAnchorIndex = math.max(0, index.toInt());
             _desktopQueueAnchorOffset = math.max(0.0, offset.toDouble());
             _desktopQueueHasAnchor = true;
-            _desktopQueueWindowStart = math.max(
-              0,
-              _desktopQueueAnchorIndex - _desktopQueueWindowSize ~/ 2,
-            );
-            _desktopQueueWindowEnd =
-                _desktopQueueWindowStart + _desktopQueueWindowSize;
           }
         }
       }
@@ -770,7 +763,9 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   void didUpdateWidget(covariant _SelectableMarquee oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) {
-      _scrollController.jumpTo(0);
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) => _startMarquee());
     }
   }
@@ -797,9 +792,11 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   Future<void> _animateMarquee(int run) async {
     final textDirection = Directionality.of(context);
     await Future<void>.delayed(const Duration(seconds: 1));
+    var waitingForAttach = 0;
     while (mounted && run == _animationRun) {
       if (!_scrollController.hasClients ||
           _scrollController.position.maxScrollExtent <= 0) {
+        if (++waitingForAttach > 4) return;
         await Future<void>.delayed(const Duration(milliseconds: 250));
         continue;
       }
@@ -811,8 +808,8 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
       final maxScrollExtent = _scrollController.position.maxScrollExtent;
       final distance = painter.width + _gap;
       if (distance <= 0 || maxScrollExtent < distance) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-        continue;
+        // Text fits within viewport — stop polling until text/layout changes.
+        return;
       }
       final milliseconds = (distance * 18).clamp(2500, 12000).toInt();
       await _scrollController.animateTo(
@@ -941,10 +938,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _lastPaletteSource = source;
     final requestId = ++_paletteRequestId;
 
-    //BG Image
+    //BG Image (downscale to 256px before blurring to avoid full-res raster stalls)
     if (settings.blurPlayerBackground) {
       setState(() {
-        _blurImage = imageProviderForSource(source);
+        _blurImage = ResizeImage(imageProviderForSource(source), width: 256);
       });
       // When blurred artwork is used on desktop, the palette is only ever used
       // for mobile system-bar styling; skip CPU palette quantization on desktop.
@@ -1917,29 +1914,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     final itemCount = _queueDisplayItemCount(state);
     _saveVisibleAnchor(position, itemCount);
 
-    if (itemCount > 0) {
-      final visibleIndex = (offset / _desktopQueueItemExtent)
-          .floor()
-          .clamp(0, itemCount - 1)
-          .toInt();
-      final prefetchRows = _desktopQueueWindowSize ~/ 4;
-      if (visibleIndex < _desktopQueueWindowStart + prefetchRows ||
-          visibleIndex >= _desktopQueueWindowEnd - prefetchRows) {
-        final maxStart = math.max(0, itemCount - _desktopQueueWindowSize);
-        final nextStart = math.min(
-          maxStart,
-          math.max(0, visibleIndex - _desktopQueueWindowSize ~/ 2),
-        );
-        if (nextStart != _desktopQueueWindowStart) {
-          _desktopQueueWindowStart = nextStart;
-          _desktopQueueWindowEnd = math.min(
-            itemCount,
-            nextStart + _desktopQueueWindowSize,
-          );
-          setState(() {});
-        }
-      }
-    }
     _maybeLoadMore(direction);
   }
 
@@ -1963,15 +1937,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           _desktopQueueAnchorIndex = itemCount - 1;
           _desktopQueueAnchorOffset = 0;
         }
-        final maxWindowStart = math.max(0, itemCount - _desktopQueueWindowSize);
-        _desktopQueueWindowStart = math.min(
-          maxWindowStart,
-          math.max(0, _desktopQueueAnchorIndex - _desktopQueueWindowSize ~/ 2),
-        );
-        _desktopQueueWindowEnd = math.min(
-          itemCount,
-          _desktopQueueWindowStart + _desktopQueueWindowSize,
-        );
         savedOffset =
             _desktopQueueAnchorIndex * _desktopQueueItemExtent +
             _desktopQueueAnchorOffset;
@@ -2018,26 +1983,13 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     final state = _handler.queueState;
     if (state.queue.isEmpty || !_scrollController.hasClients) return;
     final queueIndex = state.queueIndex ?? 0;
-    final displayIndex = state.shuffleMode == AudioServiceShuffleMode.all
-        ? state.indices.indexOf(queueIndex)
-        : queueIndex;
+    final displayIndex = state.displayIndexOf(queueIndex);
     if (displayIndex < 0 || displayIndex >= state.queue.length) return;
 
-    final itemCount = _queueDisplayItemCount(state);
-    final maxStart = math.max(0, itemCount - _desktopQueueWindowSize);
-    _desktopQueueWindowStart = math.min(
-      maxStart,
-      math.max(0, displayIndex - _desktopQueueWindowSize ~/ 2),
-    );
-    _desktopQueueWindowEnd = math.min(
-      itemCount,
-      _desktopQueueWindowStart + _desktopQueueWindowSize,
-    );
     _desktopQueueAnchorIndex = displayIndex;
     _desktopQueueAnchorOffset = 0;
     _desktopQueueHasAnchor = true;
     _scheduleDesktopQueuePositionSave();
-    setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       final currentPosition = _scrollController.position;
@@ -2090,12 +2042,11 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     }
   }
 
-  final Expando<Track> _queueTrackCache = Expando<Track>('desktopQueueTrack');
   late final Stream<QueueState> _queueListStream = _handler.queueStateStream
       .distinct(
         (prev, next) =>
             identical(prev.queue, next.queue) &&
-            identical(prev.indices, next.indices) &&
+            identical(prev.shuffleIndices, next.shuffleIndices) &&
             prev.shuffleMode == next.shuffleMode &&
             prev.totalCount == next.totalCount,
       );
@@ -2111,19 +2062,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           final state = snapshot.data ?? _handler.queueState;
           final itemCount = _queueDisplayItemCount(state);
           final loadedItemCount = state.queue.length;
-          final maxWindowStart = math.max(
-            0,
-            itemCount - _desktopQueueWindowSize,
-          );
-          final windowStart = _desktopQueueWindowStart.clamp(0, maxWindowStart);
-          if (windowStart != _desktopQueueWindowStart) {
-            _desktopQueueWindowStart = windowStart;
-            _desktopQueueWindowEnd = math.min(
-              itemCount,
-              windowStart + _desktopQueueWindowSize,
-            );
-          }
-          final windowEnd = math.min(itemCount, _desktopQueueWindowEnd);
           _restoreQueueScrollOffsetWhenReady(state);
           final showPlatformBadges = _queueHasMixedPlatforms(state.queue);
           final canReorder = state.shuffleMode != AudioServiceShuffleMode.all;
@@ -2135,27 +2073,20 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                 controller: _scrollController,
                 builder: (context, controller, physics, _) {
                   Widget buildQueueItem(int localIndex) {
-                    if (localIndex < windowStart ||
-                        localIndex >= windowEnd ||
-                        localIndex >= loadedItemCount) {
+                    if (localIndex >= loadedItemCount) {
                       return SizedBox(
                         key: ValueKey('queue-placeholder:$localIndex'),
                         height: _desktopQueueItemExtent,
                       );
                     }
-                    final displayIndex = localIndex;
-                    final queueIndex =
-                        state.shuffleMode == AudioServiceShuffleMode.all &&
-                            displayIndex < state.indices.length
-                        ? state.indices[displayIndex]
-                        : displayIndex;
+                    final queueIndex = state.queueIndexAt(localIndex);
                     final item = state.queue[queueIndex];
-                    final track = _queueTrackCache[item] ??=
+                    final track = _sharedQueueTrackCache[item] ??=
                         Track.fromMediaItem(item);
                     final removeFromQueueOption = ListTile(
                       title: Text('Remove from queue'.i18n),
                       leading: const Icon(Icons.remove_circle_outline),
-                      onTap: () => _handler.removeQueueItem(item),
+                      onTap: () => _handler.removeQueueItemAt(queueIndex),
                     );
                     final trailing = isCompact
                         ? Builder(
@@ -2196,7 +2127,7 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                         : IconButton(
                             tooltip: 'Remove from queue'.i18n,
                             icon: const Icon(Icons.close),
-                            onPressed: () => _handler.removeQueueItem(item),
+                            onPressed: () => _handler.removeQueueItemAt(queueIndex),
                           );
                     return TrackTile(
                       track,
@@ -4064,9 +3995,7 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
   void _scrollToCurrentItem() {
     final queueState = audioHandler.queueState;
     final currentIndex = queueState.queueIndex ?? 0;
-    final displayIndex = queueState.shuffleMode == AudioServiceShuffleMode.all
-        ? queueState.indices.indexOf(currentIndex)
-        : currentIndex;
+    final displayIndex = queueState.displayIndexOf(currentIndex);
     final targetIndex = displayIndex < 0 ? currentIndex : displayIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
@@ -4115,12 +4044,8 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
     }
   }
 
-  int _queueIndexAt(int displayIndex, QueueState queueState) {
-    if (queueState.shuffleMode != AudioServiceShuffleMode.all) {
-      return displayIndex;
-    }
-    return queueState.indices[displayIndex];
-  }
+  int _queueIndexAt(int displayIndex, QueueState queueState) =>
+      queueState.queueIndexAt(displayIndex);
 
   @override
   Widget build(BuildContext context) {
@@ -4140,7 +4065,8 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
       }
       final queueIndex = _queueIndexAt(index, queueState);
       final mediaItem = queueState.queue[queueIndex];
-      final track = Track.fromMediaItem(mediaItem);
+      final track = _sharedQueueTrackCache[mediaItem] ??=
+          Track.fromMediaItem(mediaItem);
       return TrackTile(
         track,
         showPlatformBadge: showPlatformBadges,
@@ -4152,7 +4078,7 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
         trailing: IconButton(
           icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
           onPressed: () async {
-            await audioHandler.removeQueueItem(mediaItem);
+            await audioHandler.removeQueueItemAt(queueIndex);
           },
         ),
       );
@@ -4303,7 +4229,8 @@ class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
           itemCount: itemCount,
           itemBuilder: (context, index) {
             final mediaItem = queueState.queue[index];
-            final track = Track.fromMediaItem(mediaItem);
+            final track = _sharedQueueTrackCache[mediaItem] ??=
+                Track.fromMediaItem(mediaItem);
             return TrackTile(
               track,
               showPlatformBadge: showPlatformBadges,
@@ -4311,11 +4238,11 @@ class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
                 await audioHandler.skipToQueueItem(index);
                 if (context.mounted) Navigator.of(context).pop();
               },
-              key: Key(mediaItem.id),
+              key: Key('${mediaItem.id}:$index'),
               trailing: IconButton(
                 icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
                 onPressed: () async {
-                  await audioHandler.removeQueueItem(mediaItem);
+                  await audioHandler.removeQueueItemAt(index);
                 },
               ),
             );

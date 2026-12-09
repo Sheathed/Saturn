@@ -1646,14 +1646,32 @@ class DownloadManager {
     return track;
   }
 
+  final Set<String> _verifiedOfflineTrackKeys = <String>{};
+
   /// Recreates the offline-library row when playback finds a downloaded file
   /// whose metadata row was lost (for example after an interrupted upgrade).
   Future<void> recoverOfflineTrackMetadata(Track track) async {
     final id = track.id;
     if (id == null || id.isEmpty) return;
+    final key = '${track.platformId}:$id';
+    if (_verifiedOfflineTrackKeys.contains(key)) return;
     if (_initFuture != null) await _initFuture;
     final database = db;
     if (database == null) return;
+
+    // Fast-path: if the track is already marked offline in SQLite, avoid
+    // rewriting the DB and rebuilding every offline container on queue loads.
+    final existing = await database.query(
+      _offlineTable(track.platformId, 'Tracks'),
+      columns: ['id'],
+      where: 'id = ? AND offline = 1',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      _verifiedOfflineTrackKeys.add(key);
+      return;
+    }
 
     final batch = database.batch();
     await _addTrackToDB(batch, track, false, downloaded: true);
@@ -1664,13 +1682,14 @@ class DownloadManager {
       where: 'id = ?',
       whereArgs: [id],
     );
-    _offlineTrackCache.remove('${track.platformId}:$id');
+    _verifiedOfflineTrackKeys.add(key);
+    _offlineTrackCache.remove(key);
     if (_localPlaylistManagerInitialized) {
       await _refreshOfflineContainers(track.platformId);
     }
     _offlineLibraryChanged.add(null);
     _downloadLog?.log(
-      '[DownloadManager] Recovered offline track metadata for ${track.platformId}:$id',
+      '[DownloadManager] Recovered offline track metadata for $key',
     );
   }
 

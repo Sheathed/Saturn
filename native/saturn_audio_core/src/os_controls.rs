@@ -567,9 +567,8 @@ mod linux_mpris {
     impl Drop for OsMediaControls {
         fn drop(&mut self) {
             self.stop_flag.store(true, Ordering::Release);
-            if let Some(handle) = self.worker.take() {
-                let _ = handle.join();
-            }
+            // Detach instead of blocking the UI thread for up to 150ms in `join()`.
+            let _ = self.worker.take();
         }
     }
 }

@@ -149,6 +149,7 @@ class _HomePageScreenState extends State<HomePageScreen> {
     //Load local
     try {
       HomePage hp = await HomePage().load();
+      if (!mounted) return;
       setState(() => _homePage = hp);
     } catch (e) {
       if (kDebugMode) {
@@ -366,9 +367,7 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
 
   @override
   void dispose() {
-    if (widget.section.layout == HomePageSectionLayout.QUICK_ACCESS) {
-      _quickAccessListenable?.removeListener(_onPinRevisionChanged);
-    }
+    _quickAccessListenable?.removeListener(_onPinRevisionChanged);
     _scrollController.dispose();
     super.dispose();
   }

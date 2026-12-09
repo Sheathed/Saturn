@@ -20,20 +20,24 @@ String get appTitle {
   }
 }
 
+Future<Directory>? _cachedFlavorSupportDirectory;
+
 /// Returns Saturn's flavor-isolated app data directory.
 ///
 /// Stable keeps the historical directory so existing installs continue to
 /// use their current settings, database, and downloads. Canary and dev get
 /// dedicated subdirectories on every desktop platform.
-Future<Directory> getFlavorSupportDirectory() async {
-  final base = await getApplicationSupportDirectory();
-  final directory = appBuildFlavor == 'stable'
-      ? base
-      : Directory(p.join(base.path, 'flavors', appBuildFlavor));
-  if (!await directory.exists()) {
-    await directory.create(recursive: true);
-  }
-  return directory;
+Future<Directory> getFlavorSupportDirectory() {
+  return _cachedFlavorSupportDirectory ??= () async {
+    final base = await getApplicationSupportDirectory();
+    final directory = appBuildFlavor == 'stable'
+        ? base
+        : Directory(p.join(base.path, 'flavors', appBuildFlavor));
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+    return directory;
+  }();
 }
 
 /// Flavor-specific database directory.

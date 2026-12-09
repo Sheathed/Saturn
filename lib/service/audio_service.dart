@@ -245,6 +245,7 @@ class AudioPlayerHandler {
 
   DateTime? _currentTrackStartTime;
   int _currentTrackListenedSeconds = 0;
+  String? _lastThresholdHistoryTrackId;
   int _currentTrackSeekCount = 0;
   int _currentTrackPauseCount = 0;
   String? _currentTrackStreamId;
@@ -255,6 +256,7 @@ class AudioPlayerHandler {
   void _startListenSession() {
     _currentTrackStartTime = DateTime.now();
     _currentTrackListenedSeconds = 0;
+    _lastThresholdHistoryTrackId = null;
     _currentTrackSeekCount = 0;
     _currentTrackPauseCount = 0;
     String hex(int len) => List.generate(
@@ -705,7 +707,6 @@ class AudioPlayerHandler {
               }
               await output.writeAsBytes(
                 png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
-                flush: true,
               );
             } finally {
               squareImage.dispose();
@@ -1263,7 +1264,7 @@ class AudioPlayerHandler {
     _player.durationStream.listen((playerDuration) {
       if (isRadioItem(mediaItem.value)) return;
       final playerIndex = _player.currentIndex;
-      final sourceTag = _player.sequenceState.currentSource?.tag;
+      final sourceTag = _player.audioSource?.tag;
       final current = mediaItem.value;
       if (sourceTag is MediaItem) {
         if (current == null || sourceTag.id != current.id) return;
@@ -1358,7 +1359,10 @@ class AudioPlayerHandler {
       // Last.fm scrobbling separate from that, and submit once the configured
       // percentage of the track has actually been listened to.
       final activeItem = mediaItem.value;
-      if (activeItem != null && _lastFmScrobbleThresholdReached(activeItem)) {
+      if (activeItem != null &&
+          _lastThresholdHistoryTrackId != activeItem.id &&
+          _lastFmScrobbleThresholdReached(activeItem)) {
+        _lastThresholdHistoryTrackId = activeItem.id;
         unawaited(_addToHistory(activeItem));
       }
 
@@ -2096,20 +2100,48 @@ class AudioPlayerHandler {
         _preShuffleQueue = null;
         _queueShuffled = false;
       }
-      queue.add(List.unmodifiable(currentQueue));
-      playbackState.add(playbackState.value.copyWith(queueIndex: currentIndex));
       if (_player.audioSource != null) {
-        await _player.setAudioSources(
-          await _itemsToSources(currentQueue),
-          initialIndex: currentIndex,
-          initialPosition: _player.position,
-        );
-        queue.add(List.unmodifiable(currentQueue));
+        // Reuse already-built SaturnAudioSources in O(N) without re-running
+        // file I/O, DB checks, or interrupting Deck A playback.
+        final existingById = <String, SaturnAudioSource>{
+          for (final s in _player.audioSources) s.tag.id: s,
+        };
+        final missing = <MediaItem>[];
+        for (final item in currentQueue) {
+          if (!existingById.containsKey(item.id)) {
+            missing.add(item);
+          }
+        }
+        if (missing.isNotEmpty) {
+          final built = await _itemsToSources(missing);
+          for (final s in built) {
+            existingById[s.tag.id] = s;
+          }
+        }
+        final reorderedSources = [
+          for (final item in currentQueue) ?existingById[item.id],
+        ];
+        _rearranging = true;
+        try {
+          await _player.reorderSourcesKeepingCurrent(
+            reorderedSources,
+            currentIndex: currentIndex,
+          );
+        } finally {
+          _rearranging = false;
+        }
       }
+      queue.add(List.unmodifiable(currentQueue));
     }
 
     _updateShuffleIndices();
-    playbackState.add(playbackState.value.copyWith(shuffleMode: shuffleMode));
+    playbackState.add(
+      playbackState.value.copyWith(
+        queueIndex: currentIndex,
+        shuffleMode: shuffleMode,
+      ),
+    );
+    unawaited(_saveQueueToFile());
   }
 
   void _updateShuffleIndices() {
@@ -4771,13 +4803,14 @@ class AudioPlayerHandler {
     }
     if (!results.any((result) => result != ConnectivityResult.none)) return;
     _flushingPendingListenLogs = true;
+    var flushedAny = false;
     try {
       while (cache.pendingListenLogs.isNotEmpty && !settings.offlineMode) {
         final record = cache.pendingListenLogs.first;
         try {
           await _sendListenLog(record);
           cache.pendingListenLogs.removeAt(0);
-          await cache.save();
+          flushedAny = true;
         } catch (error, stack) {
           Logger.root.warning(
             'Could not submit queued listen log; will retry later: $error',
@@ -4788,6 +4821,9 @@ class AudioPlayerHandler {
         }
       }
     } finally {
+      if (flushedAny) {
+        await cache.save();
+      }
       _flushingPendingListenLogs = false;
     }
   }
@@ -4876,6 +4912,22 @@ class QueueState {
   List<int> get indices =>
       shuffleIndices ?? List.generate(queue.length, (i) => i);
 
+  int queueIndexAt(int displayIndex) {
+    final shuffled = shuffleIndices;
+    if (shuffled != null && displayIndex >= 0 && displayIndex < shuffled.length) {
+      return shuffled[displayIndex];
+    }
+    return displayIndex;
+  }
+
+  int displayIndexOf(int targetQueueIndex) {
+    final shuffled = shuffleIndices;
+    if (shuffled != null) {
+      return shuffled.indexOf(targetQueueIndex);
+    }
+    return targetQueueIndex;
+  }
+
   int get currentOrderIndex {
     final current = queueIndex ?? 0;
     final shuffled = shuffleIndices;
@@ -4887,7 +4939,8 @@ class QueueState {
 
   bool get hasNext =>
       repeatMode != AudioServiceRepeatMode.none ||
-      (currentOrderIndex >= 0 && currentOrderIndex + 1 < indices.length) ||
+      (currentOrderIndex >= 0 &&
+          currentOrderIndex + 1 < (shuffleIndices?.length ?? queue.length)) ||
       canLoadMore;
 
   @override

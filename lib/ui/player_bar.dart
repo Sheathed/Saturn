@@ -83,11 +83,15 @@ class PlayerBarState extends State<PlayerBar> {
     _lastPaletteSource = source;
     final requestId = ++_paletteRequestId;
 
-    // Load image for blur background
+    // Load downscaled image for blur background (avoids decoding 1000px+ art
+    // just to apply a sigma-20 Gaussian blur).
     if (settings.blurPlayerBackground) {
       setState(() {
-        _blurImage = imageProviderForSource(source);
+        _blurImage = ResizeImage(imageProviderForSource(source), width: 256);
       });
+      // _bgGradient is only rendered when !settings.blurPlayerBackground, so
+      // skip expensive PaletteGeneratorMaster quantization here.
+      return;
     }
 
     // Generate a color palette from the image

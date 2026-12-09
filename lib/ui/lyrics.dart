@@ -1640,7 +1640,10 @@ class _LyricsScreenState extends State<LyricsScreen>
         '';
     if (artUrl.isEmpty) return;
 
-    final imageProvider = CachedNetworkImageProvider(artUrl);
+    final imageProvider = ResizeImage(
+      CachedNetworkImageProvider(artUrl),
+      width: 256,
+    );
 
     if (settings.themeAdditonalItems && settings.blurPlayerBackground) {
       if (mounted) {
@@ -1657,12 +1660,13 @@ class _LyricsScreenState extends State<LyricsScreen>
       if (!mounted) return;
 
       if (settings.themeAdditonalItems && settings.blurPlayerBackground) {
+        final bg = settings.themeData.scaffoldBackgroundColor;
         SystemChrome.setSystemUIOverlayStyle(
           SystemUiOverlayStyle(
             statusBarColor: dominantColor.withValues(alpha: 0.25),
             systemNavigationBarColor: Color.alphaBlend(
               dominantColor.withValues(alpha: 0.25),
-              scaffoldBackgroundColor,
+              bg,
             ),
           ),
         );

@@ -171,6 +171,9 @@ fn open_discord_socket() -> io::Result<UnixStream> {
         "",
         "app/com.discordapp.Discord",
         "app/com.discordapp.DiscordCanary",
+        "app/com.discordapp.DiscordPTB",
+        "app/dev.vencord.Vesktop",
+        "app/io.github.equicord.equibop",
         "snap.discord",
         "snap.discord-canary",
     ];

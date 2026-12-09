@@ -15,10 +15,12 @@ class RPCTimestamps {
 
   const RPCTimestamps({this.start, this.end});
 
+  static int _toUnixSeconds(int ts) => ts > 100000000000 ? ts ~/ 1000 : ts;
+
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{};
-    if (start != null) map['start'] = start;
-    if (end != null) map['end'] = end;
+    if (start != null) map['start'] = _toUnixSeconds(start!);
+    if (end != null) map['end'] = _toUnixSeconds(end!);
     return map;
   }
 }

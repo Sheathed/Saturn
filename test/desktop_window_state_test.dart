@@ -27,8 +27,17 @@ void main() {
     state.setAppLifecycleState(AppLifecycleState.hidden);
     expect(state.isRenderingActive, isFalse);
 
-    // Unfocused (inactive) desktop windows should still render if visible.
+    // Unfocused (inactive) desktop windows pause animations and periodic UI ticks.
     state.setAppLifecycleState(AppLifecycleState.inactive);
+    expect(state.isRenderingActive, isFalse);
+
+    state.setAppLifecycleState(AppLifecycleState.resumed);
+    expect(state.isRenderingActive, isTrue);
+
+    state.setRenderingStateForTesting(unfocused: true);
+    expect(state.isRenderingActive, isFalse);
+
+    state.setRenderingStateForTesting(unfocused: false);
     expect(state.isRenderingActive, isTrue);
 
     state.setAppLifecycleState(AppLifecycleState.paused);

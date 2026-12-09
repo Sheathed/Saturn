@@ -23,6 +23,7 @@ class DesktopWindowState {
   bool _maximized = false;
   bool _minimized = false;
   bool _occluded = false;
+  bool _unfocused = false;
   bool _lifecycleHidden = false;
   bool _restoring = false;
   bool _initialized = false;
@@ -40,7 +41,8 @@ class DesktopWindowState {
   bool get isRenderingActive => _renderingActive.value;
 
   void _updateRenderingActive() {
-    final active = !_minimized && !_occluded && !_lifecycleHidden;
+    final active =
+        !_minimized && !_occluded && !_unfocused && !_lifecycleHidden;
     if (_renderingActive.value != active) {
       _renderingActive.value = active;
     }
@@ -56,9 +58,10 @@ class DesktopWindowState {
         _lifecycleHidden = false;
         _minimized = false;
         _occluded = false;
+        _unfocused = false;
       case AppLifecycleState.inactive:
-        // Keep rendering while unfocused but still visible side-by-side.
-        _lifecycleHidden = false;
+        // Pause animations, animated covers, and periodic UI ticks when unfocused.
+        _unfocused = true;
     }
     _updateRenderingActive();
   }
@@ -66,6 +69,7 @@ class DesktopWindowState {
   void markVisible() {
     _minimized = false;
     _occluded = false;
+    _unfocused = false;
     _lifecycleHidden = false;
     _updateRenderingActive();
   }
@@ -74,10 +78,12 @@ class DesktopWindowState {
   void setRenderingStateForTesting({
     bool? minimized,
     bool? occluded,
+    bool? unfocused,
     bool? lifecycleHidden,
   }) {
     if (minimized != null) _minimized = minimized;
     if (occluded != null) _occluded = occluded;
+    if (unfocused != null) _unfocused = unfocused;
     if (lifecycleHidden != null) _lifecycleHidden = lifecycleHidden;
     _updateRenderingActive();
   }
@@ -161,6 +167,10 @@ class DesktopWindowState {
       case WindowFocusedEvent():
         _minimized = false;
         _occluded = false;
+        _unfocused = false;
+        _updateRenderingActive();
+      case WindowBlurredEvent():
+        _unfocused = true;
         _updateRenderingActive();
       case WindowOcclusionChangedEvent(:final occlusionState):
         _occluded = occlusionState == WindowOcclusionState.occluded;

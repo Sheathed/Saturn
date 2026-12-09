@@ -1524,25 +1524,30 @@ class _DesktopRepeatButtonState extends State<_DesktopRepeatButton> {
 
   @override
   Widget build(BuildContext context) {
-    final mode = _handler.getLoopMode();
-    final isRepeating = mode != LoopMode.off;
-    return IconButton(
-      tooltip: mode == LoopMode.one
-          ? 'Repeat one'.i18n
-          : isRepeating
-          ? 'Repeat'.i18n
-          : 'Repeat off'.i18n,
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 36),
-      color: isRepeating ? Theme.of(context).colorScheme.primary : null,
-      icon: Icon(
-        mode == LoopMode.one ? Icons.repeat_one : Icons.repeat,
-        size: 22,
-      ),
-      onPressed: () async {
-        await _handler.changeRepeat();
-        if (mounted) setState(() {});
+    return StreamBuilder<AudioServiceRepeatMode>(
+      stream: _handler.playbackState.map((s) => s.repeatMode).distinct(),
+      initialData: _handler.playbackState.value.repeatMode,
+      builder: (context, snapshot) {
+        final mode = _handler.getLoopMode();
+        final isRepeating = mode != LoopMode.off;
+        return IconButton(
+          tooltip: mode == LoopMode.one
+              ? 'Repeat one'.i18n
+              : isRepeating
+              ? 'Repeat'.i18n
+              : 'Repeat off'.i18n,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 32, height: 36),
+          color: isRepeating ? Theme.of(context).colorScheme.primary : null,
+          icon: Icon(
+            mode == LoopMode.one ? Icons.repeat_one : Icons.repeat,
+            size: 22,
+          ),
+          onPressed: () async {
+            await _handler.changeRepeat();
+          },
+        );
       },
     );
   }
@@ -3277,11 +3282,17 @@ class _RepeatButtonState extends State<RepeatButton> {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: repeatIcon,
-      onPressed: () async {
-        await GetIt.I<AudioPlayerHandler>().changeRepeat();
-        setState(() {});
+    final handler = GetIt.I<AudioPlayerHandler>();
+    return StreamBuilder<AudioServiceRepeatMode>(
+      stream: handler.playbackState.map((s) => s.repeatMode).distinct(),
+      initialData: handler.playbackState.value.repeatMode,
+      builder: (context, snapshot) {
+        return IconButton(
+          icon: repeatIcon,
+          onPressed: () async {
+            await handler.changeRepeat();
+          },
+        );
       },
     );
   }

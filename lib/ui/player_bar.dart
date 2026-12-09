@@ -437,8 +437,9 @@ class PlayerBarState extends State<PlayerBar> {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     children: [
+                      // Left: artwork + title/artist (flex 1 so center stays truly centered)
                       Expanded(
-                        flex: 4,
+                        flex: 1,
                         child: Row(
                           children: [
                             ClipRRect(
@@ -455,90 +456,90 @@ class PlayerBarState extends State<PlayerBar> {
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Row(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          item.displayTitle ?? '',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 15),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          item.displaySubtitle ?? '',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: foreground.withValues(
-                                              alpha: 0.82,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                  Text(
+                                    item.displayTitle ?? '',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 15),
                                   ),
-                                  _DesktopPlayerFavoriteButton(
-                                    key: ValueKey(
-                                      '${item.id}:${item.extras?['radioTrackId']}',
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    item.displaySubtitle ?? '',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: foreground.withValues(alpha: 0.82),
                                     ),
-                                    item: item,
                                   ),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
                           ],
                         ),
                       ),
-                      Expanded(
-                        flex: 3,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (!transport)
-                              PrevNextButton(iconSize, prev: true),
-                            PlayPauseButton(iconSize),
-                            if (!transport) PrevNextButton(iconSize),
-                          ],
-                        ),
+                      // Center: transport controls with favorite directly to the right of skip
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (!transport) PrevNextButton(iconSize, prev: true),
+                          PlayPauseButton(iconSize),
+                          if (!transport) PrevNextButton(iconSize),
+                          const SizedBox(width: 4),
+                          _DesktopPlayerFavoriteButton(
+                            key: ValueKey(
+                              '${item.id}:${item.extras?['radioTrackId']}',
+                            ),
+                            item: item,
+                          ),
+                        ],
                       ),
+                      // Right: elapsed / total duration, quality badge, and volume
                       Expanded(
-                        flex: 2,
+                        flex: 1,
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisAlignment: MainAxisAlignment.end,
                           children: [
+                            const SizedBox(width: 8),
                             if (!transport) ...[
                               PlaybackTickBuilder(
                                 audioHandler: audioHandler,
                                 interval: const Duration(milliseconds: 500),
                                 builder: (context) {
+                                  final pos = _formatPosition(
+                                    audioHandler.player.position,
+                                  );
+                                  final dur = audioHandler.effectiveDuration;
+                                  final label =
+                                      dur != null && dur > Duration.zero
+                                          ? '$pos / ${_formatPosition(dur)}'
+                                          : pos;
                                   return Text(
-                                    _formatPosition(
-                                      audioHandler.player.position,
-                                    ),
-                                    style: const TextStyle(
-                                      fontFeatures: [
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: foreground.withValues(alpha: 0.88),
+                                      fontFeatures: const [
                                         FontFeature.tabularFigures(),
                                       ],
-                                    ).copyWith(color: foreground),
+                                    ),
                                   );
                                 },
                               ),
                               const SizedBox(width: 12),
                             ],
                             const Flexible(child: QualityInfoWidget()),
+                            const SizedBox(width: 12),
+                            const DesktopVolumeControl(),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      const DesktopVolumeControl(),
                     ],
                   ),
                 ),

@@ -2490,6 +2490,7 @@ class AudioPlayerHandler {
           extras['loudnessDb'] = direct.loudnessDb;
         }
         final updated = mediaItem.copyWith(extras: extras);
+        _syncResolvedQualityMetadata(updated);
         return PlatformAudioSourceFactory.forUri(
           Uri.parse(direct.url),
           updated,
@@ -2517,6 +2518,7 @@ class AudioPlayerHandler {
           extras['loudnessDb'] = lufs.toDouble();
         }
         final updated = mediaItem.copyWith(extras: extras);
+        _syncResolvedQualityMetadata(updated);
         return SaturnAudioSource(
           uri: parsedUri,
           tag: updated,
@@ -2781,7 +2783,32 @@ class AudioPlayerHandler {
     return null;
   }
 
+  void _syncResolvedQualityMetadata(MediaItem updated) {
+    if (currentIndex >= 0 &&
+        currentIndex < currentQueue.length &&
+        currentQueue[currentIndex].id == updated.id) {
+      final mergedExtras = Map<String, dynamic>.from(
+        currentQueue[currentIndex].extras ?? {},
+      );
+      if (updated.extras?['qualityFormat'] != null) {
+        mergedExtras['qualityFormat'] = updated.extras!['qualityFormat'];
+      }
+      if (updated.extras?['qualityBitrate'] != null) {
+        mergedExtras['qualityBitrate'] = updated.extras!['qualityBitrate'];
+      }
+      if (updated.extras?['loudnessDb'] != null) {
+        mergedExtras['loudnessDb'] = updated.extras!['loudnessDb'];
+      }
+      final merged = currentQueue[currentIndex].copyWith(extras: mergedExtras);
+      currentQueue[currentIndex] = merged;
+      _publishMediaItem(merged);
+    }
+  }
+
   Future<int> _preferredQualityCode() async {
+    if (kIsWeb) {
+      return settings.getQualityInt(settings.wifiQuality);
+    }
     var quality = settings.mobileQuality;
     final connectivity = await Connectivity().checkConnectivity();
     if (connectivity.contains(ConnectivityResult.wifi) ||

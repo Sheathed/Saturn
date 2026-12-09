@@ -20,9 +20,9 @@ class Fluttertoast {
     }
   }
 
-  /// Check if running on desktop platform
+  /// Check if running on desktop or web platform (both use FToast overlay pill)
   static bool _isDesktop() {
-    if (kIsWeb) return false;
+    if (kIsWeb) return true;
     return Platform.isWindows || Platform.isLinux || Platform.isMacOS;
   }
 

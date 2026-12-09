@@ -927,6 +927,7 @@ String? _displayArtworkSource(MediaItem? item) {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  static bool _screenUtilInitialized = false;
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
   LinearGradient? _bgGradient;
   StreamSubscription? _mediaItemSub;
@@ -1133,14 +1134,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           constraints.maxWidth >= 900 &&
                           constraints.maxHeight >= 600;
                       if (useDesktopLayout) {
+                        if (!_screenUtilInitialized) {
+                          ScreenUtil.init(context, minTextAdapt: true);
+                          _screenUtilInitialized = true;
+                        }
                         // Non-const so title/artist/actions refresh on track
                         // change, while const BigAlbumArt & _DesktopPlayerTabs
                         // stay mounted without rebuilding.
                         // ignore: prefer_const_constructors
                         return PlayerScreenDesktop();
                       }
-                      // Responsive ScreenUtil metrics are only used by mobile/compact layouts.
+                      // Responsive ScreenUtil metrics are used by mobile/compact layouts.
                       ScreenUtil.init(context, minTextAdapt: true);
+                      _screenUtilInitialized = true;
                       // The player can be hosted in a route or dialog whose
                       // constraints do not match the actual desktop window.
                       // Use the window aspect ratio so compact but wide

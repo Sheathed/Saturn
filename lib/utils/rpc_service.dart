@@ -142,7 +142,8 @@ class DiscordRPCService {
             platformName != null
                 ? (album.isEmpty ? platformName : '$album on $platformName')
                 : (album.isEmpty ? null : album),
-        smallImage: 'small',
+        smallImage:
+            'https://cdn.discordapp.com/app-assets/$_applicationId/1274666303168188476.png',
         smallText: '$appTitle v$_cachedAppVersion',
       ),
       buttons: [

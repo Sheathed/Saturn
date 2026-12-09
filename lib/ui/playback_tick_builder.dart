@@ -67,15 +67,13 @@ class _PlaybackTickBuilderState extends State<PlaybackTickBuilder> {
           prev.processingState != state.processingState ||
           prev.queueIndex != state.queueIndex ||
           (!state.playing && prev.updatePosition != state.updatePosition);
-      if (meaningfulChange &&
-          mounted &&
-          DesktopWindowState.instance.isRenderingActive) {
+      if (meaningfulChange && mounted) {
         setState(() {});
       }
     });
     _mediaItemSub = handler.mediaItem.listen((_) {
       _syncTimer();
-      if (mounted && DesktopWindowState.instance.isRenderingActive) {
+      if (mounted) {
         setState(() {});
       }
     });

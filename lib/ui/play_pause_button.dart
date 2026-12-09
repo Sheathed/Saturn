@@ -60,7 +60,9 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
             (playing ||
                 processingState == AudioProcessingState.ready ||
                 processingState == AudioProcessingState.idle)) {
-          if (playing) {
+          if (!TickerMode.of(context)) {
+            _controller.value = playing ? 1.0 : 0.0;
+          } else if (playing) {
             _controller.forward();
           } else {
             _controller.reverse();

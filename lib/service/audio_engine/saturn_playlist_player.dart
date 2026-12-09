@@ -143,8 +143,9 @@ class SaturnPlaylistPlayer {
           _currentIndex = nextIdx;
           _currentIndexSubject.add(_currentIndex);
           unawaited(
-            engine.setTrack(_sources[nextIdx], autoPlay: true).then((_) {
-              return _syncNextDeck();
+            _resolveFreshSource(nextIdx).then((fresh) async {
+              await engine.setTrack(fresh, autoPlay: true);
+              await _syncNextDeck();
             }),
           );
         } else {
@@ -331,7 +332,10 @@ class SaturnPlaylistPlayer {
       } else if (index == _currentIndex!) {
         _currentIndex = _currentIndex!.clamp(0, _sources.length - 1);
         _currentIndexSubject.add(_currentIndex);
-        await engine.setTrack(_sources[_currentIndex!], autoPlay: playing);
+        if (_deckLoaded) {
+          final fresh = await _resolveFreshSource(_currentIndex!);
+          await engine.setTrack(fresh, autoPlay: playing);
+        }
       }
     }
     await _syncNextDeck();

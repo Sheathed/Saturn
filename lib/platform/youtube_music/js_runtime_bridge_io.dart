@@ -12,6 +12,12 @@ String _evalInWorkerIsolate(int handleAddress, String code) {
   return ffi.evalJs(Pointer<Void>.fromAddress(handleAddress), code);
 }
 
+/// Top-level helper so the closure passed to [Isolate.run] captures only
+/// sendable primitives (`int` and `String`), never `this`.
+Future<String> _runEvalInIsolate(int handleAddress, String code) {
+  return Isolate.run(() => _evalInWorkerIsolate(handleAddress, code));
+}
+
 /// Embedded ES2023 JavaScript runtime backed by QuickJS-NG in `saturn_audio_core`.
 ///
 /// Runs evaluation off the Flutter UI isolate via [Isolate.run] while keeping
@@ -42,8 +48,9 @@ class PlatformJsRuntime {
       if (_closed) throw StateError('JavaScript runtime is closed');
       final handle = _ensureHandle();
       final address = handle.address;
-      return Isolate.run(
-        () => _evalInWorkerIsolate(address, code),
+      return _runEvalInIsolate(
+        address,
+        code,
       ).timeout(const Duration(seconds: 22));
     });
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});

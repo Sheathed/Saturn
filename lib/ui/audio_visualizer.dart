@@ -3,13 +3,15 @@ import 'package:flutter/scheduler.dart';
 import 'package:get_it/get_it.dart';
 
 import '../service/audio_service.dart';
+import '../utils/desktop_window_state.dart';
 
 /// Real-time 60fps audio spectrum visualizer powered by `saturn_audio_core`'s
 /// lock-free 1024-sample Hann-windowed FFT ring buffer.
 ///
-/// Automatically pauses its [Ticker] whenever audio is paused or the widget is
-/// offscreen so idle GPU/CPU usage stays at 0.000 ms/s.
-class SaturnAudioVisualizer extends StatefulWidget {
+/// Stays animating while the window is visible (even unfocused on a second
+/// monitor), and automatically pauses its [Ticker] whenever audio is paused or
+/// the window is minimized/occluded so idle GPU stays at 0.000 ms/s.
+class SaturnAudioVisualizer extends StatelessWidget {
   final int bandCount;
   final double height;
   final Color? color;
@@ -26,10 +28,46 @@ class SaturnAudioVisualizer extends StatefulWidget {
   });
 
   @override
-  State<SaturnAudioVisualizer> createState() => _SaturnAudioVisualizerState();
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: DesktopWindowState.instance.renderingActive,
+      builder: (context, visible, _) {
+        return TickerMode(
+          enabled: visible,
+          child: _SaturnAudioVisualizerView(
+            bandCount: bandCount,
+            height: height,
+            color: color,
+            barSpacing: barSpacing,
+            borderRadius: borderRadius,
+          ),
+        );
+      },
+    );
+  }
 }
 
-class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
+class _SaturnAudioVisualizerView extends StatefulWidget {
+  final int bandCount;
+  final double height;
+  final Color? color;
+  final double barSpacing;
+  final double borderRadius;
+
+  const _SaturnAudioVisualizerView({
+    required this.bandCount,
+    required this.height,
+    this.color,
+    required this.barSpacing,
+    required this.borderRadius,
+  });
+
+  @override
+  State<_SaturnAudioVisualizerView> createState() =>
+      _SaturnAudioVisualizerViewState();
+}
+
+class _SaturnAudioVisualizerViewState extends State<_SaturnAudioVisualizerView>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   List<double> _bands = const [];

@@ -605,6 +605,7 @@ class _VisualizerPainter extends CustomPainter {
         );
       }
       topPath.lineTo(topPts.last.dx, topPts.last.dy);
+      topPath.lineTo(botPts.last.dx, botPts.last.dy);
       for (int i = botPts.length - 1; i >= 1; i--) {
         final cur = botPts[i];
         final prev = botPts[i - 1];

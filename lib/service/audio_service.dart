@@ -607,6 +607,10 @@ class AudioPlayerHandler {
     int generation,
   ) async {
     try {
+      // Debounce rapid multi-track queue jumps so we don't PNG-encode skipped
+      // intermediate covers on the UI isolate.
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      if (generation != _publishedMediaGeneration) return;
       final sourceUri = item.artUri!;
       final cacheKey = sourceUri.toString();
       final cropRequest = _croppedArtworkUris.putIfAbsent(
@@ -696,10 +700,10 @@ class AudioPlayerHandler {
             canvas.drawImageRect(
               sourceImage,
               sourceRect,
-              ui.Rect.fromLTWH(0, 0, 512, 512),
-              ui.Paint()..filterQuality = ui.FilterQuality.high,
+              ui.Rect.fromLTWH(0, 0, 256, 256),
+              ui.Paint()..filterQuality = ui.FilterQuality.medium,
             );
-            final squareImage = await recorder.endRecording().toImage(512, 512);
+            final squareImage = await recorder.endRecording().toImage(256, 256);
             try {
               final png = await squareImage.toByteData(
                 format: ui.ImageByteFormat.png,

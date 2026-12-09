@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import Network
 import UIKit
@@ -7,6 +8,7 @@ import WebKit
 @objc class AppDelegate: FlutterAppDelegate {
   private var proxyChannel: FlutterMethodChannel?
   private var formFactorChannel: FlutterMethodChannel?
+  private var iosAudioSessionChannel: FlutterMethodChannel?
 
   override func application(
     _ application: UIApplication,
@@ -60,6 +62,28 @@ import WebKit
         proxy.excludedDomains = ["localhost", "127.0.0.1", "::1"]
         WKWebsiteDataStore.default().proxyConfigurations = [proxy]
         result(nil)
+      }
+      iosAudioSessionChannel = FlutterMethodChannel(
+        name: "s.s.saturn/ios_audio_session",
+        binaryMessenger: controller.binaryMessenger
+      )
+      iosAudioSessionChannel?.setMethodCallHandler { call, result in
+        let session = AVAudioSession.sharedInstance()
+        do {
+          if call.method == "activate" {
+            // Long-form audio policy enables iOS low-power background buffering
+            // and proper AirPlay / lockscreen routing.
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try session.setActive(true)
+          } else if call.method == "deactivate" {
+            // Deactivating on pause allows iOS to cleanly suspend the app and
+            // saves significant background battery.
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+          }
+          result(nil)
+        } catch {
+          result(FlutterError(code: "AUDIO_SESSION", message: error.localizedDescription, details: nil))
+        }
       }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)

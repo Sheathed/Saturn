@@ -4,9 +4,11 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
 import '../saturn_audio_models.dart';
+import '../../utils/desktop_window_state.dart';
 import 'saturn_audio_core_ffi.dart';
 import 'saturn_audio_engine.dart';
 
@@ -18,6 +20,9 @@ import 'saturn_audio_engine.dart';
 /// desktop OS media controls (`souvlaki`).
 class RustAudioEngine implements SaturnAudioEngine {
   static final _log = Logger('RustAudioEngine');
+  static const _iosAudioSessionChannel = MethodChannel(
+    's.s.saturn/ios_audio_session',
+  );
 
   SaturnAudioCoreFfi? _ffi;
   Pointer<Void> _handle = nullptr;
@@ -124,9 +129,42 @@ class RustAudioEngine implements SaturnAudioEngine {
       }
     }
 
-    // Adaptive FFI poll: 100ms while playing/loading, 350ms while paused/idle
-    // to minimize UI isolate wakeups when nothing is playing.
-    _schedulePollTimer(const Duration(milliseconds: 350));
+    // Adaptive FFI poll: slows down automatically when paused or when the app
+    // is backgrounded/screen-off/minimized to minimize CPU wakeups & battery drain.
+    DesktopWindowState.instance.renderingActive.addListener(
+      _onRenderingActiveChanged,
+    );
+    _updatePollCadence();
+  }
+
+  void _onRenderingActiveChanged() {
+    if (_disposed || !isNativeAvailable) return;
+    _updatePollCadence();
+    if (DesktopWindowState.instance.isRenderingActive) {
+      // Immediately refresh UI state when returning to foreground.
+      _pollNative();
+    }
+  }
+
+  void _updatePollCadence() {
+    final visible = DesktopWindowState.instance.isRenderingActive;
+    final active =
+        _playing ||
+        _processingState == AudioProcessingState.loading ||
+        _processingState == AudioProcessingState.buffering;
+    final Duration desired;
+    if (visible) {
+      desired = active
+          ? const Duration(milliseconds: 100)
+          : const Duration(milliseconds: 350);
+    } else {
+      // Screen-off / backgrounded / minimized: Rust handles audio, gapless,
+      // and crossfade natively so Dart only needs a low-frequency heartbeat.
+      desired = active
+          ? const Duration(milliseconds: 1000)
+          : const Duration(milliseconds: 2500);
+    }
+    _schedulePollTimer(desired);
   }
 
   void _schedulePollTimer(Duration interval) {
@@ -200,15 +238,7 @@ class RustAudioEngine implements SaturnAudioEngine {
       _emitSnapshot();
     }
 
-    final wantFastPoll =
-        _playing ||
-        _processingState == AudioProcessingState.loading ||
-        _processingState == AudioProcessingState.buffering;
-    _schedulePollTimer(
-      wantFastPoll
-          ? const Duration(milliseconds: 100)
-          : const Duration(milliseconds: 350),
-    );
+    _updatePollCadence();
 
     if (ref.nextTransitionSeq > _lastNextTransitionSeq) {
       _lastNextTransitionSeq = ref.nextTransitionSeq;
@@ -390,10 +420,20 @@ class RustAudioEngine implements SaturnAudioEngine {
     }
   }
 
+  void _setIosAudioSessionActive(bool active) {
+    if (!Platform.isIOS) return;
+    unawaited(
+      _iosAudioSessionChannel
+          .invokeMethod<void>(active ? 'activate' : 'deactivate')
+          .catchError((_) {}),
+    );
+  }
+
   @override
   Future<void> play() async {
     _playing = true;
-    _schedulePollTimer(const Duration(milliseconds: 100));
+    _setIosAudioSessionActive(true);
+    _updatePollCadence();
     if (isNativeAvailable) _ffi!.play(_handle);
     _emitSnapshot();
   }
@@ -401,7 +441,9 @@ class RustAudioEngine implements SaturnAudioEngine {
   @override
   Future<void> pause() async {
     _playing = false;
+    _updatePollCadence();
     if (isNativeAvailable) _ffi!.pause(_handle);
+    _setIosAudioSessionActive(false);
     _emitSnapshot();
   }
 
@@ -410,7 +452,9 @@ class RustAudioEngine implements SaturnAudioEngine {
     _playing = false;
     _processingState = AudioProcessingState.idle;
     _position = Duration.zero;
+    _updatePollCadence();
     if (isNativeAvailable) _ffi!.stop(_handle);
+    _setIosAudioSessionActive(false);
     _emitSnapshot();
   }
 
@@ -568,8 +612,12 @@ class RustAudioEngine implements SaturnAudioEngine {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _onRenderingActiveChanged,
+    );
     _pollTimer?.cancel();
     _pollTimer = null;
+    _setIosAudioSessionActive(false);
 
     if (isNativeAvailable) {
       _ffi!.engineDestroy(_handle);

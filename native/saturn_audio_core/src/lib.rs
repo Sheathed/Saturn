@@ -102,6 +102,7 @@ fn spawn_sink_worker(
 pub struct SaturnEngineHandle {
     mixer: Arc<Mutex<AudioMixer>>,
     visualizer: Arc<Mutex<FftVisualizer>>,
+    visualizer_active_countdown: Arc<AtomicU32>,
     sink_tx: mpsc::Sender<SinkCmd>,
     sink_sample_rate: Arc<AtomicU32>,
     os_controls: Option<OsMediaControls>,
@@ -177,12 +178,14 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
 
     let mixer_inner = AudioMixer::new(48000);
     let visualizer = Arc::clone(&mixer_inner.visualizer);
+    let visualizer_active_countdown = Arc::clone(&mixer_inner.visualizer_active_countdown);
     let mixer = Arc::new(Mutex::new(mixer_inner));
     let sink_sample_rate = Arc::new(AtomicU32::new(0));
     let sink_tx = spawn_sink_worker(Arc::clone(&mixer), Arc::clone(&sink_sample_rate));
     let handle = Box::new(SaturnEngineHandle {
         mixer,
         visualizer,
+        visualizer_active_countdown,
         sink_tx,
         sink_sample_rate,
         os_controls: None,
@@ -680,6 +683,10 @@ pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
         return 0;
     }
     let engine = &*handle;
+    // Mark visualizer active for the next ~60 audio callbacks (~1.2s).
+    engine
+        .visualizer_active_countdown
+        .store(60, Ordering::Relaxed);
     let Ok(mut viz) = engine.visualizer.try_lock() else {
         return 0;
     };

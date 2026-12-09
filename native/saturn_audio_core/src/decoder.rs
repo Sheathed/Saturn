@@ -65,7 +65,12 @@ struct DeckBuffer {
     pcm_sample_rate: u32,
 }
 
-const MAX_BUFFER_FRAMES: usize = 48_000 * 6; // ~6 seconds of stereo PCM
+// On mobile (Android/iOS), buffer ~20s of stereo PCM so cellular/Wi-Fi radios
+// can burst-fetch and enter low-power sleep between wakes. On desktop, keep 6s.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_BUFFER_FRAMES: usize = 48_000 * 20;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_BUFFER_FRAMES: usize = 48_000 * 6;
 
 impl DecodedDeck {
     pub fn spawn(spec: TrackSpec, target_sample_rate: u32, bit_perfect: bool) -> Self {

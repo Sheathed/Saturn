@@ -1,8 +1,10 @@
 package s.s.saturn;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -27,6 +29,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
     private static volatile SaturnMediaSessionService instance;
     private MediaSession mediaSession;
     private SaturnProxyPlayer proxyPlayer;
+    private PowerManager.WakeLock wakeLock;
 
     public interface ControlCallback {
         void onControl(String action, long seekMs);
@@ -54,7 +57,28 @@ public class SaturnMediaSessionService extends MediaSessionService {
     public static void updatePlaybackState(boolean playing, long positionMs) {
         SaturnMediaSessionService svc = instance;
         if (svc != null && svc.proxyPlayer != null) {
+            svc.updateWakeLock(playing);
             svc.proxyPlayer.updatePlayback(playing, positionMs);
+        }
+    }
+
+    private synchronized void updateWakeLock(boolean playing) {
+        if (playing) {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Saturn:AudioPlayback");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                // Safety cap (12h) so a crash can never hold a permanent wakelock.
+                wakeLock.acquire(12L * 60L * 60L * 1000L);
+            }
+        } else {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
         }
     }
 
@@ -82,6 +106,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        updateWakeLock(false);
         instance = null;
         if (mediaSession != null) {
             mediaSession.release();

@@ -9,7 +9,7 @@
 use crate::decoder::DecodedDeck;
 use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer};
 use std::f32::consts::FRAC_PI_2;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Matches `AudioProcessingState` in Dart (`saturn_audio_models.dart`).
@@ -57,6 +57,10 @@ pub struct AudioMixer {
     pub eq: TenBandEqualizer,
     pub normalizer: LoudnessNormalizer,
     pub visualizer: Arc<Mutex<FftVisualizer>>,
+    /// Countdown of audio callbacks during which visualizer samples are pushed.
+    /// Reset to ~60 whenever `saturn_engine_get_visualizer_bands` is polled;
+    /// auto-idles to 0 when no visualizer is visible or screen is off.
+    pub visualizer_active_countdown: Arc<AtomicU32>,
 
     /// 5ms linear de-click fade-in gain (`0.0..=1.0`) reset on play/seek/track start.
     fade_gain: f32,
@@ -87,6 +91,7 @@ impl AudioMixer {
             eq: TenBandEqualizer::new(sr),
             normalizer: LoudnessNormalizer::new(),
             visualizer: Arc::new(Mutex::new(FftVisualizer::new())),
+            visualizer_active_countdown: Arc::new(AtomicU32::new(0)),
             fade_gain: 0.0,
             track_completed_seq: 0,
             next_transition_seq: 0,
@@ -226,13 +231,28 @@ impl AudioMixer {
         }
     }
 
+    #[inline]
+    fn should_push_visualizer(&self) -> bool {
+        let prev = self.visualizer_active_countdown.load(Ordering::Relaxed);
+        if prev == 0 {
+            return false;
+        }
+        let _ = self.visualizer_active_countdown.compare_exchange(
+            prev,
+            prev - 1,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+        true
+    }
+
     /// Render interleaved stereo `f32` PCM frames into `out`.
     /// Called by the OS audio sink callback (`cpal` / `alsa` / `wasapi` / Android `AudioTrack`).
     pub fn render_stereo(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
         if !self.playing || self.deck_a.is_none() {
             out.fill(0.0);
-            if !self.playing {
+            if !self.playing && self.should_push_visualizer() {
                 // Gently decay visualizer while paused (non-blocking try_lock)
                 if let Ok(mut viz) = self.visualizer.try_lock() {
                     for _ in 0..frames.min(128) {
@@ -290,9 +310,11 @@ impl AudioMixer {
                         out[f * 2 + 1] = r;
                     }
                 }
-                if let Ok(mut viz) = self.visualizer.try_lock() {
-                    for f in 0..frames {
-                        viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                if self.should_push_visualizer() {
+                    if let Ok(mut viz) = self.visualizer.try_lock() {
+                        for f in 0..frames {
+                            viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                        }
                     }
                 }
                 return;
@@ -374,9 +396,11 @@ impl AudioMixer {
                 out[f * 2 + 1] = r;
                 rendered = f + 1;
             }
-            if let Ok(mut viz) = self.visualizer.try_lock() {
-                for f in 0..rendered {
-                    viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+            if self.should_push_visualizer() {
+                if let Ok(mut viz) = self.visualizer.try_lock() {
+                    for f in 0..rendered {
+                        viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                    }
                 }
             }
             return;
@@ -475,9 +499,11 @@ impl AudioMixer {
             out[f * 2] = l;
             out[f * 2 + 1] = r;
         }
-        if let Ok(mut viz) = self.visualizer.try_lock() {
-            for f in 0..frames {
-                viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+        if self.should_push_visualizer() {
+            if let Ok(mut viz) = self.visualizer.try_lock() {
+                for f in 0..frames {
+                    viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                }
             }
         }
     }

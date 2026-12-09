@@ -322,20 +322,21 @@ class _VisualizerPainter extends CustomPainter {
 
   void _paintBars(Canvas canvas, Size size) {
     final count = bands.length;
-    final spacing = backgroundMode ? (size.width / count * 0.22).clamp(2.0, 8.0) : barSpacing;
+    final spacing =
+        backgroundMode ? (size.width / count * 0.26).clamp(2.0, 8.0) : barSpacing;
     final totalSpacing = spacing * (count - 1);
     final barWidth =
         backgroundMode
-            ? ((size.width - totalSpacing) / count).clamp(2.0, 48.0)
+            ? ((size.width - totalSpacing) / count).clamp(2.0, 44.0)
             : ((size.width - totalSpacing) / count).clamp(2.0, 24.0);
     final startX = (size.width - (barWidth * count + totalSpacing)) * 0.5;
-    final maxH = backgroundMode ? size.height * 0.46 : size.height;
-    final radius = Radius.circular(backgroundMode ? barWidth * 0.35 : borderRadius);
-    final alphaScale = backgroundMode ? 0.34 : 1.0;
+    final maxH = backgroundMode ? size.height * 0.42 : size.height;
+    final radius = Radius.circular(
+      backgroundMode ? (barWidth * 0.35).clamp(3.0, 10.0) : borderRadius,
+    );
+    final alphaScale = backgroundMode ? 0.30 : 1.0;
 
     final paint = Paint()..style = PaintingStyle.fill;
-    final capPaint = Paint()..style = PaintingStyle.fill;
-
     for (int i = 0; i < count; i++) {
       final t = count > 1 ? i / (count - 1) : 0.0;
       final level = bands[i].clamp(0.0, 1.0);
@@ -345,7 +346,7 @@ class _VisualizerPainter extends CustomPainter {
 
       final barColor = Color.lerp(primary, secondary, t) ?? primary;
       paint.color = barColor.withValues(
-        alpha: (0.28 + level * 0.72) * alphaScale,
+        alpha: (0.22 + level * 0.78) * alphaScale,
       );
       canvas.drawRRect(
         RRect.fromRectAndCorners(
@@ -357,90 +358,30 @@ class _VisualizerPainter extends CustomPainter {
         ),
         paint,
       );
-
-      // Soft peak-hold cap
-      final peak = peaks[i].clamp(0.0, 1.0);
-      if (peak > 0.06) {
-        final peakY = size.height - (maxH * (0.04 + peak * 0.96)).clamp(2.0, maxH);
-        capPaint.color = (Color.lerp(barColor, tertiary, 0.4) ?? barColor)
-            .withValues(alpha: (0.55 + peak * 0.45) * alphaScale);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(x, (peakY - 4.0).clamp(0.0, size.height - 3.0), barWidth, 3.0),
-            const Radius.circular(1.5),
-          ),
-          capPaint,
-        );
-      }
     }
   }
 
   void _paintWave(Canvas canvas, Size size) {
-    final count = bands.length;
-    final baseY = backgroundMode ? size.height * 0.88 : size.height;
-    final amp = backgroundMode ? size.height * 0.40 : size.height * 0.92;
-    final alphaScale = backgroundMode ? 0.36 : 0.85;
+    final baseY = backgroundMode ? size.height * 0.92 : size.height;
+    final amp = backgroundMode ? size.height * 0.36 : size.height * 0.90;
+    final alphaScale = backgroundMode ? 0.45 : 0.90;
 
-    // Draw 3 layered smooth Bezier ribbons (tertiary back, secondary mid, primary front)
-    _drawWaveLayer(
-      canvas,
-      size,
-      baseY: baseY,
-      amp: amp * 0.72,
-      phaseShift: 1.6,
-      bandOffset: 2,
-      fillColor: tertiary.withValues(alpha: 0.22 * alphaScale),
-      strokeColor: tertiary.withValues(alpha: 0.45 * alphaScale),
-      strokeWidth: backgroundMode ? 1.5 : 1.2,
-    );
-    _drawWaveLayer(
-      canvas,
-      size,
-      baseY: baseY + (backgroundMode ? 10 : 0),
-      amp: amp * 0.88,
-      phaseShift: 0.8,
-      bandOffset: 1,
-      fillColor: secondary.withValues(alpha: 0.26 * alphaScale),
-      strokeColor: secondary.withValues(alpha: 0.60 * alphaScale),
-      strokeWidth: backgroundMode ? 2.0 : 1.5,
-    );
-    _drawWaveLayer(
-      canvas,
-      size,
-      baseY: baseY + (backgroundMode ? 20 : 0),
-      amp: amp,
-      phaseShift: 0.0,
-      bandOffset: 0,
-      fillColor: primary.withValues(alpha: 0.32 * alphaScale),
-      strokeColor: primary.withValues(alpha: 0.85 * alphaScale),
-      strokeWidth: backgroundMode ? 2.4 : 1.8,
-    );
-    // Keep unused warning quiet if needed
-    assert(count > 0);
-  }
-
-  void _drawWaveLayer(
-    Canvas canvas,
-    Size size, {
-    required double baseY,
-    required double amp,
-    required double phaseShift,
-    required int bandOffset,
-    required Color fillColor,
-    required Color strokeColor,
-    required double strokeWidth,
-  }) {
+    // Single clean, silky-smooth wave ribbon with vertical gradient fade
     final count = bands.length;
     final stepX = size.width / math.max(1, count - 1);
     final fillPath = Path()..moveTo(0, size.height);
     final strokePath = Path();
 
     double yAt(int i) {
-      final idx = (i + bandOffset) % count;
-      final level = bands[idx].clamp(0.0, 1.0);
-      final ripple =
-          math.sin(phase * 1.4 + i * 0.35 + phaseShift) * (0.04 + level * 0.08);
-      final h = ((level * 0.92 + ripple).clamp(0.0, 1.0)) * amp;
+      final prev = (i - 1).clamp(0, count - 1);
+      final next = (i + 1).clamp(0, count - 1);
+      final smooth =
+          (bands[prev] * 0.25 + bands[i] * 0.5 + bands[next] * 0.25).clamp(
+            0.0,
+            1.0,
+          );
+      final ripple = math.sin(phase * 1.2 + i * 0.30) * (0.02 + smooth * 0.05);
+      final h = ((smooth * 0.94 + ripple).clamp(0.0, 1.0)) * amp;
       return (baseY - h).clamp(0.0, size.height);
     }
 
@@ -466,57 +407,59 @@ class _VisualizerPainter extends CustomPainter {
       ..close();
     strokePath.lineTo(size.width, prevY);
 
+    final fillRect = Rect.fromLTWH(0, baseY - amp, size.width, size.height - (baseY - amp));
     canvas.drawPath(
       fillPath,
       Paint()
         ..style = PaintingStyle.fill
-        ..color = fillColor,
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            primary.withValues(alpha: 0.42 * alphaScale),
+            secondary.withValues(alpha: 0.14 * alphaScale),
+            primary.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.55, 1.0],
+        ).createShader(fillRect),
     );
     canvas.drawPath(
       strokePath,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
+        ..strokeWidth = backgroundMode ? 2.2 : 1.8
         ..strokeCap = StrokeCap.round
-        ..color = strokeColor,
+        ..color = primary.withValues(alpha: 0.80 * alphaScale),
     );
   }
 
   void _paintMirror(Canvas canvas, Size size) {
     final count = bands.length;
     final spacing =
-        backgroundMode ? (size.width / count * 0.24).clamp(2.0, 8.0) : barSpacing;
+        backgroundMode ? (size.width / count * 0.32).clamp(2.0, 10.0) : barSpacing;
     final totalSpacing = spacing * (count - 1);
     final barWidth =
         backgroundMode
-            ? ((size.width - totalSpacing) / count).clamp(2.0, 36.0)
-            : ((size.width - totalSpacing) / count).clamp(2.0, 20.0);
+            ? ((size.width - totalSpacing) / count).clamp(2.0, 28.0)
+            : ((size.width - totalSpacing) / count).clamp(2.0, 18.0);
     final startX = (size.width - (barWidth * count + totalSpacing)) * 0.5;
     final midY = size.height * 0.5;
-    final maxHalf = backgroundMode ? size.height * 0.26 : size.height * 0.48;
-    final alphaScale = backgroundMode ? 0.34 : 1.0;
-
-    // Subtle center horizon line
-    canvas.drawLine(
-      Offset(startX, midY),
-      Offset(size.width - startX, midY),
-      Paint()
-        ..color = primary.withValues(alpha: 0.22 * alphaScale)
-        ..strokeWidth = 1.0,
-    );
+    final maxHalf = backgroundMode ? size.height * 0.22 : size.height * 0.46;
+    final alphaScale = backgroundMode ? 0.30 : 1.0;
 
     final paint = Paint()..style = PaintingStyle.fill;
-    final radius = Radius.circular(barWidth * 0.45);
+    final radius = Radius.circular(barWidth * 0.5);
     for (int i = 0; i < count; i++) {
-      // Mirror frequency energy from center outward for symmetry
-      final distFromCenter = ((i - (count - 1) * 0.5).abs() / (count * 0.5)).clamp(0.0, 1.0);
-      final bandIdx = (distFromCenter * (count - 1)).round().clamp(0, count - 1);
+      final distFromCenter =
+          ((i - (count - 1) * 0.5).abs() / (count * 0.5)).clamp(0.0, 1.0);
+      final bandIdx =
+          (distFromCenter * (count - 1)).round().clamp(0, count - 1);
       final level = bands[bandIdx].clamp(0.0, 1.0);
-      final halfH = (maxHalf * (0.05 + level * 0.95)).clamp(1.5, maxHalf);
+      final halfH = (maxHalf * (0.04 + level * 0.96)).clamp(1.5, maxHalf);
       final x = startX + i * (barWidth + spacing);
 
       final color = Color.lerp(primary, secondary, distFromCenter) ?? primary;
-      paint.color = color.withValues(alpha: (0.30 + level * 0.70) * alphaScale);
+      paint.color = color.withValues(alpha: (0.24 + level * 0.76) * alphaScale);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTRB(x, midY - halfH, x + barWidth, midY + halfH),
@@ -531,30 +474,29 @@ class _VisualizerPainter extends CustomPainter {
     final center = Offset(size.width * 0.5, size.height * 0.5);
     final minDim = math.min(size.width, size.height);
     final baseRadius = backgroundMode ? minDim * 0.24 : minDim * 0.26;
-    final maxExtend = backgroundMode ? minDim * 0.22 : minDim * 0.22;
+    final maxExtend = backgroundMode ? minDim * 0.16 : minDim * 0.18;
     final bass = _energyRange(0, math.max(1, bands.length ~/ 6));
-    final mids = _energyRange(bands.length ~/ 6, math.max(2, bands.length ~/ 2));
-    final alphaScale = backgroundMode ? 0.42 : 0.95;
+    final alphaScale = backgroundMode ? 0.48 : 0.95;
 
-    // Soft concentric bass halos (pure translucent circles, zero blur cost)
-    final haloPaint = Paint()..style = PaintingStyle.fill;
-    haloPaint.color = primary.withValues(alpha: (0.08 + bass * 0.12) * alphaScale);
-    canvas.drawCircle(center, baseRadius * (1.28 + bass * 0.45), haloPaint);
-    haloPaint.color = secondary.withValues(alpha: (0.09 + mids * 0.12) * alphaScale);
-    canvas.drawCircle(center, baseRadius * (1.02 + mids * 0.28), haloPaint);
-
-    // Closed smooth radial spectrum loop using neighbor-smoothed quadratic Beziers
+    // Closed smooth radial spectrum loop (no spiky ticks, no circle quad artifacts)
     final count = bands.length;
     final step = (math.pi * 2) / count;
     final points = List<Offset>.generate(count, (i) {
       final folded = i < count ~/ 2 ? i * 2 : (count - 1 - i) * 2;
       final c = folded.clamp(0, count - 1);
-      final prev = (c - 1).clamp(0, count - 1);
-      final next = (c + 1).clamp(0, count - 1);
-      final level = (bands[prev] * 0.25 + bands[c] * 0.5 + bands[next] * 0.25)
-          .clamp(0.0, 1.0);
-      final angle = i * step - math.pi / 2 + phase * 0.25;
-      final r = baseRadius * (0.95 + bass * 0.12) + level * maxExtend;
+      final p2 = (c - 2).clamp(0, count - 1);
+      final p1 = (c - 1).clamp(0, count - 1);
+      final n1 = (c + 1).clamp(0, count - 1);
+      final n2 = (c + 2).clamp(0, count - 1);
+      final level =
+          (bands[p2] * 0.10 +
+                  bands[p1] * 0.22 +
+                  bands[c] * 0.36 +
+                  bands[n1] * 0.22 +
+                  bands[n2] * 0.10)
+              .clamp(0.0, 1.0);
+      final angle = i * step - math.pi / 2 + phase * 0.22;
+      final r = baseRadius * (0.94 + bass * 0.12) + level * maxExtend;
       return Offset(
         center.dx + math.cos(angle) * r,
         center.dy + math.sin(angle) * r,
@@ -575,40 +517,27 @@ class _VisualizerPainter extends CustomPainter {
     }
     path.close();
 
+    // Soft glowing fill + layered luminous strokes
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.fill
-        ..color = primary.withValues(alpha: 0.16 * alphaScale),
+        ..color = primary.withValues(alpha: 0.10 * alphaScale),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = backgroundMode ? 7.0 : 4.0
+        ..color = secondary.withValues(alpha: 0.16 * alphaScale),
     );
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = backgroundMode ? 2.2 : 1.6
-        ..color = primary.withValues(alpha: 0.72 * alphaScale),
+        ..color = primary.withValues(alpha: 0.78 * alphaScale),
     );
-
-    // Radial spectrum ticks around the ring
-    final tickPaint =
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = backgroundMode ? 2.6 : 1.8;
-    for (int i = 0; i < count; i++) {
-      final t = i / count;
-      final level = bands[i].clamp(0.0, 1.0);
-      final angle = i * step - math.pi / 2 + phase * 0.25;
-      final r0 = baseRadius * (0.94 + bass * 0.10);
-      final r1 = r0 + (0.06 + level * 0.94) * maxExtend;
-      tickPaint.color = (Color.lerp(primary, tertiary, t) ?? primary)
-          .withValues(alpha: (0.28 + level * 0.72) * alphaScale);
-      canvas.drawLine(
-        Offset(center.dx + math.cos(angle) * r0, center.dy + math.sin(angle) * r0),
-        Offset(center.dx + math.cos(angle) * r1, center.dy + math.sin(angle) * r1),
-        tickPaint,
-      );
-    }
   }
 
   void _paintAurora(Canvas canvas, Size size) {
@@ -616,62 +545,98 @@ class _VisualizerPainter extends CustomPainter {
     final bass = _energyRange(0, math.max(1, len ~/ 5));
     final mids = _energyRange(len ~/ 5, math.max(2, (len * 3) ~/ 5));
     final highs = _energyRange((len * 3) ~/ 5, len);
-    final alphaScale = backgroundMode ? 0.45 : 0.90;
+    final alphaScale = backgroundMode ? 0.50 : 0.90;
 
-    // 3 drifting audio-reactive layered light washes (fast nested circles, no GPU blur!)
-    final blobs = [
+    // 2 flowing Northern-Lights curtain ribbons with vertical fade (transparent top & bottom)
+    final curtains = [
       (
-        Offset(
-          size.width * (0.25 + 0.12 * math.cos(phase * 0.7)),
-          size.height * (0.62 + 0.10 * math.sin(phase * 0.5)),
-        ),
-        math.max(size.width, size.height) * (0.26 + bass * 0.16),
-        primary,
-        bass,
+        yBase: backgroundMode ? size.height * 0.36 : size.height * 0.30,
+        height: backgroundMode ? size.height * 0.44 : size.height * 0.70,
+        phaseOffset: 0.0,
+        energy: (bass * 0.65 + mids * 0.35).clamp(0.0, 1.0),
+        colorA: primary,
+        colorB: secondary,
       ),
       (
-        Offset(
-          size.width * (0.72 + 0.12 * math.sin(phase * 0.6)),
-          size.height * (0.40 + 0.12 * math.cos(phase * 0.8)),
-        ),
-        math.max(size.width, size.height) * (0.22 + mids * 0.15),
-        secondary,
-        mids,
-      ),
-      (
-        Offset(
-          size.width * (0.50 + 0.15 * math.cos(phase * 0.4 + 1.2)),
-          size.height * (0.76 + 0.08 * math.sin(phase * 0.9)),
-        ),
-        math.max(size.width, size.height) * (0.18 + highs * 0.14),
-        tertiary,
-        highs,
+        yBase: backgroundMode ? size.height * 0.52 : size.height * 0.45,
+        height: backgroundMode ? size.height * 0.40 : size.height * 0.65,
+        phaseOffset: 2.1,
+        energy: (mids * 0.55 + highs * 0.45).clamp(0.0, 1.0),
+        colorA: secondary,
+        colorB: tertiary,
       ),
     ];
 
-    final blobPaint = Paint()..style = PaintingStyle.fill;
-    for (final (center, radius, color, energy) in blobs) {
-      final baseAlpha = (0.06 + energy * 0.12) * alphaScale;
-      // 4 concentric translucent shells simulate a soft radial glow with zero shader allocation
-      for (int ring = 4; ring >= 1; ring--) {
-        final frac = ring / 4.0;
-        blobPaint.color = color.withValues(alpha: baseAlpha * (1.25 - frac * 0.75));
-        canvas.drawCircle(center, radius * frac, blobPaint);
-      }
-    }
+    const segments = 24;
+    final stepX = size.width / segments;
 
-    // Subtle flowing frequency ribbon near the bottom so you still feel the beat
-    _drawWaveLayer(
-      canvas,
-      size,
-      baseY: backgroundMode ? size.height * 0.94 : size.height,
-      amp: backgroundMode ? size.height * 0.24 : size.height * 0.82,
-      phaseShift: 0.4,
-      bandOffset: 0,
-      fillColor: primary.withValues(alpha: 0.18 * alphaScale),
-      strokeColor: secondary.withValues(alpha: 0.50 * alphaScale),
-      strokeWidth: backgroundMode ? 1.8 : 1.4,
-    );
+    for (final c in curtains) {
+      final topPath = Path();
+      final topPts = <Offset>[];
+      final botPts = <Offset>[];
+
+      for (int i = 0; i <= segments; i++) {
+        final x = i * stepX;
+        final frac = i / segments;
+        final bandIdx = (frac * (len - 1)).round().clamp(0, len - 1);
+        final level = bands[bandIdx].clamp(0.0, 1.0);
+        final sway =
+            math.sin(frac * math.pi * 2.2 + phase * 0.8 + c.phaseOffset) *
+            (size.height * (0.04 + c.energy * 0.06));
+        final lift = level * c.height * 0.35;
+        final yTop = (c.yBase + sway - lift).clamp(0.0, size.height);
+        final yBot = (yTop + c.height * (0.65 + level * 0.35)).clamp(
+          yTop + 8.0,
+          size.height,
+        );
+        topPts.add(Offset(x, yTop));
+        botPts.add(Offset(x, yBot));
+      }
+
+      topPath.moveTo(topPts.first.dx, topPts.first.dy);
+      for (int i = 1; i < topPts.length; i++) {
+        final prev = topPts[i - 1];
+        final cur = topPts[i];
+        topPath.quadraticBezierTo(
+          prev.dx,
+          prev.dy,
+          (prev.dx + cur.dx) * 0.5,
+          (prev.dy + cur.dy) * 0.5,
+        );
+      }
+      topPath.lineTo(topPts.last.dx, topPts.last.dy);
+      for (int i = botPts.length - 1; i >= 1; i--) {
+        final cur = botPts[i];
+        final prev = botPts[i - 1];
+        topPath.quadraticBezierTo(
+          cur.dx,
+          cur.dy,
+          (cur.dx + prev.dx) * 0.5,
+          (cur.dy + prev.dy) * 0.5,
+        );
+      }
+      topPath.lineTo(botPts.first.dx, botPts.first.dy);
+      topPath.close();
+
+      final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+      final peakAlpha = (0.14 + c.energy * 0.20) * alphaScale;
+      canvas.drawPath(
+        topPath,
+        Paint()
+          ..style = PaintingStyle.fill
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              c.colorA.withValues(alpha: 0.0),
+              c.colorA.withValues(alpha: peakAlpha),
+              c.colorB.withValues(alpha: peakAlpha * 0.8),
+              c.colorB.withValues(alpha: 0.0),
+            ],
+            stops: const [0.0, 0.32, 0.68, 1.0],
+          ).createShader(rect),
+      );
+    }
   }
 
   @override

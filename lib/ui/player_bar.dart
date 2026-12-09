@@ -483,11 +483,12 @@ class PlayerBarState extends State<PlayerBar> {
                           ],
                         ),
                       ),
-                      // Center: transport controls with favorite directly to the right of skip
+                      // Center: transport controls dead-centered (40px left spacer balances 4px gap + 36px favorite button)
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
+                          const SizedBox(width: 40),
                           if (!transport) PrevNextButton(iconSize, prev: true),
                           PlayPauseButton(iconSize),
                           if (!transport) PrevNextButton(iconSize),
@@ -500,13 +501,12 @@ class PlayerBarState extends State<PlayerBar> {
                           ),
                         ],
                       ),
-                      // Right: elapsed / total duration, quality badge, and volume
+                      // Right: inset duration + quality centered between controls & volume (matches OG Saturn-PC)
                       Expanded(
                         flex: 1,
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            const SizedBox(width: 8),
+                            const Spacer(),
                             if (!transport) ...[
                               PlaybackTickBuilder(
                                 audioHandler: audioHandler,
@@ -532,10 +532,11 @@ class PlayerBarState extends State<PlayerBar> {
                                   );
                                 },
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 16),
                             ],
                             const Flexible(child: QualityInfoWidget()),
-                            const SizedBox(width: 12),
+                            const Spacer(),
+                            const SizedBox(width: 8),
                             const DesktopVolumeControl(),
                           ],
                         ),

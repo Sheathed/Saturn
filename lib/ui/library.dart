@@ -2537,9 +2537,11 @@ class _PlatformHistoryViewState extends State<_PlatformHistoryView>
                       _loadMore();
                     }
                   },
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator()),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: _loadingMore
+                        ? const Center(child: CircularProgressIndicator())
+                        : const SizedBox(height: 24),
                   ),
                 );
               }

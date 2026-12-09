@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
 import 'package:saturn/service/audio_service.dart';
+import 'package:saturn/utils/desktop_window_state.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -142,6 +143,7 @@ class TrayService {
     }
     window.show();
     window.focus();
+    DesktopWindowState.instance.markVisible();
   }
 
   Future<void> _disposeNativeObjects() async {

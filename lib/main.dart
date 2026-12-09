@@ -445,9 +445,14 @@ class _SaturnAppState extends State<SaturnApp> {
           routerConfig: appRouter,
           debugShowCheckedModeBanner: false,
           builder: (context, child) {
-            return I18n(
-              initialLocale: _locale(),
-              child: child ?? const SizedBox.shrink(),
+            return ValueListenableBuilder<bool>(
+              valueListenable: DesktopWindowState.instance.renderingActive,
+              builder: (context, active, innerChild) =>
+                  TickerMode(enabled: active, child: innerChild!),
+              child: I18n(
+                initialLocale: _locale(),
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
         );
@@ -807,6 +812,7 @@ class _AppInitializerState extends State<AppInitializer> {
   }
 
   void _onLifeCycleChanged(AppLifecycleState state) {
+    DesktopWindowState.instance.setAppLifecycleState(state);
     switch (state) {
       case AppLifecycleState.detached:
         Logger.root.info('App detached.');

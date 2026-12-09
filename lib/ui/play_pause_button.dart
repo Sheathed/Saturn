@@ -43,7 +43,11 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
   Widget build(BuildContext context) {
     final audioHandler = GetIt.I<AudioPlayerHandler>();
     return StreamBuilder(
-      stream: audioHandler.playbackState,
+      stream: audioHandler.playbackState.distinct(
+        (prev, next) =>
+            prev.playing == next.playing &&
+            prev.processingState == next.processingState,
+      ),
       builder: (context, snapshot) {
         final playbackState = audioHandler.playbackState.value;
         final playing = playbackState.playing;

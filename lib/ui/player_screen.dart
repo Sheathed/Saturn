@@ -32,12 +32,14 @@ import 'elements.dart';
 import 'toast.dart';
 import 'lyrics.dart';
 import 'menu.dart';
+import 'playback_tick_builder.dart';
 import 'player_bar.dart';
 import 'router.dart';
 import 'settings_screen.dart';
 import 'smooth_scroll_config.dart';
 import 'tiles.dart';
 import '../utils/app_config.dart';
+import '../utils/desktop_window_state.dart';
 import '../utils/logging.dart';
 import '../utils/seasonal_track_matcher.dart';
 
@@ -714,7 +716,18 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   @override
   void initState() {
     super.initState();
+    DesktopWindowState.instance.renderingActive.addListener(
+      _onRenderingActiveChanged,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _startMarquee());
+  }
+
+  void _onRenderingActiveChanged() {
+    if (DesktopWindowState.instance.isRenderingActive) {
+      _resumeMarquee();
+    } else {
+      _pauseMarquee();
+    }
   }
 
   @override
@@ -727,6 +740,7 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   void _startMarquee() {
+    if (!DesktopWindowState.instance.isRenderingActive) return;
     final run = ++_animationRun;
     unawaited(_animateMarquee(run));
   }
@@ -736,7 +750,11 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   void _resumeMarquee() {
-    if (_isHovered || _isPointerDown) return;
+    if (_isHovered ||
+        _isPointerDown ||
+        !DesktopWindowState.instance.isRenderingActive) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _startMarquee();
     });
@@ -778,6 +796,9 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
 
   @override
   void dispose() {
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _onRenderingActiveChanged,
+    );
     _animationRun++;
     _scrollController.dispose();
     super.dispose();
@@ -3829,9 +3850,9 @@ class _SeekBarState extends State<SeekBar> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder(
-      stream: Stream.periodic(const Duration(milliseconds: 250)),
-      builder: (BuildContext context, AsyncSnapshot snapshot) {
+    return PlaybackTickBuilder(
+      audioHandler: audioHandler,
+      builder: (BuildContext context) {
         final isRadio =
             audioHandler.isRadio ||
             AudioPlayerHandler.isRadioItem(audioHandler.mediaItem.value);

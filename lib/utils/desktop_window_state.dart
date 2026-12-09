@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
@@ -21,6 +22,8 @@ class DesktopWindowState {
   Rect? _normalBounds;
   bool _maximized = false;
   bool _minimized = false;
+  bool _occluded = false;
+  bool _lifecycleHidden = false;
   bool _restoring = false;
   bool _initialized = false;
   bool _closeInProgress = false;
@@ -28,6 +31,56 @@ class DesktopWindowState {
   Future<void> Function()? _shutdownCallback;
   Window? _window;
   ListenerId? _listenerId;
+  final ValueNotifier<bool> _renderingActive = ValueNotifier<bool>(true);
+
+  /// Emits `false` while the window is minimized, occluded, or backgrounded so
+  /// animations and periodic UI timers can pause without interrupting audio.
+  ValueListenable<bool> get renderingActive => _renderingActive;
+
+  bool get isRenderingActive => _renderingActive.value;
+
+  void _updateRenderingActive() {
+    final active = !_minimized && !_occluded && !_lifecycleHidden;
+    if (_renderingActive.value != active) {
+      _renderingActive.value = active;
+    }
+  }
+
+  void setAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _lifecycleHidden = true;
+      case AppLifecycleState.resumed:
+        _lifecycleHidden = false;
+        _minimized = false;
+        _occluded = false;
+      case AppLifecycleState.inactive:
+        // Keep rendering while unfocused but still visible side-by-side.
+        _lifecycleHidden = false;
+    }
+    _updateRenderingActive();
+  }
+
+  void markVisible() {
+    _minimized = false;
+    _occluded = false;
+    _lifecycleHidden = false;
+    _updateRenderingActive();
+  }
+
+  @visibleForTesting
+  void setRenderingStateForTesting({
+    bool? minimized,
+    bool? occluded,
+    bool? lifecycleHidden,
+  }) {
+    if (minimized != null) _minimized = minimized;
+    if (occluded != null) _occluded = occluded;
+    if (lifecycleHidden != null) _lifecycleHidden = lifecycleHidden;
+    _updateRenderingActive();
+  }
 
   void setShutdownCallback(Future<void> Function() callback) {
     _shutdownCallback = callback;
@@ -72,6 +125,7 @@ class DesktopWindowState {
         window.show();
         window.minimize();
       }
+      _updateRenderingActive();
     } finally {
       _restoring = false;
     }
@@ -86,9 +140,12 @@ class DesktopWindowState {
       case WindowMaximizedEvent():
         _maximized = true;
         _minimized = false;
+        _occluded = false;
+        _updateRenderingActive();
         _scheduleSave();
       case WindowMinimizedEvent():
         _minimized = true;
+        _updateRenderingActive();
         _scheduleSave();
       case WindowRestoredEvent():
         if (_minimized) {
@@ -98,7 +155,16 @@ class DesktopWindowState {
         } else {
           _minimized = false;
         }
+        _occluded = false;
+        _updateRenderingActive();
         _scheduleSave();
+      case WindowFocusedEvent():
+        _minimized = false;
+        _occluded = false;
+        _updateRenderingActive();
+      case WindowOcclusionChangedEvent(:final occlusionState):
+        _occluded = occlusionState == WindowOcclusionState.occluded;
+        _updateRenderingActive();
       case WindowCloseRequestedEvent(:final request):
         if (_allowClose) return;
         if (request.isCancelable) {

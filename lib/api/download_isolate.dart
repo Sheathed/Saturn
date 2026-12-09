@@ -161,6 +161,7 @@ class DownloadIsolateManager {
   SendPort? _isolateSendPort;
   final ReceivePort _receivePort = ReceivePort();
   final Completer<void> _readyCompleter = Completer<void>();
+  final List<Map<String, dynamic>> _pendingMessages = [];
   final StreamController<IsolateResponse> _responseController =
       StreamController.broadcast();
 
@@ -183,6 +184,12 @@ class DownloadIsolateManager {
     _receivePort.listen((message) {
       if (_isolateSendPort == null && message is SendPort) {
         _isolateSendPort = message;
+        if (_pendingMessages.isNotEmpty) {
+          for (final queued in _pendingMessages) {
+            _isolateSendPort?.send(queued);
+          }
+          _pendingMessages.clear();
+        }
         _readyCompleter.complete();
       } else if (message is Map<String, dynamic>) {
         _responseController.add(IsolateResponse.fromJson(message));
@@ -198,10 +205,16 @@ class DownloadIsolateManager {
     _isolate?.kill(priority: Isolate.immediate);
     _isolate = null;
     _isolateSendPort = null;
+    _pendingMessages.clear();
   }
 
   void sendMessage(CoordinatorMessage message) {
-    if (isReady) _isolateSendPort?.send(message.toJson());
+    final payload = message.toJson();
+    if (_isolateSendPort != null) {
+      _isolateSendPort!.send(payload);
+    } else {
+      _pendingMessages.add(payload);
+    }
   }
 
   static Future<void> _coordinatorEntryPoint(
@@ -243,7 +256,9 @@ class _DownloadCoordinator {
   Database? _db;
   DownloadLog? _logger;
   final List<DownloadTask> _queue = [];
-  final Map<int, _WorkerHandle> _activeWorkers = {};
+  final Map<int, _ActiveWorker> _activeWorkers = {};
+  final Map<String, Future<MusicPlatform>> _platformCache = {};
+  late final _RootIsolateJavaScriptBridge _javascriptBridge;
   bool _running = false;
   bool _queueUpdateInProgress = false;
   bool _queueUpdateRequested = false;
@@ -259,6 +274,9 @@ class _DownloadCoordinator {
 
   Future<void> init() async {
     BackgroundIsolateBinaryMessenger.ensureInitialized(rootIsolateToken);
+    StreamProxyServer.instance.configureRemotePort(streamProxyPort);
+    _configureHttpProxy();
+    _javascriptBridge = _RootIsolateJavaScriptBridge(mainSendPort);
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
@@ -280,14 +298,41 @@ class _DownloadCoordinator {
     _logger!.log('Multiplatform download coordinator initialized');
   }
 
+  void _configureHttpProxy() {
+    AppHttpProxy.configure(
+      settings['proxyAddress'] as String?,
+      username: settings['proxyUsername'] as String?,
+      password: settings['proxyPassword'] as String?,
+    );
+  }
+
+  Future<MusicPlatform> _getPlatform(String platformId) {
+    return _platformCache.putIfAbsent(platformId, () async {
+      try {
+        return await createDownloadPlatform(
+          platformId,
+          settings,
+          executeJavaScriptOnRootIsolate: _javascriptBridge.execute,
+        );
+      } catch (_) {
+        _platformCache.remove(platformId);
+        rethrow;
+      }
+    });
+  }
+
+  void _disposeWorker(_ActiveWorker worker) {
+    worker.cancelToken.cancel();
+  }
+
   Future<void> dispose() async {
     _progressTimer?.cancel();
     for (final worker in _activeWorkers.values) {
-      worker.isolate.kill(priority: Isolate.immediate);
-      worker.receivePort.close();
-      worker.errorPort.close();
+      _disposeWorker(worker);
     }
     _activeWorkers.clear();
+    _platformCache.clear();
+    _javascriptBridge.close();
     await _logger?.close();
     await _db?.close();
   }
@@ -321,6 +366,9 @@ class _DownloadCoordinator {
         break;
       case 'updateSettings':
         settings = message.data!;
+        _configureHttpProxy();
+        _platformCache.clear();
+        if (_running) await _updateQueue();
         break;
       case 'shutdown':
         _running = false;
@@ -331,8 +379,17 @@ class _DownloadCoordinator {
   Future<void> _loadQueue() async {
     final rows = await _db!.query('Downloads');
     _queue.clear();
+    final seenIds = <int>{};
     for (final row in rows) {
       final task = DownloadTask.fromSQL(row);
+      seenIds.add(task.id);
+      final activeWorker = _activeWorkers[task.id];
+      if (activeWorker != null) {
+        // Keep the live DownloadTask instance owned by the running worker so
+        // _queue and _activeWorkers never diverge and leak worker slots.
+        _queue.add(activeWorker.download);
+        continue;
+      }
       if (task.state == DownloadStateDart.DOWNLOADING ||
           task.state == DownloadStateDart.POST) {
         task.state = DownloadStateDart.NONE;
@@ -345,13 +402,20 @@ class _DownloadCoordinator {
       }
       _queue.add(task);
     }
+    // Clean up any worker whose DB row no longer exists.
+    final orphanedWorkerIds = _activeWorkers.keys
+        .where((id) => !seenIds.contains(id))
+        .toList();
+    for (final id in orphanedWorkerIds) {
+      final worker = _activeWorkers.remove(id);
+      if (worker != null) _disposeWorker(worker);
+    }
   }
 
   Future<void> _stopWorkers() async {
     _running = false;
     for (final worker in _activeWorkers.values) {
-      worker.isolate.kill(priority: Isolate.immediate);
-      worker.receivePort.close();
+      _disposeWorker(worker);
       worker.download.state = DownloadStateDart.NONE;
       await _db!.update(
         'Downloads',
@@ -437,13 +501,12 @@ class _DownloadCoordinator {
 
   Future<void> _removeDownload(int id) async {
     final worker = _activeWorkers.remove(id);
-    worker?.isolate.kill(priority: Isolate.immediate);
-    worker?.receivePort.close();
-    worker?.errorPort.close();
+    if (worker != null) _disposeWorker(worker);
     await _db!.delete('Downloads', where: 'id = ?', whereArgs: [id]);
     await _loadQueue();
     _sendStateUpdate();
     _sendDownloadsList();
+    if (_running) await _updateQueue();
   }
 
   Future<void> _retryDownloads() async {
@@ -503,9 +566,7 @@ class _DownloadCoordinator {
         'Persisting terminal state ${worker.download.state.name} '
         'for download id $id',
       );
-      worker.isolate.kill(priority: Isolate.immediate);
-      worker.receivePort.close();
-      worker.errorPort.close();
+      _disposeWorker(worker);
       try {
         final updatedRows = await _db!.update(
           'Downloads',
@@ -550,180 +611,120 @@ class _DownloadCoordinator {
       where: 'id = ?',
       whereArgs: [download.id],
     );
-    final receivePort = ReceivePort();
-    final errorPort = ReceivePort();
-    late final Isolate isolate;
-    try {
-      isolate = await Isolate.spawn(
-        _workerEntryPoint,
-        {
-          'sendPort': receivePort.sendPort,
-          'download': download.toSQL(),
-          'settings': settings,
-          'rootIsolateToken': rootIsolateToken,
-          'streamProxyPort': streamProxyPort,
-        },
-        onError: errorPort.sendPort,
-        errorsAreFatal: true,
-      );
-    } catch (error, stackTrace) {
-      receivePort.close();
-      errorPort.close();
-      download.state = DownloadStateDart.ERROR;
-      await _db!.update(
-        'Downloads',
-        {'state': download.state.index},
-        where: 'id = ?',
-        whereArgs: [download.id],
-      );
-      _logger?.error(
-        'Could not start worker for ${download.platformId} '
-        '${download.trackId}: $error\n$stackTrace',
-      );
-      return;
-    }
-    _activeWorkers[download.id] = _WorkerHandle(
-      isolate: isolate,
-      receivePort: receivePort,
-      errorPort: errorPort,
+    final cancelToken = _DownloadCancelToken();
+    _activeWorkers[download.id] = _ActiveWorker(
       download: download,
+      cancelToken: cancelToken,
     );
-    receivePort.listen((message) {
-      if (message is Map<String, dynamic>) {
-        unawaited(_handleWorkerMessage(download.id, message));
-      }
-    });
-    errorPort.listen((message) {
-      final details = message is List
-          ? message.map((part) => part.toString()).join('\n')
-          : message.toString();
-      _handleWorkerIsolateError(download.id, details);
-    });
     _logger?.log(
       'Started ${download.platformId} worker for ${download.trackId}',
     );
+    unawaited(_runWorker(download, cancelToken));
   }
 
-  void _handleWorkerIsolateError(int downloadId, String details) {
-    final worker = _activeWorkers[downloadId];
-    if (worker == null || _isTerminal(worker.download.state)) return;
-
-    final download = worker.download;
-    download.state = DownloadStateDart.ERROR;
-    _logger?.error(
-      'Worker isolate crashed for ${download.platformId} ${download.trackId}:\n'
-      '$details',
-    );
-    _sendResponse(
-      IsolateResponse(
-        type: 'downloadError',
-        data: {
-          'id': download.id,
-          'platformId': download.platformId,
-          'trackId': download.trackId,
-          'state': download.state.index,
-        },
-      ),
-    );
-    unawaited(_updateQueue());
-  }
-
-  Future<void> _handleWorkerMessage(
-    int downloadId,
-    Map<String, dynamic> message,
+  Future<void> _runWorker(
+    DownloadTask download,
+    _DownloadCancelToken cancelToken,
   ) async {
-    // A worker can have a message in flight while its download is removed or
-    // the queue is reloaded. In that case there is no longer a queue item to
-    // update; treating that expected stale message as fatal crashes the whole
-    // download isolate.
-    final downloadIndex = _queue.indexWhere((item) => item.id == downloadId);
-    if (downloadIndex < 0) {
-      _logger?.log(
-        'Ignoring ${message['type']} message from worker for removed '
-        'download id $downloadId',
+    try {
+      final platform = await _getPlatform(download.platformId);
+      if (cancelToken.isCancelled) return;
+      final worker = _DownloadWorker(
+        download: download,
+        settings: settings,
+        platform: platform,
+        cancelToken: cancelToken,
+        executeJavaScriptOnRootIsolate: _javascriptBridge.execute,
+        onLog: (msg) => _logger?.log(msg),
+        onError: (msg) => _logger?.error(msg),
+        onProgress: () {},
+        onStateChange: (previous, next) =>
+            _onWorkerStateChange(download, cancelToken, previous, next),
       );
+      await worker.execute();
+    } catch (error, stackTrace) {
+      if (cancelToken.isCancelled) return;
+      final previous = download.state;
+      download.state = DownloadStateDart.ERROR;
+      _logger?.error(
+        'Worker failed for ${download.platformId} ${download.trackId}: '
+        '$error\n$stackTrace',
+      );
+      await _onWorkerStateChange(
+        download,
+        cancelToken,
+        previous,
+        DownloadStateDart.ERROR,
+      );
+    } finally {
+      if (!cancelToken.isCancelled &&
+          _activeWorkers[download.id]?.cancelToken == cancelToken &&
+          !_isTerminal(download.state)) {
+        final previous = download.state;
+        download.state = DownloadStateDart.ERROR;
+        _logger?.error(
+          'Worker exited without reporting a terminal state for '
+          '${download.platformId} ${download.trackId}',
+        );
+        await _onWorkerStateChange(
+          download,
+          cancelToken,
+          previous,
+          DownloadStateDart.ERROR,
+        );
+      }
+    }
+  }
+
+  Future<void> _onWorkerStateChange(
+    DownloadTask download,
+    _DownloadCancelToken cancelToken,
+    DownloadStateDart previous,
+    DownloadStateDart next,
+  ) async {
+    if (cancelToken.isCancelled ||
+        _activeWorkers[download.id]?.cancelToken != cancelToken) {
       return;
     }
-    final download = _queue[downloadIndex];
-    switch (message['type']) {
-      case 'progress':
-        download.received = message['received'] as int;
-        download.filesize = message['total'] as int;
-        download.downloaded = download.received;
-        download.resolvedFormat =
-            message['resolvedFormat'] as String? ?? download.resolvedFormat;
-        download.resolvedBitrate =
-            message['resolvedBitrate'] as int? ?? download.resolvedBitrate;
-        break;
-      case 'stateChange':
-        final previous = download.state;
-        download.state = DownloadStateDart.values[message['state'] as int];
-        if (message['unavailable'] is bool) {
-          download.unavailable = message['unavailable'] as bool;
-        }
-        if (message['lyrics'] is Map) {
-          download.lyrics = Map<String, dynamic>.from(message['lyrics'] as Map);
-        }
-        _logger?.log(
-          'Worker state message for id $downloadId: '
-          '${previous.name} -> ${download.state.name}',
-        );
-        if (_isTerminal(download.state)) {
-          // Persist the terminal state before notifying the app. The app may
-          // immediately refresh offline playlists in response to this event.
-          await _updateQueue();
-          if (download.state != DownloadStateDart.DONE) {
-            _sendResponse(
-              IsolateResponse(
-                type: 'downloadError',
-                data: {
-                  'id': download.id,
-                  'platformId': download.platformId,
-                  'trackId': download.trackId,
-                  'state': download.state.index,
-                  'private': download.private,
-                },
-              ),
-            );
-          }
-        }
-        if (download.state == DownloadStateDart.DONE &&
-            previous != DownloadStateDart.DONE) {
-          _logger?.log(
-            'Forwarding downloadComplete for id $downloadId after persistence',
-          );
-          _sendResponse(
-            IsolateResponse(
-              type: 'downloadComplete',
-              data: {
-                'id': download.id,
-                'platformId': download.platformId,
-                'trackId': download.trackId,
-                'title': download.title,
-                'download': download.toMap(),
-              },
-            ),
-          );
-        }
-        break;
-      case 'log':
-        _logger?.log(message['message'] as String);
-        break;
-      case 'error':
-        _logger?.error(message['message'] as String);
-        break;
-      case 'youtubeJavaScriptRequest':
+    _logger?.log(
+      'Worker state change for id ${download.id}: '
+      '${previous.name} -> ${next.name}',
+    );
+    if (_isTerminal(next)) {
+      // Persist the terminal state before notifying the app. The app may
+      // immediately refresh offline playlists in response to this event.
+      await _updateQueue();
+      if (next != DownloadStateDart.DONE) {
         _sendResponse(
           IsolateResponse(
-            type: 'youtubeJavaScriptRequest',
+            type: 'downloadError',
             data: {
-              'requestId': message['requestId'],
-              'jsCode': message['jsCode'],
-              'replyPort': message['replyPort'],
+              'id': download.id,
+              'platformId': download.platformId,
+              'trackId': download.trackId,
+              'state': next.index,
+              'private': download.private,
             },
           ),
         );
-        break;
+      }
+    }
+    if (next == DownloadStateDart.DONE && previous != DownloadStateDart.DONE) {
+      _logger?.log(
+        'Forwarding downloadComplete for id ${download.id} after persistence',
+      );
+      _sendResponse(
+        IsolateResponse(
+          type: 'downloadComplete',
+          data: {
+            'id': download.id,
+            'platformId': download.platformId,
+            'trackId': download.trackId,
+            'title': download.title,
+            'download': download.toMap(),
+          },
+        ),
+      );
     }
   }
 
@@ -776,56 +777,42 @@ class _DownloadCoordinator {
   }
 }
 
-class _WorkerHandle {
-  final Isolate isolate;
-  final ReceivePort receivePort;
-  final ReceivePort errorPort;
-  final DownloadTask download;
+class _DownloadCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
 
-  _WorkerHandle({
-    required this.isolate,
-    required this.receivePort,
-    required this.errorPort,
-    required this.download,
-  });
+  bool get isCancelled => _cancelled;
+
+  void onCancel(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function() listener) {
+    _listeners.remove(listener);
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final callbacks = List<void Function()>.from(_listeners);
+    _listeners.clear();
+    for (final callback in callbacks) {
+      try {
+        callback();
+      } catch (_) {}
+    }
+  }
 }
 
-Future<void> _workerEntryPoint(Map<String, dynamic> arguments) async {
-  final rootToken = arguments['rootIsolateToken'] as RootIsolateToken;
-  BackgroundIsolateBinaryMessenger.ensureInitialized(rootToken);
-  final workerSettings = arguments['settings'] as Map<String, dynamic>;
-  StreamProxyServer.instance.configureRemotePort(
-    arguments['streamProxyPort'] as int,
-  );
-  final javascriptBridge = _RootIsolateJavaScriptBridge(
-    arguments['sendPort'] as SendPort,
-  );
-  AppHttpProxy.configure(
-    workerSettings['proxyAddress'] as String?,
-    username: workerSettings['proxyUsername'] as String?,
-    password: workerSettings['proxyPassword'] as String?,
-  );
-  try {
-    final platformId =
-        (arguments['download'] as Map<String, dynamic>)['platformId'] as String;
-    final platform = await createDownloadPlatform(
-      platformId,
-      workerSettings,
-      executeJavaScriptOnRootIsolate: javascriptBridge.execute,
-    );
-    final worker = _DownloadWorker(
-      sendPort: arguments['sendPort'] as SendPort,
-      download: DownloadTask.fromSQL(
-        arguments['download'] as Map<String, dynamic>,
-      ),
-      settings: workerSettings,
-      platform: platform,
-      executeJavaScriptOnRootIsolate: javascriptBridge.execute,
-    );
-    await worker.execute();
-  } finally {
-    javascriptBridge.close();
-  }
+class _ActiveWorker {
+  final DownloadTask download;
+  final _DownloadCancelToken cancelToken;
+
+  _ActiveWorker({required this.download, required this.cancelToken});
 }
 
 /// Proxies YouTube's JavaScript signature challenges to the root isolate,
@@ -862,12 +849,16 @@ class _RootIsolateJavaScriptBridge {
     final id = ++_nextRequestId;
     final completer = Completer<String>();
     _pending[id] = completer;
-    _coordinatorSendPort.send({
-      'type': 'youtubeJavaScriptRequest',
-      'requestId': id,
-      'jsCode': jsCode,
-      'replyPort': _responses.sendPort,
-    });
+    _coordinatorSendPort.send(
+      IsolateResponse(
+        type: 'youtubeJavaScriptRequest',
+        data: {
+          'requestId': id,
+          'jsCode': jsCode,
+          'replyPort': _responses.sendPort,
+        },
+      ).toJson(),
+    );
     try {
       return await completer.future.timeout(const Duration(seconds: 60));
     } finally {
@@ -888,44 +879,49 @@ class _RootIsolateJavaScriptBridge {
 }
 
 class _DownloadWorker {
-  final SendPort sendPort;
   final DownloadTask download;
   final Map<String, dynamic> settings;
   final MusicPlatform platform;
+  final _DownloadCancelToken cancelToken;
   final Future<String> Function(String jsCode)? executeJavaScriptOnRootIsolate;
+  final void Function(String message) onLog;
+  final void Function(String message) onError;
+  final void Function() onProgress;
+  final Future<void> Function(
+    DownloadStateDart previous,
+    DownloadStateDart next,
+  ) onStateChange;
 
   _DownloadWorker({
-    required this.sendPort,
     required this.download,
     required this.settings,
     required this.platform,
+    required this.cancelToken,
+    required this.onLog,
+    required this.onError,
+    required this.onProgress,
+    required this.onStateChange,
     this.executeJavaScriptOnRootIsolate,
   });
 
-  void _log(String message) => sendPort.send({
-    'type': 'log',
-    'message': '[${download.platformId} id:${download.id}] $message',
-  });
+  void _log(String message) =>
+      onLog('[${download.platformId} id:${download.id}] $message');
 
-  void _error(String message) => sendPort.send({
-    'type': 'error',
-    'message': '[${download.platformId} id:${download.id}] $message',
-  });
+  void _error(String message) =>
+      onError('[${download.platformId} id:${download.id}] $message');
 
-  void _updateState(
+  Future<void> _updateState(
     DownloadStateDart state, {
     bool? unavailable,
     Map<String, dynamic>? lyrics,
-  }) {
+  }) async {
+    if (cancelToken.isCancelled) return;
+    final previous = download.state;
     download.state = state;
     if (unavailable != null) download.unavailable = unavailable;
+    if (lyrics != null) download.lyrics = lyrics;
     _log('Reporting worker state ${state.name}');
-    sendPort.send({
-      'type': 'stateChange',
-      'state': state.index,
-      'unavailable': ?unavailable,
-      'lyrics': ?lyrics,
-    });
+    await onStateChange(previous, state);
   }
 
   void _updateProgress(
@@ -934,18 +930,13 @@ class _DownloadWorker {
     String? resolvedFormat,
     int? resolvedBitrate,
   }) {
+    if (cancelToken.isCancelled) return;
     download.received = received;
     download.filesize = total;
     download.downloaded = received;
     if (resolvedFormat != null) download.resolvedFormat = resolvedFormat;
     if (resolvedBitrate != null) download.resolvedBitrate = resolvedBitrate;
-    sendPort.send({
-      'type': 'progress',
-      'received': received,
-      'total': total,
-      'resolvedFormat': download.resolvedFormat,
-      'resolvedBitrate': download.resolvedBitrate,
-    });
+    onProgress();
   }
 
   Future<void> execute() async {
@@ -967,10 +958,13 @@ class _DownloadWorker {
           );
       _log('Track metadata resolved');
     } catch (error, stackTrace) {
+      if (cancelToken.isCancelled) return;
       _error('Platform setup or metadata failed: $error\n$stackTrace');
-      _updateState(DownloadStateDart.PLATFORM_ERROR);
+      await _updateState(DownloadStateDart.PLATFORM_ERROR);
       return;
     }
+
+    if (cancelToken.isCancelled) return;
 
     try {
       final quality = _qualityFromIndex(download.quality);
@@ -978,6 +972,7 @@ class _DownloadWorker {
       await StreamProxyServer.instance.registerTrackWithProxy(
         metadata.track.toMediaItem(),
       );
+      if (cancelToken.isCancelled) return;
       _log('Resolving download stream');
       final stream = await platform
           .getStreamProvider()
@@ -988,6 +983,7 @@ class _DownloadWorker {
               'Timed out resolving ${platform.platformName} download stream',
             ),
           );
+      if (cancelToken.isCancelled) return;
       // The generic downloader writes a standalone audio file. A Widevine
       // stream needs a persistent DRM license and DRM-aware offline storage,
       // neither of which this worker currently provides. Keep this failure
@@ -995,7 +991,7 @@ class _DownloadWorker {
       if (stream.meta['drmLicenseUrl'] is String &&
           (stream.meta['drmLicenseUrl'] as String).isNotEmpty) {
         _log('Stream requires Widevine; offline DRM licenses are unsupported');
-        _updateState(DownloadStateDart.UNAVAILABLE, unavailable: true);
+        await _updateState(DownloadStateDart.UNAVAILABLE, unavailable: true);
         return;
       }
       if (stream.meta['downloadable'] == false) {
@@ -1044,12 +1040,14 @@ class _DownloadWorker {
         final lyrics = download.private
             ? await _resolveOfflineLyrics(platform, metadata)
             : null;
-        _updateState(
+        await _updateState(
           DownloadStateDart.DONE,
           lyrics: lyrics == null ? null : _lyricsToJson(lyrics),
         );
         return;
       }
+
+      if (cancelToken.isCancelled) return;
 
       final tempRoot = await _temporaryRoot();
       final tempFile = File(
@@ -1066,8 +1064,9 @@ class _DownloadWorker {
         tempFile,
         requestHeaders: stream.requestHeaders,
       );
+      if (cancelToken.isCancelled) return;
       if (downloaded == null) {
-        _updateState(DownloadStateDart.ERROR);
+        await _updateState(DownloadStateDart.ERROR);
         return;
       }
       resolvedBitrate ??= _estimateBitrateKbps(
@@ -1081,7 +1080,8 @@ class _DownloadWorker {
         resolvedBitrate: resolvedBitrate,
       );
 
-      _updateState(DownloadStateDart.POST);
+      await _updateState(DownloadStateDart.POST);
+      if (cancelToken.isCancelled) return;
       await outputFile.parent.create(recursive: true);
       if (await outputFile.exists()) await outputFile.delete();
       await tempFile.copy(outputFile.path);
@@ -1091,19 +1091,22 @@ class _DownloadWorker {
         _log('Audio file saved; applying optional tags and artwork');
         await _postProcess(outputFile, platform, metadata);
       }
+      if (cancelToken.isCancelled) return;
       final offlineLyrics = download.private
           ? await _resolveOfflineLyrics(platform, metadata)
           : null;
+      if (cancelToken.isCancelled) return;
       final outputSize = await outputFile.length();
       _updateProgress(outputSize, outputSize);
-      _updateState(
+      await _updateState(
         DownloadStateDart.DONE,
         lyrics: offlineLyrics == null ? null : _lyricsToJson(offlineLyrics),
       );
       _log('Download completed: ${outputFile.path}');
     } catch (error, stackTrace) {
+      if (cancelToken.isCancelled) return;
       _error('Download failed: $error\n$stackTrace');
-      _updateState(DownloadStateDart.ERROR);
+      await _updateState(DownloadStateDart.ERROR);
     }
   }
 
@@ -1504,7 +1507,10 @@ class _DownloadWorker {
   }) async {
     HttpClient? client;
     IOSink? sink;
+    void abortClient() => client?.close(force: true);
+    cancelToken.onCancel(abortClient);
     try {
+      if (cancelToken.isCancelled) return null;
       var startByte = await outputFile.exists() ? await outputFile.length() : 0;
       client = HttpClient();
       final expectedLength = await _contentLength(
@@ -1512,6 +1518,7 @@ class _DownloadWorker {
         url,
         requestHeaders: requestHeaders,
       );
+      if (cancelToken.isCancelled) return null;
       final request = await client
           .getUrl(Uri.parse(url))
           .timeout(const Duration(seconds: 20));
@@ -1522,6 +1529,7 @@ class _DownloadWorker {
       final response = await request.close().timeout(
         const Duration(seconds: 20),
       );
+      if (cancelToken.isCancelled) return null;
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {
         _error('HTTP ${response.statusCode} from stream URL');
@@ -1541,6 +1549,7 @@ class _DownloadWorker {
         mode: startByte > 0 ? FileMode.append : FileMode.write,
       );
       await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+        if (cancelToken.isCancelled) return null;
         sink.add(chunk);
         received += chunk.length;
         _updateProgress(received, total);
@@ -1553,6 +1562,7 @@ class _DownloadWorker {
           break;
         }
       }
+      if (cancelToken.isCancelled) return null;
       await sink.flush();
       await sink.close();
       sink = null;
@@ -1560,9 +1570,11 @@ class _DownloadWorker {
       _updateProgress(received, resolvedTotal);
       return received;
     } catch (error) {
+      if (cancelToken.isCancelled) return null;
       _error('HTTP download failed: $error');
       return null;
     } finally {
+      cancelToken.removeListener(abortClient);
       await sink?.close();
       client?.close(force: true);
     }
@@ -1597,7 +1609,9 @@ class _DownloadWorker {
     Uint8List? coverBytes;
     if (metadata.coverUrl?.isNotEmpty == true) {
       try {
-        final response = await http.get(Uri.parse(metadata.coverUrl!));
+        final response = await http
+            .get(Uri.parse(metadata.coverUrl!))
+            .timeout(const Duration(seconds: 20));
         if (response.statusCode == HttpStatus.ok) {
           coverBytes = response.bodyBytes;
         }
@@ -1608,7 +1622,7 @@ class _DownloadWorker {
 
     if ((settings['cropDownloadArtwork'] as bool? ?? false) &&
         coverBytes != null) {
-      coverBytes = _cropArtwork(coverBytes);
+      coverBytes = await _cropArtwork(coverBytes);
     }
 
     Lyrics? lyrics;
@@ -1675,21 +1689,9 @@ class _DownloadWorker {
     }
   }
 
-  Uint8List _cropArtwork(Uint8List bytes) {
+  Future<Uint8List> _cropArtwork(Uint8List bytes) async {
     try {
-      final decoded = img.decodeImage(bytes);
-      if (decoded == null || decoded.width == decoded.height) return bytes;
-      final side = decoded.width < decoded.height
-          ? decoded.width
-          : decoded.height;
-      final cropped = img.copyCrop(
-        decoded,
-        x: (decoded.width - side) ~/ 2,
-        y: (decoded.height - side) ~/ 2,
-        width: side,
-        height: side,
-      );
-      return Uint8List.fromList(img.encodeJpg(cropped, quality: 95));
+      return await Isolate.run(() => _cropArtworkToSquare(bytes));
     } catch (error) {
       _log('Artwork crop failed; keeping original artwork: $error');
       return bytes;
@@ -2074,4 +2076,18 @@ String? _formatLrcTimestamp(Duration? offset) {
       .toString()
       .padLeft(2, '0');
   return '$minutes:$seconds.$hundredths';
+}
+
+Uint8List _cropArtworkToSquare(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null || decoded.width == decoded.height) return bytes;
+  final side = decoded.width < decoded.height ? decoded.width : decoded.height;
+  final cropped = img.copyCrop(
+    decoded,
+    x: (decoded.width - side) ~/ 2,
+    y: (decoded.height - side) ~/ 2,
+    width: side,
+    height: side,
+  );
+  return Uint8List.fromList(img.encodeJpg(cropped, quality: 95));
 }

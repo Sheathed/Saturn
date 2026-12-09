@@ -202,6 +202,9 @@ class DownloadServiceDart {
         running = response.data!['running'] as bool;
         queueSize = response.data!['queueSize'] as int;
         activeDownloads = response.data!['activeDownloads'] as int;
+        if (activeDownloads == 0) {
+          _currentDownloads.clear();
+        }
         _logger?.log(
           '[DownloadService] State change - running: $running, queueSize: $queueSize, activeDownloads: $activeDownloads',
         );
@@ -252,10 +255,6 @@ class DownloadServiceDart {
       case 'downloadsAdded':
         final count = response.data!['count'] as int;
         _logger?.log('[DownloadService] Downloads added event - count: $count');
-
-        // Request updated downloads list
-        _isolateManager?.sendMessage(CoordinatorMessage(type: 'getDownloads'));
-
         _serviceEvents.add({'type': 'downloadsAdded', 'count': count});
         break;
 
@@ -439,19 +438,11 @@ class DownloadServiceDart {
     _isolateManager?.sendMessage(
       CoordinatorMessage(type: 'removeDownload', data: {'id': id}),
     );
-
-    // Wait a bit for the operation to complete, then request updated list
-    await Future.delayed(const Duration(milliseconds: 100));
-    _isolateManager?.sendMessage(CoordinatorMessage(type: 'getDownloads'));
   }
 
   /// Retry failed downloads
   Future<void> retryDownloads() async {
     _isolateManager?.sendMessage(CoordinatorMessage(type: 'retryDownloads'));
-
-    // Wait a bit for the operation to complete, then request updated list
-    await Future.delayed(const Duration(milliseconds: 100));
-    _isolateManager?.sendMessage(CoordinatorMessage(type: 'getDownloads'));
   }
 
   /// Remove downloads by state
@@ -459,10 +450,6 @@ class DownloadServiceDart {
     _isolateManager?.sendMessage(
       CoordinatorMessage(type: 'removeByState', data: {'state': state.index}),
     );
-
-    // Wait a bit for the operation to complete, then request updated list
-    await Future.delayed(const Duration(milliseconds: 100));
-    _isolateManager?.sendMessage(CoordinatorMessage(type: 'getDownloads'));
   }
 
   /// Update settings

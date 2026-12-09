@@ -24,7 +24,9 @@ import '../ui/elements.dart';
 import '../ui/cached_image.dart';
 import '../ui/error.dart';
 import '../ui/play_pause_button.dart';
+import '../utils/desktop_window_state.dart';
 import 'app_theme.dart';
+import 'playback_tick_builder.dart';
 
 late Function updateColor;
 late Color scaffoldBackgroundColor;
@@ -1158,107 +1160,111 @@ class _LyricsScreenState extends State<LyricsScreen>
                     if ((!handler.isRadio &&
                             !AudioPlayerHandler.isRadioItem(item)) ||
                         handler.hasRadioClock)
-                      StreamBuilder<Duration>(
-                        stream: handler.isRadio
-                            ? Stream.periodic(
-                                const Duration(milliseconds: 250),
-                                (_) => handler.syncedPosition,
-                              )
-                            : handler.player.positionStream,
-                        initialData: handler.isRadio
-                            ? handler.syncedPosition
-                            : handler.player.position,
-                        builder: (context, positionSnapshot) =>
-                            StreamBuilder<Duration?>(
-                              stream: handler.isRadio
-                                  ? Stream.value(item?.duration)
-                                  : handler.player.durationStream,
-                              initialData:
-                                  handler.effectiveDuration ?? duration,
-                              builder: (context, durationSnapshot) {
-                                final total =
-                                    durationSnapshot.data ?? Duration.zero;
-                                final shownPosition = handler.isRadio
-                                    ? handler.syncedPosition
-                                    : (_seekPreview ??
-                                          positionSnapshot.data ??
-                                          Duration.zero);
-                                final maxMs = total.inMilliseconds;
-                                final value = maxMs <= 0
-                                    ? 0.0
-                                    : shownPosition.inMilliseconds
-                                          .clamp(0, maxMs)
-                                          .toDouble();
-                                return Row(
-                                  children: [
-                                    Text(
-                                      _formatPlayerTime(shownPosition),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                    ),
-                                    Expanded(
-                                      child: SliderTheme(
-                                        data: SliderTheme.of(context).copyWith(
-                                          trackHeight: 2.5,
-                                          thumbShape:
-                                              const RoundSliderThumbShape(
-                                                enabledThumbRadius: 6,
-                                              ),
-                                          overlayShape:
-                                              const RoundSliderOverlayShape(
-                                                overlayRadius: 12,
-                                              ),
-                                        ),
-                                        child: Slider(
-                                          min: 0,
-                                          max: maxMs > 0 ? maxMs.toDouble() : 1,
-                                          value: value,
-                                          onChanged:
-                                              (handler.isRadio || maxMs <= 0)
-                                              ? null
-                                              : (next) => setState(() {
-                                                  _seekPreview = Duration(
-                                                    milliseconds: next.round(),
-                                                  );
-                                                }),
-                                          onChangeEnd:
-                                              (handler.isRadio || maxMs <= 0)
-                                              ? null
-                                              : (next) {
-                                                  handler.seek(
-                                                    Duration(
-                                                      milliseconds: next
-                                                          .round(),
-                                                    ),
-                                                  );
-                                                  setState(
-                                                    () => _seekPreview = null,
-                                                  );
-                                                },
-                                        ),
+                      Builder(
+                        builder: (context) {
+                          Widget buildProgressRow(
+                            Duration shownPosition,
+                            Duration total,
+                          ) {
+                            final maxMs = total.inMilliseconds;
+                            final value = maxMs <= 0
+                                ? 0.0
+                                : shownPosition.inMilliseconds
+                                      .clamp(0, maxMs)
+                                      .toDouble();
+                            return Row(
+                              children: [
+                                Text(
+                                  _formatPlayerTime(shownPosition),
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
                                       ),
-                                    ),
-                                    Text(
-                                      _formatPlayerTime(total),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
+                                ),
+                                Expanded(
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 2.5,
+                                      thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 6,
+                                      ),
+                                      overlayShape:
+                                          const RoundSliderOverlayShape(
+                                            overlayRadius: 12,
                                           ),
                                     ),
-                                  ],
-                                );
-                              },
-                            ),
+                                    child: Slider(
+                                      min: 0,
+                                      max: maxMs > 0 ? maxMs.toDouble() : 1,
+                                      value: value,
+                                      onChanged: (handler.isRadio || maxMs <= 0)
+                                          ? null
+                                          : (next) => setState(() {
+                                              _seekPreview = Duration(
+                                                milliseconds: next.round(),
+                                              );
+                                            }),
+                                      onChangeEnd:
+                                          (handler.isRadio || maxMs <= 0)
+                                          ? null
+                                          : (next) {
+                                              handler.seek(
+                                                Duration(
+                                                  milliseconds: next.round(),
+                                                ),
+                                              );
+                                              setState(
+                                                () => _seekPreview = null,
+                                              );
+                                            },
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  _formatPlayerTime(total),
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                              ],
+                            );
+                          }
+
+                          if (handler.isRadio) {
+                            return PlaybackTickBuilder(
+                              audioHandler: handler,
+                              builder: (context) => buildProgressRow(
+                                handler.syncedPosition,
+                                handler.effectiveDuration ??
+                                    duration ??
+                                    Duration.zero,
+                              ),
+                            );
+                          }
+
+                          return StreamBuilder<Duration>(
+                            stream: handler.player.positionStream,
+                            initialData: handler.player.position,
+                            builder: (context, positionSnapshot) =>
+                                StreamBuilder<Duration?>(
+                                  stream: handler.player.durationStream,
+                                  initialData:
+                                      handler.effectiveDuration ?? duration,
+                                  builder: (context, durationSnapshot) =>
+                                      buildProgressRow(
+                                        _seekPreview ??
+                                            positionSnapshot.data ??
+                                            Duration.zero,
+                                        durationSnapshot.data ?? Duration.zero,
+                                      ),
+                                ),
+                          );
+                        },
                       ),
                   ],
                 ),
@@ -1311,6 +1317,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     // lyric line every display frame, even when no word boundary changed.
     _syncTimer = Timer.periodic(const Duration(milliseconds: 33), (timer) {
       if (!mounted ||
+          !DesktopWindowState.instance.isRenderingActive ||
           _loading ||
           lyrics?.syncedLyrics == null ||
           lyrics!.syncedLyrics!.isEmpty) {
@@ -2495,34 +2502,40 @@ class _LyricsScreenState extends State<LyricsScreen>
             settings.themeAdditonalItems &&
             settings.blurPlayerBackground &&
             _blurImage != null)
-          ClipRect(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      image: DecorationImage(
-                        image: _blurImage!,
-                        fit: BoxFit.cover,
-                        colorFilter: ColorFilter.mode(
-                          (isDark ? Colors.black : Colors.white).withValues(
-                            alpha: isDark ? 0.35 : 0.70,
+          RepaintBoundary(
+            child: ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ImageFiltered(
+                    imageFilter: ImageFilter.blur(
+                      sigmaX: 30,
+                      sigmaY: 30,
+                      tileMode: TileMode.clamp,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        image: DecorationImage(
+                          image: _blurImage!,
+                          fit: BoxFit.cover,
+                          colorFilter: ColorFilter.mode(
+                            (isDark ? Colors.black : Colors.white).withValues(
+                              alpha: isDark ? 0.35 : 0.70,
+                            ),
+                            isDark ? BlendMode.darken : BlendMode.lighten,
                           ),
-                          isDark ? BlendMode.darken : BlendMode.lighten,
                         ),
                       ),
+                      child: const SizedBox.expand(),
                     ),
-                    child: const SizedBox.expand(),
                   ),
-                ),
-                Container(
-                  color: (isDark ? Colors.black : Colors.white).withValues(
-                    alpha: isDark ? 0.2 : 0.35,
+                  Container(
+                    color: (isDark ? Colors.black : Colors.white).withValues(
+                      alpha: isDark ? 0.2 : 0.35,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           )
         else if (!widget.embedded && _bgGradient != null)
@@ -2967,48 +2980,56 @@ class _LyricsScreenState extends State<LyricsScreen>
                 duration: Duration(milliseconds: _isUserScrolling ? 200 : 100),
                 opacity: _isUserScrolling ? 1 : 0,
                 child: Center(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                      child: Material(
-                        color: (isDark ? Colors.black : Colors.white)
-                            .withValues(alpha: isDark ? 0.40 : 0.70),
-                        child: InkWell(
-                          onTap: _scrollToCurrentSyncTarget,
+                  child: _isUserScrolling
+                      ? ClipRRect(
                           borderRadius: BorderRadius.circular(24),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: primaryColor.withValues(alpha: 0.6),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.sync, size: 18, color: primaryColor),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'Back to sync'.i18n,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                    color: textColor,
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                            child: Material(
+                              color: (isDark ? Colors.black : Colors.white)
+                                  .withValues(alpha: isDark ? 0.40 : 0.70),
+                              child: InkWell(
+                                onTap: _scrollToCurrentSyncTarget,
+                                borderRadius: BorderRadius.circular(24),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                      color: primaryColor.withValues(
+                                        alpha: 0.6,
+                                      ),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.sync,
+                                        size: 18,
+                                        color: primaryColor,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Back to sync'.i18n,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.bold,
+                                          color: textColor,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
-                      ),
-                    ),
-                  ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
               ),
             ),

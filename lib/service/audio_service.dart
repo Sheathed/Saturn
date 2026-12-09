@@ -2229,47 +2229,60 @@ class AudioPlayerHandler extends BaseAudioHandler
       mpris.canGoPrevious = !isRadioActive;
     }
 
-    playbackState.add(
-      playbackState.value.copyWith(
-        controls: controls,
-        systemActions: systemActions,
-        androidCompactActionIndices: isRadioActive
-            ? const [0, 1]
-            : const [0, 1, 2],
-        processingState: _requestedIndex >= 0
-            ? AudioProcessingState.loading
-            : keepAlive && _player.processingState == ProcessingState.idle
-            ? AudioProcessingState.buffering
-            : (isRadioActive && _player.processingState == ProcessingState.idle)
-            ? AudioProcessingState.ready
-            : (_player.audioSource == null &&
-                  currentQueue.isNotEmpty &&
-                  !_player.playing)
-            ? AudioProcessingState.ready
-            : const {
-                ProcessingState.idle: AudioProcessingState.idle,
-                ProcessingState.loading: AudioProcessingState.loading,
-                ProcessingState.buffering: AudioProcessingState.buffering,
-                ProcessingState.ready: AudioProcessingState.ready,
-                ProcessingState.completed: AudioProcessingState.completed,
-              }[_player.processingState]!,
-        playing: playing,
-        updatePosition: _requestedIndex >= 0
-            ? Duration.zero
-            : isRadioActive
-            ? radioPosition
-            : _player.position,
-        bufferedPosition: _requestedIndex >= 0
-            ? Duration.zero
-            : isRadioActive
-            ? (hasRadioClock && playing ? radioBufferedPosition : Duration.zero)
-            : _player.bufferedPosition,
-        speed: isRadioActive && _player.processingState != ProcessingState.ready
-            ? 0.0
-            : _player.speed,
-        queueIndex: currentIndex,
-      ),
+    final nextState = playbackState.value.copyWith(
+      controls: controls,
+      systemActions: systemActions,
+      androidCompactActionIndices: isRadioActive
+          ? const [0, 1]
+          : const [0, 1, 2],
+      processingState: _requestedIndex >= 0
+          ? AudioProcessingState.loading
+          : keepAlive && _player.processingState == ProcessingState.idle
+          ? AudioProcessingState.buffering
+          : (isRadioActive && _player.processingState == ProcessingState.idle)
+          ? AudioProcessingState.ready
+          : (_player.audioSource == null &&
+                currentQueue.isNotEmpty &&
+                !_player.playing)
+          ? AudioProcessingState.ready
+          : const {
+              ProcessingState.idle: AudioProcessingState.idle,
+              ProcessingState.loading: AudioProcessingState.loading,
+              ProcessingState.buffering: AudioProcessingState.buffering,
+              ProcessingState.ready: AudioProcessingState.ready,
+              ProcessingState.completed: AudioProcessingState.completed,
+            }[_player.processingState]!,
+      playing: playing,
+      updatePosition: _requestedIndex >= 0
+          ? Duration.zero
+          : isRadioActive
+          ? radioPosition
+          : _player.position,
+      bufferedPosition: _requestedIndex >= 0
+          ? Duration.zero
+          : isRadioActive
+          ? (hasRadioClock && playing ? radioBufferedPosition : Duration.zero)
+          : _player.bufferedPosition,
+      speed: isRadioActive && _player.processingState != ProcessingState.ready
+          ? 0.0
+          : _player.speed,
+      queueIndex: currentIndex,
     );
+
+    final prev = playbackState.value;
+    final stateUnchanged =
+        prev.playing == nextState.playing &&
+        prev.processingState == nextState.processingState &&
+        prev.queueIndex == nextState.queueIndex &&
+        prev.speed == nextState.speed &&
+        prev.updatePosition == nextState.updatePosition &&
+        prev.controls.length == nextState.controls.length &&
+        prev.systemActions.length == nextState.systemActions.length &&
+        (!nextState.playing ||
+            prev.bufferedPosition == nextState.bufferedPosition);
+    if (!stateUnchanged) {
+      playbackState.add(nextState);
+    }
 
     if (!Platform.isAndroid && !Platform.isIOS && mediaItem.value != null) {
       final positionMs = _player.position.inMilliseconds;

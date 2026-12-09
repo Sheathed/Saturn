@@ -740,7 +740,9 @@ class _HomePageGridSectionState extends State<HomePageGridSection> {
                     _loadMore();
                   }
                 },
-                child: const CircularProgressIndicator(),
+                child: _loading
+                    ? const CircularProgressIndicator()
+                    : const SizedBox(height: 36, width: 36),
               ),
             ),
         ],

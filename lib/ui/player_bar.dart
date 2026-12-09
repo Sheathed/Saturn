@@ -18,6 +18,7 @@ import '../router/app_router.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
+import 'playback_tick_builder.dart';
 import 'player_screen.dart';
 import 'play_pause_button.dart';
 import '../utils/seasonal_track_matcher.dart';
@@ -183,21 +184,27 @@ class PlayerBarState extends State<PlayerBar> {
                     ),
                   ),
                   if (_blurImage != null)
-                    ClipRect(
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            image: DecorationImage(
-                              image: _blurImage!,
-                              fit: BoxFit.cover,
-                              colorFilter: ColorFilter.mode(
-                                Colors.black.withValues(alpha: 0.25),
-                                BlendMode.dstATop,
+                    RepaintBoundary(
+                      child: ClipRect(
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: 20,
+                            sigmaY: 20,
+                            tileMode: TileMode.clamp,
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              image: DecorationImage(
+                                image: _blurImage!,
+                                fit: BoxFit.cover,
+                                colorFilter: ColorFilter.mode(
+                                  Colors.black.withValues(alpha: 0.25),
+                                  BlendMode.dstATop,
+                                ),
                               ),
                             ),
+                            child: const SizedBox.expand(),
                           ),
-                          child: const SizedBox.expand(),
                         ),
                       ),
                     ),
@@ -355,11 +362,9 @@ class PlayerBarState extends State<PlayerBar> {
                   ),
                   SizedBox(
                     height: 3.0,
-                    child: StreamBuilder(
-                      stream: Stream.periodic(
-                        const Duration(milliseconds: 250),
-                      ),
-                      builder: (context, _) {
+                    child: PlaybackTickBuilder(
+                      audioHandler: audioHandler,
+                      builder: (context) {
                         final duration = audioHandler.effectiveDuration;
                         if (audioHandler.isRadio &&
                             (!audioHandler.hasRadioClock ||
@@ -497,9 +502,10 @@ class PlayerBarState extends State<PlayerBar> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             if (!transport) ...[
-                              StreamBuilder(
-                                stream: audioHandler.playbackState,
-                                builder: (context, _) {
+                              PlaybackTickBuilder(
+                                audioHandler: audioHandler,
+                                interval: const Duration(milliseconds: 500),
+                                builder: (context) {
                                   return Text(
                                     _formatPosition(
                                       audioHandler.player.position,
@@ -526,9 +532,9 @@ class PlayerBarState extends State<PlayerBar> {
               ),
               SizedBox(
                 height: 4,
-                child: StreamBuilder(
-                  stream: Stream.periodic(const Duration(milliseconds: 250)),
-                  builder: (context, _) {
+                child: PlaybackTickBuilder(
+                  audioHandler: audioHandler,
+                  builder: (context) {
                     final duration = audioHandler.effectiveDuration;
                     if (transport &&
                         (!audioHandler.hasRadioClock ||

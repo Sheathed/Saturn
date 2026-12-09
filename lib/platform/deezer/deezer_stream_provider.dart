@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:http/http.dart' as http;
@@ -538,7 +539,10 @@ class DeezerStreamProvider extends StreamProvider {
     }
   }
 
-  /// Stream with decryption - matches Java FilterInputStream implementation
+  /// Stream with decryption - matches Java FilterInputStream implementation.
+  /// Uses a fixed 2048-byte Uint8List staging buffer and [HttpResponse.addStream]
+  /// so TCP backpressure pauses upstream reads and Blowfish decryption whenever
+  /// the player stops consuming data (e.g. while paused/buffered).
   Future<void> _streamWithDecryption(
     HttpClientResponse input,
     HttpResponse output,
@@ -549,91 +553,21 @@ class DeezerStreamProvider extends StreamProvider {
   ) async {
     final key = await DeezerDecryptor.getKey(trackId);
     final decryptor = DeezerChunkDecryptor(key);
-    int counter = deezerStart ~/ 2048;
-    int drop = dropBytes;
-    int bytesWritten = 0;
-    final inputBuffer = <int>[];
 
-    // Create a flag to indicate if the client is still connected
-    bool clientConnected = true;
+    Stream<List<int>> decryptedBlocks() async* {
+      int counter = deezerStart ~/ 2048;
+      int drop = dropBytes;
+      int bytesWritten = 0;
+      final block = Uint8List(2048);
+      int blockFill = 0;
 
-    // When output.done completes, set clientConnected to false
-    output.done
-        .then((_) {
-          clientConnected = false;
-        })
-        .catchError((_) {
-          clientConnected = false;
-        });
-
-    try {
-      await for (final chunk in input) {
-        if (!clientConnected) break;
-        inputBuffer.addAll(chunk);
-
-        // Process complete 2048-byte blocks
-        while (inputBuffer.length >= 2048 &&
-            clientConnected &&
-            (maxOutputBytes == null || bytesWritten < maxOutputBytes)) {
-          final buffer = inputBuffer.sublist(0, 2048);
-          inputBuffer.removeRange(0, 2048);
-
-          List<int> decrypted;
-          if ((counter % 3) == 0) {
-            decrypted = decryptor.decrypt(buffer);
-          } else {
-            decrypted = buffer;
-          }
-          counter++;
-
-          int startOffset = 0;
-          if (drop > 0) {
-            startOffset = drop.clamp(0, decrypted.length);
-            drop = 0;
-          }
-          int endOffset = decrypted.length;
-          if (maxOutputBytes != null) {
-            final available = endOffset - startOffset;
-            final needed = maxOutputBytes - bytesWritten;
-            if (available > needed) {
-              endOffset = startOffset + needed;
-            }
-          }
-
-          if (endOffset > startOffset) {
-            final outputBlock =
-                (startOffset == 0 && endOffset == decrypted.length)
-                ? decrypted
-                : decrypted.sublist(startOffset, endOffset);
-            try {
-              output.add(outputBlock);
-              bytesWritten += outputBlock.length;
-            } catch (_) {
-              clientConnected = false;
-              break;
-            }
-          }
-
-          if (maxOutputBytes != null && bytesWritten >= maxOutputBytes) {
-            break;
-          }
-        }
-
-        if (!clientConnected ||
-            (maxOutputBytes != null && bytesWritten >= maxOutputBytes)) {
-          break;
-        }
-      }
-
-      if (inputBuffer.isNotEmpty &&
-          clientConnected &&
-          (maxOutputBytes == null || bytesWritten < maxOutputBytes)) {
+      List<int>? sliceForOutput(Uint8List data, int length) {
         int startOffset = 0;
         if (drop > 0) {
-          startOffset = drop.clamp(0, inputBuffer.length);
+          startOffset = drop.clamp(0, length);
           drop = 0;
         }
-        int endOffset = inputBuffer.length;
+        int endOffset = length;
         if (maxOutputBytes != null) {
           final available = endOffset - startOffset;
           final needed = maxOutputBytes - bytesWritten;
@@ -641,19 +575,52 @@ class DeezerStreamProvider extends StreamProvider {
             endOffset = startOffset + needed;
           }
         }
-        if (endOffset > startOffset) {
-          final outputBlock =
-              (startOffset == 0 && endOffset == inputBuffer.length)
-              ? inputBuffer
-              : inputBuffer.sublist(startOffset, endOffset);
-          try {
-            output.add(outputBlock);
-            bytesWritten += outputBlock.length;
-          } catch (_) {
-            // Ignore errors if output is already closed
+        if (endOffset <= startOffset) return null;
+        bytesWritten += endOffset - startOffset;
+        if (startOffset == 0 && endOffset == data.length) {
+          return Uint8List.fromList(data);
+        }
+        return Uint8List.sublistView(data, startOffset, endOffset).sublist(0);
+      }
+
+      await for (final chunk in input) {
+        int offset = 0;
+        while (offset < chunk.length &&
+            (maxOutputBytes == null || bytesWritten < maxOutputBytes)) {
+          final take = (2048 - blockFill).clamp(0, chunk.length - offset);
+          block.setRange(blockFill, blockFill + take, chunk, offset);
+          blockFill += take;
+          offset += take;
+
+          if (blockFill == 2048) {
+            final Uint8List processed = (counter % 3) == 0
+                ? decryptor.decrypt(block)
+                : block;
+            counter++;
+            blockFill = 0;
+
+            final out = sliceForOutput(processed, 2048);
+            if (out != null) {
+              yield out;
+            }
           }
         }
+        if (maxOutputBytes != null && bytesWritten >= maxOutputBytes) {
+          return;
+        }
       }
+
+      if (blockFill > 0 &&
+          (maxOutputBytes == null || bytesWritten < maxOutputBytes)) {
+        final out = sliceForOutput(block, blockFill);
+        if (out != null) {
+          yield out;
+        }
+      }
+    }
+
+    try {
+      await output.addStream(decryptedBlocks());
     } catch (e) {
       // Ignore errors if output is already closed (skip/stop)
     } finally {

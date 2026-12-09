@@ -223,6 +223,95 @@ class DeezerStreamProvider extends StreamProvider {
     }
   }
 
+  /// Resolves the direct Deezer CDN URL + optional 16-byte Blowfish decryption
+  /// key so Rust `saturn_audio_core` can stream and decrypt inline without
+  /// bouncing audio bytes through Dart's local `StreamProxyServer`.
+  Future<({String url, String format, int? bitrate, List<int>? deezerKey})?>
+  resolveDirectCdnStream(Track track, AudioQuality quality) async {
+    final trackId = track.id;
+    if (trackId == null || trackId.isEmpty) return null;
+    final streamTrackId = track.fallback?.id ?? trackId;
+
+    if (!_authorized || api.licenseToken?.isNotEmpty != true) {
+      _authorized =
+          await api.authorize() && api.licenseToken?.isNotEmpty == true;
+      if (!_authorized) return null;
+    }
+
+    if (streamTrackId.startsWith('radio:')) {
+      final radioId = streamTrackId.substring(6);
+      final url = await api.getLivestreamUrl(radioId);
+      if (url == null || url.isEmpty) return null;
+      return (url: url, format: 'MP3', bitrate: 128, deezerKey: null);
+    }
+
+    final requestedQuality = switch (quality) {
+      AudioQuality.MP3_128 => 1,
+      AudioQuality.MP3_320 => 3,
+      AudioQuality.FLAC => 9,
+      AudioQuality.ASK => 3,
+    };
+    final playbackDetails = await _playbackDetailsForTrack(
+      track,
+      streamTrackId,
+    );
+    if (!_hasTrackToken(playbackDetails)) return null;
+
+    final candidateQualities =
+        streamTrackId.startsWith('-')
+            ? <int>[requestedQuality]
+            : switch (requestedQuality) {
+              9 => <int>[9, 3, 1],
+              3 => <int>[3, 1],
+              _ => <int>[1],
+            };
+
+    ({String url, int quality, String format})? resolved;
+    for (final candidateQuality in candidateQualities) {
+      final candidate = await _getTrackUrl(
+        streamTrackId,
+        playbackDetails?[2]?.toString() ?? '',
+        playbackDetails?[0]?.toString() ?? '',
+        playbackDetails?[1]?.toString() ?? '',
+        candidateQuality,
+      );
+      if (candidate != null) {
+        resolved = (
+          url: candidate.url,
+          quality: candidateQuality,
+          format: candidate.format,
+        );
+        break;
+      }
+    }
+    if (resolved == null) return null;
+
+    final cacheKey = '$trackId:$requestedQuality';
+    _resolvedUrls[cacheKey] = resolved;
+
+    final isUploadedMp3 = streamTrackId.startsWith('-');
+    final isEncrypted =
+        !isUploadedMp3 && !resolved.url.contains('/mobile/media/v1/url/');
+    final deezerKey =
+        isEncrypted ? await DeezerDecryptor.getKey(streamTrackId) : null;
+    final displayFormat =
+        _displayFormat(resolved.format) ??
+        (isUploadedMp3
+            ? 'MP3'
+            : (resolved.quality == 9 ? 'FLAC' : 'MP3'));
+    final bitrate =
+        resolved.quality == 1
+            ? 128
+            : (resolved.quality == 3 ? 320 : null);
+
+    return (
+      url: resolved.url,
+      format: displayFormat,
+      bitrate: bitrate,
+      deezerKey: deezerKey,
+    );
+  }
+
   Future<void> _handleDeezerStream(
     HttpRequest request,
     MediaItem registeredItem,

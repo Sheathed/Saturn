@@ -29,6 +29,7 @@ import '../api/cache.dart';
 import '../api/download.dart';
 import '../router/app_router.dart';
 import '../ui/toast.dart';
+import '../platform/deezer/deezer_stream_provider.dart';
 import '../platform/music_platform.dart';
 import '../platform/desktop_audio_player.dart';
 import '../platform/platform_manager.dart';
@@ -2173,7 +2174,7 @@ class AudioPlayerHandler {
     configureDesktopAudioPlayer();
 
     _player = SaturnPlaylistPlayer(
-      sourceResolver: (item) => _getTrackAudioSource(item),
+      sourceResolver: (item) => _resolveDirectAudioSource(item),
     );
     await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
     await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
@@ -2377,6 +2378,93 @@ class AudioPlayerHandler {
       mediaItems[i] = source.tag;
     }
     return resolved.cast<SaturnAudioSource>();
+  }
+
+  /// Resolves a direct CDN [SaturnAudioSource] (with inline Rust Blowfish key
+  /// for Deezer, or direct CDN URL + headers for YTM/SoundCloud/NeuroKaraoke)
+  /// right at play time so audio bytes bypass Dart's local `StreamProxyServer`
+  /// completely. Falls back to [_getTrackAudioSource] for Android Widevine DRM
+  /// or any unsupported case.
+  Future<SaturnAudioSource?> _resolveDirectAudioSource(
+    MediaItem mediaItem,
+  ) async {
+    try {
+      // Offline / local / direct show URLs already bypass the proxy
+      final baseSource = await _getTrackAudioSource(mediaItem);
+      if (baseSource == null) return null;
+      if (baseSource.uri.scheme == 'file' ||
+          baseSource.uri.host != '127.0.0.1' ||
+          baseSource.isDrmProtected) {
+        return baseSource;
+      }
+
+      final platformId =
+          mediaItem.extras?['platformId'] as String? ?? 'deezer';
+      final platform = PlatformRegistry.instance.get(platformId);
+      if (platform == null) return baseSource;
+
+      final qualityCode = await _preferredQualityCode();
+      final quality = switch (qualityCode) {
+        1 => AudioQuality.MP3_128,
+        9 => AudioQuality.FLAC,
+        _ => AudioQuality.MP3_320,
+      };
+      final track = Track.fromMediaItem(mediaItem);
+      final provider = platform.getStreamProvider();
+
+      if (provider is DeezerStreamProvider) {
+        final direct = await provider.resolveDirectCdnStream(track, quality);
+        if (direct != null && direct.url.isNotEmpty) {
+          final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+          extras['qualityFormat'] = direct.format;
+          if (direct.bitrate != null) extras['qualityBitrate'] = direct.bitrate;
+          final updated = mediaItem.copyWith(extras: extras);
+          return PlatformAudioSourceFactory.forUri(
+            Uri.parse(direct.url),
+            updated,
+            deezerKey: direct.deezerKey,
+          );
+        }
+        return baseSource;
+      }
+
+      // YouTube Music, SoundCloud (non-DRM), etc.: resolve direct CDN URL + headers
+      final resp = await provider.getStream(track, quality);
+      final parsedUri = Uri.tryParse(resp.url);
+      if (parsedUri != null &&
+          (parsedUri.scheme == 'https' || parsedUri.scheme == 'http') &&
+          parsedUri.host != '127.0.0.1') {
+        final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+        if (resp.format?.isNotEmpty == true) {
+          extras['qualityFormat'] = resp.format;
+        }
+        if (resp.bitrate != null && resp.bitrate! > 0) {
+          extras['qualityBitrate'] = resp.bitrate;
+        }
+        final lufs = resp.meta['loudnessDb'];
+        if (lufs is num && lufs.isFinite) {
+          extras['loudnessDb'] = lufs.toDouble();
+        }
+        final updated = mediaItem.copyWith(extras: extras);
+        return SaturnAudioSource(
+          uri: parsedUri,
+          tag: updated,
+          headers: resp.requestHeaders,
+          format: resp.format,
+          loudnessDb:
+              (lufs is num && lufs.isFinite)
+                  ? lufs.toDouble()
+                  : PlatformAudioSourceFactory.forUri(
+                    parsedUri,
+                    updated,
+                  ).loudnessDb,
+        );
+      }
+      return baseSource;
+    } catch (e) {
+      Logger.root.fine('Direct CDN resolution fell back to proxy: $e');
+      return _getTrackAudioSource(mediaItem);
+    }
   }
 
   Future<SaturnAudioSource?> _getTrackAudioSource(

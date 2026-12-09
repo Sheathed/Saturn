@@ -65,6 +65,7 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   DiscordSocialSdkFfi? _sdk;
   Pointer<DiscordOpaqueC>? _client;
+  int _applicationId = 0;
   Timer? _callbackTimer;
   bool _connected = false;
 
@@ -90,6 +91,7 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
       _sdk = sdk;
       _client = client;
+      _applicationId = appIdInt;
       _connected = true;
       _callbackTimer?.cancel();
       _callbackTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
@@ -112,7 +114,7 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
     final client = _client;
     if (!_connected || sdk == null || client == null) return false;
     try {
-      sdk.updateActivity(client, activity);
+      sdk.updateActivity(client, _applicationId, activity);
       return true;
     } catch (e) {
       _log.warning('Android Discord Social SDK setActivity failed: $e');

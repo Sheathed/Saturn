@@ -47,6 +47,8 @@ class DiscordSocialSdkFfi {
   late final void Function(Pointer<DiscordOpaqueC>, int) activitySetType;
   late final void Function(Pointer<DiscordOpaqueC>, Pointer<Int32>)
       activitySetStatusDisplayType;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<Uint64>)
+      activitySetApplicationId;
   late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
       activitySetDetails;
   late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
@@ -138,6 +140,10 @@ class DiscordSocialSdkFfi {
       Void Function(Pointer<DiscordOpaqueC>, Pointer<Int32>),
       void Function(Pointer<DiscordOpaqueC>, Pointer<Int32>)
     >('Discord_Activity_SetStatusDisplayType');
+    activitySetApplicationId = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<Uint64>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<Uint64>)
+    >('Discord_Activity_SetApplicationId');
     activitySetDetails = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
       void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
@@ -256,12 +262,17 @@ class DiscordSocialSdkFfi {
   /// Sends a [DiscordPresenceActivity] to the local Discord app via `client`.
   void updateActivity(
     Pointer<DiscordOpaqueC> client,
+    int applicationId,
     DiscordPresenceActivity activity,
   ) {
     using((arena) {
       final act = arena<DiscordOpaqueC>();
       activityInit(act);
       try {
+        final appIdPtr = arena<Uint64>();
+        appIdPtr.value = applicationId;
+        activitySetApplicationId(act, appIdPtr);
+
         final actType = switch (activity.activityType) {
           DiscordActivityType.playing => 0,
           DiscordActivityType.streaming => 1,
@@ -271,11 +282,13 @@ class DiscordSocialSdkFfi {
         };
         activitySetType(act, actType);
 
-        final name = activity.name;
-        if (name != null && name.isNotEmpty) {
-          final s = allocString(arena, name);
-          activitySetName(act, s.ref);
-        }
+        // Discord Social SDK defaults an unset activity name to "Game" — always
+        // supply a real name ("Saturn" or the user's custom template).
+        final effectiveName =
+            (activity.name != null && activity.name!.isNotEmpty)
+                ? activity.name!
+                : 'Saturn';
+        activitySetName(act, allocString(arena, effectiveName).ref);
 
         final sdt = arena<Int32>();
         sdt.value = activity.statusDisplayType.index;

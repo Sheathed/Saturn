@@ -73,6 +73,157 @@ fn env_bool(name: &str, default: bool) -> bool {
     }
 }
 
+/// Fetches a clear HLS `.m3u8` playlist (following master -> variant if needed),
+/// extracts any `#EXT-X-MAP` init segment plus all media segments, and streams
+/// them as one continuous browser-playable audio stream (MP3 / OGG-Opus / fMP4-AAC).
+async fn stream_hls_playlist(
+    client: reqwest::Client,
+    mut playlist_url: Url,
+    first_resp: reqwest::Response,
+    custom_headers: HashMap<String, String>,
+) -> Response {
+    let mut playlist_text = match first_resp.text().await {
+        Ok(t) => t,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                format!("Failed to read HLS playlist: {e}"),
+            )
+                .into_response();
+        }
+    };
+
+    // Follow up to 2 master-playlist redirects (#EXT-X-STREAM-INF).
+    for _ in 0..2 {
+        if !playlist_text.contains("#EXT-X-STREAM-INF") {
+            break;
+        }
+        let next_uri = playlist_text
+            .lines()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty() && !l.starts_with('#'))
+            .and_then(|rel| playlist_url.join(rel).ok());
+        let Some(next_url) = next_uri else {
+            break;
+        };
+        let mut req = client.get(next_url.clone());
+        for (k, v) in &custom_headers {
+            let lower = k.to_ascii_lowercase();
+            if matches!(lower.as_str(), "host" | "connection" | "accept-encoding") {
+                continue;
+            }
+            if let (Ok(hn), Ok(hv)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                req = req.header(hn, hv);
+            }
+        }
+        let Ok(resp) = req.send().await else {
+            break;
+        };
+        if let Ok(text) = resp.text().await {
+            playlist_url = next_url;
+            playlist_text = text;
+        } else {
+            break;
+        }
+    }
+
+    let mut segment_urls: Vec<Url> = Vec::new();
+    for raw_line in playlist_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("#EXT-X-MAP:") {
+            if let Some(start) = line.find("URI=\"") {
+                let rest = &line[start + 5..];
+                if let Some(end) = rest.find('"') {
+                    if let Ok(u) = playlist_url.join(&rest[..end]) {
+                        segment_urls.push(u);
+                    }
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Ok(u) = playlist_url.join(line) {
+            segment_urls.push(u);
+        }
+    }
+
+    if segment_urls.is_empty() {
+        return (StatusCode::BAD_GATEWAY, "HLS playlist had no media segments").into_response();
+    }
+
+    let sample_path = segment_urls
+        .last()
+        .map(|u| u.path().to_ascii_lowercase())
+        .unwrap_or_default();
+    let content_type = if sample_path.ends_with(".ogg") || sample_path.ends_with(".opus") {
+        "audio/ogg"
+    } else if sample_path.ends_with(".m4s")
+        || sample_path.ends_with(".m4a")
+        || sample_path.ends_with(".mp4")
+    {
+        "audio/mp4"
+    } else if sample_path.ends_with(".aac") {
+        "audio/aac"
+    } else {
+        "audio/mpeg"
+    };
+
+    let stitched = futures_util::stream::unfold(
+        (client, custom_headers, segment_urls.into_iter()),
+        |(client, headers, mut iter)| async move {
+            let next_url = iter.next()?;
+            let mut req = client.get(next_url);
+            for (k, v) in &headers {
+                let lower = k.to_ascii_lowercase();
+                if matches!(lower.as_str(), "host" | "connection" | "accept-encoding") {
+                    continue;
+                }
+                if let (Ok(hn), Ok(hv)) = (
+                    HeaderName::from_bytes(k.as_bytes()),
+                    HeaderValue::from_str(v),
+                ) {
+                    req = req.header(hn, hv);
+                }
+            }
+            match req.send().await {
+                Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                    Ok(bytes) => Some((Ok::<Bytes, std::io::Error>(bytes), (client, headers, iter))),
+                    Err(e) => Some((
+                        Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
+                        (client, headers, iter),
+                    )),
+                },
+                Ok(resp) => Some((
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        format!("HLS segment HTTP {}", resp.status()),
+                    )),
+                    (client, headers, iter),
+                )),
+                Err(e) => Some((
+                    Err(std::io::Error::new(std::io::ErrorKind::Other, e)),
+                    (client, headers, iter),
+                )),
+            }
+        },
+    );
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", content_type)
+        .header("cache-control", "no-store")
+        .body(Body::from_stream(stitched))
+        .unwrap()
+}
+
 fn validate_upstream_url(raw: &str) -> Result<Url, (StatusCode, String)> {
     let parsed = Url::parse(raw)
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid target url: {e}")))?;
@@ -430,15 +581,15 @@ async fn stream_handler(
 
     // Plain passthrough streaming (no Blowfish decryption)
     let Some(ref bf_key_raw) = query.bf_key.filter(|s| !s.trim().is_empty()) else {
-        let mut upstream = state.stream_client.request(method, target);
-        for (k, v) in custom_headers {
+        let mut upstream = state.stream_client.request(method, target.clone());
+        for (k, v) in &custom_headers {
             let lower = k.to_ascii_lowercase();
             if matches!(lower.as_str(), "host" | "connection" | "accept-encoding") {
                 continue;
             }
             if let (Ok(hn), Ok(hv)) = (
                 HeaderName::from_bytes(k.as_bytes()),
-                HeaderValue::from_str(&v),
+                HeaderValue::from_str(v),
             ) {
                 upstream = upstream.header(hn, hv);
             }
@@ -456,6 +607,27 @@ async fn stream_handler(
         };
 
         let status = resp.status();
+        let resp_ct = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_hls_playlist = status.is_success()
+            && (target.path().to_ascii_lowercase().ends_with(".m3u8")
+                || resp_ct.contains("mpegurl")
+                || resp_ct.contains("vnd.apple.mpegurl"));
+
+        if is_hls_playlist {
+            return stream_hls_playlist(
+                state.stream_client.clone(),
+                target,
+                resp,
+                custom_headers,
+            )
+            .await;
+        }
+
         let mut builder = Response::builder()
             .status(status)
             .header("accept-ranges", "bytes");

@@ -8,6 +8,7 @@ import 'package:saturn/service/audio_engine/saturn_audio_engine.dart';
 import 'package:saturn/service/audio_engine/saturn_playlist_player.dart';
 import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
+import 'package:saturn/utils/rpc_service.dart';
 
 class _FakeAudioEngine implements SaturnAudioEngine {
   bool _playing = false;
@@ -298,6 +299,34 @@ void main() {
       expect(json['state'], 'Artist Name');
       expect((json['timestamps'] as Map)['start'], 1000);
       expect((json['buttons'] as List).length, 1);
+    });
+
+    test('serializes custom name override and formats placeholders', () {
+      final formatted = DiscordRPCService.formatCustomTemplate(
+        '{title} by {artist} ({album}) on {platform} [{app} v{version}]',
+        songName: 'Russian Roulette',
+        artist: 'Porter Robinson',
+        album: 'SMILE! :D',
+        platformName: 'Deezer',
+        appName: 'Saturn',
+        appVersion: '2.0.0',
+      );
+      expect(
+        formatted,
+        'Russian Roulette by Porter Robinson (SMILE! :D) on Deezer [Saturn v2.0.0]',
+      );
+
+      final activity = DiscordPresenceActivity(
+        name: formatted,
+        details: 'Russian Roulette',
+        state: 'Porter Robinson',
+        statusDisplayType: DiscordRPCService.statusDisplayTypeFromSetting(
+          'custom',
+        ),
+      );
+      final json = activity.toJson();
+      expect(json['status_display_type'], 0);
+      expect(json['name'], formatted);
     });
   });
 }

@@ -43,6 +43,7 @@ import '../ui/error.dart';
 import '../ui/home_screen.dart';
 import '../ui/updater.dart';
 import '../utils/file_utils.dart';
+import '../utils/rpc_service.dart';
 import '../utils/app_http_proxy.dart';
 import '../utils/app_config.dart';
 import '../utils/app_webview_proxy.dart';
@@ -1930,7 +1931,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               ),
               leading: const Icon(Icons.subtitles_outlined),
               trailing: DropdownButton<String>(
-                value: const {'details', 'state', 'name'}.contains(
+                value: const {'details', 'state', 'name', 'custom'}.contains(
                       settings.discordRpcDisplayMode,
                     )
                     ? settings.discordRpcDisplayMode
@@ -1939,6 +1940,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                   DropdownMenuItem(value: 'details', child: Text('Song title')),
                   DropdownMenuItem(value: 'state', child: Text('Artist')),
                   DropdownMenuItem(value: 'name', child: Text('Saturn')),
+                  DropdownMenuItem(value: 'custom', child: Text('Custom')),
                 ],
                 onChanged: (v) async {
                   if (v == null) return;
@@ -1950,6 +1952,10 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 },
               ),
             ),
+          if (!Platform.isIOS &&
+              settings.enableDiscordRPC &&
+              settings.discordRpcDisplayMode == 'custom')
+            const _DiscordCustomTemplateEditor(),
           ListTile(
             title: Text('Crop artwork for media controls'.i18n),
             subtitle: Text(
@@ -3163,6 +3169,139 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
                   }),
                 ];
               }),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiscordCustomTemplateEditor extends StatefulWidget {
+  const _DiscordCustomTemplateEditor();
+
+  @override
+  State<_DiscordCustomTemplateEditor> createState() =>
+      _DiscordCustomTemplateEditorState();
+}
+
+class _DiscordCustomTemplateEditorState
+    extends State<_DiscordCustomTemplateEditor> {
+  late final TextEditingController _controller;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(
+      text: settings.discordRpcCustomTemplate,
+    );
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      _saveAndRefresh(value);
+    });
+  }
+
+  Future<void> _saveAndRefresh(String value) async {
+    settings.discordRpcCustomTemplate = value;
+    await settings.save();
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+    }
+  }
+
+  void _insertPlaceholder(String token) {
+    final text = _controller.text;
+    final sel = _controller.selection;
+    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+    final updated = text.replaceRange(start, end, token);
+    _controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + token.length),
+    );
+    _onChanged(updated);
+  }
+
+  String _previewText() {
+    String title = 'Song Title';
+    String artist = 'Artist Name';
+    String album = 'Album Name';
+    String? platform = 'Deezer';
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      final item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
+      if (item != null) {
+        title = item.title;
+        artist = item.artist ?? artist;
+        album = item.album ?? '';
+        platform = item.extras?['platformName'] as String?;
+      }
+    }
+    return DiscordRPCService.formatCustomTemplate(
+      _controller.text,
+      songName: title,
+      artist: artist,
+      album: album,
+      platformName: platform,
+      appName: 'Saturn',
+      appVersion: '1.0',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(56, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            decoration: const InputDecoration(
+              labelText: 'Custom "Listening to" template',
+              hintText: '{title} — {artist}',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+            maxLength: 128,
+            onChanged: _onChanged,
+            onSubmitted: (v) {
+              _debounce?.cancel();
+              _saveAndRefresh(v);
+            },
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Preview: Listening to ${_previewText()}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final p in DiscordRPCService.customPlaceholders)
+                ActionChip(
+                  label: Text('${p.token}  ${p.label}'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _insertPlaceholder(p.token),
+                ),
+            ],
+          ),
         ],
       ),
     );

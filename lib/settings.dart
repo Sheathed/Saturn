@@ -233,9 +233,13 @@ class Settings {
   @JsonKey(defaultValue: false)
   bool enableDiscordRPC = false;
   /// What Discord displays after "Listening to ...": 'details' (song title),
-  /// 'state' (artist), or 'name' (Saturn).
+  /// 'state' (artist), 'name' (Saturn), or 'custom' (custom `name` template).
   @JsonKey(defaultValue: 'details')
   String discordRpcDisplayMode = 'details';
+  /// Custom `activity.name` template when `discordRpcDisplayMode == 'custom'`.
+  /// Supports `{title}`, `{artist}`, `{album}`, `{platform}`, `{app}`, `{version}`.
+  @JsonKey(defaultValue: '{title} — {artist}')
+  String discordRpcCustomTemplate = '{title} — {artist}';
 
   //premium
   @JsonKey(defaultValue: false)

@@ -74,6 +74,9 @@ enum DiscordActivityType { playing, streaming, listening, watching, competing }
 enum DiscordStatusDisplayType { name, state, details }
 
 class DiscordPresenceActivity {
+  /// Optional custom activity `name` override (used when `statusDisplayType`
+  /// is [DiscordStatusDisplayType.name], e.g. for custom templates).
+  final String? name;
   final String? details;
   final String? state;
   final RPCTimestamps? timestamps;
@@ -83,6 +86,7 @@ class DiscordPresenceActivity {
   final DiscordStatusDisplayType statusDisplayType;
 
   const DiscordPresenceActivity({
+    this.name,
     this.details,
     this.state,
     this.timestamps,
@@ -123,6 +127,7 @@ class DiscordPresenceActivity {
       'type': _typeCode,
       'status_display_type': _statusDisplayTypeCode,
     };
+    if (name != null && name!.isNotEmpty) map['name'] = name;
     if (details != null && details!.isNotEmpty) map['details'] = details;
     if (state != null && state!.isNotEmpty) map['state'] = state;
     if (timestamps != null) {

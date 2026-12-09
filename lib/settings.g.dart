@@ -133,6 +133,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..enableDiscordRPC = json['enableDiscordRPC'] as bool? ?? false
       ..discordRpcDisplayMode =
           json['discordRpcDisplayMode'] as String? ?? 'details'
+      ..discordRpcCustomTemplate =
+          json['discordRpcCustomTemplate'] as String? ?? '{title} — {artist}'
       ..noPremium = json['noPremium'] as bool? ?? false
       ..tier = json['tier'] as String?
       ..activePlatformId = json['activePlatformId'] as String? ?? 'deezer'
@@ -220,6 +222,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'lastFMScrobbleThresholdPercent': instance.lastFMScrobbleThresholdPercent,
   'enableDiscordRPC': instance.enableDiscordRPC,
   'discordRpcDisplayMode': instance.discordRpcDisplayMode,
+  'discordRpcCustomTemplate': instance.discordRpcCustomTemplate,
   'noPremium': instance.noPremium,
   'tier': instance.tier,
   'activePlatformId': instance.activePlatformId,

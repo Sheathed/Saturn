@@ -33,9 +33,19 @@ class DiscordRPCService {
     return _instance!;
   }
 
+  static const List<({String token, String label})> customPlaceholders = [
+    (token: '{title}', label: 'Song title'),
+    (token: '{artist}', label: 'Artist'),
+    (token: '{album}', label: 'Album'),
+    (token: '{platform}', label: 'Platform'),
+    (token: '{app}', label: 'App name'),
+    (token: '{version}', label: 'App version'),
+  ];
+
   static DiscordStatusDisplayType statusDisplayTypeFromSetting(String mode) {
     switch (mode) {
       case 'name':
+      case 'custom':
         return DiscordStatusDisplayType.name;
       case 'state':
         return DiscordStatusDisplayType.state;
@@ -43,6 +53,33 @@ class DiscordRPCService {
       default:
         return DiscordStatusDisplayType.details;
     }
+  }
+
+  /// Expands custom template placeholders and clamps to Discord's 128-char limit.
+  static String formatCustomTemplate(
+    String template, {
+    required String songName,
+    required String artist,
+    required String album,
+    String? platformName,
+    required String appName,
+    String? appVersion,
+  }) {
+    final platform =
+        (platformName != null && platformName.trim().isNotEmpty)
+            ? platformName.trim()
+            : appName;
+    final expanded = template
+        .replaceAll('{title}', songName)
+        .replaceAll('{artist}', artist)
+        .replaceAll('{album}', album)
+        .replaceAll('{platform}', platform)
+        .replaceAll('{app}', appName)
+        .replaceAll('{version}', appVersion ?? '')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+    if (expanded.isEmpty) return appName;
+    return expanded.length > 128 ? expanded.substring(0, 128) : expanded;
   }
 
   void discordRPCController() {
@@ -81,7 +118,20 @@ class DiscordRPCService {
     if (!_started) initialize();
 
     _cachedAppVersion ??= (await PackageInfo.fromPlatform()).version;
+    final isCustom = settings.discordRpcDisplayMode == 'custom';
+    final customName = isCustom
+        ? formatCustomTemplate(
+            settings.discordRpcCustomTemplate,
+            songName: songName,
+            artist: artist,
+            album: album,
+            platformName: platformName,
+            appName: appTitle,
+            appVersion: _cachedAppVersion,
+          )
+        : null;
     final activity = DiscordPresenceActivity(
+      name: customName,
       state: artist,
       details: songName,
       timestamps: timestamps,

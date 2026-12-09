@@ -106,8 +106,9 @@ build_abi() {
     export "CXX_${target_env}=$TOOLCHAIN/${clang_prefix}-clang++"
     export "AR_${target_env}=$TOOLCHAIN/llvm-ar"
     export "CARGO_TARGET_${target_upper}_LINKER=$TOOLCHAIN/${clang_prefix}-clang"
-    # 16KB ELF page-size alignment for Android 15+ devices
-    export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+    # 16KB ELF page-size alignment for Android 15+ devices + static C++ runtime
+    # for Oboe's C++ symbols (e.g. __cxa_pure_virtual) without needing libc++_shared.so
+    export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_static -C link-arg=-lc++abi"
 
     cargo build --release --target "$target"
   )

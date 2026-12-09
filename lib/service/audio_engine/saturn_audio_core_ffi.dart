@@ -379,14 +379,28 @@ class SaturnAudioCoreFfi {
     }
 
     final candidates = _librarySearchPaths();
+    final errors = <String>[];
     for (final path in candidates) {
       try {
         final lib = DynamicLibrary.open(path);
         _instance = SaturnAudioCoreFfi._(lib);
         return _instance;
-      } catch (_) {
-        // Try next candidate
+      } catch (e) {
+        errors.add('$path: $e');
       }
+    }
+    if (Platform.isAndroid) {
+      try {
+        final lib = DynamicLibrary.process();
+        _instance = SaturnAudioCoreFfi._(lib);
+        return _instance;
+      } catch (e) {
+        errors.add('DynamicLibrary.process(): $e');
+      }
+    }
+    if (errors.isNotEmpty) {
+      // ignore: avoid_print
+      print('SaturnAudioCoreFfi.tryLoad failed: ${errors.join(' | ')}');
     }
     return null;
   }

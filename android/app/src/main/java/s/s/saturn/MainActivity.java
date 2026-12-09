@@ -18,6 +18,14 @@ import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 public class MainActivity extends FlutterActivity {
+    static {
+        try {
+            System.loadLibrary("saturn_audio_core");
+        } catch (Throwable t) {
+            android.util.Log.e("SaturnAudio", "Failed to preload libsaturn_audio_core.so", t);
+        }
+    }
+
     private static final String CHANNEL = "s.s.saturn/native";
     private static final String FORM_FACTOR_CHANNEL = "s.s.saturn/form_factor";
     private static final String WEBVIEW_PROXY_CHANNEL = "s.s.saturn/webview_proxy";
@@ -132,7 +140,11 @@ public class MainActivity extends FlutterActivity {
         audioBridge.setMethodCallHandler((call, result) -> {
             switch (call.method) {
                 case "initialize": {
-                    startService(new Intent(this, SaturnMediaSessionService.class));
+                    try {
+                        startService(new Intent(this, SaturnMediaSessionService.class));
+                    } catch (IllegalStateException e) {
+                        android.util.Log.w("SaturnAudio", "Deferred SaturnMediaSessionService start while in background: " + e.getMessage());
+                    }
                     result.success(true);
                     break;
                 }

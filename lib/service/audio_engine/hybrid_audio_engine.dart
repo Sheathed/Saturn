@@ -320,6 +320,21 @@ class HybridAudioEngine implements SaturnAudioEngine {
   }
 
   @override
+  Future<void> updateOsModes({
+    required bool shuffle,
+    required AudioServiceRepeatMode repeatMode,
+    required double volume,
+  }) async {
+    if (!Platform.isAndroid) {
+      await _rust.updateOsModes(
+        shuffle: shuffle,
+        repeatMode: repeatMode,
+        volume: volume,
+      );
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     for (final sub in _subs) {
       await sub.cancel();

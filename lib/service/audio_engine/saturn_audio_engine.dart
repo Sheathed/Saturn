@@ -33,13 +33,25 @@ enum OsMediaControlAction {
   seek,
   raiseWindow,
   quit,
+  setShuffle,
+  setRepeat,
+  setVolume,
 }
 
 class OsMediaControlEvent {
   final OsMediaControlAction action;
   final Duration? seekPosition;
+  final bool? shuffleEnabled;
+  final AudioServiceRepeatMode? repeatMode;
+  final double? volume;
 
-  const OsMediaControlEvent(this.action, {this.seekPosition});
+  const OsMediaControlEvent(
+    this.action, {
+    this.seekPosition,
+    this.shuffleEnabled,
+    this.repeatMode,
+    this.volume,
+  });
 }
 
 /// Unified Saturn-owned playback backend contract.
@@ -116,6 +128,12 @@ abstract class SaturnAudioEngine {
   Future<void> updateOsPlaybackState({
     required bool playing,
     required Duration position,
+  });
+
+  Future<void> updateOsModes({
+    required bool shuffle,
+    required AudioServiceRepeatMode repeatMode,
+    required double volume,
   });
 
   Future<void> dispose();

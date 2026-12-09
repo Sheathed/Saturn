@@ -1039,9 +1039,29 @@ class AudioPlayerHandler {
         _playerVolumeSavePending = false;
         unawaited(settings.save());
       });
+      unawaited(
+        _player.engine.updateOsModes(
+          shuffle: playbackState.value.shuffleMode != AudioServiceShuffleMode.none,
+          repeatMode: playbackState.value.repeatMode,
+          volume: normalizedVolume,
+        ),
+      );
     });
     _playerInitializedCompleter.complete();
     unawaited(applyAudioEngineSettings());
+
+    // Keep OS media controls (MPRIS Shuffle/LoopStatus/Volume) in sync whenever
+    // repeat or shuffle mode changes from either Saturn UI or MPRIS.
+    playbackState.listen((state) {
+      if (!_playerInitializedCompleter.isCompleted) return;
+      unawaited(
+        _player.engine.updateOsModes(
+          shuffle: state.shuffleMode != AudioServiceShuffleMode.none,
+          repeatMode: state.repeatMode,
+          volume: _player.volume,
+        ),
+      );
+    });
 
     // Subscribe to unified OS media control events (souvlaki on Desktop, Media3 on Android)
     _osControlSub?.cancel();
@@ -1079,6 +1099,25 @@ class AudioPlayerHandler {
           break;
         case OsMediaControlAction.quit:
           unawaited(_quitFromMpris());
+          break;
+        case OsMediaControlAction.setShuffle:
+          unawaited(
+            setShuffleMode(
+              event.shuffleEnabled == true
+                  ? AudioServiceShuffleMode.all
+                  : AudioServiceShuffleMode.none,
+            ),
+          );
+          break;
+        case OsMediaControlAction.setRepeat:
+          if (event.repeatMode != null) {
+            unawaited(setRepeatMode(event.repeatMode!));
+          }
+          break;
+        case OsMediaControlAction.setVolume:
+          if (event.volume != null) {
+            unawaited(_player.setVolume(event.volume!));
+          }
           break;
       }
     });
@@ -2244,6 +2283,13 @@ class AudioPlayerHandler {
           _player.engine.updateOsPlaybackState(
             playing: nextState.playing,
             position: nextState.updatePosition,
+          ),
+        );
+        unawaited(
+          _player.engine.updateOsModes(
+            shuffle: nextState.shuffleMode != AudioServiceShuffleMode.none,
+            repeatMode: nextState.repeatMode,
+            volume: _player.volume,
           ),
         );
       }

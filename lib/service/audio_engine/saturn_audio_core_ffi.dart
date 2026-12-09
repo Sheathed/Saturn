@@ -66,6 +66,7 @@ class SaturnAudioCoreFfi {
     int,
   ) osControlsSetMetadata;
   late final void Function(Pointer<Void>, int, int) osControlsSetPlayback;
+  late final void Function(Pointer<Void>, int, int, double) osControlsSetModes;
   late final int Function(Pointer<Void>, Pointer<SaturnOsControlEventC>)
       osControlsPollEvent;
 
@@ -176,6 +177,11 @@ class SaturnAudioCoreFfi {
           Void Function(Pointer<Void>, Uint8, Uint64),
           void Function(Pointer<Void>, int, int)
         >('saturn_engine_os_controls_set_playback');
+    osControlsSetModes = _lib
+        .lookupFunction<
+          Void Function(Pointer<Void>, Uint8, Uint32, Double),
+          void Function(Pointer<Void>, int, int, double)
+        >('saturn_engine_os_controls_set_modes');
     osControlsPollEvent = _lib
         .lookupFunction<
           Int32 Function(Pointer<Void>, Pointer<SaturnOsControlEventC>),

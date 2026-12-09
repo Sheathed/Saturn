@@ -246,6 +246,26 @@ class RustAudioEngine implements SaturnAudioEngine {
         return const OsMediaControlEvent(OsMediaControlAction.raiseWindow);
       case 9:
         return const OsMediaControlEvent(OsMediaControlAction.quit);
+      case 10:
+        return OsMediaControlEvent(
+          OsMediaControlAction.setShuffle,
+          shuffleEnabled: seekMs != 0,
+        );
+      case 11:
+        return OsMediaControlEvent(
+          OsMediaControlAction.setRepeat,
+          repeatMode:
+              seekMs == 1
+                  ? AudioServiceRepeatMode.one
+                  : (seekMs == 2
+                      ? AudioServiceRepeatMode.all
+                      : AudioServiceRepeatMode.none),
+        );
+      case 12:
+        return OsMediaControlEvent(
+          OsMediaControlAction.setVolume,
+          volume: (seekMs / 1000.0).clamp(0.0, 1.0),
+        );
       default:
         return null;
     }
@@ -487,6 +507,20 @@ class RustAudioEngine implements SaturnAudioEngine {
       playing ? 1 : 0,
       position.inMilliseconds,
     );
+  }
+
+  @override
+  Future<void> updateOsModes({
+    required bool shuffle,
+    required AudioServiceRepeatMode repeatMode,
+    required double volume,
+  }) async {
+    if (!isNativeAvailable) return;
+    final repeatCode =
+        repeatMode == AudioServiceRepeatMode.one
+            ? 1
+            : (repeatMode == AudioServiceRepeatMode.all ? 2 : 0);
+    _ffi!.osControlsSetModes(_handle, shuffle ? 1 : 0, repeatCode, volume);
   }
 
   @override

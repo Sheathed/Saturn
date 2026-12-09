@@ -195,6 +195,21 @@ pub unsafe extern "C" fn saturn_engine_os_controls_set_playback(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn saturn_engine_os_controls_set_modes(
+    handle: *mut SaturnEngineHandle,
+    shuffle: u8,
+    repeat_mode: u32,
+    volume: f64,
+) {
+    let Some(engine) = handle.as_mut() else {
+        return;
+    };
+    if let Some(ctrl) = engine.os_controls.as_mut() {
+        ctrl.set_shuffle_repeat_volume(shuffle != 0, repeat_mode, volume);
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn saturn_engine_os_controls_poll_event(
     handle: *mut SaturnEngineHandle,
     out_event: *mut SaturnOsControlEventC,
@@ -205,7 +220,7 @@ pub unsafe extern "C" fn saturn_engine_os_controls_poll_event(
     if let Some(ctrl) = engine.os_controls.as_ref() {
         if let Some(ev) = ctrl.poll_event() {
             out.code = ev.code as u32;
-            out.seek_ms = ev.seek_ms;
+            out.seek_ms = ev.value;
             return 1;
         }
     }

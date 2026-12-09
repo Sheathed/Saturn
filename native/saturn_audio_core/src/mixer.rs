@@ -122,7 +122,13 @@ impl AudioMixer {
     }
 
     pub fn set_next_track(&mut self, spec: Option<TrackSpec>) {
-        self.crossfade_active = false;
+        // Never abort or swap Deck B while an equal-power crossfade is actively
+        // in progress (e.g. user toggles shuffle or reorders the queue mid-fade).
+        // Let the current fade finish smoothly; once Deck B promotes to Deck A,
+        // Dart's `nextTrackTransitionStream` immediately syncs the new next deck.
+        if self.crossfade_active {
+            return;
+        }
         self.deck_b = spec.map(|s| DecodedDeck::spawn(s, self.sample_rate, self.bit_perfect));
     }
 

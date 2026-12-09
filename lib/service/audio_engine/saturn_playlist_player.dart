@@ -76,6 +76,7 @@ class SaturnPlaylistPlayer {
   int _loadGeneration = 0;
   DateTime? _pausedAt;
   int _streamRecoveryAttempts = 0;
+  String? _preloadedNextTrackId;
   Duration _pendingInitialPosition = Duration.zero;
 
   static const Duration _staleStreamThreshold = Duration(minutes: 5);
@@ -133,8 +134,19 @@ class SaturnPlaylistPlayer {
     _subs.add(
       engine.nextTrackTransitionStream.listen((_) {
         if (_disposed) return;
-        // Rust seamlessly promoted Deck B -> Deck A (gapless or crossfade)
-        final nextIdx = _computeNextIndex();
+        // Rust seamlessly promoted Deck B -> Deck A (gapless or crossfade).
+        // If the queue was shuffled during the crossfade, match the promoted
+        // track by its preloaded MediaItem ID so UI metadata stays accurate.
+        int? nextIdx = _computeNextIndex();
+        if (_preloadedNextTrackId != null) {
+          final matched = _sources.indexWhere(
+            (s) => s.tag.id == _preloadedNextTrackId,
+          );
+          if (matched != -1) {
+            nextIdx = matched;
+          }
+        }
+        _preloadedNextTrackId = null;
         if (nextIdx != null && nextIdx < _sources.length) {
           _currentIndex = nextIdx;
           _streamRecoveryAttempts = 0;
@@ -291,8 +303,10 @@ class SaturnPlaylistPlayer {
     final nextIdx = _computeNextIndex();
     if (nextIdx != null && nextIdx >= 0 && nextIdx < _sources.length) {
       final fresh = await _resolveFreshSource(nextIdx);
+      _preloadedNextTrackId = fresh.tag.id;
       await engine.setNextTrack(fresh);
     } else {
+      _preloadedNextTrackId = null;
       await engine.setNextTrack(null);
     }
   }

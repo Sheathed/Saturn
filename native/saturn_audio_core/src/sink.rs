@@ -7,7 +7,9 @@ use crate::mixer::AudioMixer;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::thread;
+use std::thread::JoinHandle;
 
 pub struct AudioSinkHandle {
     cpal_stream: Option<cpal::Stream>,
@@ -65,6 +67,7 @@ pub fn start_audio_sink(
         }
     }
 
+    let _ = exclusive;
     start_cpal_sink(mixer, preferred_sample_rate)
 }
 

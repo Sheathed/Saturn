@@ -30,8 +30,7 @@ if (flutterVersionName == null) {
 android {
     namespace 's.s.saturn'
     compileSdk 37
-    //ndkVersion flutter.ndkVersion
-    ndkVersion "26.1.10909125"
+    ndkVersion "28.2.13676358"
     buildFeatures {
         buildConfig = true
         resValues = true
@@ -122,4 +121,23 @@ dependencies {
 
 flutter {
     source '../..'
+}
+
+// Automatically cross-compile `native/saturn_audio_core` into `src/main/jniLibs`
+// before Gradle packages native libraries. Pass `-PsaturnAndroidAbis="arm64-v8a"`
+// or set `SATURN_ANDROID_ABIS` for faster single-ABI dev builds.
+tasks.register('buildRustAudioCore', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    def abis = project.findProperty('saturnAndroidAbis') ?: System.getenv('SATURN_ANDROID_ABIS') ?: 'arm64-v8a armeabi-v7a x86_64'
+    environment 'SATURN_ANDROID_ABIS', abis
+    if (android.ndkDirectory != null && android.ndkDirectory.exists()) {
+        environment 'ANDROID_NDK_HOME', android.ndkDirectory.absolutePath
+    }
+    commandLine 'bash', 'tool/build_android_rust.sh'
+}
+
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('JniLibFolders')) {
+        task.dependsOn tasks.named('buildRustAudioCore')
+    }
 }

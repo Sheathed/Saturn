@@ -6,7 +6,7 @@ description = "Saturn unified Rust audio engine, DSP, Blowfish decryptor, OS med
 
 [lib]
 name = "saturn_audio_core"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 # Decoding (pure Rust: FLAC, MP3, AAC, ISOMP4, OGG, Vorbis, WAV, ALAC, MKV/WebM + libopus for Opus)

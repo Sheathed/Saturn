@@ -367,6 +367,17 @@ class SaturnAudioCoreFfi {
     if (_loadAttempted) return null;
     _loadAttempted = true;
 
+    // On iOS, libsaturn_audio_core.a is linked statically into the app binary.
+    if (Platform.isIOS) {
+      try {
+        final lib = DynamicLibrary.process();
+        _instance = SaturnAudioCoreFfi._(lib);
+        return _instance;
+      } catch (_) {
+        return null;
+      }
+    }
+
     final candidates = _librarySearchPaths();
     for (final path in candidates) {
       try {

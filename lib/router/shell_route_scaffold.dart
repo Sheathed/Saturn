@@ -251,7 +251,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       selectedIcon: const Icon(Icons.download),
       label: 'Downloads'.i18n,
       route: AppRoutes.downloads,
-      isVisible: (_) => true,
+      isVisible: (_) => !kIsWeb,
     ),
     _SidebarItem(
       icon: const UpdateAwareSettingsIcon(),

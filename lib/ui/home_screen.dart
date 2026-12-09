@@ -58,12 +58,13 @@ class HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
     return FreezerAppBar(
       'Home'.i18n,
       actions: <Widget>[
-        IconButton(
-          icon: Icon(Icons.file_download, semanticLabel: 'Download'.i18n),
-          onPressed: () {
-            context.push('/downloads');
-          },
-        ),
+        if (!kIsWeb)
+          IconButton(
+            icon: Icon(Icons.file_download, semanticLabel: 'Download'.i18n),
+            onPressed: () {
+              context.push('/downloads');
+            },
+          ),
         IconButton(
           icon: const UpdateAwareSettingsIcon(),
           onPressed: () {

@@ -2740,6 +2740,22 @@ class AudioPlayerHandler {
       }
       final selectedQualityCode =
           await (qualityCode?.call() ?? _preferredQualityCode());
+      if (kIsWeb) {
+        // Web does not run Dart's local StreamProxyServer; return a lightweight
+        // placeholder source whose `127.0.0.1` host triggers `_resolveDirectAudioSource`
+        // right at play/preload time (which WebAudioEngine routes through /api/stream).
+        final lazyUri = Uri.parse(
+          'http://127.0.0.1/web-lazy/${Uri.encodeComponent(platformId)}/${Uri.encodeComponent(sourceItem.id)}?quality=$selectedQualityCode',
+        );
+        final currentExtras = Map<String, dynamic>.from(
+          sourceItem.extras ?? {},
+        );
+        currentExtras['streamUrl'] = lazyUri.toString();
+        return SaturnAudioSource(
+          uri: lazyUri,
+          tag: mediaItem.copyWith(extras: currentExtras),
+        );
+      }
       final streamUri = StreamProxyServer.instance.streamUriFor(
         sourceItem,
         selectedQualityCode,
@@ -2796,6 +2812,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> _updateActiveStreamMetadata(int index) async {
+    if (kIsWeb) return;
     if (index < 0 || index >= currentQueue.length) return;
     final item = currentQueue[index];
     if (item.extras?['showUrl'] != null || item.extras?['radioUrl'] != null) {
@@ -2994,7 +3011,8 @@ class AudioPlayerHandler {
       final sourceUri = Uri.tryParse(
         item.extras?['streamUrl'] as String? ?? '',
       );
-      if (sourceUri?.scheme == 'https' || sourceUri?.scheme == 'file') return;
+      if (kIsWeb) return;
+    if (sourceUri?.scheme == 'https' || sourceUri?.scheme == 'file') return;
       final quality =
           int.tryParse(sourceUri?.queryParameters['quality'] ?? '') ??
           await _preferredQualityCode();

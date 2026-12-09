@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 /// The UI uses these flags to conditionally show/hide features.
 class PlatformCapabilities {
   /// Basic search works
@@ -24,8 +26,9 @@ class PlatformCapabilities {
   /// Artist smart radio
   final bool supportsSmartRadio;
 
-  /// Tracks can be downloaded for offline use
-  final bool supportsDownload;
+  /// Tracks can be downloaded for offline use (always disabled on Web).
+  final bool _supportsDownload;
+  bool get supportsDownload => !kIsWeb && _supportsDownload;
 
   /// Podcasts / shows
   final bool supportsShows;
@@ -73,7 +76,7 @@ class PlatformCapabilities {
     this.supportsFeaturedArtistAlbums = true,
     this.supportsSingles = true,
     this.supportsSmartRadio = false,
-    this.supportsDownload = false,
+    bool supportsDownload = false,
     this.supportsShows = false,
     this.supportsPlaylistEdit = false,
     this.supportsLibrarySync = false,
@@ -85,5 +88,5 @@ class PlatformCapabilities {
     this.preservesLibraryOrder = false,
     this.supportsDislike = false,
     this.supportsTrackPage = false,
-  });
+  }) : _supportsDownload = supportsDownload;
 }

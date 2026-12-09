@@ -13,6 +13,7 @@ pub mod os_controls;
 pub mod sink;
 
 use crate::decoder::TrackSpec;
+use crate::dsp::FftVisualizer;
 use crate::mixer::AudioMixer;
 use crate::os_controls::{OsControlCode, OsMediaControls};
 use crate::sink::{start_audio_sink, AudioSinkHandle};
@@ -25,6 +26,7 @@ use std::sync::{Arc, Mutex};
 
 pub struct SaturnEngineHandle {
     mixer: Arc<Mutex<AudioMixer>>,
+    visualizer: Arc<Mutex<FftVisualizer>>,
     sink: Option<AudioSinkHandle>,
     os_controls: Option<OsMediaControls>,
     last_error_cache: Mutex<Option<CString>>,
@@ -97,10 +99,14 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         }
     }
 
-    let mixer = Arc::new(Mutex::new(AudioMixer::new(48000)));
-    let sink = start_audio_sink(Arc::clone(&mixer), false, None).ok();
+    let mixer_inner = AudioMixer::new(48000);
+    let visualizer = Arc::clone(&mixer_inner.visualizer);
+    let mixer = Arc::new(Mutex::new(mixer_inner));
+    // Start with no open sink until audio actually plays (0% CPU + clean PipeWire start).
+    let sink = None;
     let handle = Box::new(SaturnEngineHandle {
         mixer,
+        visualizer,
         sink,
         os_controls: None,
         last_error_cache: Mutex::new(None),
@@ -272,15 +278,15 @@ pub unsafe extern "C" fn saturn_engine_set_track(
         guard.set_track(spec, auto_play != 0);
         let exclusive = guard.exclusive_mode;
         drop(guard);
-        if engine.sink.is_none() {
-            engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, None).ok();
-        }
-        if let Some(ref sink) = engine.sink {
-            if auto_play != 0 {
+        if auto_play != 0 {
+            if engine.sink.is_none() {
+                engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, None).ok();
+            } else if let Some(ref sink) = engine.sink {
                 sink.resume();
-            } else {
-                sink.pause();
             }
+        } else {
+            // Drop sink when paused so PipeWire/ALSA flushes cleanly with 0% CPU.
+            engine.sink = None;
         }
         return 1;
     }
@@ -332,10 +338,15 @@ pub unsafe extern "C" fn saturn_engine_set_next_track(
 #[no_mangle]
 pub unsafe extern "C" fn saturn_engine_play(handle: *mut SaturnEngineHandle) {
     if let Some(engine) = handle.as_mut() {
-        if let Ok(mut guard) = engine.mixer.lock() {
+        let exclusive = if let Ok(mut guard) = engine.mixer.lock() {
             guard.play();
-        }
-        if let Some(ref sink) = engine.sink {
+            guard.exclusive_mode
+        } else {
+            false
+        };
+        if engine.sink.is_none() {
+            engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, None).ok();
+        } else if let Some(ref sink) = engine.sink {
             sink.resume();
         }
     }
@@ -347,9 +358,10 @@ pub unsafe extern "C" fn saturn_engine_pause(handle: *mut SaturnEngineHandle) {
         if let Ok(mut guard) = engine.mixer.lock() {
             guard.pause();
         }
-        if let Some(ref sink) = engine.sink {
-            sink.pause();
-        }
+        // Drop the output stream on pause instead of calling `snd_pcm_pause`
+        // (which leaves stale audio in PipeWire-ALSA ring buffers and causes
+        // a ~1s stutter on unpause). Recreating on play is ~5ms and glitch-free.
+        engine.sink = None;
     }
 }
 
@@ -359,23 +371,23 @@ pub unsafe extern "C" fn saturn_engine_stop(handle: *mut SaturnEngineHandle) {
         if let Ok(mut guard) = engine.mixer.lock() {
             guard.stop();
         }
-        if let Some(ref sink) = engine.sink {
-            sink.pause();
-        }
+        engine.sink = None;
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn saturn_engine_seek_ms(handle: *mut SaturnEngineHandle, position_ms: u64) {
     if let Some(engine) = handle.as_mut() {
-        let is_playing = if let Ok(mut guard) = engine.mixer.lock() {
+        let (is_playing, exclusive) = if let Ok(mut guard) = engine.mixer.lock() {
             guard.seek_ms(position_ms);
-            guard.playing
+            (guard.playing, guard.exclusive_mode)
         } else {
-            false
+            (false, false)
         };
         if is_playing {
-            if let Some(ref sink) = engine.sink {
+            if engine.sink.is_none() {
+                engine.sink = start_audio_sink(Arc::clone(&engine.mixer), exclusive, None).ok();
+            } else if let Some(ref sink) = engine.sink {
                 sink.resume();
             }
         }
@@ -566,11 +578,11 @@ pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
         return 0;
     }
     let engine = &*handle;
-    let Ok(mut guard) = engine.mixer.try_lock() else {
+    let Ok(mut viz) = engine.visualizer.try_lock() else {
         return 0;
     };
     let out_slice = slice::from_raw_parts_mut(out_bands, band_count.min(64));
-    guard.visualizer.compute_bands(out_slice);
+    viz.compute_bands(out_slice);
     1
 }
 

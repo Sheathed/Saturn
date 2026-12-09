@@ -129,7 +129,7 @@ fn start_cpal_sink(
                         tmp.resize(needed, 0.0);
                     }
                     let slice = &mut tmp[..needed];
-                    if let Ok(mut guard) = m.try_lock() {
+                    if let Ok(mut guard) = m.lock() {
                         guard.render_stereo(slice);
                     } else {
                         slice.fill(0.0);
@@ -158,7 +158,7 @@ fn start_cpal_sink(
                         tmp.resize(needed, 0.0);
                     }
                     let slice = &mut tmp[..needed];
-                    if let Ok(mut guard) = m.try_lock() {
+                    if let Ok(mut guard) = m.lock() {
                         guard.render_stereo(slice);
                     } else {
                         slice.fill(0.0);
@@ -204,7 +204,7 @@ fn render_to_channels(
     scratch: &mut Vec<f32>,
 ) {
     if channels == 2 {
-        if let Ok(mut guard) = mixer.try_lock() {
+        if let Ok(mut guard) = mixer.lock() {
             guard.render_stereo(data);
         } else {
             data.fill(0.0);
@@ -218,7 +218,7 @@ fn render_to_channels(
         scratch.resize(needed, 0.0);
     }
     let slice = &mut scratch[..needed];
-    if let Ok(mut guard) = mixer.try_lock() {
+    if let Ok(mut guard) = mixer.lock() {
         guard.render_stereo(slice);
     } else {
         slice.fill(0.0);

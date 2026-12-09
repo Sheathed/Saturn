@@ -694,8 +694,6 @@ class _PlayerBarSeasonalDecorationState
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation;
   final Stopwatch _clock = Stopwatch();
-  StreamSubscription<bool>? _playingSub;
-  bool _isPlaying = false;
 
   @override
   void initState() {
@@ -704,18 +702,7 @@ class _PlayerBarSeasonalDecorationState
       vsync: this,
       duration: const Duration(seconds: 1),
     );
-    DesktopWindowState.instance.animationsActive.addListener(_syncEffectClock);
-    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
-      final handler = GetIt.I<AudioPlayerHandler>();
-      _isPlaying = handler.playbackState.value.playing;
-      _playingSub = handler.playbackState
-          .map((s) => s.playing)
-          .distinct()
-          .listen((playing) {
-            _isPlaying = playing;
-            _syncEffectClock();
-          });
-    }
+    DesktopWindowState.instance.renderingActive.addListener(_syncEffectClock);
     _syncEffectClock();
   }
 
@@ -734,8 +721,7 @@ class _PlayerBarSeasonalDecorationState
   void _syncEffectClock() {
     if (!mounted) return;
     final shouldRun =
-        widget.season != null &&
-        (_isPlaying || DesktopWindowState.instance.isAnimationsActive);
+        widget.season != null && DesktopWindowState.instance.isRenderingActive;
     if (shouldRun) {
       _clock.start();
       if (!_animation.isAnimating) _animation.repeat();
@@ -754,8 +740,7 @@ class _PlayerBarSeasonalDecorationState
 
   @override
   void dispose() {
-    _playingSub?.cancel();
-    DesktopWindowState.instance.animationsActive.removeListener(
+    DesktopWindowState.instance.renderingActive.removeListener(
       _syncEffectClock,
     );
     _animation.dispose();

@@ -10,6 +10,7 @@ use crate::decoder::{DecodedDeck, TrackSpec};
 use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 /// Matches `AudioProcessingState` in Dart (`saturn_audio_models.dart`).
 #[repr(u32)]
@@ -55,7 +56,10 @@ pub struct AudioMixer {
 
     pub eq: TenBandEqualizer,
     pub normalizer: LoudnessNormalizer,
-    pub visualizer: FftVisualizer,
+    pub visualizer: Arc<Mutex<FftVisualizer>>,
+
+    /// 5ms linear de-click fade-in gain (`0.0..=1.0`) reset on play/seek/track start.
+    fade_gain: f32,
 
     pub track_completed_seq: u64,
     pub next_transition_seq: u64,
@@ -82,7 +86,8 @@ impl AudioMixer {
             crossfade_total_frames: 0,
             eq: TenBandEqualizer::new(sr),
             normalizer: LoudnessNormalizer::new(),
-            visualizer: FftVisualizer::new(),
+            visualizer: Arc::new(Mutex::new(FftVisualizer::new())),
+            fade_gain: 0.0,
             track_completed_seq: 0,
             next_transition_seq: 0,
             error_seq: 0,
@@ -110,6 +115,7 @@ impl AudioMixer {
         self.deck_a = Some(DecodedDeck::spawn(spec, self.sample_rate, self.bit_perfect));
         self.normalizer.reset_for_new_track();
         self.eq.reset();
+        self.fade_gain = 0.0;
         self.playing = auto_play;
         self.processing_state = ProcessingState::Loading;
         self.last_error = None;
@@ -121,6 +127,9 @@ impl AudioMixer {
     }
 
     pub fn play(&mut self) {
+        if !self.playing {
+            self.fade_gain = 0.0;
+        }
         self.playing = true;
         if self.deck_a.is_some() && self.processing_state == ProcessingState::Completed {
             if let Some(ref a) = self.deck_a {
@@ -132,20 +141,25 @@ impl AudioMixer {
 
     pub fn pause(&mut self) {
         self.playing = false;
+        self.fade_gain = 0.0;
     }
 
     pub fn stop(&mut self) {
         self.playing = false;
+        self.fade_gain = 0.0;
         self.crossfade_active = false;
         self.deck_a = None;
         self.deck_b = None;
-        self.visualizer.clear();
+        if let Ok(mut viz) = self.visualizer.try_lock() {
+            viz.clear();
+        }
         self.processing_state = ProcessingState::Idle;
     }
 
     pub fn seek_ms(&mut self, position_ms: u64) {
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
+        self.fade_gain = 0.0;
         if let Some(ref a) = self.deck_a {
             a.request_seek(position_ms);
             self.processing_state = ProcessingState::Buffering;
@@ -208,9 +222,11 @@ impl AudioMixer {
         if !self.playing || self.deck_a.is_none() {
             out.fill(0.0);
             if !self.playing {
-                // Gently decay visualizer while paused
-                for _ in 0..frames.min(128) {
-                    self.visualizer.push_mono(0.0);
+                // Gently decay visualizer while paused (non-blocking try_lock)
+                if let Ok(mut viz) = self.visualizer.try_lock() {
+                    for _ in 0..frames.min(128) {
+                        viz.push_mono(0.0);
+                    }
                 }
             }
             return;
@@ -231,6 +247,7 @@ impl AudioMixer {
         }
 
         let crossfade_enabled = !self.bit_perfect && self.crossfade_sec > 0.05;
+        let fade_step = 1.0_f32 / ((self.sample_rate as f32 * 0.005).max(1.0));
 
         // Fast-path: when not crossfading, batch-pop Deck A under a single mutex
         // lock per callback so there are zero per-sample lock-contention dropouts.
@@ -250,15 +267,21 @@ impl AudioMixer {
                         let mut r = out[f * 2 + 1];
                         (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
                         (l, r) = self.eq.process_stereo(l, r);
-                        l *= self.volume;
-                        r *= self.volume;
-                        self.visualizer.push_mono(0.5 * (l + r));
+                        let g = if self.fade_gain < 1.0 {
+                            self.fade_gain = (self.fade_gain + fade_step).min(1.0);
+                            self.fade_gain
+                        } else {
+                            1.0
+                        };
+                        l *= self.volume * g;
+                        r *= self.volume * g;
                         out[f * 2] = l;
                         out[f * 2 + 1] = r;
                     }
-                } else {
+                }
+                if let Ok(mut viz) = self.visualizer.try_lock() {
                     for f in 0..frames {
-                        self.visualizer.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                        viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
                     }
                 }
                 return;
@@ -275,18 +298,20 @@ impl AudioMixer {
                         let mut r = out[f * 2 + 1];
                         (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
                         (l, r) = self.eq.process_stereo(l, r);
-                        l *= self.volume;
-                        r *= self.volume;
-                        self.visualizer.push_mono(0.5 * (l + r));
+                        let g = if self.fade_gain < 1.0 {
+                            self.fade_gain = (self.fade_gain + fade_step).min(1.0);
+                            self.fade_gain
+                        } else {
+                            1.0
+                        };
+                        l *= self.volume * g;
+                        r *= self.volume * g;
                         out[f * 2] = l;
                         out[f * 2 + 1] = r;
                     }
-                } else {
-                    for f in 0..popped {
-                        self.visualizer.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
-                    }
                 }
             }
+            let mut rendered = popped;
             for f in popped..frames {
                 let frame_a = self.deck_a.as_ref().and_then(|a| a.pop_stereo_frame());
                 let (mut l, mut r) = match frame_a {
@@ -312,7 +337,7 @@ impl AudioMixer {
                                 self.playing = false;
                                 self.track_completed_seq += 1;
                                 out[f * 2..].fill(0.0);
-                                return;
+                                break;
                             }
                         } else {
                             self.processing_state = ProcessingState::Buffering;
@@ -325,12 +350,23 @@ impl AudioMixer {
                         self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
                     (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
                     (l, r) = self.eq.process_stereo(l, r);
-                    l *= self.volume;
-                    r *= self.volume;
+                    let g = if self.fade_gain < 1.0 {
+                        self.fade_gain = (self.fade_gain + fade_step).min(1.0);
+                        self.fade_gain
+                    } else {
+                        1.0
+                    };
+                    l *= self.volume * g;
+                    r *= self.volume * g;
                 }
-                self.visualizer.push_mono(0.5 * (l + r));
                 out[f * 2] = l;
                 out[f * 2 + 1] = r;
+                rendered = f + 1;
+            }
+            if let Ok(mut viz) = self.visualizer.try_lock() {
+                for f in 0..rendered {
+                    viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+                }
             }
             return;
         }
@@ -415,13 +451,23 @@ impl AudioMixer {
                 let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
                 (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
                 (l, r) = self.eq.process_stereo(l, r);
-                l *= self.volume;
-                r *= self.volume;
+                let g = if self.fade_gain < 1.0 {
+                    self.fade_gain = (self.fade_gain + fade_step).min(1.0);
+                    self.fade_gain
+                } else {
+                    1.0
+                };
+                l *= self.volume * g;
+                r *= self.volume * g;
             }
 
-            self.visualizer.push_mono(0.5 * (l + r));
             out[f * 2] = l;
             out[f * 2 + 1] = r;
+        }
+        if let Ok(mut viz) = self.visualizer.try_lock() {
+            for f in 0..frames {
+                viz.push_mono(0.5 * (out[f * 2] + out[f * 2 + 1]));
+            }
         }
     }
 

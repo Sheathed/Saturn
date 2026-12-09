@@ -189,8 +189,6 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation;
   final Stopwatch _clock = Stopwatch();
-  StreamSubscription<bool>? _playingSub;
-  bool _isPlaying = false;
 
   @override
   void initState() {
@@ -199,18 +197,7 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
       vsync: this,
       duration: const Duration(seconds: 1),
     );
-    DesktopWindowState.instance.animationsActive.addListener(_syncEffectClock);
-    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
-      final handler = GetIt.I<AudioPlayerHandler>();
-      _isPlaying = handler.playbackState.value.playing;
-      _playingSub = handler.playbackState
-          .map((s) => s.playing)
-          .distinct()
-          .listen((playing) {
-            _isPlaying = playing;
-            _syncEffectClock();
-          });
-    }
+    DesktopWindowState.instance.renderingActive.addListener(_syncEffectClock);
     _syncEffectClock();
   }
 
@@ -228,12 +215,11 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
 
   void _syncEffectClock() {
     if (!mounted) return;
-    // Animate whenever a seasonal effect is active and either audio is playing
-    // (including unfocused on a second monitor) or the window is focused.
-    // Pause when both unfocused and paused so idle GPU drops to 0.000 ms/s.
+    // Animate whenever a seasonal effect is active and the window is visible
+    // (focused or unfocused on a second monitor). Minimized/occluded/tray still
+    // freezes the ticker via the root TickerMode(enabled: renderingActive).
     final shouldRun =
-        widget.season != null &&
-        (_isPlaying || DesktopWindowState.instance.isAnimationsActive);
+        widget.season != null && DesktopWindowState.instance.isRenderingActive;
     if (shouldRun) {
       _clock.start();
       if (!_animation.isAnimating) _animation.repeat();
@@ -252,8 +238,7 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
 
   @override
   void dispose() {
-    _playingSub?.cancel();
-    DesktopWindowState.instance.animationsActive.removeListener(
+    DesktopWindowState.instance.renderingActive.removeListener(
       _syncEffectClock,
     );
     _animation.dispose();

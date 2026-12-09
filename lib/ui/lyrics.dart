@@ -2561,25 +2561,26 @@ class _LyricsScreenState extends State<LyricsScreen>
         // Ambient Audio Visualizer (standalone lyrics view; embedded desktop
         // lyrics already sit over PlayerScreen's full-bleed background visualizer)
         if (!widget.embedded)
-          ValueListenableBuilder<int>(
-            valueListenable: visualizerConfigNotifier,
-            builder: (context, _, _) {
-              final placement = VisualizerPlacement.fromId(
-                settings.visualizerPlacement,
-              );
-              if (!settings.enableVisualizer || !placement.showsInBackground) {
-                return const SizedBox.shrink();
-              }
-              return Positioned.fill(
-                child: IgnorePointer(
-                  child: SaturnAudioVisualizer(
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder<int>(
+                valueListenable: visualizerConfigNotifier,
+                builder: (context, _, _) {
+                  final placement = VisualizerPlacement.fromId(
+                    settings.visualizerPlacement,
+                  );
+                  if (!settings.enableVisualizer ||
+                      !placement.showsInBackground) {
+                    return const SizedBox.shrink();
+                  }
+                  return SaturnAudioVisualizer(
                     backgroundMode: true,
-                    bandCount: 40,
+                    bandCount: 48,
                     style: VisualizerStyle.fromId(settings.visualizerStyle),
-                  ),
-                ),
-              );
-            },
+                  );
+                },
+              ),
+            ),
           ),
 
         // Main Lyrics Body

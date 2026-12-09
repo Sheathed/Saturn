@@ -307,14 +307,18 @@ class SaturnPlaylistPlayer {
         return;
       }
       final fresh = await _resolveFreshSource(nextIdx);
-      _preloadedNextTrackId = fresh.tag.id;
-      await engine.setNextTrack(fresh);
+      final accepted = await engine.setNextTrack(fresh);
+      if (accepted) {
+        _preloadedNextTrackId = fresh.tag.id;
+      }
     } else {
       if (!force && _preloadedNextTrackId == null) {
         return;
       }
-      _preloadedNextTrackId = null;
-      await engine.setNextTrack(null);
+      final accepted = await engine.setNextTrack(null);
+      if (accepted) {
+        _preloadedNextTrackId = null;
+      }
     }
   }
 

@@ -72,7 +72,7 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   }
 
   @override
-  Future<void> setNextTrack(SaturnAudioSource? source) async {}
+  Future<bool> setNextTrack(SaturnAudioSource? source) async => true;
   @override
   Future<void> play() async {
     _playing = true;

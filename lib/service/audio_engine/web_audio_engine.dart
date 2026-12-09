@@ -354,20 +354,21 @@ class WebAudioEngine implements SaturnAudioEngine {
   }
 
   @override
-  Future<void> setNextTrack(SaturnAudioSource? source) async {
-    if (!_initialized || _crossfadeActive) return;
+  Future<bool> setNextTrack(SaturnAudioSource? source) async {
+    if (!_initialized || _crossfadeActive) return false;
     if (source == null) {
       _hasNextSource = false;
       _nextDeck.pause();
       _nextDeck.removeAttribute('src');
       _nextDeck.load();
-      return;
+      return true;
     }
     _nextDeck.pause();
     _nextDeck.src = _resolveStreamUrl(source);
     _nextDeck.playbackRate = _speed;
     _nextDeck.load();
     _hasNextSource = true;
+    return true;
   }
 
   @override

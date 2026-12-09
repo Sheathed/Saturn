@@ -393,11 +393,20 @@ class RustAudioEngine implements SaturnAudioEngine {
   }
 
   @override
-  Future<void> setNextTrack(SaturnAudioSource? source) async {
-    if (!isNativeAvailable) return;
+  Future<bool> setNextTrack(SaturnAudioSource? source) async {
+    if (!isNativeAvailable) return true;
     if (source == null) {
-      _ffi!.setNextTrack(_handle, nullptr, nullptr, nullptr, 0, 0.0, 0, 0);
-      return;
+      final res = _ffi!.setNextTrack(
+        _handle,
+        nullptr,
+        nullptr,
+        nullptr,
+        0,
+        0.0,
+        0,
+        0,
+      );
+      return res == 1;
     }
     final uriPtr = source.uri.toString().toNativeUtf8();
     final headersPtr =
@@ -411,7 +420,7 @@ class RustAudioEngine implements SaturnAudioEngine {
       keyPtr.asTypedList(keyLen).setAll(0, source.blowfishStripeKey!);
     }
     try {
-      _ffi!.setNextTrack(
+      final res = _ffi!.setNextTrack(
         _handle,
         uriPtr,
         headersPtr,
@@ -421,6 +430,7 @@ class RustAudioEngine implements SaturnAudioEngine {
         source.loudnessDb != null ? 1 : 0,
         source.isHls ? 1 : 0,
       );
+      return res == 1;
     } finally {
       calloc.free(uriPtr);
       if (headersPtr != nullptr) calloc.free(headersPtr);

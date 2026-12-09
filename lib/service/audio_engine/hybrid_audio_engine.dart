@@ -186,12 +186,11 @@ class HybridAudioEngine implements SaturnAudioEngine {
   }
 
   @override
-  Future<void> setNextTrack(SaturnAudioSource? source) async {
+  Future<bool> setNextTrack(SaturnAudioSource? source) async {
     if (_usingDrm || (source != null && source.isDrmProtected)) {
-      await _rust.setNextTrack(null);
-      return;
+      return _rust.setNextTrack(null);
     }
-    await _rust.setNextTrack(source);
+    return _rust.setNextTrack(source);
   }
 
   @override

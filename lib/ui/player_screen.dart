@@ -1086,26 +1086,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                 ),
-              ValueListenableBuilder<int>(
-                valueListenable: visualizerConfigNotifier,
-                builder: (context, _, _) {
-                  final placement = VisualizerPlacement.fromId(
-                    settings.visualizerPlacement,
-                  );
-                  if (!settings.enableVisualizer ||
-                      !placement.showsInBackground) {
-                    return const SizedBox.shrink();
-                  }
-                  return Positioned.fill(
-                    child: IgnorePointer(
-                      child: SaturnAudioVisualizer(
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: visualizerConfigNotifier,
+                    builder: (context, _, _) {
+                      final placement = VisualizerPlacement.fromId(
+                        settings.visualizerPlacement,
+                      );
+                      if (!settings.enableVisualizer ||
+                          !placement.showsInBackground) {
+                        return const SizedBox.shrink();
+                      }
+                      return SaturnAudioVisualizer(
                         backgroundMode: true,
-                        bandCount: 44,
+                        bandCount: 48,
                         style: VisualizerStyle.fromId(settings.visualizerStyle),
-                      ),
-                    ),
-                  );
-                },
+                      );
+                    },
+                  ),
+                ),
               ),
               StreamBuilder<MediaItem?>(
                 stream: _displayItemStream,

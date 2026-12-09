@@ -216,12 +216,20 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
           : SizedBox(height: widget.height ?? 48);
     }
 
-    final scheme = Theme.of(context).colorScheme;
-    final primary = widget.color ?? scheme.primary;
+    final primary = widget.color ?? settings.effectivePrimaryColor;
+    final hsl = HSLColor.fromColor(primary);
     final secondary =
-        Color.lerp(primary, scheme.secondary, 0.65) ?? scheme.secondary;
+        hsl
+            .withHue((hsl.hue + 24.0) % 360.0)
+            .withSaturation((hsl.saturation * 0.95).clamp(0.25, 1.0))
+            .withLightness((hsl.lightness + 0.06).clamp(0.25, 0.85))
+            .toColor();
     final tertiary =
-        Color.lerp(scheme.tertiary, primary, 0.35) ?? scheme.tertiary;
+        hsl
+            .withHue((hsl.hue - 26.0 + 360.0) % 360.0)
+            .withSaturation((hsl.saturation * 0.90).clamp(0.25, 1.0))
+            .withLightness((hsl.lightness + 0.10).clamp(0.25, 0.88))
+            .toColor();
     final style = widget.style ?? VisualizerStyle.fromId(settings.visualizerStyle);
 
     final painter = RepaintBoundary(
@@ -244,7 +252,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
     );
 
     if (widget.backgroundMode) {
-      return painter;
+      return SizedBox.expand(child: painter);
     }
 
     return SizedBox(
@@ -535,23 +543,35 @@ class _VisualizerPainter extends CustomPainter {
     haloPaint.color = secondary.withValues(alpha: (0.09 + mids * 0.12) * alphaScale);
     canvas.drawCircle(center, baseRadius * (1.02 + mids * 0.28), haloPaint);
 
-    // Closed smooth radial spectrum loop
+    // Closed smooth radial spectrum loop using neighbor-smoothed quadratic Beziers
     final count = bands.length;
-    final path = Path();
     final step = (math.pi * 2) / count;
-    for (int i = 0; i <= count; i++) {
-      final idx = i % count;
-      // Fold spectrum symmetrically around the ring
-      final folded = idx < count ~/ 2 ? idx * 2 : (count - 1 - idx) * 2;
-      final level = bands[folded.clamp(0, count - 1)].clamp(0.0, 1.0);
+    final points = List<Offset>.generate(count, (i) {
+      final folded = i < count ~/ 2 ? i * 2 : (count - 1 - i) * 2;
+      final c = folded.clamp(0, count - 1);
+      final prev = (c - 1).clamp(0, count - 1);
+      final next = (c + 1).clamp(0, count - 1);
+      final level = (bands[prev] * 0.25 + bands[c] * 0.5 + bands[next] * 0.25)
+          .clamp(0.0, 1.0);
       final angle = i * step - math.pi / 2 + phase * 0.25;
       final r = baseRadius * (0.95 + bass * 0.12) + level * maxExtend;
-      final pt = Offset(center.dx + math.cos(angle) * r, center.dy + math.sin(angle) * r);
-      if (i == 0) {
-        path.moveTo(pt.dx, pt.dy);
-      } else {
-        path.lineTo(pt.dx, pt.dy);
-      }
+      return Offset(
+        center.dx + math.cos(angle) * r,
+        center.dy + math.sin(angle) * r,
+      );
+    });
+
+    final path = Path();
+    final firstMid = Offset(
+      (points.last.dx + points.first.dx) * 0.5,
+      (points.last.dy + points.first.dy) * 0.5,
+    );
+    path.moveTo(firstMid.dx, firstMid.dy);
+    for (int i = 0; i < count; i++) {
+      final p0 = points[i];
+      final p1 = points[(i + 1) % count];
+      final mid = Offset((p0.dx + p1.dx) * 0.5, (p0.dy + p1.dy) * 0.5);
+      path.quadraticBezierTo(p0.dx, p0.dy, mid.dx, mid.dy);
     }
     path.close();
 

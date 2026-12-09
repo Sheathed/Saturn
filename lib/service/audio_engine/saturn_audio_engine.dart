@@ -101,7 +101,9 @@ abstract class SaturnAudioEngine {
 
   /// Preload [source] onto the secondary deck for gapless / crossfade transitions.
   /// Pass `null` to clear any preloaded next track.
-  Future<void> setNextTrack(SaturnAudioSource? source);
+  /// Returns `false` if the engine deferred the update (e.g. a crossfade into
+  /// the existing Deck B is already in progress).
+  Future<bool> setNextTrack(SaturnAudioSource? source);
 
   Future<void> play();
   Future<void> pause();

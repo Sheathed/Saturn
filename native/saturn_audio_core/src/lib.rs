@@ -486,7 +486,9 @@ pub unsafe extern "C" fn saturn_engine_set_next_track(
         return 0;
     };
     if crossfading {
-        return 1;
+        // Return 2 so Dart knows Deck B was NOT replaced (crossfade in progress)
+        // and keeps its `_preloadedNextTrackId` matched to the active Deck B.
+        return 2;
     }
     // Spawn Deck B outside mixer.lock() and drop old Deck B outside mixer.lock().
     let next_deck = spec.map(|s| DecodedDeck::spawn(s, sr, bit_perfect));

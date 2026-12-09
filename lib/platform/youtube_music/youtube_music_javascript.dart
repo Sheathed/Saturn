@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/js_challenge.dart';
 
+import '../../utils/web_backend.dart';
 import 'js_runtime_bridge.dart';
 
 /// Solves YouTube signature and `n`-parameter challenges using Saturn's embedded
@@ -123,7 +125,14 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
       // Rare path (once per playerUrl rotation): preprocess 3 MB base.js.
       var playerScript = _memPlayer[playerUrl];
       if (playerScript == null) {
-        final resp = await http.get(Uri.parse(playerUrl));
+        final targetUri = Uri.parse(playerUrl);
+        final fetchUri = kIsWeb ? WebBackend.proxyUri(targetUri) : targetUri;
+        final resp = await http.get(fetchUri);
+        if (resp.statusCode != 200 || resp.body.isEmpty) {
+          throw StateError(
+            'Failed to fetch YouTube player script (HTTP ${resp.statusCode})',
+          );
+        }
         playerScript = _memPlayer[playerUrl] = resp.body;
       }
       final jsCall = EJSBuilder.buildJSCall(

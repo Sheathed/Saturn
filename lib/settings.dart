@@ -45,6 +45,8 @@ class Settings {
   late double normalizationTargetLufs;
   @JsonKey(defaultValue: false)
   late bool enableExclusiveMode;
+  @JsonKey(defaultValue: null)
+  String? audioOutputDevice;
   @JsonKey(defaultValue: false)
   late bool enableBitPerfectMode;
   @JsonKey(defaultValue: true)

@@ -108,6 +108,9 @@ class SaturnAudioCoreFfi {
       setEqualizer;
   late final int Function(Pointer<Void>, int) setExclusiveMode;
   late final void Function(Pointer<Void>, int) setBitPerfectMode;
+  late final int Function(Pointer<Utf8>, int) listOutputDevices;
+  late final int Function(Pointer<Void>, Pointer<Utf8>) setOutputDevice;
+  late final int Function(Pointer<Void>) isExclusiveActive;
 
   // State & visualizer
   late final int Function(Pointer<Void>, Pointer<SaturnEngineStateC>) getState;
@@ -299,6 +302,21 @@ class SaturnAudioCoreFfi {
           Void Function(Pointer<Void>, Uint8),
           void Function(Pointer<Void>, int)
         >('saturn_engine_set_bit_perfect_mode');
+    listOutputDevices = _lib
+        .lookupFunction<
+          IntPtr Function(Pointer<Utf8>, IntPtr),
+          int Function(Pointer<Utf8>, int)
+        >('saturn_engine_list_output_devices');
+    setOutputDevice = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<Utf8>),
+          int Function(Pointer<Void>, Pointer<Utf8>)
+        >('saturn_engine_set_output_device');
+    isExclusiveActive = _lib
+        .lookupFunction<
+          Int32 Function(Pointer<Void>),
+          int Function(Pointer<Void>)
+        >('saturn_engine_is_exclusive_active');
 
     getState = _lib
         .lookupFunction<

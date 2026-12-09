@@ -487,6 +487,15 @@ class WebAudioEngine implements SaturnAudioEngine {
   Future<void> setBitPerfectMode(bool enabled) async {}
 
   @override
+  Future<List<AudioOutputDevice>> listOutputDevices() async => const [];
+
+  @override
+  Future<void> setOutputDevice(String? deviceId) async {}
+
+  @override
+  bool get isExclusiveActive => false;
+
+  @override
   List<double> getVisualizerBands({int bandCount = 32}) {
     final analyser = _analyser;
     final bytes = _fftBytes;

@@ -551,6 +551,55 @@ class RustAudioEngine implements SaturnAudioEngine {
   }
 
   @override
+  Future<List<AudioOutputDevice>> listOutputDevices() async {
+    if (!isNativeAvailable) return const [];
+    const bufSize = 16384;
+    final buf = calloc<Uint8>(bufSize).cast<Utf8>();
+    try {
+      final written = _ffi!.listOutputDevices(buf, bufSize);
+      if (written <= 0) return const [];
+      final raw = buf.toDartString(length: written);
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map(
+            (m) => AudioOutputDevice(
+              id: (m['id'] ?? '').toString(),
+              name: (m['name'] ?? '').toString(),
+            ),
+          )
+          .where((d) => d.id.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    } finally {
+      calloc.free(buf);
+    }
+  }
+
+  @override
+  Future<void> setOutputDevice(String? deviceId) async {
+    if (!isNativeAvailable) return;
+    if (deviceId == null || deviceId.isEmpty) {
+      _ffi!.setOutputDevice(_handle, nullptr);
+      return;
+    }
+    final ptr = deviceId.toNativeUtf8();
+    try {
+      _ffi!.setOutputDevice(_handle, ptr);
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  @override
+  bool get isExclusiveActive {
+    if (!isNativeAvailable) return false;
+    return _ffi!.isExclusiveActive(_handle) != 0;
+  }
+
+  @override
   List<double> getVisualizerBands({int bandCount = 32}) {
     final count = bandCount.clamp(1, 64);
     if (!isNativeAvailable || _vizBuf == null) {

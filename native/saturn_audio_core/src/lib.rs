@@ -16,13 +16,13 @@ use crate::decoder::{DecodedDeck, TrackSpec};
 use crate::dsp::FftVisualizer;
 use crate::mixer::AudioMixer;
 use crate::os_controls::{OsControlCode, OsMediaControls};
-use crate::sink::{start_audio_sink, AudioSinkHandle};
+use crate::sink::{list_output_devices, start_audio_sink, AudioSinkHandle};
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::path::Path;
 use std::ptr;
 use std::slice;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
@@ -30,10 +30,12 @@ enum SinkCmd {
     EnsurePlaying {
         exclusive: bool,
         preferred_sr: Option<u32>,
+        output_device: Option<String>,
     },
     Reopen {
         exclusive: bool,
         preferred_sr: Option<u32>,
+        output_device: Option<String>,
     },
     Close,
     Shutdown,
@@ -42,6 +44,7 @@ enum SinkCmd {
 fn spawn_sink_worker(
     mixer: Arc<Mutex<AudioMixer>>,
     sink_sr: Arc<AtomicU32>,
+    sink_exclusive_active: Arc<AtomicBool>,
 ) -> mpsc::Sender<SinkCmd> {
     let (tx, rx) = mpsc::channel::<SinkCmd>();
     let _ = thread::Builder::new()
@@ -58,28 +61,40 @@ fn spawn_sink_worker(
                     SinkCmd::EnsurePlaying {
                         exclusive,
                         preferred_sr,
+                        output_device,
                     } => {
                         if let Some(ref s) = sink {
                             s.resume();
-                        } else if let Ok(handle) =
-                            start_audio_sink(Arc::clone(&mixer), exclusive, preferred_sr)
-                        {
+                        } else if let Ok(handle) = start_audio_sink(
+                            Arc::clone(&mixer),
+                            exclusive,
+                            preferred_sr,
+                            output_device.as_deref(),
+                        ) {
                             sink_sr.store(handle.sample_rate, Ordering::Relaxed);
+                            sink_exclusive_active.store(handle.exclusive_active, Ordering::Relaxed);
                             sink = Some(handle);
                         }
                     }
                     SinkCmd::Reopen {
                         exclusive,
                         preferred_sr,
+                        output_device,
                     } => {
                         sink = None;
                         sink_sr.store(0, Ordering::Relaxed);
+                        sink_exclusive_active.store(false, Ordering::Relaxed);
                         let is_playing = mixer.lock().map(|g| g.playing).unwrap_or(false);
                         if is_playing {
-                            if let Ok(handle) =
-                                start_audio_sink(Arc::clone(&mixer), exclusive, preferred_sr)
-                            {
+                            if let Ok(handle) = start_audio_sink(
+                                Arc::clone(&mixer),
+                                exclusive,
+                                preferred_sr,
+                                output_device.as_deref(),
+                            ) {
                                 sink_sr.store(handle.sample_rate, Ordering::Relaxed);
+                                sink_exclusive_active
+                                    .store(handle.exclusive_active, Ordering::Relaxed);
                                 sink = Some(handle);
                             }
                         }
@@ -87,10 +102,12 @@ fn spawn_sink_worker(
                     SinkCmd::Close => {
                         sink = None;
                         sink_sr.store(0, Ordering::Relaxed);
+                        sink_exclusive_active.store(false, Ordering::Relaxed);
                     }
                     SinkCmd::Shutdown => {
                         drop(sink);
                         sink_sr.store(0, Ordering::Relaxed);
+                        sink_exclusive_active.store(false, Ordering::Relaxed);
                         break;
                     }
                 }
@@ -105,6 +122,7 @@ pub struct SaturnEngineHandle {
     visualizer_active_countdown: Arc<AtomicU32>,
     sink_tx: mpsc::Sender<SinkCmd>,
     sink_sample_rate: Arc<AtomicU32>,
+    sink_exclusive_active: Arc<AtomicBool>,
     os_controls: Option<OsMediaControls>,
     last_error_cache: Mutex<Option<CString>>,
     last_rate_switch_attempt: u32,
@@ -203,13 +221,19 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
     let visualizer_active_countdown = Arc::clone(&mixer_inner.visualizer_active_countdown);
     let mixer = Arc::new(Mutex::new(mixer_inner));
     let sink_sample_rate = Arc::new(AtomicU32::new(0));
-    let sink_tx = spawn_sink_worker(Arc::clone(&mixer), Arc::clone(&sink_sample_rate));
+    let sink_exclusive_active = Arc::new(AtomicBool::new(false));
+    let sink_tx = spawn_sink_worker(
+        Arc::clone(&mixer),
+        Arc::clone(&sink_sample_rate),
+        Arc::clone(&sink_exclusive_active),
+    );
     let handle = Box::new(SaturnEngineHandle {
         mixer,
         visualizer,
         visualizer_active_countdown,
         sink_tx,
         sink_sample_rate,
+        sink_exclusive_active,
         os_controls: None,
         last_error_cache: Mutex::new(None),
         last_rate_switch_attempt: 0,
@@ -376,8 +400,13 @@ pub unsafe extern "C" fn saturn_engine_set_track(
         is_hls: is_hls != 0,
     };
 
-    let (sr, bit_perfect, exclusive) = if let Ok(guard) = engine.mixer.lock() {
-        (guard.sample_rate, guard.bit_perfect, guard.exclusive_mode)
+    let (sr, bit_perfect, exclusive, output_device) = if let Ok(guard) = engine.mixer.lock() {
+        (
+            guard.sample_rate,
+            guard.bit_perfect,
+            guard.exclusive_mode,
+            guard.output_device.clone(),
+        )
     } else {
         return 0;
     };
@@ -393,6 +422,7 @@ pub unsafe extern "C" fn saturn_engine_set_track(
         let _ = engine.sink_tx.send(SinkCmd::EnsurePlaying {
             exclusive,
             preferred_sr: None,
+            output_device,
         });
     } else {
         let _ = engine.sink_tx.send(SinkCmd::Close);
@@ -457,15 +487,16 @@ pub unsafe extern "C" fn saturn_engine_set_next_track(
 #[no_mangle]
 pub unsafe extern "C" fn saturn_engine_play(handle: *mut SaturnEngineHandle) {
     if let Some(engine) = handle.as_mut() {
-        let exclusive = if let Ok(mut guard) = engine.mixer.lock() {
+        let (exclusive, output_device) = if let Ok(mut guard) = engine.mixer.lock() {
             guard.play();
-            guard.exclusive_mode
+            (guard.exclusive_mode, guard.output_device.clone())
         } else {
-            false
+            (false, None)
         };
         let _ = engine.sink_tx.send(SinkCmd::EnsurePlaying {
             exclusive,
             preferred_sr: None,
+            output_device,
         });
     }
 }
@@ -495,16 +526,21 @@ pub unsafe extern "C" fn saturn_engine_stop(handle: *mut SaturnEngineHandle) {
 #[no_mangle]
 pub unsafe extern "C" fn saturn_engine_seek_ms(handle: *mut SaturnEngineHandle, position_ms: u64) {
     if let Some(engine) = handle.as_mut() {
-        let (is_playing, exclusive) = if let Ok(mut guard) = engine.mixer.lock() {
+        let (is_playing, exclusive, output_device) = if let Ok(mut guard) = engine.mixer.lock() {
             guard.seek_ms(position_ms);
-            (guard.playing, guard.exclusive_mode)
+            (
+                guard.playing,
+                guard.exclusive_mode,
+                guard.output_device.clone(),
+            )
         } else {
-            (false, false)
+            (false, false, None)
         };
         if is_playing {
             let _ = engine.sink_tx.send(SinkCmd::EnsurePlaying {
                 exclusive,
                 preferred_sr: None,
+                output_device,
             });
         }
     }
@@ -598,7 +634,7 @@ pub unsafe extern "C" fn saturn_engine_set_exclusive_mode(
         return 0;
     };
     let want_excl = enabled != 0;
-    let (changed, pref_sr) = {
+    let (changed, pref_sr, output_device) = {
         let Ok(mut guard) = engine.mixer.lock() else {
             return 0;
         };
@@ -611,15 +647,86 @@ pub unsafe extern "C" fn saturn_engine_set_exclusive_mode(
         } else {
             None
         };
-        (true, sr)
+        (true, sr, guard.output_device.clone())
     };
     if changed {
         let _ = engine.sink_tx.send(SinkCmd::Reopen {
             exclusive: want_excl,
             preferred_sr: pref_sr,
+            output_device,
         });
     }
     1
+}
+
+/// Enumerate selectable hardware audio output devices as a UTF-8 JSON array:
+/// `[{"id":"hw:0,0","name":"..."}]`. Returns the number of bytes written (excluding NUL).
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_list_output_devices(
+    out_buf: *mut c_char,
+    out_buf_len: usize,
+) -> usize {
+    if out_buf.is_null() || out_buf_len == 0 {
+        return 0;
+    }
+    let devices = list_output_devices();
+    let json = serde_json::to_string(&devices).unwrap_or_else(|_| "[]".to_string());
+    let bytes = json.as_bytes();
+    let to_copy = bytes.len().min(out_buf_len - 1);
+    ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, to_copy);
+    *out_buf.add(to_copy) = 0;
+    to_copy
+}
+
+/// Select a specific hardware audio output device (pass NULL or empty string for System Default).
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_output_device(
+    handle: *mut SaturnEngineHandle,
+    device_id: *const c_char,
+) -> c_int {
+    let Some(engine) = handle.as_mut() else {
+        return 0;
+    };
+    let wanted = cstr_to_string(device_id).filter(|s| !s.is_empty());
+    let (changed, exclusive, pref_sr) = {
+        let Ok(mut guard) = engine.mixer.lock() else {
+            return 0;
+        };
+        if guard.output_device == wanted {
+            return 1;
+        }
+        guard.output_device = wanted.clone();
+        let sr = if guard.bit_perfect {
+            guard.active_source_sample_rate()
+        } else {
+            None
+        };
+        (true, guard.exclusive_mode, sr)
+    };
+    if changed {
+        let _ = engine.sink_tx.send(SinkCmd::Reopen {
+            exclusive,
+            preferred_sr: pref_sr,
+            output_device: wanted,
+        });
+    }
+    1
+}
+
+/// Returns `1` if the currently active output sink is actually running in hardware exclusive mode,
+/// or `0` if using the shared system mixer or idle.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_is_exclusive_active(
+    handle: *mut SaturnEngineHandle,
+) -> c_int {
+    let Some(engine) = handle.as_ref() else {
+        return 0;
+    };
+    if engine.sink_exclusive_active.load(Ordering::Relaxed) {
+        1
+    } else {
+        0
+    }
 }
 
 #[no_mangle]
@@ -654,17 +761,22 @@ pub unsafe extern "C" fn saturn_engine_get_state(
             && snap.sample_rate != sink_sr
             && engine.last_rate_switch_attempt != snap.sample_rate
         {
-            Some((guard.exclusive_mode, snap.sample_rate))
+            Some((
+                guard.exclusive_mode,
+                snap.sample_rate,
+                guard.output_device.clone(),
+            ))
         } else {
             None
         };
         (snap, switch_target)
     };
-    if let Some((exclusive, desired_sr)) = want_rate_switch {
+    if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
         engine.last_rate_switch_attempt = desired_sr;
         let _ = engine.sink_tx.send(SinkCmd::Reopen {
             exclusive,
             preferred_sr: Some(desired_sr),
+            output_device,
         });
     }
     out.processing_state = snap.processing_state as u32;

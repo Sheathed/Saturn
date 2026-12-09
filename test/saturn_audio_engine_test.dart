@@ -117,6 +117,12 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   @override
   Future<void> setExclusiveMode(bool enabled) async {}
   @override
+  Future<List<AudioOutputDevice>> listOutputDevices() async => const [];
+  @override
+  Future<void> setOutputDevice(String? deviceId) async {}
+  @override
+  bool get isExclusiveActive => false;
+  @override
   List<double> getVisualizerBands({int bandCount = 32}) =>
       List<double>.filled(bandCount, 0.0);
   @override

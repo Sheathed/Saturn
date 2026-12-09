@@ -45,6 +45,7 @@ pub struct AudioMixer {
     pub crossfade_sec: f32,
     pub bit_perfect: bool,
     pub exclusive_mode: bool,
+    pub output_device: Option<String>,
 
     deck_a: Option<DecodedDeck>,
     deck_b: Option<DecodedDeck>,
@@ -83,6 +84,7 @@ impl AudioMixer {
             crossfade_sec: 0.0,
             bit_perfect: false,
             exclusive_mode: false,
+            output_device: None,
             deck_a: None,
             deck_b: None,
             crossfade_active: false,

@@ -1,15 +1,116 @@
-//! Cross-platform audio output sink with exclusive / bit-perfect support:
-//! - Default: `cpal` (Linux PipeWire/PulseAudio/ALSA, Windows WASAPI shared, macOS CoreAudio, Android Oboe/AAudio)
-//! - Linux Exclusive: direct `alsa` (`hw:0,0` / `default`) with hardware sample-rate matching
-//! - Windows Exclusive: `wasapi` (`ShareMode::Exclusive` event-driven)
+//! Cross-platform audio output sink with exclusive / bit-perfect & device selection support:
+//! - Default: `cpal` (Linux PipeWire/PulseAudio/ALSA, Windows WASAPI shared, macOS CoreAudio)
+//! - Linux Exclusive: direct `alsa` (`hw:<card>,<dev>`) with Freedesktop D-Bus
+//!   `org.freedesktop.ReserveDevice1.Audio<card>` reservation (releases card from PipeWire/WirePlumber
+//!   while playing and hands it back automatically on pause/stop) + multi-format negotiation
+//! - Windows Exclusive: `wasapi` (`ShareMode::Exclusive` event-driven) with device selection
+//! - Android: direct AAudio (`Exclusive` + `LowLatency` when exclusive is requested, falling back
+//!   to `Shared` + `PowerSaving` + allocated `session_id` for Poweramp EQ / Wavelet / JamesDSP)
 
 use crate::mixer::AudioMixer;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::thread;
 use std::thread::JoinHandle;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OutputDeviceInfo {
+    pub id: String,
+    pub name: String,
+}
+
+/// Enumerate selectable hardware audio output devices for the current platform.
+pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        list_linux_alsa_devices()
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        let host = cpal::default_host();
+        let Ok(devices) = host.output_devices() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for dev in devices {
+            if let Ok(name) = dev.name() {
+                if !name.is_empty() && !out.iter().any(|d: &OutputDeviceInfo| d.id == name) {
+                    out.push(OutputDeviceInfo {
+                        id: name.clone(),
+                        name,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn list_linux_alsa_devices() -> Vec<OutputDeviceInfo> {
+    use std::collections::HashMap;
+    use std::fs;
+
+    // Map ALSA card index -> friendly card name via alsa::card::Iter.
+    let mut card_names: HashMap<u32, String> = HashMap::new();
+    for card in alsa::card::Iter::new().flatten() {
+        let idx = card.get_index();
+        if idx >= 0 {
+            let name = card
+                .get_name()
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("Card {idx}"));
+            card_names.insert(idx as u32, name);
+        }
+    }
+
+    // Parse `/proc/asound/pcm` for playback hardware devices.
+    // Format: "00-00: USB Audio : USB Audio : playback 1 : capture 1"
+    let mut out = Vec::new();
+    if let Ok(pcm_text) = fs::read_to_string("/proc/asound/pcm") {
+        for line in pcm_text.lines() {
+            if !line.contains("playback") {
+                continue;
+            }
+            let Some((ids_part, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let Some((card_str, dev_str)) = ids_part.trim().split_once('-') else {
+                continue;
+            };
+            let (Ok(card), Ok(dev)) = (card_str.parse::<u32>(), dev_str.parse::<u32>()) else {
+                continue;
+            };
+            let pcm_name = rest
+                .split(':')
+                .next()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("PCM");
+            let card_name = card_names
+                .get(&card)
+                .cloned()
+                .unwrap_or_else(|| format!("Card {card}"));
+            let hw_id = format!("hw:{card},{dev}");
+            let display_name = format!("{card_name} — {pcm_name} ({hw_id})");
+            out.push(OutputDeviceInfo {
+                id: hw_id,
+                name: display_name,
+            });
+        }
+    }
+    out
+}
 
 pub struct AudioSinkHandle {
     cpal_stream: Option<cpal::Stream>,
@@ -19,7 +120,12 @@ pub struct AudioSinkHandle {
     android_session_id: i32,
     stop_flag: Option<Arc<AtomicBool>>,
     worker: Option<JoinHandle<()>>,
+    /// Held for the lifetime of a Linux exclusive ALSA sink so PipeWire/WirePlumber
+    /// does not reclaim the card mid-playback. Dropped AFTER `worker` joins (PCM closes).
+    #[cfg(target_os = "linux")]
+    alsa_reservation: Option<dbus::blocking::Connection>,
     pub sample_rate: u32,
+    pub exclusive_active: bool,
 }
 
 impl AudioSinkHandle {
@@ -45,6 +151,12 @@ impl Drop for AudioSinkHandle {
             let _ = handle.join();
         }
         self.cpal_stream = None;
+        #[cfg(target_os = "linux")]
+        {
+            // Release D-Bus ReserveDevice1 reservation AFTER the ALSA PCM thread has
+            // exited and closed the hardware fd, so PipeWire/WirePlumber reclaims it cleanly.
+            self.alsa_reservation = None;
+        }
         #[cfg(target_os = "android")]
         {
             if let Some(s) = self.aaudio_stream.take() {
@@ -66,41 +178,67 @@ pub fn start_audio_sink(
     mixer: Arc<Mutex<AudioMixer>>,
     exclusive: bool,
     preferred_sample_rate: Option<u32>,
+    output_device: Option<&str>,
 ) -> Result<AudioSinkHandle, String> {
     #[cfg(target_os = "android")]
     {
-        if let Ok(handle) = start_android_aaudio_sink(Arc::clone(&mixer), preferred_sample_rate) {
+        let _ = output_device;
+        if let Ok(handle) =
+            start_android_aaudio_sink(Arc::clone(&mixer), exclusive, preferred_sample_rate)
+        {
             return Ok(handle);
         }
     }
 
     #[cfg(target_os = "linux")]
     if exclusive {
-        if let Ok(handle) = start_linux_alsa_exclusive(Arc::clone(&mixer), preferred_sample_rate) {
-            return Ok(handle);
+        match start_linux_alsa_exclusive(Arc::clone(&mixer), preferred_sample_rate, output_device) {
+            Ok(handle) => return Ok(handle),
+            Err(e) => {
+                log::warn!(
+                    "Linux ALSA exclusive mode failed ({e}); falling back to shared system mixer"
+                );
+            }
         }
     }
 
     #[cfg(target_os = "windows")]
     if exclusive {
-        if let Ok(handle) = start_windows_wasapi_exclusive(Arc::clone(&mixer), preferred_sample_rate)
-        {
-            return Ok(handle);
+        match start_windows_wasapi_exclusive(
+            Arc::clone(&mixer),
+            preferred_sample_rate,
+            output_device,
+        ) {
+            Ok(handle) => return Ok(handle),
+            Err(e) => {
+                log::warn!(
+                    "Windows WASAPI exclusive mode failed ({e}); falling back to shared mixer"
+                );
+            }
         }
     }
 
     let _ = exclusive;
-    start_cpal_sink(mixer, preferred_sample_rate)
+    start_cpal_sink(mixer, preferred_sample_rate, output_device)
 }
 
 fn start_cpal_sink(
     mixer: Arc<Mutex<AudioMixer>>,
     preferred_sample_rate: Option<u32>,
+    output_device: Option<&str>,
 ) -> Result<AudioSinkHandle, String> {
     let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or_else(|| "No default audio output device found".to_string())?;
+    let device = output_device
+        .filter(|id| !id.is_empty())
+        .and_then(|wanted| {
+            host.output_devices().ok()?.find(|d| {
+                d.name()
+                    .map(|n| n == wanted || n.contains(wanted))
+                    .unwrap_or(false)
+            })
+        })
+        .or_else(|| host.default_output_device())
+        .ok_or_else(|| "No audio output device found".to_string())?;
 
     let default_config = device
         .default_output_config()
@@ -222,7 +360,10 @@ fn start_cpal_sink(
         android_session_id: 0,
         stop_flag: None,
         worker: None,
+        #[cfg(target_os = "linux")]
+        alsa_reservation: None,
         sample_rate,
+        exclusive_active: false,
     })
 }
 
@@ -272,13 +413,14 @@ fn notify_android_audio_session(session_id: i32, opened: bool) {
 }
 
 #[cfg(target_os = "android")]
-fn start_android_aaudio_sink(
+fn open_android_aaudio_stream(
     mixer: Arc<Mutex<AudioMixer>>,
+    exclusive: bool,
     preferred_sample_rate: Option<u32>,
-) -> Result<AudioSinkHandle, String> {
+) -> Result<(ndk::audio::AudioStream, bool), String> {
     use ndk::audio::{
         AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioPerformanceMode,
-        AudioSharingMode, AudioStreamBuilder, AudioUsage, SessionId,
+        AudioSharingMode, AudioStreamBuilder, AudioUsage,
     };
 
     let mut builder = AudioStreamBuilder::new()
@@ -287,11 +429,22 @@ fn start_android_aaudio_sink(
         .channel_count(2)
         .format(AudioFormat::PCM_Float)
         .usage(AudioUsage::Media)
-        .content_type(AudioContentType::Music)
-        .performance_mode(AudioPerformanceMode::PowerSaving)
-        .sharing_mode(AudioSharingMode::Shared)
-        // Allocate a real Android AudioEffect session ID so Poweramp EQ / Wavelet / JamesDSP attach cleanly.
-        .session_id(None);
+        .content_type(AudioContentType::Music);
+
+    if exclusive {
+        // AAudio Exclusive mode requires LowLatency (PowerSaving forces Shared) and
+        // cannot be combined with an AudioEffect session ID.
+        builder = builder
+            .performance_mode(AudioPerformanceMode::LowLatency)
+            .sharing_mode(AudioSharingMode::Exclusive);
+    } else {
+        // Shared mode: allocate a real Android AudioEffect session ID so Poweramp EQ /
+        // Wavelet / JamesDSP attach cleanly.
+        builder = builder
+            .performance_mode(AudioPerformanceMode::PowerSaving)
+            .sharing_mode(AudioSharingMode::Shared)
+            .session_id(None);
+    }
 
     if let Some(sr) = preferred_sample_rate {
         if sr >= 8000 && sr <= 384_000 {
@@ -318,6 +471,27 @@ fn start_android_aaudio_sink(
         .open_stream()
         .map_err(|e| format!("Failed to open Android AAudio stream: {e:?}"))?;
 
+    let is_exclusive = stream.sharing_mode() == AudioSharingMode::Exclusive;
+    Ok((stream, is_exclusive))
+}
+
+#[cfg(target_os = "android")]
+fn start_android_aaudio_sink(
+    mixer: Arc<Mutex<AudioMixer>>,
+    exclusive: bool,
+    preferred_sample_rate: Option<u32>,
+) -> Result<AudioSinkHandle, String> {
+    use ndk::audio::SessionId;
+
+    let (stream, exclusive_active) = if exclusive {
+        match open_android_aaudio_stream(Arc::clone(&mixer), true, preferred_sample_rate) {
+            Ok(pair) => pair,
+            Err(_) => open_android_aaudio_stream(Arc::clone(&mixer), false, preferred_sample_rate)?,
+        }
+    } else {
+        open_android_aaudio_stream(Arc::clone(&mixer), false, preferred_sample_rate)?
+    };
+
     let actual_sr = stream.sample_rate().max(8000) as u32;
     let session_id = match stream.session_id() {
         SessionId::Allocated(id) => id.get(),
@@ -343,6 +517,7 @@ fn start_android_aaudio_sink(
         stop_flag: None,
         worker: None,
         sample_rate: actual_sr,
+        exclusive_active,
     })
 }
 
@@ -387,35 +562,123 @@ fn render_to_channels(
     }
 }
 
+/// Request exclusive ownership of ALSA card `card_index` from PipeWire / WirePlumber /
+/// PulseAudio via the Freedesktop `org.freedesktop.ReserveDevice1` D-Bus protocol.
+/// Keeping the returned `Connection` alive holds the bus name until dropped.
+#[cfg(target_os = "linux")]
+fn reserve_linux_alsa_card(card_index: u32) -> Option<dbus::blocking::Connection> {
+    use std::time::Duration;
+
+    let conn = dbus::blocking::Connection::new_session().ok()?;
+    let bus_name = format!("org.freedesktop.ReserveDevice1.Audio{card_index}");
+    let obj_path = format!("/org/freedesktop/ReserveDevice1/Audio{card_index}");
+
+    // Ask the current owner (PipeWire/WirePlumber/PulseAudio, priority 0) to release the card.
+    let proxy = conn.with_proxy(&bus_name, &obj_path, Duration::from_millis(500));
+    let _ = proxy.method_call::<(bool,), _, _, _>(
+        "org.freedesktop.ReserveDevice1",
+        "RequestRelease",
+        (10_i32,),
+    );
+
+    // Acquire the reservation bus name so PipeWire does not reclaim the card mid-playback.
+    let _ = conn.request_name(&bus_name, true, true, false);
+    Some(conn)
+}
+
+#[cfg(target_os = "linux")]
+fn parse_alsa_card_index(hw_device: &str) -> Option<u32> {
+    let stripped = hw_device
+        .strip_prefix("plughw:")
+        .or_else(|| hw_device.strip_prefix("hw:"))?;
+    let card_part = stripped.split(',').next()?;
+    card_part.parse::<u32>().ok()
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug)]
+enum AlsaSampleFmt {
+    F32,
+    S32,
+    S24_3LE,
+    S16,
+}
+
 #[cfg(target_os = "linux")]
 fn start_linux_alsa_exclusive(
     mixer: Arc<Mutex<AudioMixer>>,
     preferred_sample_rate: Option<u32>,
+    output_device: Option<&str>,
 ) -> Result<AudioSinkHandle, String> {
     use alsa::pcm::{Access, Format, HwParams, PCM};
     use alsa::{Direction, ValueOr};
+    use std::time::Duration;
 
     let target_sr = preferred_sample_rate.unwrap_or(48000);
-    // Try direct hardware device first (`hw:0,0`), then `plughw:0,0`
-    let pcm = PCM::new("hw:0,0", Direction::Playback, false)
-        .or_else(|_| PCM::new("plughw:0,0", Direction::Playback, false))
-        .map_err(|e| format!("ALSA exclusive open failed: {e}"))?;
+    let hw_dev = output_device
+        .filter(|s| s.starts_with("hw:") || s.starts_with("plughw:"))
+        .map(|s| s.to_string())
+        .or_else(|| list_linux_alsa_devices().into_iter().next().map(|d| d.id))
+        .unwrap_or_else(|| "hw:0,0".to_string());
 
-    let actual_sr = {
+    // Ask PipeWire / WirePlumber / PulseAudio to release this ALSA card via D-Bus.
+    let reservation = parse_alsa_card_index(&hw_dev).and_then(reserve_linux_alsa_card);
+
+    // PipeWire closes the ALSA fd asynchronously after RequestRelease; retry briefly.
+    let mut pcm_opt = None;
+    let mut last_open_err = String::new();
+    for attempt in 0..25 {
+        match PCM::new(&hw_dev, Direction::Playback, false) {
+            Ok(p) => {
+                pcm_opt = Some(p);
+                break;
+            }
+            Err(e) => {
+                last_open_err = format!("{e}");
+                if attempt < 24 {
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+    let pcm = pcm_opt.ok_or_else(|| {
+        format!("ALSA exclusive open failed on {hw_dev}: {last_open_err}")
+    })?;
+
+    let (actual_sr, chosen_fmt) = {
         let hwp = HwParams::any(&pcm).map_err(|e| format!("ALSA HwParams failed: {e}"))?;
+        hwp.set_access(Access::RWInterleaved)
+            .map_err(|e| format!("ALSA access failed: {e}"))?;
         hwp.set_channels(2)
             .map_err(|e| format!("ALSA channels failed: {e}"))?;
+
+        let chosen_fmt = if hwp.set_format(Format::float()).is_ok() {
+            AlsaSampleFmt::F32
+        } else if hwp.set_format(Format::s32()).is_ok() {
+            AlsaSampleFmt::S32
+        } else if hwp.set_format(Format::S243LE).is_ok() {
+            AlsaSampleFmt::S24_3LE
+        } else if hwp.set_format(Format::s16()).is_ok() {
+            AlsaSampleFmt::S16
+        } else {
+            return Err(format!(
+                "ALSA device {hw_dev} does not support F32, S32, S24_3LE, or S16 playback"
+            ));
+        };
+
         let sr = hwp
             .set_rate_near(target_sr, ValueOr::Nearest)
             .map_err(|e| format!("ALSA rate failed: {e}"))?;
-        hwp.set_format(Format::s16())
-            .map_err(|e| format!("ALSA format failed: {e}"))?;
-        hwp.set_access(Access::RWInterleaved)
-            .map_err(|e| format!("ALSA access failed: {e}"))?;
+        let _ = hwp.set_period_size_near(1024, ValueOr::Nearest);
+        let _ = hwp.set_buffer_size_near(4096);
         pcm.hw_params(&hwp)
             .map_err(|e| format!("ALSA apply params failed: {e}"))?;
-        sr
+        (sr, chosen_fmt)
     };
+
+    log::info!(
+        "Linux ALSA exclusive sink opened on {hw_dev} @ {actual_sr} Hz ({chosen_fmt:?})"
+    );
 
     if let Ok(mut guard) = mixer.lock() {
         guard.set_output_sample_rate(actual_sr);
@@ -426,26 +689,85 @@ fn start_linux_alsa_exclusive(
     let worker = thread::Builder::new()
         .name("saturn-alsa-exclusive".into())
         .spawn(move || {
-            let io = match pcm.io_i16() {
-                Ok(io) => io,
-                Err(_) => return,
-            };
             let frames = 1024;
             let mut f32_buf = vec![0.0_f32; frames * 2];
-            let mut i16_buf = vec![0_i16; frames * 2];
-            while !t_stop.load(Ordering::Acquire) {
-                if let Ok(mut guard) = mixer.lock() {
-                    guard.render_stereo(&mut f32_buf);
-                } else {
-                    f32_buf.fill(0.0);
+            match chosen_fmt {
+                AlsaSampleFmt::F32 => {
+                    let Ok(io) = pcm.io_f32() else {
+                        return;
+                    };
+                    while !t_stop.load(Ordering::Acquire) {
+                        if let Ok(mut guard) = mixer.lock() {
+                            guard.render_stereo(&mut f32_buf);
+                        } else {
+                            f32_buf.fill(0.0);
+                        }
+                        if let Err(err) = io.writei(&f32_buf) {
+                            let _ = pcm.try_recover(err, true);
+                        }
+                    }
                 }
-                for (dst, src) in i16_buf.iter_mut().zip(f32_buf.iter()) {
-                    *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                AlsaSampleFmt::S32 => {
+                    let Ok(io) = pcm.io_i32() else {
+                        return;
+                    };
+                    let mut i32_buf = vec![0_i32; frames * 2];
+                    while !t_stop.load(Ordering::Acquire) {
+                        if let Ok(mut guard) = mixer.lock() {
+                            guard.render_stereo(&mut f32_buf);
+                        } else {
+                            f32_buf.fill(0.0);
+                        }
+                        for (dst, src) in i32_buf.iter_mut().zip(f32_buf.iter()) {
+                            *dst = (src.clamp(-1.0, 1.0) * (i32::MAX as f64) as f32) as i32;
+                        }
+                        if let Err(err) = io.writei(&i32_buf) {
+                            let _ = pcm.try_recover(err, true);
+                        }
+                    }
                 }
-                if let Err(err) = io.writei(&i16_buf) {
-                    let _ = pcm.try_recover(err, true);
+                AlsaSampleFmt::S24_3LE => {
+                    let io = pcm.io_bytes();
+                    let mut byte_buf = vec![0_u8; frames * 2 * 3];
+                    while !t_stop.load(Ordering::Acquire) {
+                        if let Ok(mut guard) = mixer.lock() {
+                            guard.render_stereo(&mut f32_buf);
+                        } else {
+                            f32_buf.fill(0.0);
+                        }
+                        for (i, &src) in f32_buf.iter().enumerate() {
+                            let v = (src.clamp(-1.0, 1.0) * 8_388_607.0) as i32;
+                            let off = i * 3;
+                            byte_buf[off] = (v & 0xFF) as u8;
+                            byte_buf[off + 1] = ((v >> 8) & 0xFF) as u8;
+                            byte_buf[off + 2] = ((v >> 16) & 0xFF) as u8;
+                        }
+                        if let Err(err) = io.writei(&byte_buf) {
+                            let _ = pcm.try_recover(err, true);
+                        }
+                    }
+                }
+                AlsaSampleFmt::S16 => {
+                    let Ok(io) = pcm.io_i16() else {
+                        return;
+                    };
+                    let mut i16_buf = vec![0_i16; frames * 2];
+                    while !t_stop.load(Ordering::Acquire) {
+                        if let Ok(mut guard) = mixer.lock() {
+                            guard.render_stereo(&mut f32_buf);
+                        } else {
+                            f32_buf.fill(0.0);
+                        }
+                        for (dst, src) in i16_buf.iter_mut().zip(f32_buf.iter()) {
+                            *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        }
+                        if let Err(err) = io.writei(&i16_buf) {
+                            let _ = pcm.try_recover(err, true);
+                        }
+                    }
                 }
             }
+            let _ = pcm.drop();
         })
         .map_err(|e| format!("Failed to spawn ALSA exclusive thread: {e}"))?;
 
@@ -453,7 +775,9 @@ fn start_linux_alsa_exclusive(
         cpal_stream: None,
         stop_flag: Some(stop_flag),
         worker: Some(worker),
+        alsa_reservation: reservation,
         sample_rate: actual_sr,
+        exclusive_active: true,
     })
 }
 
@@ -461,8 +785,9 @@ fn start_linux_alsa_exclusive(
 fn start_windows_wasapi_exclusive(
     mixer: Arc<Mutex<AudioMixer>>,
     preferred_sample_rate: Option<u32>,
+    output_device: Option<&str>,
 ) -> Result<AudioSinkHandle, String> {
-    use wasapi::{Direction, SampleType, ShareMode, WaveFormat};
+    use wasapi::{DeviceCollection, Direction, SampleType, ShareMode, WaveFormat};
 
     let target_sr = preferred_sample_rate.unwrap_or(48000);
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -470,8 +795,25 @@ fn start_windows_wasapi_exclusive(
 
     // Probe device synchronously before spawning thread
     let _ = wasapi::initialize_mta();
-    let device = wasapi::get_default_device(&Direction::Render)
-        .map_err(|e| format!("WASAPI default device failed: {e}"))?;
+    let device = output_device
+        .filter(|id| !id.is_empty())
+        .and_then(|wanted| {
+            let coll = DeviceCollection::new(&Direction::Render).ok()?;
+            let count = coll.get_nbr_devices().ok()?;
+            for i in 0..count {
+                if let Ok(dev) = coll.get_device_at_index(i) {
+                    if let Ok(name) = dev.get_friendlyname() {
+                        if name == wanted || name.contains(wanted) {
+                            return Some(dev);
+                        }
+                    }
+                }
+            }
+            None
+        })
+        .map(Ok)
+        .unwrap_or_else(|| wasapi::get_default_device(&Direction::Render))
+        .map_err(|e| format!("WASAPI render device failed: {e}"))?;
     let mut audio_client = device
         .get_iaudioclient()
         .map_err(|e| format!("WASAPI IAudioClient failed: {e}"))?;
@@ -557,5 +899,24 @@ fn start_windows_wasapi_exclusive(
         stop_flag: Some(stop_flag),
         worker: Some(worker),
         sample_rate: actual_sr,
+        exclusive_active: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_output_devices_without_panicking() {
+        let devices = list_output_devices();
+        println!("Detected {} output device(s): {:?}", devices.len(), devices);
+        #[cfg(target_os = "linux")]
+        {
+            for d in &devices {
+                assert!(d.id.starts_with("hw:"));
+                assert!(parse_alsa_card_index(&d.id).is_some());
+            }
+        }
+    }
 }

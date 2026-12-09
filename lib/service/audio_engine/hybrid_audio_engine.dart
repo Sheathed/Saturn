@@ -283,6 +283,17 @@ class HybridAudioEngine implements SaturnAudioEngine {
   }
 
   @override
+  Future<List<AudioOutputDevice>> listOutputDevices() =>
+      _rust.listOutputDevices();
+
+  @override
+  Future<void> setOutputDevice(String? deviceId) =>
+      _rust.setOutputDevice(deviceId);
+
+  @override
+  bool get isExclusiveActive => !_usingDrm && _rust.isExclusiveActive;
+
+  @override
   List<double> getVisualizerBands({int bandCount = 32}) {
     if (_usingDrm) return List<double>.filled(bandCount.clamp(1, 64), 0.0);
     return _rust.getVisualizerBands(bandCount: bandCount);

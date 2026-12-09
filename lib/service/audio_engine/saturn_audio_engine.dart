@@ -1,5 +1,13 @@
 import '../saturn_audio_models.dart';
 
+/// Hardware audio output device exposed by the native engine.
+class AudioOutputDevice {
+  final String id;
+  final String name;
+
+  const AudioOutputDevice({required this.id, required this.name});
+}
+
 /// Immutable playback snapshot emitted by a [SaturnAudioEngine].
 class AudioEngineSnapshot {
   final AudioProcessingState processingState;
@@ -115,6 +123,15 @@ abstract class SaturnAudioEngine {
   });
   Future<void> setExclusiveMode(bool enabled);
   Future<void> setBitPerfectMode(bool enabled);
+
+  /// Enumerate selectable hardware output devices (empty on mobile/web).
+  Future<List<AudioOutputDevice>> listOutputDevices() async => const [];
+
+  /// Select a hardware output device (`null` or empty = System Default).
+  Future<void> setOutputDevice(String? deviceId) async {}
+
+  /// Whether the active output sink is currently running in hardware exclusive mode.
+  bool get isExclusiveActive => false;
 
   /// Zero-latency FFT spectrum bands (`0.0..1.0`) for the 60fps audio visualizer.
   List<double> getVisualizerBands({int bandCount = 32});

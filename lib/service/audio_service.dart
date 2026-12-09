@@ -210,7 +210,20 @@ class AudioPlayerHandler {
           : List<double>.filled(10, 0.0),
     );
     await eng.setBitPerfectMode(settings.enableBitPerfectMode);
+    await eng.setOutputDevice(settings.audioOutputDevice);
     await eng.setExclusiveMode(settings.enableExclusiveMode);
+  }
+
+  /// Enumerate selectable hardware audio output devices (desktop only).
+  Future<List<AudioOutputDevice>> listOutputDevices() async {
+    if (!_playerInitializedCompleter.isCompleted) return const [];
+    return _player.engine.listOutputDevices();
+  }
+
+  /// Whether the active audio sink is currently running in hardware exclusive mode.
+  bool get isExclusiveActive {
+    if (!_playerInitializedCompleter.isCompleted) return false;
+    return _player.engine.isExclusiveActive;
   }
 
   /// Zero-latency 60fps FFT spectrum bands (`0.0..1.0`) for the audio visualizer.

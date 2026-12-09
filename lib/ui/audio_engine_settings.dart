@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
+import '../service/audio_engine/saturn_audio_engine.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
 
@@ -37,10 +38,15 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late bool _exclusive;
   late bool _bitPerfect;
   late bool _visualizer;
+  String? _outputDevice;
+  List<AudioOutputDevice> _devices = const [];
+  bool _exclusiveActive = false;
   Timer? _saveDebounce;
+  Timer? _statusRefreshTimer;
 
   @override
   void dispose() {
+    _statusRefreshTimer?.cancel();
     if (_saveDebounce?.isActive == true) {
       _saveDebounce?.cancel();
       settings.save();
@@ -67,6 +73,31 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     _exclusive = settings.enableExclusiveMode;
     _bitPerfect = settings.enableBitPerfectMode;
     _visualizer = settings.enableVisualizer;
+    _outputDevice = settings.audioOutputDevice;
+    _exclusiveActive = _handler?.isExclusiveActive ?? false;
+    _loadOutputDevices();
+  }
+
+  Future<void> _loadOutputDevices() async {
+    final handler = _handler;
+    if (handler == null) return;
+    final list = await handler.listOutputDevices();
+    if (!mounted) return;
+    setState(() {
+      _devices = list;
+      _exclusiveActive = handler.isExclusiveActive;
+    });
+  }
+
+  void _scheduleStatusRefresh() {
+    _statusRefreshTimer?.cancel();
+    _statusRefreshTimer = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      final active = _handler?.isExclusiveActive ?? false;
+      if (active != _exclusiveActive) {
+        setState(() => _exclusiveActive = active);
+      }
+    });
   }
 
   void _applyAndSave() {
@@ -76,9 +107,11 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     settings.enableNormalization = _normEnabled;
     settings.normalizationTargetLufs = _targetLufs;
     settings.enableExclusiveMode = _exclusive;
+    settings.audioOutputDevice = _outputDevice;
     settings.enableBitPerfectMode = _bitPerfect;
     settings.enableVisualizer = _visualizer;
     _handler?.applyAudioEngineSettings();
+    _scheduleStatusRefresh();
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(milliseconds: 300), () {
       settings.save();
@@ -160,11 +193,67 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                 _applyAndSave();
               },
             ),
+            if (_devices.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Text('Output Device', style: theme.textTheme.titleSmall),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Refresh audio devices',
+                    icon: const Icon(Icons.refresh, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _loadOutputDevices,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              DropdownButtonFormField<String?>(
+                key: ValueKey('${_outputDevice ?? ''}:${_devices.length}'),
+                initialValue:
+                    _devices.any((d) => d.id == _outputDevice)
+                        ? _outputDevice
+                        : null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text(
+                      'System Default',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ..._devices.map(
+                    (d) => DropdownMenuItem<String?>(
+                      value: d.id,
+                      child: Text(d.name, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                ],
+                onChanged: (val) {
+                  setState(() => _outputDevice = val);
+                  _applyAndSave();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Exclusive Audio Output'),
-              subtitle: const Text(
-                'Direct hardware DAC access (ALSA hw / WASAPI Exclusive / Android 14+ USB DAC)',
+              subtitle: Text(
+                _exclusive
+                    ? (_exclusiveActive
+                        ? 'Active — direct hardware DAC access (system mixer bypassed)'
+                        : 'Requested — will lock selected hardware device while playing')
+                    : 'Direct hardware DAC access (ALSA hw / WASAPI Exclusive / Android AAudio)',
               ),
               value: _exclusive,
               onChanged: (v) {

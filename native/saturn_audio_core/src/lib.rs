@@ -142,6 +142,7 @@ pub struct SaturnEngineHandle {
     os_controls: Option<OsMediaControls>,
     last_error_cache: Mutex<Option<CString>>,
     last_rate_switch_attempt: u32,
+    idle_since: Option<std::time::Instant>,
 }
 
 #[repr(C)]
@@ -253,6 +254,7 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         os_controls: None,
         last_error_cache: Mutex::new(None),
         last_rate_switch_attempt: 0,
+        idle_since: None,
     });
     let raw = Box::into_raw(handle);
     *ACTIVE_ENGINE_PTR.lock().unwrap() = raw as usize;
@@ -790,16 +792,28 @@ pub unsafe extern "C" fn saturn_engine_get_state(
         (snap, switch_target)
     };
     if !snap.playing && engine.sink_sample_rate.load(Ordering::Relaxed) != 0 {
-        // Auto-release the audio sink (and any Linux/Windows exclusive hardware lock)
-        // whenever playback stops naturally (end of queue or error).
-        let _ = engine.sink_tx.send(SinkCmd::Close);
-    } else if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
-        engine.last_rate_switch_attempt = desired_sr;
-        let _ = engine.sink_tx.send(SinkCmd::Reopen {
-            exclusive,
-            preferred_sr: Some(desired_sr),
-            output_device,
-        });
+        // Keep the OS audio sink warm during brief pauses (e.g. track-switch
+        // URL resolution over a high-latency proxy) so Windows WASAPI isn't
+        // torn down and cold-reopened on every skip. Release after 3s idle or
+        // immediately on a fatal Error state.
+        let now = std::time::Instant::now();
+        let since = *engine.idle_since.get_or_insert(now);
+        let should_close = snap.processing_state == mixer::ProcessingState::Error
+            || now.duration_since(since) >= std::time::Duration::from_secs(3);
+        if should_close {
+            engine.idle_since = None;
+            let _ = engine.sink_tx.send(SinkCmd::Close);
+        }
+    } else {
+        engine.idle_since = None;
+        if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
+            engine.last_rate_switch_attempt = desired_sr;
+            let _ = engine.sink_tx.send(SinkCmd::Reopen {
+                exclusive,
+                preferred_sr: Some(desired_sr),
+                output_device,
+            });
+        }
     }
     out.processing_state = snap.processing_state as u32;
     out.playing = if snap.playing { 1 } else { 0 };

@@ -744,6 +744,8 @@ impl OsMediaControls {
                 let _ = init_tx.send(Ok(()));
 
                 // Drain & coalesce burst OS media control commands off the Flutter UI thread.
+                let mut last_pb_playing: Option<bool> = None;
+                let mut last_pb_at: Option<std::time::Instant> = None;
                 while let Ok(first) = rx.recv() {
                     let mut latest_meta = None;
                     let mut latest_pb = None;
@@ -791,15 +793,24 @@ impl OsMediaControls {
                         });
                     }
                     if let Some((playing, position_ms)) = latest_pb {
-                        let progress = Some(souvlaki::MediaPosition(
-                            std::time::Duration::from_millis(position_ms),
-                        ));
-                        let pb = if playing {
-                            souvlaki::MediaPlayback::Playing { progress }
-                        } else {
-                            souvlaki::MediaPlayback::Paused { progress }
-                        };
-                        let _ = controls.set_playback(pb);
+                        let now = std::time::Instant::now();
+                        let skip_redundant = last_pb_playing == Some(playing)
+                            && last_pb_at
+                                .map(|t| now.duration_since(t) < std::time::Duration::from_millis(250))
+                                .unwrap_or(false);
+                        if !skip_redundant {
+                            last_pb_playing = Some(playing);
+                            last_pb_at = Some(now);
+                            let progress = Some(souvlaki::MediaPosition(
+                                std::time::Duration::from_millis(position_ms),
+                            ));
+                            let pb = if playing {
+                                souvlaki::MediaPlayback::Playing { progress }
+                            } else {
+                                souvlaki::MediaPlayback::Paused { progress }
+                            };
+                            let _ = controls.set_playback(pb);
+                        }
                     }
                 }
             })

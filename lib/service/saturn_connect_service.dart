@@ -200,6 +200,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _remoteVolumeDebounce;
   StreamSubscription? _playbackSub;
   StreamSubscription? _playingSub;
+  StreamSubscription? _durationSub;
   StreamSubscription? _mediaItemSub;
   StreamSubscription? _queueSub;
   bool? _lastPublishedPlaying;
@@ -946,6 +947,11 @@ class SaturnConnectService extends ChangeNotifier {
         _publishPlaybackSnapshot(overridePlaying: playing);
       }
     });
+    _durationSub = handler.player.durationStream.listen((dur) {
+      if (dur != null && dur > Duration.zero && isThisDeviceActive) {
+        _schedulePublishPlayback();
+      }
+    });
     _mediaItemSub = handler.mediaItem.listen((_) => _schedulePublishPlayback());
     _queueSub = handler.queue.listen((items) {
       _queueRev++;
@@ -963,6 +969,8 @@ class SaturnConnectService extends ChangeNotifier {
     _playbackSub = null;
     _playingSub?.cancel();
     _playingSub = null;
+    _durationSub?.cancel();
+    _durationSub = null;
     _mediaItemSub?.cancel();
     _mediaItemSub = null;
     _queueSub?.cancel();
@@ -1016,13 +1024,22 @@ class SaturnConnectService extends ChangeNotifier {
     return null;
   }
 
-  Map<String, dynamic> _mediaItemToWire(MediaItem item) {
+  Map<String, dynamic> _mediaItemToWire(
+    MediaItem item, {
+    Duration? fallbackDuration,
+  }) {
     final cdnArt = _resolveCdnArtUrl(item);
     final qualityFormat = item.extras?['qualityFormat']?.toString();
     final qualityBitrateRaw = item.extras?['qualityBitrate'];
     final qualityBitrate = qualityBitrateRaw is num
         ? qualityBitrateRaw.toInt()
         : int.tryParse(qualityBitrateRaw?.toString() ?? '');
+    final resolvedDuration =
+        (item.duration != null && item.duration! > Duration.zero)
+            ? item.duration
+            : (fallbackDuration != null && fallbackDuration > Duration.zero
+                ? fallbackDuration
+                : null);
     return {
       'id': item.id,
       'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
@@ -1030,7 +1047,8 @@ class SaturnConnectService extends ChangeNotifier {
       'artist': item.artist ?? '',
       if (item.album != null) 'album': item.album,
       if (cdnArt != null) 'artUrl': cdnArt,
-      if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+      if (resolvedDuration != null)
+        'durationMs': resolvedDuration.inMilliseconds,
       if (qualityFormat != null && qualityFormat.isNotEmpty)
         'qualityFormat': qualityFormat,
       if (qualityBitrate != null && qualityBitrate > 0)
@@ -1108,7 +1126,9 @@ class SaturnConnectService extends ChangeNotifier {
         'repeatMode': repeatStr,
         'currentIndex': queueCleared ? 0 : currentIndex,
         'queueRev': _queueRev,
-        'currentTrack': item != null ? _mediaItemToWire(item) : null,
+        'currentTrack': item != null
+            ? _mediaItemToWire(item, fallbackDuration: handler.effectiveDuration)
+            : null,
       },
     });
 

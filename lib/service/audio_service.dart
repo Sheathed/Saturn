@@ -244,6 +244,14 @@ class AudioPlayerHandler {
     if (itemDuration != null && itemDuration > Duration.zero) {
       return itemDuration;
     }
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      final remoteDurMs =
+          (connect.remotePlayback.currentTrack?['durationMs'] as num?)?.toInt();
+      if (remoteDurMs != null && remoteDurMs > 0) {
+        return Duration(milliseconds: remoteDurMs);
+      }
+    }
     if (!_playerInitializedCompleter.isCompleted) return null;
     final playerDuration = _player.duration;
     return playerDuration != null && playerDuration > Duration.zero
@@ -1548,8 +1556,15 @@ class AudioPlayerHandler {
         if (currentItem != null) {
           final remoteFormat = currentItem.extras?['qualityFormat'];
           final remoteBitrate = currentItem.extras?['qualityBitrate'];
-          if (remoteFormat != qItem.extras?['qualityFormat'] ||
-              remoteBitrate != qItem.extras?['qualityBitrate']) {
+          final remoteDuration = currentItem.duration;
+          final durationUpdated =
+              remoteDuration != null &&
+              remoteDuration > Duration.zero &&
+              remoteDuration != qItem.duration;
+          final qualityUpdated =
+              remoteFormat != qItem.extras?['qualityFormat'] ||
+              remoteBitrate != qItem.extras?['qualityBitrate'];
+          if (durationUpdated || qualityUpdated) {
             final mergedExtras = Map<String, dynamic>.from(qItem.extras ?? {});
             if (remoteFormat != null) {
               mergedExtras['qualityFormat'] = remoteFormat;
@@ -1557,7 +1572,10 @@ class AudioPlayerHandler {
             if (remoteBitrate != null) {
               mergedExtras['qualityBitrate'] = remoteBitrate;
             }
-            qItem = qItem.copyWith(extras: mergedExtras);
+            qItem = qItem.copyWith(
+              duration: durationUpdated ? remoteDuration : qItem.duration,
+              extras: mergedExtras,
+            );
             currentQueue[queueIndex] = qItem;
           }
         }
@@ -1573,6 +1591,7 @@ class AudioPlayerHandler {
       final prev = mediaItem.value;
       final itemChanged =
           prev?.id != targetItem.id ||
+          prev?.duration != targetItem.duration ||
           prev?.extras?['qualityFormat'] !=
               targetItem.extras?['qualityFormat'] ||
           prev?.extras?['qualityBitrate'] !=

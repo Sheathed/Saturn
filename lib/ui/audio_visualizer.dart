@@ -101,18 +101,22 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
     _syncTimer();
   }
 
+  bool get _hasEnergy => _smoothed.any((b) => b > 0.004);
+
   void _syncTimer() {
     if (!mounted) return;
     final visible = DesktopWindowState.instance.isRenderingActive;
     final focused = DesktopWindowState.instance.isAnimationsActive;
     final shouldRun =
-        visible && _isPlaying && GetIt.I.isRegistered<AudioPlayerHandler>();
+        visible &&
+        (_isPlaying || _hasEnergy) &&
+        GetIt.I.isRegistered<AudioPlayerHandler>();
 
     if (!shouldRun) {
       _timer?.cancel();
       _timer = null;
       _timerIntervalMs = 0;
-      if (!_isPlaying && _smoothed.any((b) => b > 0.001)) {
+      if (!_isPlaying && _hasEnergy) {
         setState(() {
           _smoothed = List<double>.filled(widget.bandCount, 0.0);
           _peaks = List<double>.filled(widget.bandCount, 0.0);
@@ -134,27 +138,34 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
   void _onTick(Timer _) {
     if (!mounted || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final handler = GetIt.I<AudioPlayerHandler>();
-    if (!handler.playbackState.value.playing) {
-      _isPlaying = false;
-      _syncTimer();
-      return;
+    final playingNow = handler.playbackState.value.playing;
+    if (playingNow != _isPlaying) {
+      _isPlaying = playingNow;
     }
-    final raw = handler.getVisualizerBands(bandCount: widget.bandCount);
+
+    final raw =
+        _isPlaying
+            ? handler.getVisualizerBands(bandCount: widget.bandCount)
+            : null;
     final dtScale = _timerIntervalMs / 16.0;
     final attack = (0.55 * dtScale).clamp(0.1, 0.95);
-    final decay = (0.16 * dtScale).clamp(0.05, 0.5);
+    final decay = (0.18 * dtScale).clamp(0.05, 0.5);
     final peakFall = 0.012 * dtScale;
 
-    for (int i = 0; i < widget.bandCount && i < raw.length; i++) {
-      final target = raw[i].clamp(0.0, 1.0);
+    bool anyActive = false;
+    for (int i = 0; i < widget.bandCount; i++) {
+      final target =
+          (raw != null && i < raw.length) ? raw[i].clamp(0.0, 1.0) : 0.0;
       final cur = _smoothed[i];
       final next =
           target > cur
               ? cur + (target - cur) * attack
               : cur + (target - cur) * decay;
-      _smoothed[i] = next < 0.001 ? 0.0 : next;
-      if (next >= _peaks[i]) {
-        _peaks[i] = next;
+      final clamped = next < 0.004 ? 0.0 : next;
+      _smoothed[i] = clamped;
+      if (clamped > 0.0) anyActive = true;
+      if (clamped >= _peaks[i]) {
+        _peaks[i] = clamped;
       } else {
         _peaks[i] = math.max(0.0, _peaks[i] - peakFall);
       }
@@ -163,6 +174,10 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
     setState(() {
       _frameTick++;
     });
+
+    if (!_isPlaying && !anyActive) {
+      _syncTimer();
+    }
   }
 
   @override

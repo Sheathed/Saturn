@@ -1233,19 +1233,33 @@ query TrackFull($trackId: String!) {
     // CHECK FOR FREE USERS
     // Call API to get user data
     Map usrdata = await callGwApi('deezer.getUserData', params: {});
-    // Extract OFFER_NAME from user data
-    int offerId = usrdata['results'] != null
-        ? usrdata['results']['OFFER_ID']
-        : null;
-    String offerName = usrdata['results'] != null
-        ? usrdata['results']['OFFER_NAME']
-        : null;
+    final results = usrdata['results'] as Map?;
+    final offerId = results?['OFFER_ID'];
+    final offerName = results?['OFFER_NAME']?.toString();
+    final userMap = results?['USER'] as Map?;
+    final userOptions = userMap?['OPTIONS'] as Map?;
+    final recCountry =
+        ((userMap?['SETTING'] as Map?)?['global']
+                as Map?)?['recommendation_country']
+            ?.toString();
+    final isBlockedFree = offerId == 0 && recCountry != 'FM';
 
-    if (offerId == 0 &&
-        usrdata['results']['USER']['SETTING']['global']['recommendation_country'] !=
-            'FM') {
+    Logger.root.info(
+      'Deezer premium check: offerId=$offerId, offerName=$offerName, '
+      'recCountry=$recCountry, webHq=${userOptions?['web_hq']}, '
+      'webLossless=${userOptions?['web_lossless']}, '
+      'mobileHq=${userOptions?['mobile_hq']}, '
+      'mobileLossless=${userOptions?['mobile_lossless']}, '
+      'blockedFree=$isBlockedFree',
+    );
+
+    if (isBlockedFree) {
+      Logger.root.warning(
+        'Deezer account flagged as non-premium (offerId=$offerId, '
+        'offerName=$offerName, recCountry=$recCountry); logging out.',
+      );
       settings.noPremium = true;
-      settings.tier = offerName;
+      settings.tier = offerName ?? '';
       settings.save();
       logOut();
       updateTheme();

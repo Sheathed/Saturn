@@ -2262,7 +2262,6 @@ class AudioPlayerHandler {
       return;
     }
     await _player.seek(position);
-    unawaited(_broadcastState(_player.playerEvent));
   }
 
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {

@@ -1,6 +1,7 @@
 import 'package:universal_io/io.dart';
 
 import 'package:flutter/services.dart';
+import 'package:logging/logging.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:webview_all_windows/webview_all_windows.dart';
 
@@ -32,9 +33,13 @@ class AppWebViewProxy {
         final relayPort = await WindowsWebViewProxyRelay.instance
             .ensureStarted();
         if (relayPort > 0) {
-          _windowsEnvConfigured = true;
           await WindowsWebViewController.ensureEnvironment(
             additionalArguments: '--proxy-server=http://127.0.0.1:$relayPort',
+          );
+          _windowsEnvConfigured = true;
+          Logger.root.info(
+            'Windows WebView2 proxy relay active on 127.0.0.1:$relayPort '
+            '(upstream: ${address ?? "direct"})',
           );
         }
       }

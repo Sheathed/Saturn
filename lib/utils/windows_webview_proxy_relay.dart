@@ -71,6 +71,9 @@ class WindowsWebViewProxyRelay {
   }
 
   Future<void> _handleClient(Socket client) async {
+    try {
+      client.setOption(SocketOption.tcpNoDelay, true);
+    } catch (_) {}
     final buffer = BytesBuilder(copy: false);
     final headerDone = Completer<int>();
     final pendingChunks = <Uint8List>[];
@@ -210,6 +213,9 @@ class WindowsWebViewProxyRelay {
       }
 
       final remote = upstream;
+      try {
+        remote.setOption(SocketOption.tcpNoDelay, true);
+      } catch (_) {}
       if (leftover.isNotEmpty) {
         remote.add(leftover);
       }

@@ -1924,11 +1924,6 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 await settings.save();
                 if (mounted) setState(() {});
                 if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                if (Platform.isWindows) {
-                  Fluttertoast.showToast(
-                    msg: 'Restart Saturn to remove the WebView proxy.',
-                  );
-                }
               },
               child: Text('Reset'.i18n),
             ),

@@ -1315,30 +1315,15 @@ class PlayerScreenDesktop extends StatelessWidget {
                         },
                       ),
                       const SizedBox(height: 4),
-                      settings.selectablePlayerText
-                          ? SelectableText(
-                              item.displaySubtitle ?? item.artist ?? '',
-                              maxLines: 1,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
-                            )
-                          : Text(
-                              item.displaySubtitle ?? item.artist ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
+                      _ClickablePlayerArtist(
+                        item: item,
+                        text: item.displaySubtitle ?? item.artist ?? '',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
                             ),
+                        selectable: settings.selectablePlayerText,
+                      ),
                       const SizedBox(height: 12),
                       const SeekBar(11, horizontalPadding: 24),
                       const SizedBox(height: 8),
@@ -2379,10 +2364,14 @@ class _DesktopInfoTab extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Text(
-                            track.artistString ?? item.displaySubtitle ?? '',
+                          _ClickablePlayerArtist(
+                            item: item,
+                            text:
+                                track.artistString ??
+                                item.displaySubtitle ??
+                                '',
                             maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.start,
                             style: textTheme.bodyLarge?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
                             ),
@@ -2533,6 +2522,193 @@ void _popPlayerThenOpen(BuildContext context, String route, Object extra) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     appRouter.push(route, extra: extra);
   });
+}
+
+class _ClickablePlayerArtist extends StatelessWidget {
+  final MediaItem? item;
+  final String text;
+  final TextStyle? style;
+  final int maxLines;
+  final TextAlign textAlign;
+  final TextOverflow overflow;
+  final bool selectable;
+
+  const _ClickablePlayerArtist({
+    required this.item,
+    required this.text,
+    this.style,
+    this.maxLines = 1,
+    this.textAlign = TextAlign.center,
+    this.overflow = TextOverflow.ellipsis,
+    this.selectable = false,
+  });
+
+  List<Artist> _navigableArtists(MediaItem item) {
+    final track = Track.fromMediaItem(item);
+    final raw = track.navigableArtists ?? track.artists ?? const <Artist>[];
+    final seen = <String>{};
+    final result = <Artist>[];
+    for (final artist in raw) {
+      final id = artist.id;
+      if (id != null && id.isNotEmpty && seen.add(id)) {
+        result.add(artist);
+      }
+    }
+    return result;
+  }
+
+  void _handleTap(BuildContext context) {
+    final mediaItem = item;
+    if (mediaItem == null) return;
+
+    final show = _podcastShowFromMediaItem(mediaItem);
+    if (show != null && show.id != null && show.id!.isNotEmpty) {
+      _popPlayerThenOpen(
+        context,
+        '/show/${Uri.encodeComponent(show.id!)}',
+        show,
+      );
+      return;
+    }
+
+    final artists = _navigableArtists(mediaItem);
+    if (artists.isEmpty) return;
+
+    if (artists.length == 1) {
+      final artist = artists.first;
+      _popPlayerThenOpen(
+        context,
+        '/artist/${Uri.encodeComponent(artist.id!)}',
+        artist,
+      );
+      return;
+    }
+
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    if (isWide) {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Artists'.i18n),
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: artists
+                  .map(
+                    (artist) => ArtistHorizontalTile(
+                      artist,
+                      onTap: () {
+                        Navigator.of(dialogContext).pop();
+                        _popPlayerThenOpen(
+                          context,
+                          '/artist/${Uri.encodeComponent(artist.id!)}',
+                          artist,
+                        );
+                      },
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+      );
+    } else {
+      showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'Artists'.i18n,
+                  style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              ...artists.map(
+                (artist) => ArtistHorizontalTile(
+                  artist,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    _popPlayerThenOpen(
+                      context,
+                      '/artist/${Uri.encodeComponent(artist.id!)}',
+                      artist,
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaItem = item;
+    final show = mediaItem != null
+        ? _podcastShowFromMediaItem(mediaItem)
+        : null;
+    final hasTarget =
+        (show != null && show.id != null && show.id!.isNotEmpty) ||
+        (mediaItem != null && _navigableArtists(mediaItem).isNotEmpty);
+
+    if (!hasTarget) {
+      return selectable
+          ? SelectableText(
+              text,
+              maxLines: maxLines,
+              textAlign: textAlign,
+              style: style,
+            )
+          : Text(
+              text,
+              maxLines: maxLines,
+              overflow: overflow,
+              textAlign: textAlign,
+              style: style,
+            );
+    }
+
+    if (selectable) {
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: SelectableText(
+          text,
+          maxLines: maxLines,
+          textAlign: textAlign,
+          style: style,
+          onTap: () => _handleTap(context),
+        ),
+      );
+    }
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      mouseCursor: SystemMouseCursors.click,
+      onTap: () => _handleTap(context),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(
+          text,
+          maxLines: maxLines,
+          overflow: overflow,
+          textAlign: textAlign,
+          style: style,
+        ),
+      ),
+    );
+  }
 }
 
 Show? _podcastShowFromMediaItem(MediaItem item) {
@@ -2754,34 +2930,21 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                     ),
                   ),
                   Container(height: 4),
-                  settings.selectablePlayerText
-                      ? SelectableText(
-                          GetIt.I<AudioPlayerHandler>()
-                                  .mediaItem
-                                  .value!
-                                  .displaySubtitle ??
-                              '',
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: ScreenUtil().setSp(32),
-                            color: Theme.of(context).primaryColor,
-                          ),
-                        )
-                      : Text(
-                          GetIt.I<AudioPlayerHandler>()
-                                  .mediaItem
-                                  .value!
-                                  .displaySubtitle ??
-                              '',
-                          maxLines: 1,
-                          overflow: TextOverflow.clip,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: ScreenUtil().setSp(32),
-                            color: Theme.of(context).primaryColor,
-                          ),
-                        ),
+                  _ClickablePlayerArtist(
+                    item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                    text:
+                        GetIt.I<AudioPlayerHandler>()
+                            .mediaItem
+                            .value!
+                            .displaySubtitle ??
+                        '',
+                    overflow: TextOverflow.clip,
+                    selectable: settings.selectablePlayerText,
+                    style: TextStyle(
+                      fontSize: ScreenUtil().setSp(32),
+                      color: Theme.of(context).primaryColor,
+                    ),
+                  ),
                 ],
               ),
               Container(
@@ -2956,34 +3119,21 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
               ),
             ),
             Container(height: 4),
-            settings.selectablePlayerText
-                ? SelectableText(
-                    GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value
-                            ?.displaySubtitle ??
-                        '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: ScreenUtil().setSp(16),
-                      color: Theme.of(context).primaryColor,
-                    ),
-                  )
-                : Text(
-                    GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value
-                            ?.displaySubtitle ??
-                        '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      fontSize: ScreenUtil().setSp(16),
-                      color: Theme.of(context).primaryColor,
-                    ),
-                  ),
+            _ClickablePlayerArtist(
+              item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
+              text:
+                  GetIt.I<AudioPlayerHandler>()
+                      .mediaItem
+                      .value
+                      ?.displaySubtitle ??
+                  '',
+              overflow: TextOverflow.clip,
+              selectable: settings.selectablePlayerText,
+              style: TextStyle(
+                fontSize: ScreenUtil().setSp(16),
+                color: Theme.of(context).primaryColor,
+              ),
+            ),
           ],
         ),
         const SeekBar(12.0),

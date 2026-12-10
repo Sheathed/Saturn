@@ -272,6 +272,24 @@ class Settings {
   @JsonKey(defaultValue: {})
   Map<String, bool> lyricsRomanizationVisibility = {};
 
+  // Saturn Connect (optional self-hosted sync & remote playback — local only, never synced)
+  @JsonKey(defaultValue: null)
+  String? connectServerUrl;
+  @JsonKey(defaultValue: null)
+  String? connectDeviceToken;
+  @JsonKey(defaultValue: null)
+  String? connectDeviceId;
+  @JsonKey(defaultValue: null)
+  String? connectDeviceName;
+  @JsonKey(defaultValue: null)
+  String? connectUsername;
+  @JsonKey(defaultValue: true)
+  bool connectSyncSettings = true;
+  @JsonKey(defaultValue: true)
+  bool connectSyncHistory = true;
+  @JsonKey(defaultValue: true)
+  bool connectSyncPlaylists = true;
+
   /// Preferred content language for SoundCloud requests.
   @JsonKey(includeFromJson: false, includeToJson: false)
   String get soundcloudLanguage =>

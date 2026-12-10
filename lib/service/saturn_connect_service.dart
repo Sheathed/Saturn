@@ -1,0 +1,1113 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:get_it/get_it.dart';
+import 'package:http/http.dart' as http;
+import 'package:logging/logging.dart';
+import 'package:universal_io/io.dart';
+
+import '../api/cache.dart';
+import '../api/definitions.dart';
+import '../settings.dart';
+import 'audio_service.dart';
+import 'connect/connect_ws.dart';
+
+class ConnectDeviceInfo {
+  final String id;
+  final String name;
+  final String platform;
+  final bool online;
+  final bool isActive;
+  final bool canPlayAudio;
+  final int lastSeenAtMs;
+
+  const ConnectDeviceInfo({
+    required this.id,
+    required this.name,
+    required this.platform,
+    required this.online,
+    required this.isActive,
+    required this.canPlayAudio,
+    required this.lastSeenAtMs,
+  });
+
+  factory ConnectDeviceInfo.fromJson(Map<String, dynamic> json) =>
+      ConnectDeviceInfo(
+        id: json['id']?.toString() ?? '',
+        name: json['name']?.toString() ?? 'Unknown device',
+        platform: json['platform']?.toString() ?? 'unknown',
+        online: json['online'] == true,
+        isActive: json['isActive'] == true,
+        canPlayAudio: json['canPlayAudio'] != false,
+        lastSeenAtMs: (json['lastSeenAtMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class ConnectPlaybackState {
+  final String? activeDeviceId;
+  final bool playing;
+  final int positionMs;
+  final int serverTimestampMs;
+  final int? pausedAtServerMs;
+  final double speed;
+  final double volume;
+  final bool shuffle;
+  final String repeatMode;
+  final int currentIndex;
+  final int queueRev;
+  final Map<String, dynamic>? currentTrack;
+
+  const ConnectPlaybackState({
+    this.activeDeviceId,
+    this.playing = false,
+    this.positionMs = 0,
+    this.serverTimestampMs = 0,
+    this.pausedAtServerMs,
+    this.speed = 1.0,
+    this.volume = 1.0,
+    this.shuffle = false,
+    this.repeatMode = 'none',
+    this.currentIndex = 0,
+    this.queueRev = 0,
+    this.currentTrack,
+  });
+
+  factory ConnectPlaybackState.fromJson(Map<String, dynamic> json) =>
+      ConnectPlaybackState(
+        activeDeviceId: json['activeDeviceId']?.toString(),
+        playing: json['playing'] == true,
+        positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+        serverTimestampMs: (json['serverTimestampMs'] as num?)?.toInt() ?? 0,
+        pausedAtServerMs: (json['pausedAtServerMs'] as num?)?.toInt(),
+        speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
+        volume: (json['volume'] as num?)?.toDouble() ?? 1.0,
+        shuffle: json['shuffle'] == true,
+        repeatMode: json['repeatMode']?.toString() ?? 'none',
+        currentIndex: (json['currentIndex'] as num?)?.toInt() ?? 0,
+        queueRev: (json['queueRev'] as num?)?.toInt() ?? 0,
+        currentTrack: json['currentTrack'] is Map
+            ? Map<String, dynamic>.from(json['currentTrack'] as Map)
+            : null,
+      );
+}
+
+/// Optional Saturn Connect client service.
+/// Does nothing (no timers, no network calls, no UI elsewhere) unless the user
+/// explicitly signs in or pairs a device in Settings -> Saturn Connect.
+class SaturnConnectService extends ChangeNotifier {
+  SaturnConnectService._();
+  static final SaturnConnectService instance = SaturnConnectService._();
+
+  static final Logger _log = Logger('SaturnConnect');
+
+  static const Set<String> _forbiddenSettingsKeys = {
+    'platformConfigs',
+    'arl',
+    'lastFMUsername',
+    'lastFMPassword',
+    'lastFMAPIKey',
+    'lastFMAPISecret',
+    'proxyAddress',
+    'proxyUsername',
+    'proxyPassword',
+    'downloadPath',
+    'audioOutputDevice',
+    'connectServerUrl',
+    'connectDeviceToken',
+    'connectDeviceId',
+    'connectDeviceName',
+    'connectUsername',
+    'connectSyncSettings',
+    'connectSyncHistory',
+    'connectSyncPlaylists',
+    'tier',
+    'noPremium',
+    'offlineMode',
+    'preventSave',
+  };
+
+  ConnectWsClient? _ws;
+  Timer? _reconnectTimer;
+  Timer? _clockSyncTimer;
+  Timer? _playbackPublishDebounce;
+  StreamSubscription? _playbackSub;
+  StreamSubscription? _mediaItemSub;
+  StreamSubscription? _queueSub;
+
+  bool _initialized = false;
+  bool _connected = false;
+  bool _syncing = false;
+  bool _applyingRemoteTransfer = false;
+  int _clockOffsetMs = 0;
+  int _clockRttMs = 0;
+  int _queueRev = 0;
+  int _settingsRev = 0;
+  int _pauseGraceWindowSec = 120;
+  DateTime? _lastSyncAt;
+  String? _lastError;
+
+  List<ConnectDeviceInfo> _devices = const [];
+  ConnectPlaybackState _remotePlayback = const ConnectPlaybackState();
+
+  bool get isSignedIn =>
+      (settings.connectServerUrl?.trim().isNotEmpty ?? false) &&
+      (settings.connectDeviceToken?.trim().isNotEmpty ?? false);
+
+  bool get isConnected => _connected;
+  bool get isSyncing => _syncing;
+  int get clockOffsetMs => _clockOffsetMs;
+  int get clockRttMs => _clockRttMs;
+  int get pauseGraceWindowSec => _pauseGraceWindowSec;
+  DateTime? get lastSyncAt => _lastSyncAt;
+  String? get lastError => _lastError;
+  String? get serverUrl => settings.connectServerUrl;
+  String? get deviceId => settings.connectDeviceId;
+  String? get deviceName => settings.connectDeviceName;
+  String? get username => settings.connectUsername;
+
+  List<ConnectDeviceInfo> get devices => _devices;
+  List<ConnectDeviceInfo> get onlineAudioDevices =>
+      _devices.where((d) => d.online && d.canPlayAudio).toList();
+  ConnectPlaybackState get remotePlayback => _remotePlayback;
+
+  ConnectDeviceInfo? get activeDevice {
+    final id = _remotePlayback.activeDeviceId;
+    if (id == null) return null;
+    for (final d in _devices) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+
+  bool get isThisDeviceActive =>
+      deviceId != null && _remotePlayback.activeDeviceId == deviceId;
+
+  bool get isPlayingOnAnotherDevice =>
+      isSignedIn &&
+      _remotePlayback.activeDeviceId != null &&
+      _remotePlayback.activeDeviceId != deviceId &&
+      _remotePlayback.playing;
+
+  String get currentPlatformName {
+    if (kIsWeb) return 'web';
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isWindows) return 'windows';
+    return 'linux';
+  }
+
+  String get defaultDeviceName {
+    if (kIsWeb) return 'Saturn Web';
+    if (Platform.isAndroid) return 'Saturn Android';
+    if (Platform.isIOS) return 'Saturn iOS';
+    if (Platform.isMacOS) return 'Saturn macOS';
+    if (Platform.isWindows) return 'Saturn Windows';
+    try {
+      final host = Platform.localHostname.trim();
+      if (host.isNotEmpty) return 'Saturn ($host)';
+    } catch (_) {}
+    return 'Saturn Desktop';
+  }
+
+  String _normalizeBaseUrl(String raw) {
+    var trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      trimmed = 'http://$trimmed';
+    }
+    return trimmed.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  Map<String, String> _authHeaders({String? token}) => {
+    'Content-Type': 'application/json',
+    if ((token ?? settings.connectDeviceToken)?.isNotEmpty == true)
+      'Authorization': 'Bearer ${token ?? settings.connectDeviceToken}',
+  };
+
+  /// Called once during app startup. Completely inert if not signed in.
+  void initialize() {
+    if (_initialized) return;
+    _initialized = true;
+    if (isSignedIn) {
+      _attachAudioListeners();
+      _connectWebSocket();
+      unawaited(syncNow());
+    }
+  }
+
+  /// Direct sign-in using username + password on the Connect server.
+  Future<void> loginWithPassword({
+    required String serverUrl,
+    required String username,
+    required String password,
+    String? deviceName,
+  }) async {
+    final base = _normalizeBaseUrl(serverUrl);
+    if (base.isEmpty) throw ArgumentError('Server URL is required');
+    final name = (deviceName?.trim().isNotEmpty == true)
+        ? deviceName!.trim()
+        : defaultDeviceName;
+
+    final res = await http.post(
+      Uri.parse('$base/api/auth/login'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'username': username.trim(),
+        'password': password,
+        'deviceName': name,
+        'platform': currentPlatformName,
+      }),
+    );
+
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(body['error']?.toString() ?? 'Sign in failed (${res.statusCode})');
+    }
+
+    settings.connectServerUrl = base;
+    settings.connectDeviceToken = body['token']?.toString();
+    settings.connectDeviceId = body['deviceId']?.toString();
+    settings.connectDeviceName = name;
+    final userObj = body['user'] as Map<String, dynamic>?;
+    settings.connectUsername = userObj?['username']?.toString() ?? username.trim();
+    await settings.save();
+
+    _lastError = null;
+    _attachAudioListeners();
+    _connectWebSocket();
+    notifyListeners();
+    unawaited(syncNow());
+  }
+
+  /// Step 1 of 6-character pairing: requests a short pairing code from the server.
+  Future<({String code, int expiresAtMs})> startDevicePairing({
+    required String serverUrl,
+    String? deviceName,
+  }) async {
+    final base = _normalizeBaseUrl(serverUrl);
+    if (base.isEmpty) throw ArgumentError('Server URL is required');
+    final name = (deviceName?.trim().isNotEmpty == true)
+        ? deviceName!.trim()
+        : defaultDeviceName;
+
+    final res = await http.post(
+      Uri.parse('$base/api/devices/pair/start'),
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'deviceName': name,
+        'platform': currentPlatformName,
+        'canPlayAudio': true,
+      }),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(body['error']?.toString() ?? 'Failed to start pairing');
+    }
+    return (
+      code: body['code'].toString(),
+      expiresAtMs: (body['expiresAtMs'] as num).toInt(),
+    );
+  }
+
+  /// Step 2 of 6-character pairing: polls until approved on Connect web UI or
+  /// another paired Saturn device. Returns `'pending'`, `'approved'`, or `'expired'`.
+  Future<String> pollDevicePairing({
+    required String serverUrl,
+    required String code,
+    String? deviceName,
+  }) async {
+    final base = _normalizeBaseUrl(serverUrl);
+    final res = await http.get(
+      Uri.parse('$base/api/devices/pair/poll/${Uri.encodeComponent(code.trim().toUpperCase())}'),
+    );
+    if (res.statusCode == 404 || res.statusCode == 410) return 'expired';
+    if (res.statusCode < 200 || res.statusCode >= 300) return 'pending';
+
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final status = body['status']?.toString() ?? 'pending';
+    if (status == 'approved' && body['token'] != null) {
+      final token = body['token'].toString();
+      final devId = body['deviceId']?.toString();
+      final name = (deviceName?.trim().isNotEmpty == true)
+          ? deviceName!.trim()
+          : defaultDeviceName;
+
+      // Fetch username via /api/auth/me
+      String? resolvedUsername;
+      try {
+        final meRes = await http.get(
+          Uri.parse('$base/api/auth/me'),
+          headers: _authHeaders(token: token),
+        );
+        if (meRes.statusCode == 200) {
+          final me = jsonDecode(meRes.body) as Map<String, dynamic>;
+          resolvedUsername = (me['user'] as Map?)?['username']?.toString();
+        }
+      } catch (_) {}
+
+      settings.connectServerUrl = base;
+      settings.connectDeviceToken = token;
+      settings.connectDeviceId = devId;
+      settings.connectDeviceName = name;
+      settings.connectUsername = resolvedUsername ?? 'paired';
+      await settings.save();
+
+      _lastError = null;
+      _attachAudioListeners();
+      _connectWebSocket();
+      notifyListeners();
+      unawaited(syncNow());
+      return 'approved';
+    }
+    return status;
+  }
+
+  /// Approves another Saturn device's 6-character pairing code from inside this app.
+  Future<({String deviceName, String platform})> approvePairingCode(
+    String code,
+  ) async {
+    if (!isSignedIn) throw StateError('Not signed in to Saturn Connect');
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.post(
+      Uri.parse('$base/api/devices/pair/confirm'),
+      headers: _authHeaders(),
+      body: jsonEncode({'code': code.trim().toUpperCase()}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception(body['error']?.toString() ?? 'Failed to approve code');
+    }
+    unawaited(refreshDevices());
+    return (
+      deviceName: body['deviceName']?.toString() ?? 'Device',
+      platform: body['platform']?.toString() ?? 'unknown',
+    );
+  }
+
+  Future<void> refreshDevices() async {
+    if (!isSignedIn) return;
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    try {
+      final res = await http.get(
+        Uri.parse('$base/api/devices'),
+        headers: _authHeaders(),
+      );
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final raw = body['devices'] as List? ?? const [];
+        _devices = raw
+            .whereType<Map>()
+            .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        notifyListeners();
+      }
+    } catch (e) {
+      _log.fine('refreshDevices failed: $e');
+    }
+  }
+
+  Future<void> revokeDevice(String targetDeviceId) async {
+    if (!isSignedIn) return;
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.delete(
+      Uri.parse('$base/api/devices/${Uri.encodeComponent(targetDeviceId)}'),
+      headers: _authHeaders(),
+    );
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      if (targetDeviceId == deviceId) {
+        await signOut();
+      } else {
+        await refreshDevices();
+      }
+    }
+  }
+
+  Future<void> signOut() async {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _clockSyncTimer?.cancel();
+    _clockSyncTimer = null;
+    _playbackPublishDebounce?.cancel();
+    _playbackPublishDebounce = null;
+    _detachAudioListeners();
+    await _ws?.close();
+    _ws = null;
+
+    settings.connectDeviceToken = null;
+    settings.connectDeviceId = null;
+    settings.connectUsername = null;
+    await settings.save();
+
+    _connected = false;
+    _devices = const [];
+    _remotePlayback = const ConnectPlaybackState();
+    _lastError = null;
+    notifyListeners();
+  }
+
+  // ==========================================================================
+  // WebSocket Hub & NTP Clock Sync
+  // ==========================================================================
+
+  void _connectWebSocket() {
+    if (!isSignedIn) return;
+    _reconnectTimer?.cancel();
+    _clockSyncTimer?.cancel();
+
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final token = settings.connectDeviceToken!;
+    final wsBase = base.startsWith('https://')
+        ? 'wss://${base.substring(8)}'
+        : base.startsWith('http://')
+            ? 'ws://${base.substring(7)}'
+            : 'ws://$base';
+    final wsUri = Uri.parse(
+      '$wsBase/api/connect/ws?token=${Uri.encodeQueryComponent(token)}',
+    );
+
+    unawaited(_openSocket(wsUri, token));
+  }
+
+  Future<void> _openSocket(Uri wsUri, String token) async {
+    try {
+      await _ws?.close();
+      final client = await openConnectWebSocket(
+        wsUri,
+        headers: kIsWeb ? null : {'Authorization': 'Bearer $token'},
+      );
+      if (!isSignedIn) {
+        await client.close();
+        return;
+      }
+      _ws = client;
+      _connected = true;
+      _lastError = null;
+      notifyListeners();
+
+      sendClockSync();
+      _clockSyncTimer?.cancel();
+      _clockSyncTimer = Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => sendClockSync(),
+      );
+
+      client.messages.listen(_handleServerMessage);
+      unawaited(
+        client.done.then((_) {
+          if (_ws == client) {
+            _ws = null;
+            _connected = false;
+            _clockSyncTimer?.cancel();
+            notifyListeners();
+            if (isSignedIn) {
+              _reconnectTimer?.cancel();
+              _reconnectTimer = Timer(
+                const Duration(seconds: 3),
+                _connectWebSocket,
+              );
+            }
+          }
+        }),
+      );
+    } catch (e) {
+      _connected = false;
+      _lastError = e.toString();
+      notifyListeners();
+      if (isSignedIn) {
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(
+          const Duration(seconds: 5),
+          _connectWebSocket,
+        );
+      }
+    }
+  }
+
+  void _sendWs(Map<String, dynamic> payload) {
+    _ws?.send(jsonEncode(payload));
+  }
+
+  void sendClockSync() {
+    if (!_connected) return;
+    _sendWs({
+      'type': 'clock_sync',
+      'clientSendMs': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  void transferPlaybackTo(String targetDeviceId, {bool startPlaying = true}) {
+    if (!_connected) return;
+    _sendWs({
+      'type': 'transfer',
+      'targetDeviceId': targetDeviceId,
+      'startPlaying': startPlaying,
+    });
+  }
+
+  void claimPlaybackHere({bool startPlaying = true}) {
+    if (!_connected) return;
+    _sendWs({
+      'type': 'claim_active',
+      'startPlaying': startPlaying,
+    });
+  }
+
+  void sendRemoteCommand(
+    Map<String, dynamic> command, {
+    String? targetDeviceId,
+  }) {
+    if (!_connected) return;
+    _sendWs({
+      'type': 'command',
+      'targetDeviceId': ?targetDeviceId,
+      'command': command,
+    });
+  }
+
+  void _handleServerMessage(String raw) {
+    Map<String, dynamic> msg;
+    try {
+      msg = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+
+    final t3 = DateTime.now().millisecondsSinceEpoch;
+    switch (msg['type']?.toString()) {
+      case 'clock_sync_ack':
+        final t0 = (msg['clientSendMs'] as num).toInt();
+        final t1 = (msg['serverRecvMs'] as num).toInt();
+        final t2 = (msg['serverSendMs'] as num).toInt();
+        final rtt = (t3 - t0) - (t2 - t1);
+        _clockRttMs = rtt < 0 ? 0 : rtt;
+        _clockOffsetMs = (((t1 - t0) + (t2 - t3)) / 2).round();
+        notifyListeners();
+        break;
+
+      case 'hello':
+        _pauseGraceWindowSec =
+            (msg['pauseGraceWindowSec'] as num?)?.toInt() ?? 120;
+        if (msg['devices'] is List) {
+          _devices = (msg['devices'] as List)
+              .whereType<Map>()
+              .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+        }
+        if (msg['playback'] is Map) {
+          _remotePlayback = ConnectPlaybackState.fromJson(
+            Map<String, dynamic>.from(msg['playback'] as Map),
+          );
+        }
+        notifyListeners();
+        break;
+
+      case 'devices_update':
+        if (msg['devices'] is List) {
+          _devices = (msg['devices'] as List)
+              .whereType<Map>()
+              .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          notifyListeners();
+        }
+        break;
+
+      case 'playback_state':
+        if (msg['playback'] is Map) {
+          _remotePlayback = ConnectPlaybackState.fromJson(
+            Map<String, dynamic>.from(msg['playback'] as Map),
+          );
+          notifyListeners();
+        }
+        break;
+
+      case 'execute_command':
+        if (msg['command'] is Map) {
+          unawaited(
+            _executeIncomingCommand(
+              Map<String, dynamic>.from(msg['command'] as Map),
+            ),
+          );
+        }
+        break;
+
+      case 'transfer_receive':
+        unawaited(_handleTransferReceive(msg));
+        break;
+
+      case 'transfer_yield':
+        unawaited(_handleTransferYield());
+        break;
+
+      case 'sync_changed':
+        final scope = msg['scope']?.toString();
+        if (scope == 'settings' && settings.connectSyncSettings) {
+          unawaited(_pullSettings());
+        } else if (scope == 'history' && settings.connectSyncHistory) {
+          unawaited(_pullHistory());
+        }
+        break;
+    }
+  }
+
+  // ==========================================================================
+  // AudioPlayerHandler Bridge
+  // ==========================================================================
+
+  AudioPlayerHandler? get _audioHandler =>
+      GetIt.I.isRegistered<AudioPlayerHandler>()
+          ? GetIt.I<AudioPlayerHandler>()
+          : null;
+
+  void _attachAudioListeners() {
+    _detachAudioListeners();
+    final handler = _audioHandler;
+    if (handler == null) return;
+
+    _playbackSub = handler.playbackState.listen((_) => _schedulePublishPlayback());
+    _mediaItemSub = handler.mediaItem.listen((_) => _schedulePublishPlayback());
+    _queueSub = handler.queue.listen((_) {
+      _queueRev++;
+      if (isThisDeviceActive || (handler.playbackState.value.playing)) {
+        _publishQueueSnapshot();
+      }
+    });
+  }
+
+  void _detachAudioListeners() {
+    _playbackSub?.cancel();
+    _playbackSub = null;
+    _mediaItemSub?.cancel();
+    _mediaItemSub = null;
+    _queueSub?.cancel();
+    _queueSub = null;
+  }
+
+  void _schedulePublishPlayback() {
+    if (!_connected || _applyingRemoteTransfer) return;
+    _playbackPublishDebounce?.cancel();
+    _playbackPublishDebounce = Timer(
+      const Duration(milliseconds: 180),
+      _publishPlaybackSnapshot,
+    );
+  }
+
+  Map<String, dynamic> _mediaItemToWire(MediaItem item) => {
+    'id': item.id,
+    'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
+    'title': item.title,
+    'artist': item.artist ?? '',
+    if (item.album != null) 'album': item.album,
+    if (item.artUri != null) 'artUrl': item.artUri.toString(),
+    if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+  };
+
+  void _publishPlaybackSnapshot() {
+    if (!_connected || _applyingRemoteTransfer) return;
+    final handler = _audioHandler;
+    if (handler == null) return;
+
+    final state = handler.playbackState.value;
+    final playing = state.playing;
+    // Only claim / broadcast playback if we are currently playing OR already the active device.
+    if (!playing && !isThisDeviceActive) return;
+
+    final item = handler.mediaItem.value;
+    final queue = handler.queue.value;
+    final currentIndex = item != null
+        ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
+        : 0;
+    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+
+    final repeatStr = switch (state.repeatMode) {
+      AudioServiceRepeatMode.one => 'one',
+      AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => 'all',
+      AudioServiceRepeatMode.none => 'none',
+    };
+
+    _sendWs({
+      'type': 'playback_update',
+      'snapshot': {
+        'playing': playing,
+        'positionMs': handler.player.position.inMilliseconds,
+        'serverTimestampMs': serverNow,
+        'pausedAtServerMs': playing ? null : serverNow,
+        'speed': state.speed,
+        'volume': handler.player.volume,
+        'shuffle': state.shuffleMode != AudioServiceShuffleMode.none,
+        'repeatMode': repeatStr,
+        'currentIndex': currentIndex,
+        'queueRev': _queueRev,
+        'currentTrack': item != null ? _mediaItemToWire(item) : null,
+      },
+    });
+  }
+
+  void _publishQueueSnapshot() {
+    if (!_connected || _applyingRemoteTransfer) return;
+    final handler = _audioHandler;
+    if (handler == null) return;
+    final items = handler.queue.value;
+    final activeId = handler.mediaItem.value?.id;
+    final idx = activeId != null
+        ? items.indexWhere((i) => i.id == activeId)
+        : 0;
+
+    _sendWs({
+      'type': 'queue_update',
+      'queue': {
+        'queueRev': _queueRev,
+        'currentIndex': idx < 0 ? 0 : idx,
+        'items': items.take(250).map(_mediaItemToWire).toList(),
+      },
+    });
+  }
+
+  Future<void> _executeIncomingCommand(Map<String, dynamic> cmd) async {
+    final handler = _audioHandler;
+    if (handler == null) return;
+    final kind = cmd['kind']?.toString();
+    try {
+      switch (kind) {
+        case 'play':
+          await handler.play();
+          break;
+        case 'pause':
+          await handler.pause();
+          break;
+        case 'toggle_play_pause':
+          if (handler.playbackState.value.playing) {
+            await handler.pause();
+          } else {
+            await handler.play();
+          }
+          break;
+        case 'next':
+          await handler.skipToNext();
+          break;
+        case 'previous':
+          await handler.skipToPrevious();
+          break;
+        case 'seek':
+          final posMs = (cmd['positionMs'] as num?)?.toInt() ?? 0;
+          await handler.seek(Duration(milliseconds: posMs.clamp(0, 86400000)));
+          break;
+        case 'set_volume':
+          final vol = ((cmd['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0);
+          settings.playerVolume = vol;
+          await handler.player.setVolume(vol);
+          break;
+        case 'set_shuffle':
+          final enabled = cmd['enabled'] == true;
+          await handler.setShuffleMode(
+            enabled ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none,
+          );
+          break;
+        case 'set_repeat':
+          final mode = switch (cmd['mode']?.toString()) {
+            'one' => AudioServiceRepeatMode.one,
+            'all' => AudioServiceRepeatMode.all,
+            _ => AudioServiceRepeatMode.none,
+          };
+          await handler.setRepeatMode(mode);
+          break;
+        case 'jump_to_index':
+          final idx = (cmd['index'] as num?)?.toInt();
+          if (idx != null) await handler.skipToQueueItem(idx);
+          break;
+        case 'queue_remove':
+          final idx = (cmd['index'] as num?)?.toInt();
+          if (idx != null) await handler.removeQueueItemAt(idx);
+          break;
+        case 'queue_move':
+          final oldIdx = (cmd['oldIndex'] as num?)?.toInt();
+          final newIdx = (cmd['newIndex'] as num?)?.toInt();
+          if (oldIdx != null && newIdx != null) {
+            await handler.moveQueueItem(oldIdx, newIdx);
+          }
+          break;
+      }
+      _schedulePublishPlayback();
+    } catch (e) {
+      _log.warning('Failed to execute Connect command $kind: $e');
+    }
+  }
+
+  Future<void> _handleTransferReceive(Map<String, dynamic> msg) async {
+    final handler = _audioHandler;
+    if (handler == null) return;
+    _applyingRemoteTransfer = true;
+    try {
+      final pb = msg['playback'] is Map
+          ? ConnectPlaybackState.fromJson(
+              Map<String, dynamic>.from(msg['playback'] as Map),
+            )
+          : const ConnectPlaybackState();
+      final qMap = msg['queue'] is Map
+          ? Map<String, dynamic>.from(msg['queue'] as Map)
+          : const <String, dynamic>{};
+      final rawItems = (qMap['items'] as List? ?? const []).whereType<Map>().toList();
+      final startPlaying = msg['startPlaying'] != false;
+
+      final tracks = <Track>[];
+      for (final raw in rawItems) {
+        final id = raw['id']?.toString();
+        if (id == null || id.isEmpty) continue;
+        final art = raw['artUrl']?.toString();
+        tracks.add(
+          Track(
+            id: id,
+            platformId: raw['platformId']?.toString() ?? 'deezer',
+            title: raw['title']?.toString() ?? 'Unknown',
+            artists: [Artist(name: raw['artist']?.toString() ?? '')],
+            album: raw['album'] != null
+                ? Album(title: raw['album'].toString())
+                : null,
+            albumArt: art != null && art.isNotEmpty
+                ? ImageDetails(fullUrl: art, thumbUrl: art)
+                : null,
+            duration: raw['durationMs'] != null
+                ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
+                : null,
+          ),
+        );
+      }
+
+      if (tracks.isEmpty && pb.currentTrack != null) {
+        final raw = pb.currentTrack!;
+        final id = raw['id']?.toString();
+        if (id != null && id.isNotEmpty) {
+          final art = raw['artUrl']?.toString();
+          tracks.add(
+            Track(
+              id: id,
+              platformId: raw['platformId']?.toString() ?? 'deezer',
+              title: raw['title']?.toString() ?? 'Unknown',
+              artists: [Artist(name: raw['artist']?.toString() ?? '')],
+              albumArt: art != null && art.isNotEmpty
+                  ? ImageDetails(fullUrl: art, thumbUrl: art)
+                  : null,
+              duration: raw['durationMs'] != null
+                  ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
+                  : null,
+            ),
+          );
+        }
+      }
+
+      if (tracks.isEmpty) return;
+
+      final targetIdx = pb.currentIndex.clamp(0, tracks.length - 1);
+      final targetTrackId = tracks[targetIdx].id!;
+
+      await handler.playFromTrackList(
+        tracks,
+        targetTrackId,
+        QueueSource(source: 'connect', id: 'transfer', text: 'Saturn Connect'),
+      );
+
+      // Latency-compensated seek using server clock
+      int seekMs = pb.positionMs;
+      if (pb.playing && pb.serverTimestampMs > 0) {
+        final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+        final elapsed = ((serverNow - pb.serverTimestampMs) * pb.speed).round();
+        if (elapsed > 0 && elapsed < 30_000) {
+          seekMs += elapsed;
+        }
+      }
+      if (seekMs > 500) {
+        await handler.seek(Duration(milliseconds: seekMs));
+      }
+      if (!startPlaying) {
+        await handler.pause();
+      }
+    } catch (e) {
+      _log.warning('Failed to apply transfer_receive: $e');
+    } finally {
+      _applyingRemoteTransfer = false;
+      _schedulePublishPlayback();
+    }
+  }
+
+  Future<void> _handleTransferYield() async {
+    final handler = _audioHandler;
+    if (handler == null) return;
+    _applyingRemoteTransfer = true;
+    try {
+      if (handler.playbackState.value.playing) {
+        await handler.pause();
+      }
+    } finally {
+      _applyingRemoteTransfer = false;
+    }
+  }
+
+  // ==========================================================================
+  // Portable Sync (Settings, History — strictly excluding credentials)
+  // ==========================================================================
+
+  Map<String, dynamic> _extractPortableSettings() {
+    final full = settings.toJson();
+    final portable = <String, dynamic>{};
+    for (final entry in full.entries) {
+      if (_forbiddenSettingsKeys.contains(entry.key)) continue;
+      if (entry.key.toLowerCase().contains('secret') ||
+          entry.key.toLowerCase().contains('password') ||
+          entry.key.toLowerCase().contains('token') ||
+          entry.key.toLowerCase().contains('apikey')) {
+        continue;
+      }
+      portable[entry.key] = entry.value;
+    }
+    return portable;
+  }
+
+  Future<void> syncNow() async {
+    if (!isSignedIn || _syncing) return;
+    _syncing = true;
+    notifyListeners();
+    try {
+      if (settings.connectSyncSettings) {
+        await _pushSettings();
+      }
+      if (settings.connectSyncHistory) {
+        await _pushHistory();
+        await _pullHistory();
+      }
+      _lastSyncAt = DateTime.now();
+    } catch (e) {
+      _log.warning('Saturn Connect sync failed: $e');
+    } finally {
+      _syncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _pushSettings() async {
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.put(
+      Uri.parse('$base/api/connect/sync/settings'),
+      headers: _authHeaders(),
+      body: jsonEncode({
+        'rev': _settingsRev,
+        'data': _extractPortableSettings(),
+      }),
+    );
+    if (res.statusCode == 200) {
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
+    }
+  }
+
+  Future<void> _pullSettings() async {
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.get(
+      Uri.parse('$base/api/connect/sync/settings'),
+      headers: _authHeaders(),
+    );
+    if (res.statusCode != 200) return;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final remoteRev = (body['rev'] as num?)?.toInt() ?? 0;
+    if (remoteRev <= _settingsRev) return;
+    _settingsRev = remoteRev;
+    final data = body['data'];
+    if (data is! Map) return;
+
+    // Apply only safe portable preferences
+    if (data['crossfadeSeconds'] is num) {
+      settings.crossfadeSeconds = (data['crossfadeSeconds'] as num).toDouble();
+    }
+    if (data['enableNormalization'] is bool) {
+      settings.enableNormalization = data['enableNormalization'] as bool;
+    }
+    if (data['normalizationTargetLufs'] is num) {
+      settings.normalizationTargetLufs =
+          (data['normalizationTargetLufs'] as num).toDouble();
+    }
+    if (data['enableVisualizer'] is bool) {
+      settings.enableVisualizer = data['enableVisualizer'] as bool;
+    }
+    if (data['visualizerStyle'] is String) {
+      settings.visualizerStyle = data['visualizerStyle'] as String;
+    }
+    if (data['darkMode'] is bool) {
+      settings.darkMode = data['darkMode'] as bool;
+    }
+    await settings.save();
+    notifyListeners();
+  }
+
+  Future<void> _pushHistory() async {
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final recent = cache.history.reversed.take(100).toList();
+    if (recent.isEmpty) return;
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final entries = <Map<String, dynamic>>[];
+    for (int i = 0; i < recent.length; i++) {
+      final t = recent[i];
+      if (t.id == null || t.id!.isEmpty) continue;
+      entries.add({
+        'platformId': t.platformId,
+        'trackId': t.id!,
+        'playedAtMs': now - (i * 60_000),
+        'title': t.title ?? 'Unknown',
+        'artist': t.artistString ?? '',
+        if (t.album?.title != null) 'album': t.album!.title,
+        if (t.albumArt?.thumb != null) 'artUrl': t.albumArt!.thumb,
+        if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
+      });
+    }
+    if (entries.isEmpty) return;
+
+    await http.post(
+      Uri.parse('$base/api/connect/sync/history'),
+      headers: _authHeaders(),
+      body: jsonEncode({'entries': entries}),
+    );
+  }
+
+  Future<void> _pullHistory() async {
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.get(
+      Uri.parse('$base/api/connect/sync/history?limit=100'),
+      headers: _authHeaders(),
+    );
+    if (res.statusCode != 200) return;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final entries = (body['entries'] as List? ?? const []).whereType<Map>();
+    final existingIds = cache.history.map((t) => '${t.platformId}:${t.id}').toSet();
+    bool changed = false;
+    for (final raw in entries) {
+      final trackId = raw['trackId']?.toString();
+      final platformId = raw['platformId']?.toString() ?? 'deezer';
+      if (trackId == null || trackId.isEmpty) continue;
+      final key = '$platformId:$trackId';
+      if (existingIds.contains(key)) continue;
+      existingIds.add(key);
+      final art = raw['artUrl']?.toString();
+      cache.history.add(
+        Track(
+          id: trackId,
+          platformId: platformId,
+          title: raw['title']?.toString() ?? 'Unknown',
+          artists: [Artist(name: raw['artist']?.toString() ?? '')],
+          album: raw['album'] != null
+              ? Album(title: raw['album'].toString())
+              : null,
+          albumArt: art != null && art.isNotEmpty
+              ? ImageDetails(fullUrl: art, thumbUrl: art)
+              : null,
+          duration: raw['durationMs'] != null
+              ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
+              : null,
+        ),
+      );
+      changed = true;
+    }
+    if (changed) {
+      await cache.save();
+    }
+  }
+}

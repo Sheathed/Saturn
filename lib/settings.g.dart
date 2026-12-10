@@ -155,7 +155,15 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
           (json['lyricsRomanizationVisibility'] as Map<String, dynamic>?)?.map(
             (k, e) => MapEntry(k, e as bool),
           ) ??
-          {};
+          {}
+      ..connectServerUrl = json['connectServerUrl'] as String?
+      ..connectDeviceToken = json['connectDeviceToken'] as String?
+      ..connectDeviceId = json['connectDeviceId'] as String?
+      ..connectDeviceName = json['connectDeviceName'] as String?
+      ..connectUsername = json['connectUsername'] as String?
+      ..connectSyncSettings = json['connectSyncSettings'] as bool? ?? true
+      ..connectSyncHistory = json['connectSyncHistory'] as bool? ?? true
+      ..connectSyncPlaylists = json['connectSyncPlaylists'] as bool? ?? true;
 
 Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'language': instance.language,
@@ -234,6 +242,14 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'lyricsChoices': instance.lyricsChoices,
   'lyricsTranslationVisibility': instance.lyricsTranslationVisibility,
   'lyricsRomanizationVisibility': instance.lyricsRomanizationVisibility,
+  'connectServerUrl': instance.connectServerUrl,
+  'connectDeviceToken': instance.connectDeviceToken,
+  'connectDeviceId': instance.connectDeviceId,
+  'connectDeviceName': instance.connectDeviceName,
+  'connectUsername': instance.connectUsername,
+  'connectSyncSettings': instance.connectSyncSettings,
+  'connectSyncHistory': instance.connectSyncHistory,
+  'connectSyncPlaylists': instance.connectSyncPlaylists,
 };
 
 const _$AudioQualityEnumMap = {

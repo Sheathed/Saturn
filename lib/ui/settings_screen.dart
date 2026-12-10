@@ -35,6 +35,7 @@ import '../platform/platform_registry.dart';
 import '../platform/platform_settings.dart';
 import '../lyrics/lyrics_registry.dart';
 import '../ui/audio_engine_settings.dart';
+import '../ui/connect_settings_screen.dart';
 import '../ui/login_screen.dart';
 import '../translations.i18n.dart';
 import '../ui/downloads_screen.dart';
@@ -83,6 +84,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     4 => 'Platforms'.i18n,
     5 => 'Language'.i18n,
     6 => 'Updates'.i18n,
+    8 => 'Saturn Connect',
     _ => 'About'.i18n,
   };
 
@@ -101,6 +103,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : UpdateService.instance.errorMessage != null
           ? Icons.cloud_off_outlined
           : Icons.update,
+    8 => Icons.hub_rounded,
     _ => Icons.info,
   };
 
@@ -112,6 +115,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     4 => const Color(0xff8e44ad),
     5 => const Color(0xff009a85),
     6 => const Color(0xff2ba766),
+    8 => const Color(0xff7c4dff),
     _ => Colors.grey,
   };
 
@@ -123,6 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     4 => const PlatformSettingsScreen(),
     5 => _LanguageSettingsPage(onChanged: () => setState(() {})),
     6 => const UpdaterScreen(),
+    8 => const SaturnConnectSettingsScreen(),
     _ => const CreditsScreen(),
   };
 
@@ -188,7 +193,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 
   List<int> get _visibleCategories =>
-      kIsWeb ? const [0, 2, 3, 4, 5, 7] : const [0, 1, 2, 3, 4, 5, 6, 7];
+      kIsWeb ? const [0, 2, 3, 4, 8, 5, 7] : const [0, 1, 2, 3, 4, 8, 5, 6, 7];
 
   @override
   Widget build(BuildContext context) {

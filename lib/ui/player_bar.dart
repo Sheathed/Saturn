@@ -17,6 +17,7 @@ import '../router/app_router.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
+import 'connect_devices_sheet.dart';
 import 'playback_tick_builder.dart';
 import 'player_screen.dart';
 import 'play_pause_button.dart';
@@ -553,6 +554,7 @@ class PlayerBarState extends State<PlayerBar> {
                               ),
                             ),
                             const SizedBox(width: 8),
+                            const ConnectDevicesButton(),
                             const DesktopVolumeControl(),
                           ],
                         ),

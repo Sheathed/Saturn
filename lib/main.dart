@@ -31,6 +31,7 @@ import 'platform/youtube_music/youtube_music_platform.dart';
 
 import 'router/app_router.dart';
 import 'service/audio_service.dart';
+import 'service/saturn_connect_service.dart';
 import 'service/service_locator.dart';
 import 'settings.dart';
 import 'translations.i18n.dart';
@@ -621,6 +622,7 @@ class _AppInitializerState extends State<AppInitializer> {
     await setupServiceLocator();
     // Wait for the player to be initialized
     await GetIt.I<AudioPlayerHandler>().waitForPlayerInitialization();
+    SaturnConnectService.instance.initialize();
     if (!GetIt.I<AudioPlayerHandler>().isQueueReady) {
       // Restoring builds every audio source; let the first frames paint first.
       // Anything needing the queue earlier calls loadQueueFromFile itself.

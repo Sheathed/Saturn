@@ -27,6 +27,7 @@ import '../translations.i18n.dart';
 import 'app_theme.dart';
 import 'audio_visualizer.dart';
 import 'cached_image.dart';
+import 'connect_devices_sheet.dart';
 import 'elements.dart';
 import 'toast.dart';
 import 'lyrics.dart';
@@ -1348,6 +1349,7 @@ class PlayerScreenDesktop extends StatelessWidget {
                           children: [
                             Expanded(child: _DesktopTrackActions(item: item)),
                             const SizedBox(width: 8),
+                            const ConnectDevicesButton(),
                             const _DesktopVolumeControl(),
                           ],
                         ),
@@ -2774,6 +2776,7 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                         isDesktop ? 22 : 12,
                         afterOnPressed: updateColor,
                       ),
+                      ConnectDevicesButton(iconSize: actionIconSize),
                       if (!GetIt.I<AudioPlayerHandler>().isRadio &&
                           !AudioPlayerHandler.isRadioItem(
                             GetIt.I<AudioPlayerHandler>().mediaItem.value,

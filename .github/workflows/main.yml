@@ -24,6 +24,8 @@ env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   BUILD_FLAVOR: ${{ inputs.dev && 'dev' || inputs.canary && 'canary' || 'stable' }}
   RELEASE_SUFFIX: ${{ inputs.dev && '-dev' || inputs.canary && '-canary' || '' }}
+  # Required for audiopus_sys (opus 0.3) bundled CMakeLists.txt on CMake 4.x runners
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 concurrency:
   group: saturn-release-${{ github.ref }}

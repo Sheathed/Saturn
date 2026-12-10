@@ -590,8 +590,13 @@ pub struct OsMediaControls {
 fn find_process_hwnd() -> Option<*mut std::ffi::c_void> {
     use std::ffi::c_void;
 
+    #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentProcessId() -> u32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
         fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: *mut c_void) -> i32;
         fn EnumWindows(
@@ -634,7 +639,10 @@ fn find_process_hwnd() -> Option<*mut std::ffi::c_void> {
 impl OsMediaControls {
     pub fn new(dbus_name: &str, display_name: &str) -> Result<Self, String> {
         #[cfg(target_os = "windows")]
-        let hwnd = find_process_hwnd();
+        let hwnd = Some(
+            find_process_hwnd()
+                .ok_or_else(|| "Windows SMTC requires a visible top-level HWND".to_string())?,
+        );
         #[cfg(not(target_os = "windows"))]
         let hwnd = None;
 

@@ -895,78 +895,127 @@ fn start_windows_wasapi_exclusive(
     preferred_sample_rate: Option<u32>,
     output_device: Option<&str>,
 ) -> Result<AudioSinkHandle, String> {
+    use std::sync::mpsc;
     use wasapi::{DeviceCollection, Direction, SampleType, ShareMode, WaveFormat};
 
     let target_sr = preferred_sample_rate.unwrap_or(48000);
+    let wanted_device = output_device
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let t_stop = Arc::clone(&stop_flag);
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, String>>(1);
 
-    // Probe device synchronously before spawning thread
-    let _ = wasapi::initialize_mta();
-    let device = output_device
-        .filter(|id| !id.is_empty())
-        .and_then(|wanted| {
-            let coll = DeviceCollection::new(&Direction::Render).ok()?;
-            let count = coll.get_nbr_devices().ok()?;
-            for i in 0..count {
-                if let Ok(dev) = coll.get_device_at_index(i) {
-                    if let Ok(name) = dev.get_friendlyname() {
-                        if name == wanted || name.contains(wanted) {
-                            return Some(dev);
-                        }
-                    }
-                }
-            }
-            None
-        })
-        .map(Ok)
-        .unwrap_or_else(|| wasapi::get_default_device(&Direction::Render))
-        .map_err(|e| format!("WASAPI render device failed: {e}"))?;
-    let mut audio_client = device
-        .get_iaudioclient()
-        .map_err(|e| format!("WASAPI IAudioClient failed: {e}"))?;
-
-    let desired = WaveFormat::new(32, 32, &SampleType::Float, target_sr as usize, 2, None);
-    let actual_fmt = match audio_client.is_supported_exclusive_with_quirks(&desired) {
-        Ok(fmt) => fmt,
-        Err(_) => WaveFormat::new(16, 16, &SampleType::Int, target_sr as usize, 2, None),
-    };
-    let actual_sr = actual_fmt.get_samplespersec();
-    let (def_time, _min_time) = audio_client
-        .get_periods()
-        .map_err(|e| format!("WASAPI periods failed: {e}"))?;
-    audio_client
-        .initialize_client(
-            &actual_fmt,
-            def_time,
-            &Direction::Render,
-            &ShareMode::Exclusive,
-            true,
-        )
-        .map_err(|e| format!("WASAPI exclusive init failed: {e}"))?;
-
-    if let Ok(mut guard) = mixer.lock() {
-        guard.set_output_sample_rate(actual_sr);
-    }
-
-    let h_event = audio_client
-        .set_get_eventhandle()
-        .map_err(|e| format!("WASAPI event handle failed: {e}"))?;
-    let render_client = audio_client
-        .get_audiorenderclient()
-        .map_err(|e| format!("WASAPI render client failed: {e}"))?;
-    let buffer_frames = audio_client
-        .get_bufferframecount()
-        .map_err(|e| format!("WASAPI buffer frame count failed: {e}"))? as usize;
-    audio_client
-        .start_stream()
-        .map_err(|e| format!("WASAPI start_stream failed: {e}"))?;
-
-    let is_float = actual_fmt.get_bitspersample() == 32;
+    // Initialize WASAPI COM objects (`AudioClient`, `AudioRenderClient`, `Handle`)
+    // directly inside the worker thread because Win32 `HANDLE` / COM pointers are `!Send`.
     let worker = thread::Builder::new()
         .name("saturn-wasapi-exclusive".into())
         .spawn(move || {
+            let _ = wasapi::initialize_mta();
+            let device = match wanted_device
+                .as_deref()
+                .and_then(|wanted| {
+                    let coll = DeviceCollection::new(&Direction::Render).ok()?;
+                    let count = coll.get_nbr_devices().ok()?;
+                    for i in 0..count {
+                        if let Ok(dev) = coll.get_device_at_index(i) {
+                            if let Ok(name) = dev.get_friendlyname() {
+                                if name == wanted || name.contains(wanted) {
+                                    return Some(dev);
+                                }
+                            }
+                        }
+                    }
+                    None
+                })
+                .map(Ok)
+                .unwrap_or_else(|| wasapi::get_default_device(&Direction::Render))
+            {
+                Ok(dev) => dev,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("WASAPI render device failed: {e}")));
+                    return;
+                }
+            };
+
+            let mut audio_client = match device.get_iaudioclient() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("WASAPI IAudioClient failed: {e}")));
+                    return;
+                }
+            };
+
+            let desired = WaveFormat::new(32, 32, &SampleType::Float, target_sr as usize, 2, None);
+            let actual_fmt = match audio_client.is_supported_exclusive_with_quirks(&desired) {
+                Ok(fmt) => fmt,
+                Err(_) => {
+                    let fallback =
+                        WaveFormat::new(16, 16, &SampleType::Int, target_sr as usize, 2, None);
+                    audio_client
+                        .is_supported_exclusive_with_quirks(&fallback)
+                        .unwrap_or(fallback)
+                }
+            };
+            let actual_sr = actual_fmt.get_samplespersec();
+            let (def_time, _min_time) = match audio_client.get_periods() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("WASAPI periods failed: {e}")));
+                    return;
+                }
+            };
+            // `convert` MUST be `false` in `ShareMode::Exclusive` (wasapi 0.16 rejects `true`).
+            if let Err(e) = audio_client.initialize_client(
+                &actual_fmt,
+                def_time,
+                &Direction::Render,
+                &ShareMode::Exclusive,
+                false,
+            ) {
+                let _ = ready_tx.send(Err(format!("WASAPI exclusive init failed: {e}")));
+                return;
+            }
+
+            if let Ok(mut guard) = mixer.lock() {
+                guard.set_output_sample_rate(actual_sr);
+            }
+
+            let h_event = match audio_client.set_get_eventhandle() {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("WASAPI event handle failed: {e}")));
+                    return;
+                }
+            };
+            let render_client = match audio_client.get_audiorenderclient() {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("WASAPI render client failed: {e}")));
+                    return;
+                }
+            };
+            let buffer_frames = match audio_client.get_bufferframecount() {
+                Ok(n) => n as usize,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("WASAPI buffer frame count failed: {e}")));
+                    return;
+                }
+            };
+            if let Err(e) = audio_client.start_stream() {
+                let _ = ready_tx.send(Err(format!("WASAPI start_stream failed: {e}")));
+                return;
+            }
+
+            let _ = ready_tx.send(Ok(actual_sr));
+
+            let is_float = actual_fmt.get_bitspersample() == 32;
             let mut f32_buf = vec![0.0_f32; buffer_frames * 2];
+            let mut i16_buf = if is_float {
+                Vec::new()
+            } else {
+                vec![0_i16; buffer_frames * 2]
+            };
             while !t_stop.load(Ordering::Acquire) {
                 if h_event.wait_for_event(100).is_err() {
                     continue;
@@ -985,7 +1034,6 @@ fn start_windows_wasapi_exclusive(
                     };
                     let _ = render_client.write_to_device(buffer_frames, bytes, None);
                 } else {
-                    let mut i16_buf = vec![0_i16; buffer_frames * 2];
                     for (dst, src) in i16_buf.iter_mut().zip(f32_buf.iter()) {
                         *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
                     }
@@ -1002,13 +1050,23 @@ fn start_windows_wasapi_exclusive(
         })
         .map_err(|e| format!("Failed to spawn WASAPI exclusive thread: {e}"))?;
 
-    Ok(AudioSinkHandle {
-        cpal_stream: None,
-        stop_flag: Some(stop_flag),
-        worker: Some(worker),
-        sample_rate: actual_sr,
-        exclusive_active: true,
-    })
+    match ready_rx.recv() {
+        Ok(Ok(actual_sr)) => Ok(AudioSinkHandle {
+            cpal_stream: None,
+            stop_flag: Some(stop_flag),
+            worker: Some(worker),
+            sample_rate: actual_sr,
+            exclusive_active: true,
+        }),
+        Ok(Err(e)) => {
+            let _ = worker.join();
+            Err(e)
+        }
+        Err(_) => {
+            let _ = worker.join();
+            Err("WASAPI exclusive worker exited before completing initialization".to_string())
+        }
+    }
 }
 
 #[cfg(test)]

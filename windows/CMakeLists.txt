@@ -72,9 +72,10 @@ add_subdirectory("runner")
 set(SATURN_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/saturn_audio_core")
 set(SATURN_RUST_LIB "${SATURN_RUST_DIR}/target/release/saturn_audio_core.dll")
 add_custom_target(saturn_audio_core_build ALL
-  COMMAND cargo build --release --manifest-path "${SATURN_RUST_DIR}/Cargo.toml"
+  COMMAND ${CMAKE_COMMAND} -E env CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release --manifest-path "${SATURN_RUST_DIR}/Cargo.toml"
   WORKING_DIRECTORY "${SATURN_RUST_DIR}"
   COMMENT "Building saturn_audio_core (Rust)"
+  USES_TERMINAL
 )
 add_dependencies(${BINARY_NAME} saturn_audio_core_build)
 

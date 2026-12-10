@@ -4613,6 +4613,35 @@ class AudioPlayerHandler {
     }
   }
 
+  /// Load a track list into the queue at [index] and [position] without
+  /// starting playback (used by Saturn Connect to restore another device's
+  /// queue when connecting or receiving a paused transfer).
+  Future<void> restoreQueueFromTrackList(
+    List<Track> tracks,
+    int index,
+    QueueSource trackQueueSource, {
+    Duration position = Duration.zero,
+  }) async {
+    _stopRadioPolling();
+    final mediaItems = tracks
+        .where((track) => !_isExcludedQueueLivestream(track))
+        .map<MediaItem>((track) => track.toMediaItem())
+        .toList();
+    if (mediaItems.isEmpty) return;
+    if (!_queueReadyCompleter.isCompleted) {
+      _queueReadyCompleter.complete();
+    }
+    queueSource = trackQueueSource;
+    _queueSourceExhausted = true;
+    _queueSourceOffset = mediaItems.length;
+    await _loadQueueAtIndex(
+      mediaItems,
+      index.clamp(0, mediaItems.length - 1),
+      position: position,
+    );
+    saveQueueToFile();
+  }
+
   //Load tracks as queue, play track id, set queue source
   Future playFromTrackList(
     List<Track> tracks,

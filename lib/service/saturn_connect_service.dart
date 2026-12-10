@@ -647,10 +647,18 @@ class SaturnConnectService extends ChangeNotifier {
           );
         }
         // If this device is already playing locally when (re)connecting, publish right away.
-        if (_audioHandler?.playbackState.value.playing == true ||
-            _audioHandler?.player.playing == true) {
+        final isPlayingLocally =
+            _audioHandler?.playbackState.value.playing == true ||
+            _audioHandler?.player.playing == true;
+        if (isPlayingLocally) {
           _publishPlaybackSnapshot();
           _publishQueueSnapshot();
+        } else if (msg['queue'] is Map || _remotePlayback.currentTrack != null) {
+          // Restore the active/last queue from other Connect devices in paused state.
+          final qMap = msg['queue'] is Map
+              ? Map<String, dynamic>.from(msg['queue'] as Map)
+              : const <String, dynamic>{};
+          unawaited(_restoreRemoteQueueIfIdle(qMap, _remotePlayback));
         }
         notifyListeners();
         break;
@@ -674,6 +682,13 @@ class SaturnConnectService extends ChangeNotifier {
             _isLocallyActive = false;
           }
           notifyListeners();
+        }
+        break;
+
+      case 'queue_state':
+        if (msg['queue'] is Map && !isThisDeviceActive) {
+          final qMap = Map<String, dynamic>.from(msg['queue'] as Map);
+          unawaited(_restoreRemoteQueueIfIdle(qMap, _remotePlayback));
         }
         break;
 
@@ -1002,6 +1017,109 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
+  List<Track> _tracksFromWire(
+    Map<String, dynamic> qMap,
+    Map<String, dynamic>? fallbackTrack,
+  ) {
+    final rawItems =
+        (qMap['items'] as List? ?? const []).whereType<Map>().toList();
+    final tracks = <Track>[];
+    for (final raw in rawItems) {
+      final id = raw['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final art = raw['artUrl']?.toString();
+      tracks.add(
+        Track(
+          id: id,
+          platformId: raw['platformId']?.toString() ?? 'deezer',
+          title: raw['title']?.toString() ?? 'Unknown',
+          artists: [Artist(name: raw['artist']?.toString() ?? '')],
+          album: raw['album'] != null
+              ? Album(title: raw['album'].toString())
+              : null,
+          albumArt: art != null && art.isNotEmpty
+              ? ImageDetails(fullUrl: art, thumbUrl: art)
+              : null,
+          duration: raw['durationMs'] != null
+              ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
+              : null,
+        ),
+      );
+    }
+
+    if (tracks.isEmpty && fallbackTrack != null) {
+      final id = fallbackTrack['id']?.toString();
+      if (id != null && id.isNotEmpty) {
+        final art = fallbackTrack['artUrl']?.toString();
+        tracks.add(
+          Track(
+            id: id,
+            platformId: fallbackTrack['platformId']?.toString() ?? 'deezer',
+            title: fallbackTrack['title']?.toString() ?? 'Unknown',
+            artists: [Artist(name: fallbackTrack['artist']?.toString() ?? '')],
+            album: fallbackTrack['album'] != null
+                ? Album(title: fallbackTrack['album'].toString())
+                : null,
+            albumArt: art != null && art.isNotEmpty
+                ? ImageDetails(fullUrl: art, thumbUrl: art)
+                : null,
+            duration: fallbackTrack['durationMs'] != null
+                ? Duration(
+                    milliseconds: (fallbackTrack['durationMs'] as num).toInt(),
+                  )
+                : null,
+          ),
+        );
+      }
+    }
+    return tracks;
+  }
+
+  bool _matchesLocalQueue(
+    AudioPlayerHandler handler,
+    List<Track> tracks,
+    int targetIdx,
+  ) {
+    final local = handler.queue.value;
+    if (local.length != tracks.length) return false;
+    for (var i = 0; i < tracks.length; i++) {
+      if (local[i].id != tracks[i].id) return false;
+    }
+    final localIdx = handler.playbackState.value.queueIndex ?? -1;
+    return localIdx == targetIdx;
+  }
+
+  Future<void> _restoreRemoteQueueIfIdle(
+    Map<String, dynamic> qMap,
+    ConnectPlaybackState pb,
+  ) async {
+    final handler = _audioHandler;
+    if (handler == null || _applyingRemoteTransfer) return;
+    if (handler.playbackState.value.playing || handler.player.playing) return;
+
+    final tracks = _tracksFromWire(qMap, pb.currentTrack);
+    if (tracks.isEmpty) return;
+
+    final rawIdx = (qMap['currentIndex'] as num?)?.toInt() ?? pb.currentIndex;
+    final targetIdx = rawIdx.clamp(0, tracks.length - 1);
+    if (_matchesLocalQueue(handler, tracks, targetIdx)) return;
+
+    final posMs = pb.positionMs > 0 ? pb.positionMs : 0;
+    _applyingRemoteTransfer = true;
+    try {
+      await handler.restoreQueueFromTrackList(
+        tracks,
+        targetIdx,
+        QueueSource(source: 'connect', id: 'restore', text: 'Saturn Connect'),
+        position: Duration(milliseconds: posMs),
+      );
+    } catch (e) {
+      _log.warning('Failed to restore remote Connect queue: $e');
+    } finally {
+      _applyingRemoteTransfer = false;
+    }
+  }
+
   Future<void> _handleTransferReceive(Map<String, dynamic> msg) async {
     final handler = _audioHandler;
     if (handler == null) return;
@@ -1015,65 +1133,13 @@ class SaturnConnectService extends ChangeNotifier {
       final qMap = msg['queue'] is Map
           ? Map<String, dynamic>.from(msg['queue'] as Map)
           : const <String, dynamic>{};
-      final rawItems = (qMap['items'] as List? ?? const []).whereType<Map>().toList();
       final startPlaying = msg['startPlaying'] != false;
 
-      final tracks = <Track>[];
-      for (final raw in rawItems) {
-        final id = raw['id']?.toString();
-        if (id == null || id.isEmpty) continue;
-        final art = raw['artUrl']?.toString();
-        tracks.add(
-          Track(
-            id: id,
-            platformId: raw['platformId']?.toString() ?? 'deezer',
-            title: raw['title']?.toString() ?? 'Unknown',
-            artists: [Artist(name: raw['artist']?.toString() ?? '')],
-            album: raw['album'] != null
-                ? Album(title: raw['album'].toString())
-                : null,
-            albumArt: art != null && art.isNotEmpty
-                ? ImageDetails(fullUrl: art, thumbUrl: art)
-                : null,
-            duration: raw['durationMs'] != null
-                ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
-                : null,
-          ),
-        );
-      }
-
-      if (tracks.isEmpty && pb.currentTrack != null) {
-        final raw = pb.currentTrack!;
-        final id = raw['id']?.toString();
-        if (id != null && id.isNotEmpty) {
-          final art = raw['artUrl']?.toString();
-          tracks.add(
-            Track(
-              id: id,
-              platformId: raw['platformId']?.toString() ?? 'deezer',
-              title: raw['title']?.toString() ?? 'Unknown',
-              artists: [Artist(name: raw['artist']?.toString() ?? '')],
-              albumArt: art != null && art.isNotEmpty
-                  ? ImageDetails(fullUrl: art, thumbUrl: art)
-                  : null,
-              duration: raw['durationMs'] != null
-                  ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
-                  : null,
-            ),
-          );
-        }
-      }
-
+      final tracks = _tracksFromWire(qMap, pb.currentTrack);
       if (tracks.isEmpty) return;
 
       final targetIdx = pb.currentIndex.clamp(0, tracks.length - 1);
       final targetTrackId = tracks[targetIdx].id!;
-
-      await handler.playFromTrackList(
-        tracks,
-        targetTrackId,
-        QueueSource(source: 'connect', id: 'transfer', text: 'Saturn Connect'),
-      );
 
       // Latency-compensated seek using server clock
       int seekMs = pb.positionMs;
@@ -1084,12 +1150,25 @@ class SaturnConnectService extends ChangeNotifier {
           seekMs += elapsed;
         }
       }
-      if (seekMs > 500) {
-        await handler.seek(Duration(milliseconds: seekMs));
+
+      if (startPlaying) {
+        await handler.playFromTrackList(
+          tracks,
+          targetTrackId,
+          QueueSource(source: 'connect', id: 'transfer', text: 'Saturn Connect'),
+        );
+        if (seekMs > 500) {
+          await handler.seek(Duration(milliseconds: seekMs));
+        }
+      } else {
+        await handler.restoreQueueFromTrackList(
+          tracks,
+          targetIdx,
+          QueueSource(source: 'connect', id: 'transfer', text: 'Saturn Connect'),
+          position: Duration(milliseconds: seekMs > 0 ? seekMs : 0),
+        );
       }
-      if (!startPlaying) {
-        await handler.pause();
-      }
+      _isLocallyActive = true;
     } catch (e) {
       _log.warning('Failed to apply transfer_receive: $e');
     } finally {

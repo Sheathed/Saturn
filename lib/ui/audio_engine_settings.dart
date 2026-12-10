@@ -166,6 +166,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
           ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.graphic_eq),
               title: const Text('Loudness Normalization'),
               subtitle: Text(
                 'Target ${_targetLufs.toStringAsFixed(0)} LUFS across platforms',
@@ -190,6 +191,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               ),
             ListTile(
               contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.compare_arrows),
               title: const Text('Crossfade'),
               subtitle: Text(
                 _crossfadeSec <= 0.05
@@ -212,6 +214,8 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               const SizedBox(height: 4),
               Row(
                 children: [
+                  const Icon(Icons.speaker),
+                  const SizedBox(width: 16),
                   Text('Output Device', style: theme.textTheme.titleSmall),
                   const Spacer(),
                   IconButton(
@@ -263,6 +267,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             if (!kIsWeb) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.settings_input_component),
                 title: const Text('Exclusive Audio Output'),
                 subtitle: Text(
                   _exclusive
@@ -279,6 +284,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.high_quality),
                 title: const Text('Bit-Perfect Bypass'),
                 subtitle: const Text(
                   'Bypasses EQ, normalization, and crossfade to preserve raw source PCM',
@@ -292,10 +298,8 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.bar_chart),
               title: const Text('Audio Visualizer'),
-              subtitle: const Text(
-                'Real-time FFT spectrum themed to your app & album art colors',
-              ),
               value: _visualizer,
               onChanged: (v) {
                 setState(() => _visualizer = v);
@@ -327,6 +331,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             const Divider(),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.equalizer),
               title: const Text('10-Band Equalizer'),
               value: _eqEnabled,
               onChanged: (v) {

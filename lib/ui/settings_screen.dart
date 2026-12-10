@@ -2155,10 +2155,6 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           if (kIsWeb || Platform.isLinux || Platform.isWindows || Platform.isMacOS)
             ListTile(
               title: Text('Spacebar playback control'.i18n),
-              subtitle: Text(
-                'Press Space to play or pause when no text field is selected.'
-                    .i18n,
-              ),
               leading: const Icon(Icons.space_bar),
               trailing: Switch(
                 value: settings.spacebarPlaybackToggle,

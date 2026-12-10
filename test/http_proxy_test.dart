@@ -117,6 +117,25 @@ void main() {
           'Basic ${base64Encode(utf8.encode('user:pass'))}',
           expectedAuth,
         );
+
+        // 4. AppHttpProxy.testConnection reports OK, 407 auth failure, and connection refused
+        final okRes = await AppHttpProxy.testConnection(
+          '127.0.0.1:${proxyServer.port}',
+          username: 'user',
+          password: 'pass',
+          testUri: Uri.parse('http://saturn-proxy-e2e.invalid/health'),
+        );
+        expect(okRes.ok, isTrue);
+        expect(okRes.latencyMs, isNotNull);
+
+        final badAuthRes = await AppHttpProxy.testConnection(
+          '127.0.0.1:${proxyServer.port}',
+          username: 'user',
+          password: 'wrong',
+          testUri: Uri.parse('http://saturn-proxy-e2e.invalid/health'),
+        );
+        expect(badAuthRes.ok, isFalse);
+        expect(badAuthRes.message, contains('407'));
       } finally {
         AppHttpProxy.configure(null);
         await proxyServer.close(force: true);

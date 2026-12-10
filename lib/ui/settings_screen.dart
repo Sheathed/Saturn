@@ -1716,14 +1716,54 @@ class _GeneralSettingsState extends State<GeneralSettings> {
     );
     String? error;
     String? authError;
+    bool testing = false;
+    ProxyTestResult? testResult = AppHttpProxy.lastTestResult;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) {
+          Future<void> runProxyTest() async {
+            final address = AppHttpProxy.normalize(controller.text);
+            if (address == null) {
+              setDialogState(() => error = 'Enter a valid host:port');
+              return;
+            }
+            if (usernameController.text.trim().isEmpty &&
+                passwordController.text.isNotEmpty) {
+              setDialogState(
+                () => authError = 'Username required with a password',
+              );
+              return;
+            }
+            setDialogState(() {
+              error = null;
+              authError = null;
+              testing = true;
+              testResult = null;
+            });
+            final res = await AppHttpProxy.testConnection(
+              address,
+              username: usernameController.text.trim().isEmpty
+                  ? null
+                  : usernameController.text.trim(),
+              password: passwordController.text,
+            );
+            if (dialogContext.mounted) {
+              setDialogState(() {
+                testing = false;
+                testResult = res;
+              });
+            }
+            if (mounted) setState(() {});
+          }
+
+          final cs = Theme.of(context).colorScheme;
+          return AlertDialog(
           title: Text('Proxy'.i18n),
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: controller,
@@ -1737,7 +1777,12 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                   errorText: error,
                 ),
                 onChanged: (_) {
-                  if (error != null) setDialogState(() => error = null);
+                  if (error != null || testResult != null) {
+                    setDialogState(() {
+                      error = null;
+                      testResult = null;
+                    });
+                  }
                 },
               ),
               TextField(
@@ -1748,7 +1793,12 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                   errorText: authError,
                 ),
                 onChanged: (_) {
-                  if (authError != null) setDialogState(() => authError = null);
+                  if (authError != null || testResult != null) {
+                    setDialogState(() {
+                      authError = null;
+                      testResult = null;
+                    });
+                  }
                 },
               ),
               TextField(
@@ -1759,14 +1809,76 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 decoration: const InputDecoration(
                   labelText: 'Password (optional)',
                 ),
+                onChanged: (_) {
+                  if (testResult != null) {
+                    setDialogState(() => testResult = null);
+                  }
+                },
               ),
               const SizedBox(height: 12),
-              const Text(
+              if (testing)
+                Row(
+                  children: [
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Testing proxy connection...',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                )
+              else if (testResult != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (testResult!.ok ? cs.primary : cs.error)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        testResult!.ok
+                            ? Icons.check_circle_outline
+                            : Icons.error_outline,
+                        size: 18,
+                        color: testResult!.ok ? cs.primary : cs.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          testResult!.message,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: testResult!.ok ? cs.onSurface : cs.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Text(
                 'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+. Windows needs a restart after changes.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
               ),
             ],
           ),
           actions: [
+            TextButton(
+              onPressed: testing ? null : runProxyTest,
+              child: const Text('Test'),
+            ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: Text('Cancel'.i18n),
@@ -1839,6 +1951,17 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                   webViewProxyAvailable = false;
                 }
                 await settings.save();
+                // Verify connectivity in the background so General Settings
+                // shows a live Connected / Error status right on the tile.
+                unawaited(
+                  AppHttpProxy.testConnection(
+                    address,
+                    username: settings.proxyUsername,
+                    password: settings.proxyPassword,
+                  ).then((_) {
+                    if (mounted) setState(() {});
+                  }),
+                );
                 if (mounted) setState(() {});
                 if (dialogContext.mounted) Navigator.of(dialogContext).pop();
                 if (Platform.isWindows) {
@@ -1854,7 +1977,8 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               child: Text('Save'.i18n),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
     controller.dispose();
@@ -1905,8 +2029,26 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           if (!kIsWeb)
             ListTile(
               title: Text('Proxy'.i18n),
-              subtitle: Text(settings.proxyAddress ?? 'Not set'.i18n),
+              subtitle: Text(
+                settings.proxyAddress == null
+                    ? 'Not set'.i18n
+                    : AppHttpProxy.lastTestResult == null
+                        ? settings.proxyAddress!
+                        : '${settings.proxyAddress!} • ${AppHttpProxy.lastTestResult!.message}',
+              ),
               leading: const Icon(Icons.language),
+              trailing:
+                  settings.proxyAddress == null ||
+                          AppHttpProxy.lastTestResult == null
+                      ? null
+                      : Icon(
+                          AppHttpProxy.lastTestResult!.ok
+                              ? Icons.check_circle_outline
+                              : Icons.error_outline,
+                          color: AppHttpProxy.lastTestResult!.ok
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.error,
+                        ),
               onTap: _editProxy,
             ),
           if (!kIsWeb && !Platform.isIOS)

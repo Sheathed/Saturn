@@ -37,7 +37,8 @@ pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
         };
         let mut out = Vec::new();
         for dev in devices {
-            if let Ok(name) = dev.name() {
+            if let Ok(desc) = dev.description() {
+                let name = desc.name().to_string();
                 if !name.is_empty() && !out.iter().any(|d: &OutputDeviceInfo| d.id == name) {
                     out.push(OutputDeviceInfo {
                         id: name.clone(),
@@ -294,8 +295,11 @@ fn start_cpal_sink(
     let device = cpal_device_filter
         .and_then(|wanted| {
             host.output_devices().ok()?.find(|d| {
-                d.name()
-                    .map(|n| n == wanted || n.contains(wanted))
+                d.description()
+                    .map(|desc| {
+                        let n = desc.name();
+                        n == wanted || n.contains(wanted)
+                    })
                     .unwrap_or(false)
             })
         })
@@ -311,17 +315,17 @@ fn start_cpal_sink(
         if let Ok(ranges) = device.supported_output_configs() {
             for r in ranges {
                 if r.channels() >= 2
-                    && pref_sr >= r.min_sample_rate().0
-                    && pref_sr <= r.max_sample_rate().0
+                    && pref_sr >= r.min_sample_rate()
+                    && pref_sr <= r.max_sample_rate()
                 {
-                    config.sample_rate = cpal::SampleRate(pref_sr);
+                    config.sample_rate = pref_sr;
                     break;
                 }
             }
         }
     }
 
-    let sample_rate = config.sample_rate.0;
+    let sample_rate = config.sample_rate;
     let channels = config.channels as usize;
     if let Ok(mut guard) = mixer.lock() {
         guard.set_output_sample_rate(sample_rate);
@@ -536,7 +540,7 @@ fn open_android_aaudio_stream(
         .map_err(|e| format!("Failed to open Android AAudio stream: {e:?}"))?;
 
     let is_exclusive =
-        stream.sharing_mode().ok() == Some(AudioSharingMode::Exclusive);
+        stream.sharing_mode() == AudioSharingMode::Exclusive;
     Ok((stream, is_exclusive))
 }
 

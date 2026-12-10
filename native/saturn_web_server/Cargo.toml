@@ -7,16 +7,16 @@ description = "Self-hosted Saturn Web static server, CORS/stream proxy with on-t
 [dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "brotli", "deflate"] }
-tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "gzip", "brotli", "deflate"] }
+tower-http = { version = "0.7", features = ["fs", "cors", "trace"] }
 futures-util = "0.3"
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-blowfish = "0.9"
-cbc = "0.1"
-cipher = "0.4"
-base64 = "0.22"
+blowfish = "0.10"
+cbc = "0.2"
+cipher = "0.5"
+base64 = "0.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"

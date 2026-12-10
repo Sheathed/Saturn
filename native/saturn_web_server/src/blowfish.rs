@@ -3,7 +3,7 @@
 
 use blowfish::Blowfish;
 use cbc::Decryptor;
-use cipher::{BlockDecryptMut, KeyIvInit};
+use cipher::{BlockModeDecrypt, KeyIvInit};
 
 pub const BLOWFISH_STRIPE_SIZE: usize = 2048;
 pub const BLOWFISH_STRIPE_IV: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -24,7 +24,7 @@ pub fn decrypt_stripe_in_place(key: &[u8], data: &mut [u8]) -> Result<(), String
     let mut dec = BlowfishCbcDec::new_from_slices(key, &BLOWFISH_STRIPE_IV)
         .map_err(|e| format!("Failed to initialize Blowfish-CBC: {e}"))?;
     for block in data.chunks_exact_mut(8) {
-        dec.decrypt_block_mut(block.into());
+        dec.decrypt_block(block.try_into().unwrap());
     }
     Ok(())
 }
@@ -108,7 +108,7 @@ impl StreamingBlowfishStripeDecryptor {
 mod tests {
     use super::*;
     use cbc::Encryptor;
-    use cipher::BlockEncryptMut;
+    use cipher::BlockModeEncrypt;
 
     type BlowfishCbcEnc = Encryptor<Blowfish>;
 
@@ -128,7 +128,7 @@ mod tests {
             let slice = &mut ciphertext[start..start + BLOWFISH_STRIPE_SIZE];
             let mut enc = BlowfishCbcEnc::new_from_slices(&key, &BLOWFISH_STRIPE_IV).unwrap();
             for block in slice.chunks_exact_mut(8) {
-                enc.encrypt_block_mut(block.into());
+                enc.encrypt_block(block.try_into().unwrap());
             }
         }
 

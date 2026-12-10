@@ -11,19 +11,19 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 # Decoding (pure Rust: FLAC, MP3, AAC, ISOMP4, OGG, Vorbis, WAV, ALAC, MKV/WebM + libopus for Opus)
 symphonia = { version = "0.5", features = ["all"] }
-opus = "0.3"
+opus = "0.4"
 
 # Audio output (cross-platform default)
-cpal = "0.15"
+cpal = "0.17"
 
 # HTTP streaming (lightweight, pure-rust TLS via rustls + ring)
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # Native Blowfish-CBC for Deezer stripe decryption
-blowfish = "0.9"
-cbc = "0.1"
-cipher = "0.4"
+blowfish = "0.10"
+cbc = "0.2"
+cipher = "0.5"
 
 # Serialization for Discord IPC JSON payloads & metadata
 serde = { version = "1.0", features = ["derive"] }
@@ -34,10 +34,10 @@ log = "0.4"
 
 # Embedded ES2023 JavaScript runtime (QuickJS-NG) for platform scripts/solvers
 # Replaces heavyweight ~200MB offscreen WebViews across Linux, Windows, macOS, Android, iOS
-rquickjs = { version = "0.9", features = ["array-buffer"] }
+rquickjs = { version = "0.15", features = ["array-buffer"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-alsa = "0.9"
+alsa = "0.10"
 dbus = "0.9"
 dbus-crossroads = "0.5"
 
@@ -49,11 +49,11 @@ souvlaki = "0.7"
 souvlaki = "0.7"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-rquickjs = { version = "0.9", features = ["array-buffer", "bindgen"] }
+rquickjs = { version = "0.15", features = ["array-buffer", "bindgen"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-ndk = { version = "0.8", features = ["audio", "api-level-28"] }
+ndk = { version = "0.9", features = ["audio", "api-level-28"] }
 ndk-context = "0.1"
 
 [profile.release]

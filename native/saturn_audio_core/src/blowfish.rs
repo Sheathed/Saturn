@@ -3,7 +3,7 @@
 
 use blowfish::Blowfish;
 use cbc::Decryptor;
-use cipher::{BlockDecryptMut, KeyIvInit};
+use cipher::{BlockModeDecrypt, KeyIvInit};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -27,7 +27,7 @@ pub fn decrypt_stripe_in_place(key: &[u8], data: &mut [u8]) -> Result<(), String
     let mut dec = BlowfishCbcDec::new_from_slices(key, &BLOWFISH_STRIPE_IV)
         .map_err(|e| format!("Failed to initialize Blowfish-CBC: {e}"))?;
     for block in data.chunks_exact_mut(8) {
-        dec.decrypt_block_mut(block.into());
+        dec.decrypt_block(block.try_into().unwrap());
     }
     Ok(())
 }
@@ -155,7 +155,7 @@ impl<R: Read> Read for BlowfishStripeDecryptingReader<R> {
 mod tests {
     use super::*;
     use cbc::Encryptor;
-    use cipher::BlockEncryptMut;
+    use cipher::BlockModeEncrypt;
 
     type BlowfishCbcEnc = Encryptor<Blowfish>;
 
@@ -169,7 +169,7 @@ mod tests {
         let mut encrypted = plain;
         let mut enc = BlowfishCbcEnc::new_from_slices(key, &BLOWFISH_STRIPE_IV).unwrap();
         for block in encrypted.chunks_exact_mut(8) {
-            enc.encrypt_block_mut(block.into());
+            enc.encrypt_block(block.try_into().unwrap());
         }
         assert_ne!(encrypted, plain);
 
@@ -191,7 +191,7 @@ mod tests {
                 let end = start + BLOWFISH_STRIPE_SIZE;
                 let mut enc = BlowfishCbcEnc::new_from_slices(key, &BLOWFISH_STRIPE_IV).unwrap();
                 for block in encrypted[start..end].chunks_exact_mut(8) {
-                    enc.encrypt_block_mut(block.into());
+                    enc.encrypt_block(block.try_into().unwrap());
                 }
             }
         }

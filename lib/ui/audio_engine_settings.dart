@@ -8,6 +8,7 @@ import '../service/audio_engine/saturn_audio_engine.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
 import 'audio_visualizer.dart';
+import 'elements.dart';
 
 const List<String> kEqBandLabels = [
   '31',
@@ -25,7 +26,9 @@ const List<String> kEqBandLabels = [
 /// Cross-platform 10-band Equalizer & Audio Engine DSP dialog/sheet.
 /// Works identically on Linux, Windows, macOS, and Android via `saturn_audio_core`.
 class AudioEngineDspSheet extends StatefulWidget {
-  const AudioEngineDspSheet({super.key});
+  final bool asPage;
+
+  const AudioEngineDspSheet({super.key, this.asPage = false});
 
   @override
   State<AudioEngineDspSheet> createState() => _AudioEngineDspSheetState();
@@ -127,13 +130,18 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    final body = SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        widget.asPage ? 16 : 20,
+        widget.asPage ? 8 : 20,
+        widget.asPage ? 16 : 20,
+        24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!widget.asPage) ...[
             Row(
               children: [
                 Text(
@@ -155,6 +163,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               ],
             ),
             const SizedBox(height: 12),
+          ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Loudness Normalization'),
@@ -369,7 +378,26 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             ),
           ],
         ),
-      ),
-    );
+      );
+    if (widget.asPage) {
+      return Scaffold(
+        appBar: FreezerAppBar(
+          'Player',
+          actions: [
+            TextButton(
+              onPressed: () {
+                setState(() {
+                  _bands = List<double>.filled(10, 0.0);
+                });
+                _applyAndSave();
+              },
+              child: const Text('Reset EQ'),
+            ),
+          ],
+        ),
+        body: body,
+      );
+    }
+    return SafeArea(child: body);
   }
 }

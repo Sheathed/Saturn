@@ -78,6 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _categoryTitle(int index) => switch (index) {
     0 => 'General'.i18n,
+    9 => 'Player',
     1 => 'Download Settings'.i18n,
     2 => 'Appearance'.i18n,
     3 => 'Quality'.i18n,
@@ -90,6 +91,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   IconData _categoryIcon(int index) => switch (index) {
     0 => Icons.settings,
+    9 => Icons.equalizer,
     1 => Icons.cloud_download,
     2 => Icons.color_lens,
     3 => Icons.high_quality,
@@ -109,6 +111,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Color _categoryColor(int index) => switch (index) {
     0 => const Color(0xffeca704),
+    9 => const Color(0xff1e88e5),
     1 => const Color(0xffbe3266),
     2 => const Color(0xff4b2e7e),
     3 => const Color(0xff384697),
@@ -121,6 +124,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _settingsPage(int index) => switch (index) {
     0 => const GeneralSettings(),
+    9 => const AudioEngineDspSheet(asPage: true),
     1 => const DownloadsSettings(),
     2 => const AppearanceSettings(),
     3 => const QualitySettings(),
@@ -193,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 
   List<int> get _visibleCategories =>
-      kIsWeb ? const [0, 2, 3, 4, 8, 5, 7] : const [0, 1, 2, 3, 4, 8, 5, 6, 7];
+      kIsWeb ? const [0, 9, 2, 3, 4, 8, 5, 7] : const [0, 9, 1, 2, 3, 4, 8, 5, 6, 7];
 
   @override
   Widget build(BuildContext context) {
@@ -1898,23 +1902,6 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               ),
               leading: const Icon(Icons.lock),
             ),
-          ListTile(
-            title: const Text('Audio Engine & DSP'),
-            subtitle: Text(
-              kIsWeb
-                  ? '10-band EQ, crossfade, loudness normalization & visualizer'
-                  : '10-band EQ, crossfade, loudness normalization, exclusive mode & visualizer',
-            ),
-            leading: const Icon(Icons.equalizer),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) => const AudioEngineDspSheet(),
-              );
-            },
-          ),
           if (!kIsWeb)
             ListTile(
               title: Text('Proxy'.i18n),

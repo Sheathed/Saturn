@@ -139,6 +139,7 @@ class SaturnConnectService extends ChangeNotifier {
   StreamSubscription? _mediaItemSub;
   StreamSubscription? _queueSub;
   bool? _lastPublishedPlaying;
+  bool? _lastPublishedBuffering;
 
   bool _initialized = false;
   bool _connected = false;
@@ -692,7 +693,11 @@ class SaturnConnectService extends ChangeNotifier {
     if (handler == null) return;
 
     _playbackSub = handler.playbackState.listen((state) {
-      if (_lastPublishedPlaying != state.playing) {
+      final buffering =
+          state.processingState == AudioProcessingState.loading ||
+          state.processingState == AudioProcessingState.buffering;
+      if (_lastPublishedPlaying != state.playing ||
+          _lastPublishedBuffering != buffering) {
         _publishPlaybackSnapshot();
       } else {
         _schedulePublishPlayback();
@@ -725,6 +730,7 @@ class SaturnConnectService extends ChangeNotifier {
     _queueSub?.cancel();
     _queueSub = null;
     _lastPublishedPlaying = null;
+    _lastPublishedBuffering = null;
   }
 
   void _schedulePublishPlayback() {
@@ -756,11 +762,14 @@ class SaturnConnectService extends ChangeNotifier {
 
     final state = handler.playbackState.value;
     final playing = overridePlaying ?? (state.playing && handler.player.playing);
+    final buffering =
+        state.processingState == AudioProcessingState.loading ||
+        state.processingState == AudioProcessingState.buffering;
     final item = handler.mediaItem.value;
     final queue = handler.queue.value;
-    final queueCleared = !playing && item == null && queue.isEmpty;
+    final queueCleared = !playing && !buffering && item == null && queue.isEmpty;
 
-    if (playing) {
+    if (playing || buffering) {
       final wasLocallyActive = _isLocallyActive;
       _isLocallyActive = true;
       if (!wasLocallyActive) {
@@ -772,6 +781,7 @@ class SaturnConnectService extends ChangeNotifier {
     }
 
     _lastPublishedPlaying = playing;
+    _lastPublishedBuffering = buffering;
     final stateQueueIdx = state.queueIndex;
     final currentIndex = (stateQueueIdx != null &&
             stateQueueIdx >= 0 &&
@@ -792,6 +802,7 @@ class SaturnConnectService extends ChangeNotifier {
       'type': 'playback_update',
       'snapshot': {
         'playing': playing,
+        'buffering': buffering,
         'positionMs': queueCleared
             ? 0
             : (overridePositionMs ?? handler.player.position.inMilliseconds),

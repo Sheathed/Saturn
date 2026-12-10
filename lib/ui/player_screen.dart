@@ -2279,12 +2279,16 @@ class _DesktopInfoTab extends StatelessWidget {
             track.navigableArtists ?? track.artists ?? const <Artist>[];
         final textTheme = Theme.of(context).textTheme;
 
-        final colorScheme = Theme.of(context).colorScheme;
-        final cardColor = colorScheme.surfaceContainerLow.withValues(
-          alpha: 0.28,
-        );
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final cardColor = isDark
+            ? Colors.white.withValues(alpha: 0.07)
+            : colorScheme.surfaceContainerHighest.withValues(alpha: 0.40);
         final cardBorder = BorderSide(
-          color: colorScheme.onSurface.withValues(alpha: 0.12),
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : colorScheme.outlineVariant.withValues(alpha: 0.45),
         );
         final sectionShape = RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
@@ -2316,9 +2320,17 @@ class _DesktopInfoTab extends StatelessWidget {
           ),
         );
 
+        final rawReleaseDate = album?.releaseDate?.trim();
+        final releaseDate =
+            rawReleaseDate != null && rawReleaseDate.isNotEmpty
+            ? (rawReleaseDate.contains('T')
+                  ? rawReleaseDate.split('T').first
+                  : rawReleaseDate)
+            : null;
         final metadata = <(String, String?)>[
           ('Quality'.i18n, _qualityDescription(item)),
           ('Duration'.i18n, track.durationString),
+          ('Release date'.i18n, releaseDate),
           ('Disc number'.i18n, track.diskNumber?.toString()),
           ('Track number'.i18n, track.trackNumber?.toString()),
           (
@@ -2693,18 +2705,23 @@ class _ClickablePlayerArtist extends StatelessWidget {
       );
     }
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
-      mouseCursor: SystemMouseCursors.click,
-      onTap: () => _handleTap(context),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: Text(
-          text,
-          maxLines: maxLines,
-          overflow: overflow,
-          textAlign: textAlign,
-          style: style,
+    return Align(
+      alignment: textAlign == TextAlign.start
+          ? Alignment.centerLeft
+          : Alignment.center,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        mouseCursor: SystemMouseCursors.click,
+        onTap: () => _handleTap(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            text,
+            maxLines: maxLines,
+            overflow: overflow,
+            textAlign: textAlign,
+            style: style,
+          ),
         ),
       ),
     );

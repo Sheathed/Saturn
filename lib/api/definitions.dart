@@ -177,6 +177,8 @@ class Track {
       'thumb': albumArt?.thumb,
       'lyrics': jsonEncode(lyrics?.toJson()),
       'albumId': album?.id,
+      if (album?.releaseDate != null && album!.releaseDate!.trim().isNotEmpty)
+        'releaseDate': album!.releaseDate,
       'trackNumber': trackNumber,
       'discNumber': diskNumber,
       'explicit': explicit,
@@ -216,6 +218,10 @@ class Track {
       Artist(name: mi.displaySubtitle ?? mi.artist, platformId: pId),
     ];
     album.id = mi.extras?['albumId'];
+    final releaseDate = mi.extras?['releaseDate'];
+    if (releaseDate is String && releaseDate.trim().isNotEmpty) {
+      album.releaseDate = releaseDate.trim();
+    }
     if (mi.extras?['artists'] != null && mi.extras?['artists'] != 'null') {
       try {
         final decoded = jsonDecode(mi.extras!['artists']);

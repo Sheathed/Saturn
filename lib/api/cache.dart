@@ -242,7 +242,44 @@ class Cache {
     if (fileContent.isNotEmpty) {
       cacheJson = jsonDecode(fileContent);
     }
-    return Cache.fromJson(cacheJson);
+    final loaded = Cache.fromJson(cacheJson);
+    if (loaded.history.isNotEmpty) {
+      loaded.history = loaded.history.map(trimHistoryTrack).toList();
+    }
+    return loaded;
+  }
+
+  /// Strips heavy/duplicate sub-objects (`lyrics`, `fallback`, `navigableArtists`)
+  /// from history entries so `metacache.json` and Dart heap stay lean.
+  static Track trimHistoryTrack(Track t) {
+    return Track(
+      id: t.id,
+      platformId: t.platformId,
+      title: t.title,
+      album: t.album == null
+          ? null
+          : Album(
+              id: t.album!.id,
+              platformId: t.album!.platformId,
+              title: t.album!.title,
+              art: t.album!.art,
+            ),
+      artists: t.artists
+          ?.map(
+            (a) => Artist(
+              id: a.id,
+              platformId: a.platformId,
+              name: a.name,
+            ),
+          )
+          .toList(growable: false),
+      duration: t.duration,
+      albumArt: t.albumArt,
+      trackNumber: t.trackNumber,
+      diskNumber: t.diskNumber,
+      explicit: t.explicit,
+      favorite: t.favorite,
+    );
   }
 
   bool _saving = false;
@@ -271,6 +308,9 @@ class Cache {
         try {
           if (history.length > 500) {
             history.removeRange(0, history.length - 500);
+          }
+          if (history.isNotEmpty) {
+            history = history.map(trimHistoryTrack).toList();
           }
           final encoded = jsonEncode(toJson(), toEncodable: _encodeJsonModel);
           if (kIsWeb) {

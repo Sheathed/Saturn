@@ -39,9 +39,38 @@ List<Language> languages = [
 List<Locale> get supportedLocales => languages.map((l) => l.getLocale).toList();
 
 extension Localization on String {
-  static final _t = Translations.byLocale('en-US') + language_en_US + crowdin;
+  static String? _cachedLocaleKey;
+  static Translations? _cachedTranslations;
 
-  String get i18n => localize(this, _t);
+  static Translations _translationsForActiveLocale() {
+    final activeTag = I18n.languageTag.toLowerCase().replaceAll('_', '-');
+    if (_cachedTranslations != null && _cachedLocaleKey == activeTag) {
+      return _cachedTranslations!;
+    }
+    var t = Translations.byLocale('en-US') + language_en_US;
+    // Load ONLY the active Crowdin locale instead of merging all 30 languages
+    // (saves ~10-15 MB of unused UTF-16 translation strings in RAM).
+    if (activeTag.isNotEmpty && activeTag != 'en-us' && activeTag != 'en') {
+      final exact = crowdin[activeTag];
+      if (exact != null) {
+        t = t + {activeTag: exact};
+      } else {
+        final langPrefix = activeTag.split('-').first;
+        for (final entry in crowdin.entries) {
+          if (entry.key == langPrefix ||
+              entry.key.startsWith('$langPrefix-')) {
+            t = t + {entry.key: entry.value};
+            break;
+          }
+        }
+      }
+    }
+    _cachedLocaleKey = activeTag;
+    _cachedTranslations = t;
+    return t;
+  }
+
+  String get i18n => localize(this, _translationsForActiveLocale());
 }
 
 class Language {

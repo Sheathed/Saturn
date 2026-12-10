@@ -22,6 +22,7 @@ import '../api/download.dart';
 import '../router/app_router.dart';
 
 import '../service/audio_service.dart';
+import '../service/saturn_connect_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'app_theme.dart';
@@ -3211,7 +3212,25 @@ class PlayerMenuButton extends StatelessWidget {
               AudioPlayerHandler.isRadioItem(currentItem) &&
               (currentItem.extras?['radioTrackId'] as String?)?.isNotEmpty !=
                   true;
-          final options = [m.sleepTimer(context), m.wakelock(context)];
+          final connect = SaturnConnectService.instance;
+          final options = [
+            if (connect.isSignedIn)
+              ListTile(
+                leading: const Icon(Icons.speaker_group_rounded),
+                title: const Text('Output Devices'),
+                subtitle: Text(
+                  connect.activeDevice != null
+                      ? 'Playing on ${connect.activeDevice!.name}'
+                      : 'Saturn Connect',
+                ),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showConnectDevicesSheet(context);
+                },
+              ),
+            m.sleepTimer(context),
+            m.wakelock(context),
+          ];
           if (includeAlbumAndArtists) {
             m.defaultTrackMenu(t, context: context, options: options);
           } else {

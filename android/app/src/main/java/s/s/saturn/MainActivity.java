@@ -195,6 +195,30 @@ public class MainActivity extends FlutterActivity {
                     result.success(null);
                     break;
                 }
+                case "getSystemVolume": {
+                    android.media.AudioManager am =
+                            (android.media.AudioManager) getSystemService(android.content.Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                        int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                        result.success(max > 0 ? ((double) cur / (double) max) : 1.0);
+                    } else {
+                        result.success(1.0);
+                    }
+                    break;
+                }
+                case "setSystemVolume": {
+                    Number vol = call.argument("volume");
+                    android.media.AudioManager am =
+                            (android.media.AudioManager) getSystemService(android.content.Context.AUDIO_SERVICE);
+                    if (am != null && vol != null) {
+                        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                        int target = (int) Math.round(Math.max(0.0, Math.min(1.0, vol.doubleValue())) * max);
+                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+                    }
+                    result.success(null);
+                    break;
+                }
                 case "updateMetadata": {
                     ensureMediaSessionServiceStarted();
                     String title = call.argument("title");

@@ -20,6 +20,7 @@ import WebKit
   private var ignoreInterruptions = false
   private var isPlayingState = false
   private var wasPlayingBeforeInterruption = false
+  private var hiddenVolumeView: MPVolumeView?
 
   override func application(
     _ application: UIApplication,
@@ -134,12 +135,34 @@ import WebKit
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
           }
           result(nil)
+        case "getSystemVolume":
+          result(Double(AVAudioSession.sharedInstance().outputVolume))
+        case "setSystemVolume":
+          if let vol = (args["volume"] as? NSNumber)?.floatValue {
+            self.setIosSystemVolume(max(0.0, min(1.0, vol)))
+          }
+          result(nil)
         default:
           result(FlutterMethodNotImplemented)
         }
       }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  private func setIosSystemVolume(_ volume: Float) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if self.hiddenVolumeView == nil {
+        let view = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 1, height: 1))
+        view.alpha = 0.01
+        self.window?.addSubview(view)
+        self.hiddenVolumeView = view
+      }
+      if let slider = self.hiddenVolumeView?.subviews.first(where: { $0 is UISlider }) as? UISlider {
+        slider.value = volume
+      }
+    }
   }
 
   private func emitMediaControl(_ action: String, seekMs: Int = 0) {

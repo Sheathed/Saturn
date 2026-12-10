@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
@@ -102,6 +103,35 @@ class SaturnConnectService extends ChangeNotifier {
   static final SaturnConnectService instance = SaturnConnectService._();
 
   static final Logger _log = Logger('SaturnConnect');
+  static const _androidAudioChannel = MethodChannel('s.s.saturn/android_audio');
+  static const _iosMediaChannel = MethodChannel('s.s.saturn/ios_media_bridge');
+
+  static bool get _isMobilePlatform =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+  double _cachedMobileSystemVolume = 1.0;
+
+  Future<double> _readMobileSystemVolume() async {
+    if (!_isMobilePlatform) return 1.0;
+    try {
+      final ch = Platform.isAndroid ? _androidAudioChannel : _iosMediaChannel;
+      final res = await ch.invokeMethod<dynamic>('getSystemVolume');
+      if (res is num && res.isFinite) {
+        _cachedMobileSystemVolume = res.toDouble().clamp(0.0, 1.0);
+      }
+    } catch (_) {}
+    return _cachedMobileSystemVolume;
+  }
+
+  Future<void> _writeMobileSystemVolume(double volume) async {
+    if (!_isMobilePlatform) return;
+    final clamped = volume.clamp(0.0, 1.0);
+    _cachedMobileSystemVolume = clamped;
+    try {
+      final ch = Platform.isAndroid ? _androidAudioChannel : _iosMediaChannel;
+      await ch.invokeMethod('setSystemVolume', {'volume': clamped});
+    } catch (_) {}
+  }
 
   static const Set<String> _forbiddenSettingsKeys = {
     'platformConfigs',
@@ -837,6 +867,10 @@ class SaturnConnectService extends ChangeNotifier {
       AudioServiceRepeatMode.none => 'none',
     };
 
+    if (_isMobilePlatform) {
+      unawaited(_readMobileSystemVolume());
+    }
+
     _sendWs({
       'type': 'playback_update',
       'snapshot': {
@@ -848,7 +882,9 @@ class SaturnConnectService extends ChangeNotifier {
         'serverTimestampMs': serverNow,
         'pausedAtServerMs': (playing || queueCleared) ? null : serverNow,
         'speed': state.speed,
-        'volume': handler.player.volume,
+        'volume': _isMobilePlatform
+            ? _cachedMobileSystemVolume
+            : handler.player.volume,
         'shuffle': state.shuffleMode != AudioServiceShuffleMode.none,
         'repeatMode': repeatStr,
         'currentIndex': queueCleared ? 0 : currentIndex,
@@ -922,6 +958,11 @@ class SaturnConnectService extends ChangeNotifier {
           return;
         case 'set_volume':
           final vol = ((cmd['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0);
+          if (_isMobilePlatform) {
+            await _writeMobileSystemVolume(vol);
+            _publishPlaybackSnapshot();
+            return;
+          }
           settings.playerVolume = vol;
           await handler.player.setVolume(vol);
           break;

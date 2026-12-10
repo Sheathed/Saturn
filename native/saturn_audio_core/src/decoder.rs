@@ -1076,11 +1076,17 @@ fn percent_decode(input: &str) -> String {
 
 const HEADER_CACHE_LIMIT: usize = 256 * 1024; // 256 KB in-RAM header cache
 const MAX_FORWARD_SKIP: u64 = 64 * 1024; // Skip small forward seeks in-place without reconnecting
+const RANGE_BLOCK_SIZE: u64 = 256 * 1024; // 256 KB (128 x 2048B Blowfish stripes)
+const MAX_CACHED_BLOCKS: usize = 24; // Up to 6 MB LRU block cache per deck
 
 /// Seekable HTTP/HTTPS `MediaSource` with:
 /// - Optional inline Deezer Blowfish stripe decryption
-/// - 256 KB in-RAM header cache so `symphonia` MP4/WebM probing doesn't spam HTTP requests
-/// - In-place forward skip for small forward seeks (<= 64 KB)
+/// - Bounded 256 KB HTTP Range block fetches so `ureq` reuses the warm
+///   keep-alive TCP+TLS(+proxy CONNECT) socket across seeks instead of doing a
+///   fresh handshake on every Symphonia seek probe
+/// - 6 MB in-RAM LRU block cache (with block 0 pinned) so repeated seeks and
+///   nearby probes resolve in <1 µs with zero network requests
+/// - Transparent fallback to streaming reads if a server ignores `Range`
 struct HttpMediaSource {
     agent: ureq::Agent,
     url: String,
@@ -1091,6 +1097,9 @@ struct HttpMediaSource {
     stream_pos: u64,
     header_cache: Vec<u8>,
     reader: Option<Box<dyn Read + Send + Sync>>,
+    range_supported: bool,
+    blocks: std::collections::HashMap<u64, Vec<u8>>,
+    block_lru: VecDeque<u64>,
     cancel: Arc<AtomicBool>,
     seek_gen: Arc<AtomicU64>,
     active_seek_gen: Arc<AtomicU64>,
@@ -1122,12 +1131,192 @@ impl HttpMediaSource {
             stream_pos: 0,
             header_cache: Vec::with_capacity(64 * 1024),
             reader: None,
+            range_supported: false,
+            blocks: std::collections::HashMap::new(),
+            block_lru: VecDeque::new(),
             cancel,
             seek_gen,
             active_seek_gen,
         };
-        src.connect_at(0)?;
+        src.open_initial()?;
         Ok(src)
+    }
+
+    /// Issue a bounded Range request for block 0 so Range-capable CDNs keep the
+    /// TCP+TLS(+proxy CONNECT) socket alive in `ureq`'s pool from the very first
+    /// request. Falls back to streaming if the server replies 200 OK instead of 206.
+    fn open_initial(&mut self) -> Result<(), String> {
+        let mut req = self.agent.get(&self.url);
+        if let Some(auth) = proxy_basic_auth_header(&self.url) {
+            req = req.header("Proxy-Authorization", &auth);
+        }
+        for (k, v) in &self.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        req = req.header("Range", &format!("bytes=0-{}", RANGE_BLOCK_SIZE - 1));
+        let resp = req
+            .call()
+            .map_err(|e| format!("HTTP stream open failed: {e}"))?;
+
+        let status = resp.status().as_u16();
+        if let Some(cr) = resp
+            .headers()
+            .get("Content-Range")
+            .and_then(|v| v.to_str().ok())
+        {
+            if let Some(total) = cr.split('/').nth(1).and_then(|s| s.parse::<u64>().ok()) {
+                self.total_len = Some(total);
+            }
+        } else if let Some(cl) = resp
+            .headers()
+            .get("Content-Length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            if status == 200 {
+                self.total_len = Some(cl);
+            }
+        }
+
+        let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
+        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key
+        {
+            Box::new(BlowfishStripeDecryptingReader::new(raw_reader, key.clone(), 0))
+        } else {
+            raw_reader
+        };
+
+        if status == 206 {
+            let mut block = Vec::with_capacity(RANGE_BLOCK_SIZE as usize);
+            reader
+                .read_to_end(&mut block)
+                .map_err(|e| format!("Failed reading initial HTTP range block: {e}"))?;
+            if self.total_len.is_none() && (block.len() as u64) < RANGE_BLOCK_SIZE {
+                self.total_len = Some(block.len() as u64);
+            }
+            self.range_supported = true;
+            self.insert_block(0, block);
+            self.pos = 0;
+            self.stream_pos = 0;
+            return Ok(());
+        }
+
+        // Server ignored Range (returned 200 OK): fall back to streaming mode.
+        self.range_supported = false;
+        self.pos = 0;
+        self.stream_pos = 0;
+        self.reader = Some(reader);
+        Ok(())
+    }
+
+    fn insert_block(&mut self, block_idx: u64, data: Vec<u8>) {
+        if self.blocks.contains_key(&block_idx) {
+            self.blocks.insert(block_idx, data);
+            return;
+        }
+        if self.blocks.len() >= MAX_CACHED_BLOCKS {
+            // Never evict block 0 (container header / seek table).
+            while let Some(oldest) = self.block_lru.pop_front() {
+                if oldest == 0 {
+                    continue;
+                }
+                if self.blocks.remove(&oldest).is_some() {
+                    break;
+                }
+            }
+        }
+        self.blocks.insert(block_idx, data);
+        if block_idx != 0 {
+            self.block_lru.push_back(block_idx);
+        }
+    }
+
+    fn fetch_block(&mut self, block_idx: u64) -> io::Result<()> {
+        if self.is_interrupted() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "superseded by newer seek",
+            ));
+        }
+        let start = block_idx * RANGE_BLOCK_SIZE;
+        if let Some(len) = self.total_len {
+            if start >= len {
+                self.insert_block(block_idx, Vec::new());
+                return Ok(());
+            }
+        }
+        let end = match self.total_len {
+            Some(len) => (start + RANGE_BLOCK_SIZE - 1).min(len.saturating_sub(1)),
+            None => start + RANGE_BLOCK_SIZE - 1,
+        };
+
+        for attempt in 0..2 {
+            if self.is_interrupted() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "superseded by newer seek",
+                ));
+            }
+            let mut req = self.agent.get(&self.url);
+            if let Some(auth) = proxy_basic_auth_header(&self.url) {
+                req = req.header("Proxy-Authorization", &auth);
+            }
+            for (k, v) in &self.headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            req = req.header("Range", &format!("bytes={start}-{end}"));
+
+            let resp = match req.call() {
+                Ok(r) => r,
+                Err(e) if attempt == 0 => continue,
+                Err(e) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        format!("HTTP range fetch failed: {e}"),
+                    ));
+                }
+            };
+
+            if self.total_len.is_none() {
+                if let Some(cr) = resp
+                    .headers()
+                    .get("Content-Range")
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if let Some(total) = cr.split('/').nth(1).and_then(|s| s.parse::<u64>().ok()) {
+                        self.total_len = Some(total);
+                    }
+                }
+            }
+
+            let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
+            let mut reader: Box<dyn Read + Send + Sync> =
+                if let Some(ref key) = self.blowfish_stripe_key {
+                    Box::new(BlowfishStripeDecryptingReader::new(
+                        raw_reader,
+                        key.clone(),
+                        start,
+                    ))
+                } else {
+                    raw_reader
+                };
+
+            let mut block = Vec::with_capacity((end - start + 1) as usize);
+            match reader.read_to_end(&mut block) {
+                Ok(_) => {
+                    self.insert_block(block_idx, block);
+                    return Ok(());
+                }
+                Err(e) if attempt == 0 => {
+                    let _ = e;
+                    continue;
+                }
+                Err(e) => {
+                    return Err(io::Error::new(io::ErrorKind::ConnectionAborted, e));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn connect_at(&mut self, offset: u64) -> Result<(), String> {
@@ -1209,6 +1398,26 @@ impl Read for HttpMediaSource {
             if self.pos >= len {
                 return Ok(0);
             }
+        }
+        // Fast path: bounded 256 KB block-cached HTTP Range mode (reuses keep-alive
+        // sockets and serves repeated/nearby seeks directly from RAM in <1 µs).
+        if self.range_supported {
+            let block_idx = self.pos / RANGE_BLOCK_SIZE;
+            let in_block = (self.pos % RANGE_BLOCK_SIZE) as usize;
+            if !self.blocks.contains_key(&block_idx) {
+                self.fetch_block(block_idx)?;
+            }
+            let Some(block) = self.blocks.get(&block_idx) else {
+                return Ok(0);
+            };
+            if in_block >= block.len() {
+                return Ok(0);
+            }
+            let avail = block.len() - in_block;
+            let n = avail.min(buf.len());
+            buf[..n].copy_from_slice(&block[in_block..in_block + n]);
+            self.pos += n as u64;
+            return Ok(n);
         }
         // Serve directly from in-RAM header cache whenever `pos` is inside cached prefix
         if (self.pos as usize) < self.header_cache.len() {

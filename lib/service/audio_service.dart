@@ -1532,20 +1532,48 @@ class AudioPlayerHandler {
     required int queueIndex,
     MediaItem? currentItem,
   }) {
+    MediaItem? targetItem;
     if (currentQueue.isNotEmpty &&
         queueIndex >= 0 &&
         queueIndex < currentQueue.length) {
       currentIndex = queueIndex;
-      final qItem = currentQueue[queueIndex];
+      var qItem = currentQueue[queueIndex];
       if (currentItem == null || currentItem.id == qItem.id) {
-        if (mediaItem.value?.id != qItem.id) {
-          _publishMediaItem(qItem);
+        if (currentItem != null) {
+          final remoteFormat = currentItem.extras?['qualityFormat'];
+          final remoteBitrate = currentItem.extras?['qualityBitrate'];
+          if (remoteFormat != qItem.extras?['qualityFormat'] ||
+              remoteBitrate != qItem.extras?['qualityBitrate']) {
+            final mergedExtras = Map<String, dynamic>.from(qItem.extras ?? {});
+            if (remoteFormat != null) {
+              mergedExtras['qualityFormat'] = remoteFormat;
+            }
+            if (remoteBitrate != null) {
+              mergedExtras['qualityBitrate'] = remoteBitrate;
+            }
+            qItem = qItem.copyWith(extras: mergedExtras);
+            currentQueue[queueIndex] = qItem;
+          }
         }
-      } else if (mediaItem.value?.id != currentItem.id) {
-        _publishMediaItem(currentItem);
+        targetItem = qItem;
+      } else {
+        targetItem = currentItem;
       }
-    } else if (currentItem != null && mediaItem.value?.id != currentItem.id) {
-      _publishMediaItem(currentItem);
+    } else if (currentItem != null) {
+      targetItem = currentItem;
+    }
+
+    if (targetItem != null) {
+      final prev = mediaItem.value;
+      final itemChanged =
+          prev?.id != targetItem.id ||
+          prev?.extras?['qualityFormat'] !=
+              targetItem.extras?['qualityFormat'] ||
+          prev?.extras?['qualityBitrate'] !=
+              targetItem.extras?['qualityBitrate'];
+      if (itemChanged) {
+        _publishMediaItem(targetItem);
+      }
     }
 
     _shuffleModeEnabled = shuffleMode != AudioServiceShuffleMode.none;

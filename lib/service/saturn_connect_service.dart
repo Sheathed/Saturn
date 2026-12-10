@@ -995,6 +995,11 @@ class SaturnConnectService extends ChangeNotifier {
 
   Map<String, dynamic> _mediaItemToWire(MediaItem item) {
     final cdnArt = _resolveCdnArtUrl(item);
+    final qualityFormat = item.extras?['qualityFormat']?.toString();
+    final qualityBitrateRaw = item.extras?['qualityBitrate'];
+    final qualityBitrate = qualityBitrateRaw is num
+        ? qualityBitrateRaw.toInt()
+        : int.tryParse(qualityBitrateRaw?.toString() ?? '');
     return {
       'id': item.id,
       'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
@@ -1003,6 +1008,10 @@ class SaturnConnectService extends ChangeNotifier {
       if (item.album != null) 'album': item.album,
       if (cdnArt != null) 'artUrl': cdnArt,
       if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+      if (qualityFormat != null && qualityFormat.isNotEmpty)
+        'qualityFormat': qualityFormat,
+      if (qualityBitrate != null && qualityBitrate > 0)
+        'qualityBitrate': qualityBitrate,
     };
   }
 
@@ -1238,6 +1247,8 @@ class SaturnConnectService extends ChangeNotifier {
           duration: raw['durationMs'] != null
               ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
               : null,
+          qualityFormat: raw['qualityFormat']?.toString(),
+          qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
         ),
       );
     }
@@ -1263,6 +1274,8 @@ class SaturnConnectService extends ChangeNotifier {
                     milliseconds: (fallbackTrack['durationMs'] as num).toInt(),
                   )
                 : null,
+            qualityFormat: fallbackTrack['qualityFormat']?.toString(),
+            qualityBitrate: (fallbackTrack['qualityBitrate'] as num?)?.toInt(),
           ),
         );
       }
@@ -1301,6 +1314,8 @@ class SaturnConnectService extends ChangeNotifier {
       duration: raw['durationMs'] != null
           ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
           : null,
+      qualityFormat: raw['qualityFormat']?.toString(),
+      qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
     ).toMediaItem();
   }
 

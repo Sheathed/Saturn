@@ -135,8 +135,10 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _playbackPublishDebounce;
   Timer? _settingsPushDebounce;
   StreamSubscription? _playbackSub;
+  StreamSubscription? _playingSub;
   StreamSubscription? _mediaItemSub;
   StreamSubscription? _queueSub;
+  bool? _lastPublishedPlaying;
 
   bool _initialized = false;
   bool _connected = false;
@@ -613,6 +615,12 @@ class SaturnConnectService extends ChangeNotifier {
             Map<String, dynamic>.from(msg['playback'] as Map),
           );
         }
+        // If this device is already playing locally when (re)connecting, publish right away.
+        if (_audioHandler?.playbackState.value.playing == true ||
+            _audioHandler?.player.playing == true) {
+          _publishPlaybackSnapshot();
+          _publishQueueSnapshot();
+        }
         notifyListeners();
         break;
 
@@ -683,7 +691,18 @@ class SaturnConnectService extends ChangeNotifier {
     final handler = _audioHandler;
     if (handler == null) return;
 
-    _playbackSub = handler.playbackState.listen((_) => _schedulePublishPlayback());
+    _playbackSub = handler.playbackState.listen((state) {
+      if (_lastPublishedPlaying != state.playing) {
+        _publishPlaybackSnapshot();
+      } else {
+        _schedulePublishPlayback();
+      }
+    });
+    _playingSub = handler.player.playingStream.listen((playing) {
+      if (_lastPublishedPlaying != playing) {
+        _publishPlaybackSnapshot(overridePlaying: playing);
+      }
+    });
     _mediaItemSub = handler.mediaItem.listen((_) => _schedulePublishPlayback());
     _queueSub = handler.queue.listen((items) {
       _queueRev++;
@@ -699,10 +718,13 @@ class SaturnConnectService extends ChangeNotifier {
   void _detachAudioListeners() {
     _playbackSub?.cancel();
     _playbackSub = null;
+    _playingSub?.cancel();
+    _playingSub = null;
     _mediaItemSub?.cancel();
     _mediaItemSub = null;
     _queueSub?.cancel();
     _queueSub = null;
+    _lastPublishedPlaying = null;
   }
 
   void _schedulePublishPlayback() {
@@ -724,13 +746,16 @@ class SaturnConnectService extends ChangeNotifier {
     if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
   };
 
-  void _publishPlaybackSnapshot() {
+  void _publishPlaybackSnapshot({
+    int? overridePositionMs,
+    bool? overridePlaying,
+  }) {
     if (!_connected || _applyingRemoteTransfer) return;
     final handler = _audioHandler;
     if (handler == null) return;
 
     final state = handler.playbackState.value;
-    final playing = state.playing;
+    final playing = overridePlaying ?? (state.playing && handler.player.playing);
     final item = handler.mediaItem.value;
     final queue = handler.queue.value;
     final queueCleared = !playing && item == null && queue.isEmpty;
@@ -746,6 +771,7 @@ class SaturnConnectService extends ChangeNotifier {
       return;
     }
 
+    _lastPublishedPlaying = playing;
     final currentIndex = item != null
         ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
         : 0;
@@ -761,7 +787,9 @@ class SaturnConnectService extends ChangeNotifier {
       'type': 'playback_update',
       'snapshot': {
         'playing': playing,
-        'positionMs': queueCleared ? 0 : handler.player.position.inMilliseconds,
+        'positionMs': queueCleared
+            ? 0
+            : (overridePositionMs ?? handler.player.position.inMilliseconds),
         'serverTimestampMs': serverNow,
         'pausedAtServerMs': (playing || queueCleared) ? null : serverNow,
         'speed': state.speed,
@@ -776,6 +804,7 @@ class SaturnConnectService extends ChangeNotifier {
 
     if (queueCleared) {
       _isLocallyActive = false;
+      _lastPublishedPlaying = false;
       _publishQueueSnapshot();
     }
   }
@@ -826,9 +855,13 @@ class SaturnConnectService extends ChangeNotifier {
           await handler.skipToPrevious();
           break;
         case 'seek':
-          final posMs = (cmd['positionMs'] as num?)?.toInt() ?? 0;
-          await handler.seek(Duration(milliseconds: posMs.clamp(0, 86400000)));
-          break;
+          final posMs = ((cmd['positionMs'] as num?)?.toInt() ?? 0).clamp(
+            0,
+            86400000,
+          );
+          await handler.seek(Duration(milliseconds: posMs));
+          _publishPlaybackSnapshot(overridePositionMs: posMs);
+          return;
         case 'set_volume':
           final vol = ((cmd['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0);
           settings.playerVolume = vol;

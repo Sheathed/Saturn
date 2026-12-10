@@ -1268,7 +1268,7 @@ impl HttpMediaSource {
 
             let resp = match req.call() {
                 Ok(r) => r,
-                Err(e) if attempt == 0 => continue,
+                Err(_) if attempt == 0 => continue,
                 Err(e) => {
                     return Err(io::Error::new(
                         io::ErrorKind::ConnectionAborted,

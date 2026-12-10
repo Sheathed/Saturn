@@ -27,6 +27,7 @@ import 'audio_engine/saturn_audio_engine.dart';
 import 'audio_engine/saturn_playlist_player.dart';
 import 'saturn_audio_models.dart';
 export 'saturn_audio_models.dart';
+import 'saturn_connect_service.dart';
 
 import '../api/cache.dart';
 import '../api/download.dart';
@@ -395,9 +396,14 @@ class AudioPlayerHandler {
     }
   }
 
-  /// Position within the current song. For live radio with a known start this
-  /// follows the stream's playout clock, otherwise from the player.
+  /// Position within the current song. Follows the active remote Saturn Connect
+  /// output device when mirroring, the live radio playout clock for radio, or
+  /// the local player otherwise.
   Duration get syncedPosition {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      return connect.remoteEstimatedPosition;
+    }
     final start = _radioSongStart;
     if (!isRadio) return _player.position;
     if (start == null) return Duration.zero;
@@ -1513,7 +1519,61 @@ class AudioPlayerHandler {
     );
   }
 
+  /// Mirrors the active remote Saturn Connect output device's playback state
+  /// directly onto this handler so the player UI stays live-synced without
+  /// playing audio locally.
+  void applyRemoteConnectState({
+    required bool playing,
+    required bool buffering,
+    required Duration position,
+    required double speed,
+    required AudioServiceShuffleMode shuffleMode,
+    required AudioServiceRepeatMode repeatMode,
+    required int queueIndex,
+    MediaItem? currentItem,
+  }) {
+    if (currentQueue.isNotEmpty &&
+        queueIndex >= 0 &&
+        queueIndex < currentQueue.length) {
+      currentIndex = queueIndex;
+      final qItem = currentQueue[queueIndex];
+      if (currentItem == null || currentItem.id == qItem.id) {
+        if (mediaItem.value?.id != qItem.id) {
+          _publishMediaItem(qItem);
+        }
+      } else if (mediaItem.value?.id != currentItem.id) {
+        _publishMediaItem(currentItem);
+      }
+    } else if (currentItem != null && mediaItem.value?.id != currentItem.id) {
+      _publishMediaItem(currentItem);
+    }
+
+    _shuffleModeEnabled = shuffleMode != AudioServiceShuffleMode.none;
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: playing,
+        processingState: buffering
+            ? AudioProcessingState.buffering
+            : AudioProcessingState.ready,
+        updatePosition: position,
+        bufferedPosition: position,
+        speed: speed,
+        shuffleMode: shuffleMode,
+        repeatMode: repeatMode,
+        queueIndex: currentQueue.isNotEmpty
+            ? queueIndex.clamp(0, currentQueue.length - 1)
+            : queueIndex,
+      ),
+    );
+  }
+
   Future<void> play() async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(playing: true);
+      connect.sendRemoteCommand({'kind': 'play'});
+      return;
+    }
     Logger.root.info('AudioService: play callback received');
     // A cold Android media-resumption callback can arrive while _init is still
     // waiting for app settings and the proxy. Do not touch the late player
@@ -1683,6 +1743,12 @@ class AudioPlayerHandler {
   }
 
   Future<void> pause() async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(playing: false);
+      connect.sendRemoteCommand({'kind': 'pause'});
+      return;
+    }
     final isRadioActive = isRadioItem(mediaItem.value) || isRadio;
     _playbackRequested = false;
     _currentTrackPauseCount++;
@@ -1906,6 +1972,11 @@ class AudioPlayerHandler {
   }
 
   Future<void> removeQueueItemAt(int index) async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.sendRemoteCommand({'kind': 'queue_remove', 'index': index});
+      return;
+    }
     if (index < 0 || index >= currentQueue.length) return;
     _rearranging = true;
     try {
@@ -1941,6 +2012,15 @@ class AudioPlayerHandler {
   }
 
   Future<void> moveQueueItem(int oldIndex, int newIndex) async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.sendRemoteCommand({
+        'kind': 'queue_move',
+        'oldIndex': oldIndex,
+        'newIndex': newIndex,
+      });
+      return;
+    }
     if (oldIndex < 0 || oldIndex >= currentQueue.length) return;
     if (newIndex < 0 || newIndex >= currentQueue.length) return;
     _rearranging = true;
@@ -1971,6 +2051,11 @@ class AudioPlayerHandler {
   }
 
   Future<void> skipToNext() async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.sendRemoteCommand({'kind': 'next'});
+      return;
+    }
     if (currentQueue.isEmpty) return;
     final nextIndex = currentIndex + 1;
     if (nextIndex < currentQueue.length &&
@@ -2014,6 +2099,11 @@ class AudioPlayerHandler {
   }
 
   Future<void> skipToPrevious() async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.sendRemoteCommand({'kind': 'previous'});
+      return;
+    }
     if (currentQueue.isEmpty) return;
     if (_player.position.inSeconds > 5 &&
         _player.processingState != AudioProcessingState.idle) {
@@ -2047,6 +2137,12 @@ class AudioPlayerHandler {
   }
 
   Future<void> skipToQueueItem(int index) async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(currentIndex: index, positionMs: 0);
+      connect.sendRemoteCommand({'kind': 'jump_to_index', 'index': index});
+      return;
+    }
     if (index < 0 || index >= currentQueue.length) return;
     if (index == currentIndex &&
         (_player.processingState == AudioProcessingState.completed ||
@@ -2069,6 +2165,15 @@ class AudioPlayerHandler {
   }
 
   Future<void> seek(Duration position) async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(positionMs: position.inMilliseconds);
+      connect.sendRemoteCommand({
+        'kind': 'seek',
+        'positionMs': position.inMilliseconds,
+      });
+      return;
+    }
     _currentTrackSeekCount++;
     // After the queue ended (or a stop) the native player is idle and would
     // silently ignore seek(). Reload the selected track at that position.
@@ -2089,6 +2194,17 @@ class AudioPlayerHandler {
   }
 
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      final modeStr = switch (repeatMode) {
+        AudioServiceRepeatMode.one => 'one',
+        AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => 'all',
+        AudioServiceRepeatMode.none => 'none',
+      };
+      connect.optimisticRemotePlayback(repeatMode: modeStr);
+      connect.sendRemoteCommand({'kind': 'set_repeat', 'mode': modeStr});
+      return;
+    }
     playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
     // The window is only ever a few tracks long, so wrapping at the end of the
     // queue is handled by skipToNext rather than by the native loop mode.
@@ -2098,6 +2214,13 @@ class AudioPlayerHandler {
   }
 
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      final enabled = shuffleMode == AudioServiceShuffleMode.all;
+      connect.optimisticRemotePlayback(shuffle: enabled);
+      connect.sendRemoteCommand({'kind': 'set_shuffle', 'enabled': enabled});
+      return;
+    }
     _shuffleModeEnabled = shuffleMode == AudioServiceShuffleMode.all;
     if (_shuffleModeEnabled &&
         (queueSource?.source == 'playlist_page' ||

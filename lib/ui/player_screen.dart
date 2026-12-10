@@ -2574,51 +2574,70 @@ class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<double>(
-      stream: _handler.player.volumeStream,
-      initialData: _handler.player.volume,
-      builder: (context, snapshot) {
-        final volume = (snapshot.data ?? _handler.player.volume)
-            .clamp(0.0, 1.0)
-            .toDouble();
-        if (volume > 0) _lastVolume = volume;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: volume == 0 ? 'Unmute'.i18n : 'Mute'.i18n,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 34),
-              onPressed: () =>
-                  _handler.player.setVolume(volume == 0 ? _lastVolume : 0),
-              icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up),
-            ),
-            SizedBox(
-              width: 200,
-              child: Slider(
-                value: volume,
-                onChanged: (value) => _handler.player.setVolume(value),
-              ),
-            ),
-            SizedBox(
-              width: 64,
-              child: Padding(
-                // Align the text's visible edge with the slider track, whose
-                // painted track is inset inside its hit target.
-                padding: const EdgeInsets.only(right: 24),
-                child: Text(
-                  '${(volume * 100).round()}%',
-                  maxLines: 1,
-                  softWrap: false,
-                  textAlign: TextAlign.end,
-                  style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()],
+    final connect = SaturnConnectService.instance;
+    return ListenableBuilder(
+      listenable: connect,
+      builder: (context, _) {
+        final isRemote = connect.isControllingRemoteDevice;
+        return StreamBuilder<double>(
+          stream: _handler.player.volumeStream,
+          initialData: _handler.player.volume,
+          builder: (context, snapshot) {
+            final volume = (isRemote
+                    ? connect.remotePlayback.volume
+                    : (snapshot.data ?? _handler.player.volume))
+                .clamp(0.0, 1.0)
+                .toDouble();
+            if (volume > 0) _lastVolume = volume;
+            void setVol(double v) {
+              if (isRemote) {
+                connect.sendRemoteVolume(v);
+              } else {
+                _handler.player.setVolume(v);
+              }
+            }
+
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: volume == 0 ? 'Unmute'.i18n : 'Mute'.i18n,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 34,
+                  ),
+                  onPressed: () => setVol(volume == 0 ? _lastVolume : 0),
+                  icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up),
+                ),
+                SizedBox(
+                  width: 200,
+                  child: Slider(
+                    value: volume,
+                    onChanged: setVol,
                   ),
                 ),
-              ),
-            ),
-          ],
+                SizedBox(
+                  width: 64,
+                  child: Padding(
+                    // Align the text's visible edge with the slider track, whose
+                    // painted track is inset inside its hit target.
+                    padding: const EdgeInsets.only(right: 24),
+                    child: Text(
+                      '${(volume * 100).round()}%',
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -3882,7 +3901,7 @@ class _SeekBarState extends State<SeekBar> {
       }
       return p;
     }
-    double p = audioHandler.player.position.inMilliseconds.toDouble();
+    double p = audioHandler.syncedPosition.inMilliseconds.toDouble();
     if (p > duration) return duration;
     return p;
   }

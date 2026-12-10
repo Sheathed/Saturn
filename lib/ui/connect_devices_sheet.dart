@@ -77,10 +77,6 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
       listenable: connect,
       builder: (context, _) {
         final onlineDevices = connect.onlineAudioDevices;
-        final active = connect.activeDevice;
-        final pb = connect.remotePlayback;
-        final remoteTrackTitle = pb.currentTrack?['title']?.toString();
-        final remoteTrackArtist = pb.currentTrack?['artist']?.toString();
 
         return SafeArea(
           child: Padding(
@@ -121,79 +117,6 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
                     ),
                   ],
                 ),
-
-                if (connect.isPlayingOnAnotherDevice && active != null) ...[
-                  const SizedBox(height: 12),
-                  Card(
-                    color: cs.primaryContainer.withValues(alpha: 0.45),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _platformIcon(active.platform),
-                            color: cs.primary,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  remoteTrackTitle ?? 'Playing on ${active.name}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                Text(
-                                  remoteTrackArtist?.isNotEmpty == true
-                                      ? '$remoteTrackArtist · ${active.name}'
-                                      : active.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Previous',
-                            icon: const Icon(Icons.skip_previous_rounded),
-                            onPressed: () =>
-                                connect.sendRemoteCommand({'kind': 'previous'}),
-                          ),
-                          IconButton(
-                            tooltip: pb.playing ? 'Pause' : 'Play',
-                            icon: Icon(
-                              pb.playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                            ),
-                            onPressed: () => connect.sendRemoteCommand(
-                              {'kind': 'toggle_play_pause'},
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Next',
-                            icon: const Icon(Icons.skip_next_rounded),
-                            onPressed: () =>
-                                connect.sendRemoteCommand({'kind': 'next'}),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
 
                 const SizedBox(height: 14),
                 Text(

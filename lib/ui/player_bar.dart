@@ -13,6 +13,7 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../platform/platform_manager.dart';
 import '../service/audio_service.dart';
+import '../service/saturn_connect_service.dart';
 import '../router/app_router.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
@@ -62,9 +63,7 @@ class PlayerBarState extends State<PlayerBar> {
     if (audioHandler.isRadio && !audioHandler.hasRadioClock) {
       return 0.0;
     }
-    final pos = audioHandler.isRadio
-        ? audioHandler.syncedPosition
-        : audioHandler.player.position;
+    final pos = audioHandler.syncedPosition;
     return (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
   }
 
@@ -522,7 +521,7 @@ class PlayerBarState extends State<PlayerBar> {
                                           ),
                                           builder: (context) {
                                             final pos = _formatPosition(
-                                              audioHandler.player.position,
+                                              audioHandler.syncedPosition,
                                             );
                                             final dur =
                                                 audioHandler.effectiveDuration;
@@ -1096,63 +1095,77 @@ class DesktopVolumeControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = GetIt.I<AudioPlayerHandler>().player;
-    return StreamBuilder<double>(
-      stream: player.volumeStream,
-      initialData: player.volume,
-      builder: (context, snapshot) {
-        final volume = (snapshot.data ?? 1.0).clamp(0.0, 1.0);
-        return SizedBox(
-          width: 230,
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: volume == 0 ? 'Unmute' : 'Mute',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 28,
-                  height: 28,
-                ),
-                icon: Icon(
-                  volume == 0 ? Icons.volume_off : Icons.volume_up,
-                  size: 21,
-                ),
-                onPressed: () {
-                  player.setVolume(volume == 0 ? 1 : 0);
-                },
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 2,
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 5,
+    final connect = SaturnConnectService.instance;
+    return ListenableBuilder(
+      listenable: connect,
+      builder: (context, _) {
+        final isRemote = connect.isControllingRemoteDevice;
+        return StreamBuilder<double>(
+          stream: player.volumeStream,
+          initialData: player.volume,
+          builder: (context, snapshot) {
+            final volume = (isRemote
+                    ? connect.remotePlayback.volume
+                    : (snapshot.data ?? 1.0))
+                .clamp(0.0, 1.0);
+            void setVol(double v) {
+              if (isRemote) {
+                connect.sendRemoteVolume(v);
+              } else {
+                player.setVolume(v);
+              }
+            }
+
+            return SizedBox(
+              width: 230,
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: volume == 0 ? 'Unmute' : 'Mute',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
                     ),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 10,
+                    icon: Icon(
+                      volume == 0 ? Icons.volume_off : Icons.volume_up,
+                      size: 21,
+                    ),
+                    onPressed: () => setVol(volume == 0 ? 1 : 0),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2,
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 5,
+                        ),
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 10,
+                        ),
+                      ),
+                      child: Slider(
+                        value: volume,
+                        onChanged: setVol,
+                      ),
                     ),
                   ),
-                  child: Slider(
-                    value: volume,
-                    onChanged: (value) {
-                      player.setVolume(value);
-                    },
+                  SizedBox(
+                    width: 42,
+                    child: Text(
+                      '${(volume * 100).round()}%',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              SizedBox(
-                width: 42,
-                child: Text(
-                  '${(volume * 100).round()}%',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );

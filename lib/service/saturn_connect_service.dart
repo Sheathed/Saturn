@@ -50,6 +50,7 @@ class ConnectDeviceInfo {
 class ConnectPlaybackState {
   final String? activeDeviceId;
   final bool playing;
+  final bool buffering;
   final int positionMs;
   final int serverTimestampMs;
   final int? pausedAtServerMs;
@@ -64,6 +65,7 @@ class ConnectPlaybackState {
   const ConnectPlaybackState({
     this.activeDeviceId,
     this.playing = false,
+    this.buffering = false,
     this.positionMs = 0,
     this.serverTimestampMs = 0,
     this.pausedAtServerMs,
@@ -76,10 +78,41 @@ class ConnectPlaybackState {
     this.currentTrack,
   });
 
+  ConnectPlaybackState copyWith({
+    String? activeDeviceId,
+    bool? playing,
+    bool? buffering,
+    int? positionMs,
+    int? serverTimestampMs,
+    int? pausedAtServerMs,
+    double? speed,
+    double? volume,
+    bool? shuffle,
+    String? repeatMode,
+    int? currentIndex,
+    int? queueRev,
+    Map<String, dynamic>? currentTrack,
+  }) => ConnectPlaybackState(
+    activeDeviceId: activeDeviceId ?? this.activeDeviceId,
+    playing: playing ?? this.playing,
+    buffering: buffering ?? this.buffering,
+    positionMs: positionMs ?? this.positionMs,
+    serverTimestampMs: serverTimestampMs ?? this.serverTimestampMs,
+    pausedAtServerMs: pausedAtServerMs ?? this.pausedAtServerMs,
+    speed: speed ?? this.speed,
+    volume: volume ?? this.volume,
+    shuffle: shuffle ?? this.shuffle,
+    repeatMode: repeatMode ?? this.repeatMode,
+    currentIndex: currentIndex ?? this.currentIndex,
+    queueRev: queueRev ?? this.queueRev,
+    currentTrack: currentTrack ?? this.currentTrack,
+  );
+
   factory ConnectPlaybackState.fromJson(Map<String, dynamic> json) =>
       ConnectPlaybackState(
         activeDeviceId: json['activeDeviceId']?.toString(),
         playing: json['playing'] == true,
+        buffering: json['buffering'] == true,
         positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
         serverTimestampMs: (json['serverTimestampMs'] as num?)?.toInt() ?? 0,
         pausedAtServerMs: (json['pausedAtServerMs'] as num?)?.toInt(),
@@ -164,6 +197,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _clockSyncTimer;
   Timer? _playbackPublishDebounce;
   Timer? _settingsPushDebounce;
+  Timer? _remoteVolumeDebounce;
   StreamSubscription? _playbackSub;
   StreamSubscription? _playingSub;
   StreamSubscription? _mediaItemSub;
@@ -227,6 +261,71 @@ class SaturnConnectService extends ChangeNotifier {
       _remotePlayback.activeDeviceId != null &&
       _remotePlayback.activeDeviceId != deviceId &&
       _remotePlayback.playing;
+
+  /// True when another online Saturn Connect device is the active output device
+  /// and this device's player UI should mirror & control it (Spotify Connect style).
+  bool get isControllingRemoteDevice =>
+      isSignedIn &&
+      _connected &&
+      !_isLocallyActive &&
+      _remotePlayback.activeDeviceId != null &&
+      _remotePlayback.activeDeviceId != deviceId &&
+      (activeDevice?.online == true);
+
+  /// Latency-compensated live playback position of the active remote device.
+  Duration get remoteEstimatedPosition {
+    var ms = _remotePlayback.positionMs;
+    if (_remotePlayback.playing &&
+        !_remotePlayback.buffering &&
+        _remotePlayback.serverTimestampMs > 0) {
+      final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+      final elapsed = ((serverNow - _remotePlayback.serverTimestampMs) *
+              _remotePlayback.speed)
+          .round();
+      if (elapsed > 0 && elapsed < 3600000) {
+        ms += elapsed;
+      }
+    }
+    final durMs =
+        (_remotePlayback.currentTrack?['durationMs'] as num?)?.toInt() ?? 0;
+    if (durMs > 0 && ms > durMs) ms = durMs;
+    if (ms < 0) ms = 0;
+    return Duration(milliseconds: ms);
+  }
+
+  /// Optimistically updates mirrored remote playback state for instant UI feedback.
+  void optimisticRemotePlayback({
+    bool? playing,
+    int? positionMs,
+    bool? shuffle,
+    String? repeatMode,
+    int? currentIndex,
+  }) {
+    if (!isControllingRemoteDevice) return;
+    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+    _remotePlayback = _remotePlayback.copyWith(
+      playing: playing,
+      positionMs: positionMs ?? remoteEstimatedPosition.inMilliseconds,
+      serverTimestampMs: serverNow,
+      shuffle: shuffle,
+      repeatMode: repeatMode,
+      currentIndex: currentIndex,
+    );
+    _syncRemotePlaybackToHandler();
+    notifyListeners();
+  }
+
+  /// Sends a volume change to the active remote output device with smooth debouncing.
+  void sendRemoteVolume(double volume) {
+    if (!isControllingRemoteDevice) return;
+    final clamped = volume.clamp(0.0, 1.0);
+    _remotePlayback = _remotePlayback.copyWith(volume: clamped);
+    notifyListeners();
+    _remoteVolumeDebounce?.cancel();
+    _remoteVolumeDebounce = Timer(const Duration(milliseconds: 50), () {
+      sendRemoteCommand({'kind': 'set_volume', 'volume': clamped});
+    });
+  }
 
   String get currentPlatformName {
     if (kIsWeb) return 'web';
@@ -476,6 +575,8 @@ class SaturnConnectService extends ChangeNotifier {
     _playbackPublishDebounce = null;
     _settingsPushDebounce?.cancel();
     _settingsPushDebounce = null;
+    _remoteVolumeDebounce?.cancel();
+    _remoteVolumeDebounce = null;
     _detachAudioListeners();
     await _ws?.close();
     _ws = null;
@@ -585,6 +686,17 @@ class SaturnConnectService extends ChangeNotifier {
 
   void transferPlaybackTo(String targetDeviceId, {bool startPlaying = true}) {
     if (!_connected) return;
+    final handler = _audioHandler;
+    // Always flush this device's full playback + queue snapshot to the server
+    // BEFORE transferring so the target device receives the entire queue and
+    // exact current position (not just a single fallback track).
+    if (handler != null &&
+        handler.queue.value.isNotEmpty &&
+        (isThisDeviceActive || _remotePlayback.activeDeviceId == null)) {
+      _isLocallyActive = true;
+      _publishPlaybackSnapshot(forcePublish: true);
+      _publishQueueSnapshot();
+    }
     _sendWs({
       'type': 'transfer',
       'targetDeviceId': targetDeviceId,
@@ -645,30 +757,46 @@ class SaturnConnectService extends ChangeNotifier {
           _remotePlayback = ConnectPlaybackState.fromJson(
             Map<String, dynamic>.from(msg['playback'] as Map),
           );
+          if (_remotePlayback.activeDeviceId != deviceId) {
+            _isLocallyActive = false;
+          }
         }
         // If this device is already playing locally when (re)connecting, publish right away.
         final isPlayingLocally =
-            _audioHandler?.playbackState.value.playing == true ||
             _audioHandler?.player.playing == true;
         if (isPlayingLocally) {
-          _publishPlaybackSnapshot();
+          _publishPlaybackSnapshot(forcePublish: true);
           _publishQueueSnapshot();
         } else if (msg['queue'] is Map || _remotePlayback.currentTrack != null) {
-          // Restore the active/last queue from other Connect devices in paused state.
+          // Restore the active/last queue from other Connect devices in paused state,
+          // and mirror live playback state if another online device is active.
           final qMap = msg['queue'] is Map
               ? Map<String, dynamic>.from(msg['queue'] as Map)
               : const <String, dynamic>{};
-          unawaited(_restoreRemoteQueueIfIdle(qMap, _remotePlayback));
+          unawaited(
+            _restoreRemoteQueueIfIdle(qMap, _remotePlayback).then((_) {
+              if (isControllingRemoteDevice) {
+                _syncRemotePlaybackToHandler();
+              }
+            }),
+          );
         }
         notifyListeners();
         break;
 
       case 'devices_update':
         if (msg['devices'] is List) {
+          final wasControllingRemote = isControllingRemoteDevice;
           _devices = (msg['devices'] as List)
               .whereType<Map>()
               .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
               .toList();
+          if (isControllingRemoteDevice) {
+            _syncRemotePlaybackToHandler();
+          } else if (wasControllingRemote) {
+            // Active remote device went offline; ensure mirrored player isn't stuck playing.
+            _stopRemoteMirrorPlayback();
+          }
           notifyListeners();
         }
         break;
@@ -680,6 +808,9 @@ class SaturnConnectService extends ChangeNotifier {
           );
           if (_remotePlayback.activeDeviceId != deviceId) {
             _isLocallyActive = false;
+            if (isControllingRemoteDevice) {
+              _syncRemotePlaybackToHandler();
+            }
           }
           notifyListeners();
         }
@@ -688,7 +819,13 @@ class SaturnConnectService extends ChangeNotifier {
       case 'queue_state':
         if (msg['queue'] is Map && !isThisDeviceActive) {
           final qMap = Map<String, dynamic>.from(msg['queue'] as Map);
-          unawaited(_restoreRemoteQueueIfIdle(qMap, _remotePlayback));
+          unawaited(
+            _restoreRemoteQueueIfIdle(qMap, _remotePlayback).then((_) {
+              if (isControllingRemoteDevice) {
+                _syncRemotePlaybackToHandler();
+              }
+            }),
+          );
         }
         break;
 
@@ -839,6 +976,7 @@ class SaturnConnectService extends ChangeNotifier {
   void _publishPlaybackSnapshot({
     int? overridePositionMs,
     bool? overridePlaying,
+    bool forcePublish = false,
   }) {
     if (!_connected || _applyingRemoteTransfer) return;
     final handler = _audioHandler;
@@ -853,14 +991,13 @@ class SaturnConnectService extends ChangeNotifier {
     final queue = handler.queue.value;
     final queueCleared = !playing && !buffering && item == null && queue.isEmpty;
 
+    var justClaimedActive = false;
     if (playing || buffering) {
-      final wasLocallyActive = _isLocallyActive;
-      _isLocallyActive = true;
-      if (!wasLocallyActive) {
-        // Also send the current queue right away when claiming active playback
-        _publishQueueSnapshot();
+      if (!_isLocallyActive) {
+        _isLocallyActive = true;
+        justClaimedActive = true;
       }
-    } else if (!isThisDeviceActive) {
+    } else if (!isThisDeviceActive && !forcePublish) {
       return;
     }
 
@@ -886,6 +1023,8 @@ class SaturnConnectService extends ChangeNotifier {
       unawaited(_readMobileSystemVolume());
     }
 
+    // Send playback_update FIRST so the server marks this device as activeDeviceId
+    // before queue_update arrives (otherwise hub.ts drops queue_update from non-active devices).
     _sendWs({
       'type': 'playback_update',
       'snapshot': {
@@ -907,6 +1046,10 @@ class SaturnConnectService extends ChangeNotifier {
         'currentTrack': item != null ? _mediaItemToWire(item) : null,
       },
     });
+
+    if (justClaimedActive) {
+      _publishQueueSnapshot();
+    }
 
     if (queueCleared) {
       _isLocallyActive = false;
@@ -1089,13 +1232,86 @@ class SaturnConnectService extends ChangeNotifier {
     return localIdx == targetIdx;
   }
 
+  MediaItem? _trackWireToMediaItem(Map<String, dynamic>? raw) {
+    if (raw == null) return null;
+    final id = raw['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    final art = raw['artUrl']?.toString();
+    return Track(
+      id: id,
+      platformId: raw['platformId']?.toString() ?? 'deezer',
+      title: raw['title']?.toString() ?? 'Unknown',
+      artists: [Artist(name: raw['artist']?.toString() ?? '')],
+      album: raw['album'] != null ? Album(title: raw['album'].toString()) : null,
+      albumArt: art != null && art.isNotEmpty
+          ? ImageDetails(fullUrl: art, thumbUrl: art)
+          : null,
+      duration: raw['durationMs'] != null
+          ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
+          : null,
+    ).toMediaItem();
+  }
+
+  void _syncRemotePlaybackToHandler() {
+    final handler = _audioHandler;
+    if (handler == null || !isControllingRemoteDevice) return;
+    if (handler.player.playing) return;
+
+    final pb = _remotePlayback;
+    final repeatMode = switch (pb.repeatMode) {
+      'one' => AudioServiceRepeatMode.one,
+      'all' => AudioServiceRepeatMode.all,
+      _ => AudioServiceRepeatMode.none,
+    };
+    final shuffleMode = pb.shuffle
+        ? AudioServiceShuffleMode.all
+        : AudioServiceShuffleMode.none;
+
+    final remoteItem = _trackWireToMediaItem(pb.currentTrack);
+    _applyingRemoteTransfer = true;
+    try {
+      handler.applyRemoteConnectState(
+        playing: pb.playing,
+        buffering: pb.buffering,
+        position: remoteEstimatedPosition,
+        speed: pb.speed,
+        shuffleMode: shuffleMode,
+        repeatMode: repeatMode,
+        queueIndex: pb.currentIndex,
+        currentItem: remoteItem,
+      );
+    } finally {
+      _applyingRemoteTransfer = false;
+    }
+  }
+
+  void _stopRemoteMirrorPlayback() {
+    final handler = _audioHandler;
+    if (handler == null || handler.player.playing) return;
+    if (!handler.playbackState.value.playing) return;
+    _applyingRemoteTransfer = true;
+    try {
+      handler.applyRemoteConnectState(
+        playing: false,
+        buffering: false,
+        position: remoteEstimatedPosition,
+        speed: _remotePlayback.speed,
+        shuffleMode: handler.playbackState.value.shuffleMode,
+        repeatMode: handler.playbackState.value.repeatMode,
+        queueIndex: handler.playbackState.value.queueIndex ?? 0,
+      );
+    } finally {
+      _applyingRemoteTransfer = false;
+    }
+  }
+
   Future<void> _restoreRemoteQueueIfIdle(
     Map<String, dynamic> qMap,
     ConnectPlaybackState pb,
   ) async {
     final handler = _audioHandler;
     if (handler == null || _applyingRemoteTransfer) return;
-    if (handler.playbackState.value.playing || handler.player.playing) return;
+    if (handler.player.playing) return;
 
     final tracks = _tracksFromWire(qMap, pb.currentTrack);
     if (tracks.isEmpty) return;

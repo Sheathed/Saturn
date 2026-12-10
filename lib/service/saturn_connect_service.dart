@@ -732,14 +732,50 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
+  Map<String, dynamic>? _queueSourceToWire(QueueSource? qs) {
+    if (qs == null) return null;
+    if ((qs.text == null || qs.text!.isEmpty) &&
+        (qs.source == null || qs.source!.isEmpty)) {
+      return null;
+    }
+    return {
+      if (qs.source != null) 'source': qs.source,
+      if (qs.id != null) 'id': qs.id,
+      if (qs.text != null) 'text': qs.text,
+    };
+  }
+
+  QueueSource _queueSourceFromWire(dynamic raw, QueueSource? fallback) {
+    if (raw is Map) {
+      final src = raw['source']?.toString();
+      final id = raw['id']?.toString();
+      final text = raw['text']?.toString();
+      if ((text != null && text.isNotEmpty) ||
+          (src != null && src.isNotEmpty)) {
+        return QueueSource(source: src, id: id, text: text);
+      }
+    }
+    if (fallback != null &&
+        ((fallback.text?.isNotEmpty ?? false) ||
+            (fallback.source?.isNotEmpty ?? false))) {
+      return fallback;
+    }
+    return QueueSource(source: 'queue', id: 'queue', text: '');
+  }
+
   /// Sends a full new queue + start index to the currently active remote output
   /// device so selecting a track/album/playlist on a controller plays on the
   /// destination device instead of locally.
-  void sendRemotePlayQueue(List<MediaItem> items, int index) {
+  void sendRemotePlayQueue(
+    List<MediaItem> items,
+    int index, {
+    QueueSource? queueSource,
+  }) {
     if (!isControllingRemoteDevice || items.isEmpty) return;
     final clampedIndex = index.clamp(0, items.length - 1);
     final wireItems = items.take(250).map(_mediaItemToWire).toList();
     final safeIdx = clampedIndex.clamp(0, wireItems.length - 1);
+    final wireSource = _queueSourceToWire(queueSource);
     optimisticRemotePlayback(
       playing: true,
       positionMs: 0,
@@ -750,6 +786,7 @@ class SaturnConnectService extends ChangeNotifier {
       'kind': 'play_queue',
       'index': safeIdx,
       'items': wireItems,
+      if (wireSource != null) 'queueSource': wireSource,
       'startPlaying': true,
     });
   }
@@ -1159,12 +1196,14 @@ class SaturnConnectService extends ChangeNotifier {
         ? stateQueueIdx
         : (activeId != null ? items.indexWhere((i) => i.id == activeId) : 0);
 
+    final wireSource = _queueSourceToWire(handler.queueSource);
     _sendWs({
       'type': 'queue_update',
       'queue': {
         'queueRev': _queueRev,
         'currentIndex': idx < 0 ? 0 : idx,
         'items': items.take(250).map(_mediaItemToWire).toList(),
+        if (wireSource != null) 'queueSource': wireSource,
       },
     });
   }
@@ -1247,15 +1286,16 @@ class SaturnConnectService extends ChangeNotifier {
           final rawIdx = (cmd['index'] as num?)?.toInt() ?? 0;
           final targetIdx = rawIdx.clamp(0, tracks.length - 1);
           final targetTrackId = tracks[targetIdx].id!;
+          final remoteSource = _queueSourceFromWire(
+            cmd['queueSource'],
+            handler.queueSource,
+          );
           _isLocallyActive = true;
           await handler.playFromTrackList(
             tracks,
             targetTrackId,
-            QueueSource(
-              source: 'connect',
-              id: 'remote_queue_${DateTime.now().millisecondsSinceEpoch}',
-              text: 'Saturn Connect',
-            ),
+            remoteSource,
+            fromConnect: true,
           );
           _publishPlaybackSnapshot(forcePublish: true);
           _publishQueueSnapshot();
@@ -1434,12 +1474,16 @@ class SaturnConnectService extends ChangeNotifier {
     if (_matchesLocalQueue(handler, tracks, targetIdx)) return;
 
     final posMs = pb.positionMs > 0 ? pb.positionMs : 0;
+    final restoredSource = _queueSourceFromWire(
+      qMap['queueSource'],
+      handler.queueSource,
+    );
     _applyingRemoteTransfer = true;
     try {
       await handler.restoreQueueFromTrackList(
         tracks,
         targetIdx,
-        QueueSource(source: 'connect', id: 'restore', text: 'Saturn Connect'),
+        restoredSource,
         position: Duration(milliseconds: posMs),
       );
     } catch (e) {
@@ -1488,16 +1532,16 @@ class SaturnConnectService extends ChangeNotifier {
         }
       }
 
-      final transferSource = QueueSource(
-        source: 'connect',
-        id: 'transfer_${DateTime.now().millisecondsSinceEpoch}',
-        text: 'Saturn Connect',
+      final transferSource = _queueSourceFromWire(
+        qMap['queueSource'],
+        handler.queueSource,
       );
       if (startPlaying) {
         await handler.playFromTrackList(
           tracks,
           targetTrackId,
           transferSource,
+          fromConnect: true,
         );
         if (seekMs > 500) {
           await handler.seek(Duration(milliseconds: seekMs));

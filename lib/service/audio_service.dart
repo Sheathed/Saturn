@@ -2460,6 +2460,12 @@ class AudioPlayerHandler {
 
   /// Broadcasts the current state to all clients.
   Future<void> _broadcastState(SaturnPlayerEvent event) async {
+    // While mirroring another active Saturn Connect output device, do not let
+    // the paused local player's periodic events overwrite mirrored remote state.
+    if (SaturnConnectService.instance.isControllingRemoteDevice &&
+        !_player.playing) {
+      return;
+    }
     final keepAlive = _recoveringPlayerError && _playbackRequested;
     final playing = _player.playing || keepAlive;
 
@@ -3635,17 +3641,21 @@ class AudioPlayerHandler {
     List<MediaItem> newQueue,
     int index, {
     int? sourceItemsConsumed,
+    bool fromConnect = false,
   }) async {
     if (newQueue.isEmpty || index < 0 || index >= newQueue.length) return;
     final connect = SaturnConnectService.instance;
-    if (connect.isControllingRemoteDevice &&
-        newQueueSource.source != 'connect') {
+    if (connect.isControllingRemoteDevice && !fromConnect) {
       currentQueue = List<MediaItem>.from(newQueue);
       currentIndex = index;
       queueSource = newQueueSource;
       queue.add(List.unmodifiable(currentQueue));
       _publishMediaItem(currentQueue[index]);
-      connect.sendRemotePlayQueue(newQueue, index);
+      connect.sendRemotePlayQueue(
+        newQueue,
+        index,
+        queueSource: newQueueSource,
+      );
       return;
     }
     if (newQueueSource.source == 'radio') {
@@ -4852,8 +4862,9 @@ class AudioPlayerHandler {
   Future playFromTrackList(
     List<Track> tracks,
     String trackId,
-    QueueSource trackQueueSource,
-  ) async {
+    QueueSource trackQueueSource, {
+    bool fromConnect = false,
+  }) async {
     Track? liveTrack;
     for (final track in tracks) {
       if (track.id == trackId) {
@@ -4917,6 +4928,7 @@ class AudioPlayerHandler {
 
     // Check if queue is the same by comparing MediaItem IDs
     bool isSameQueue =
+        !fromConnect &&
         queueSource?.id != null &&
         trackQueueSource.id == queueSource!.id &&
         trackQueue.length == currentQueue.length &&
@@ -4935,6 +4947,7 @@ class AudioPlayerHandler {
         trackQueue,
         trackQueue.indexWhere((m) => m.id == trackId),
         sourceItemsConsumed: tracks.length,
+        fromConnect: fromConnect,
       );
     }
   }

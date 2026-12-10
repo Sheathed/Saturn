@@ -312,7 +312,17 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || !mounted) return;
+    if (!mounted) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // Stop the 30fps sync timer completely while backgrounded so the Dart VM
+      // doesn't wake up 30 times/sec with the screen off.
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      return;
+    }
+    if (state != AppLifecycleState.resumed) return;
     final handler = GetIt.I<AudioPlayerHandler>();
     final position = handler.isRadio
         ? handler.syncedPosition

@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:logging/logging.dart';
 
+import '../../utils/desktop_window_state.dart';
 import '../audio_engine/saturn_audio_core_ffi.dart';
 import 'discord_social_sdk_ffi.dart';
 import 'saturn_discord_presence.dart';
@@ -93,12 +94,13 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
       _client = client;
       _applicationId = appIdInt;
       _connected = true;
-      _callbackTimer?.cancel();
-      _callbackTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        try {
-          _sdk?.runCallbacks();
-        } catch (_) {}
-      });
+      DesktopWindowState.instance.renderingActive.removeListener(
+        _rescheduleCallbackTimer,
+      );
+      DesktopWindowState.instance.renderingActive.addListener(
+        _rescheduleCallbackTimer,
+      );
+      _rescheduleCallbackTimer();
       _log.info('Android Discord Social SDK initialized (appId=$appIdInt)');
       return true;
     } catch (e) {
@@ -108,6 +110,22 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
     }
   }
 
+  void _rescheduleCallbackTimer() {
+    _callbackTimer?.cancel();
+    if (!_connected || _sdk == null) return;
+    // Pump callbacks at 1s when foregrounded, 10s when backgrounded to save
+    // mobile battery (setActivity/clearActivity also pump immediately).
+    final interval =
+        DesktopWindowState.instance.isRenderingActive
+            ? const Duration(seconds: 1)
+            : const Duration(seconds: 10);
+    _callbackTimer = Timer.periodic(interval, (_) {
+      try {
+        _sdk?.runCallbacks();
+      } catch (_) {}
+    });
+  }
+
   @override
   Future<bool> setActivity(DiscordPresenceActivity activity) async {
     final sdk = _sdk;
@@ -115,6 +133,12 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
     if (!_connected || sdk == null || client == null) return false;
     try {
       sdk.updateActivity(client, _applicationId, activity);
+      sdk.runCallbacks();
+      Future<void>.delayed(const Duration(milliseconds: 250), () {
+        try {
+          _sdk?.runCallbacks();
+        } catch (_) {}
+      });
       return true;
     } catch (e) {
       _log.warning('Android Discord Social SDK setActivity failed: $e');
@@ -135,6 +159,9 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   @override
   Future<void> disconnect() async {
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _rescheduleCallbackTimer,
+    );
     _callbackTimer?.cancel();
     _callbackTimer = null;
     _connected = false;

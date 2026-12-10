@@ -2,6 +2,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../utils/app_config.dart';
 import '../utils/background_run.dart';
+import '../utils/desktop_window_state.dart';
 import '../utils/web_backend.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -2356,6 +2357,7 @@ class AudioPlayerHandler {
         prev.controls.length == nextState.controls.length &&
         prev.systemActions.length == nextState.systemActions.length &&
         (!nextState.playing ||
+            !DesktopWindowState.instance.isRenderingActive ||
             prev.bufferedPosition == nextState.bufferedPosition);
     if (!stateUnchanged) {
       playbackState.add(nextState);

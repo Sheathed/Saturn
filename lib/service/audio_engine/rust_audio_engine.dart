@@ -160,6 +160,13 @@ class RustAudioEngine implements SaturnAudioEngine {
     } else {
       // Screen-off / backgrounded / minimized: Rust handles audio, gapless,
       // and crossfade natively so Dart only needs a low-frequency heartbeat.
+      // On mobile while paused+backgrounded, OS controls arrive via push
+      // MethodChannel rather than FFI polling, so stop polling completely.
+      if (!active && (Platform.isAndroid || Platform.isIOS)) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+        return;
+      }
       desired = active
           ? const Duration(milliseconds: 1000)
           : const Duration(milliseconds: 2500);
@@ -211,9 +218,15 @@ class RustAudioEngine implements SaturnAudioEngine {
                           .round(),
                 )
             : _lastEmittedPosition;
+    final visible = DesktopWindowState.instance.isRenderingActive;
     final positionDiscontinuity =
-        (nextPos - expectedPos).abs() >= const Duration(milliseconds: 1200);
+        (nextPos - expectedPos).abs() >=
+        (visible
+            ? const Duration(milliseconds: 1200)
+            : const Duration(seconds: 5));
+    // Never trigger UI rebuilds for buffer progress while backgrounded/screen-off.
     final bufferedMoved =
+        visible &&
         (nextBuf - _lastEmittedBuffered).abs() >= const Duration(seconds: 2);
 
     final changed =

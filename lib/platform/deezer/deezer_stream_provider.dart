@@ -301,9 +301,7 @@ class DeezerStreamProvider extends StreamProvider {
     final isUploadedMp3 =
         streamTrackId.startsWith('-') || resolved.format == 'MP3_MISC';
     final isEncrypted =
-        !isUploadedMp3 &&
-        resolved.encrypted &&
-        !resolved.url.contains('/mobile/media/v1/url/');
+        resolved.encrypted && !resolved.url.contains('/mobile/media/v1/url/');
     final deezerKey =
         isEncrypted ? await DeezerDecryptor.getKey(streamTrackId) : null;
     final displayFormat =
@@ -443,15 +441,10 @@ class DeezerStreamProvider extends StreamProvider {
       }
     }
 
-    // User-uploaded "My MP3s" (negative IDs / MP3_MISC) and cipher=NONE
-    // responses are served unencrypted; catalog tracks use BF_CBC_STRIPE in
-    // 2048-byte chunks.
-    final isUploadedMp3 =
-        streamTrackId.startsWith('-') || resolved.format == 'MP3_MISC';
+    // Trust Deezer's returned cipher metadata (both catalog tracks and My MP3s
+    // served via /v1/get_url use BF_CBC_STRIPE unless cipher=NONE).
     final encrypted =
-        !isUploadedMp3 &&
-        resolved.encrypted &&
-        !url.contains('/mobile/media/v1/url/');
+        resolved.encrypted && !url.contains('/mobile/media/v1/url/');
     int deezerStart = startBytes;
     if (encrypted) {
       deezerStart = startBytes - (startBytes % 2048);
@@ -826,19 +819,14 @@ class DeezerStreamProvider extends StreamProvider {
               _ => <String>['MP3_128'],
             };
 
-      final requestedFormats = isUploadedTrack
-          ? <Map<String, String>>[
-              {'cipher': 'NONE', 'format': 'MP3_MISC'},
-              {'cipher': 'BF_CBC_STRIPE', 'format': 'MP3_MISC'},
-            ]
-          : formats
-              .map(
-                (format) => {
-                  'cipher': 'BF_CBC_STRIPE',
-                  'format': format,
-                },
-              )
-              .toList();
+      final requestedFormats = formats
+          .map(
+            (format) => {
+              'cipher': 'BF_CBC_STRIPE',
+              'format': format,
+            },
+          )
+          .toList();
 
       final payload = {
         'license_token': api.licenseToken,
@@ -885,8 +873,6 @@ class DeezerStreamProvider extends StreamProvider {
                     ?.toString()
                     .toUpperCase();
                 final encrypted =
-                    !isUploadedTrack &&
-                    format != 'MP3_MISC' &&
                     cipherType != 'NONE' &&
                     !url.contains('/mobile/media/v1/url/');
                 return (url: url, format: format, encrypted: encrypted);

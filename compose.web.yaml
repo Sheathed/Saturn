@@ -1,0 +1,27 @@
+# Self-built Saturn Web stack (no prebuilt container image is provided).
+#
+# SECURITY NOTICE:
+# Saturn Web does NOT include built-in multi-user authentication.
+# It binds to 127.0.0.1:8080 by default so it is only reachable from your host
+# or a local reverse proxy. Put it behind Authentik Forward Auth, Authelia,
+# Caddy/Traefik auth, or a private VPN (Tailscale/WireGuard) before exposing it.
+#
+# Usage:
+#   docker compose -f compose.web.yaml up -d --build
+
+services:
+  saturn-web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: saturn-web
+    restart: unless-stopped
+    ports:
+      # Loopback-only by default — put behind an authenticating reverse proxy
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./saturn_web_data:/data
+    environment:
+      - SATURN_PORT=8080
+      - SATURN_DATA_DIR=/data
+      - SATURN_WEB_DIR=/app/web

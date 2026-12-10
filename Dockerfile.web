@@ -1,0 +1,35 @@
+# Self-hosted Saturn Web (build locally — no prebuilt image is published).
+# IMPORTANT: Saturn Web is a single-instance personal web player with no
+# built-in user authentication. Always run it behind an authenticating reverse
+# proxy (e.g. Authentik Forward Auth, Authelia, Traefik, Caddy, or Tailscale)
+# and never expose port 8080 directly to the public internet.
+
+FROM ghcr.io/cirruslabs/flutter:stable AS web-builder
+WORKDIR /src
+COPY pubspec.yaml pubspec.lock ./
+RUN flutter pub get
+COPY . .
+RUN flutter build web --release
+
+FROM rust:1-bookworm AS server-builder
+WORKDIR /src/native/saturn_web_server
+COPY native/saturn_web_server/Cargo.toml native/saturn_web_server/Cargo.lock* ./
+COPY native/saturn_web_server/src ./src
+RUN cargo build --release
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+ENV SATURN_WEB_DIR=/app/web
+ENV SATURN_DATA_DIR=/data
+ENV SATURN_PORT=8080
+
+COPY --from=server-builder /src/native/saturn_web_server/target/release/saturn_web_server /usr/local/bin/saturn_web_server
+COPY --from=web-builder /src/build/web /app/web
+
+VOLUME ["/data"]
+EXPOSE 8080
+CMD ["/usr/local/bin/saturn_web_server"]

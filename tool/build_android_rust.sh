@@ -50,6 +50,7 @@ case "$(uname -s)" in
 esac
 
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
+SYSROOT="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot"
 if [[ ! -d "$TOOLCHAIN" ]]; then
   echo "ERROR: NDK LLVM toolchain not found at $TOOLCHAIN" >&2
   exit 1
@@ -102,10 +103,18 @@ build_abi() {
 
   (
     cd "$CRATE_DIR"
+    local sysroot_triple="$target"
+    if [[ "$abi" == "armeabi-v7a" ]]; then
+      sysroot_triple="arm-linux-androideabi"
+    fi
     export "CC_${target_env}=$TOOLCHAIN/${clang_prefix}-clang"
     export "CXX_${target_env}=$TOOLCHAIN/${clang_prefix}-clang++"
     export "AR_${target_env}=$TOOLCHAIN/llvm-ar"
     export "CARGO_TARGET_${target_upper}_LINKER=$TOOLCHAIN/${clang_prefix}-clang"
+    # Point bindgen (used by rquickjs-sys on Android) at the NDK sysroot instead of host /usr/include
+    local bindgen_args="--sysroot=$SYSROOT -I$SYSROOT/usr/include -I$SYSROOT/usr/include/$sysroot_triple"
+    export "BINDGEN_EXTRA_CLANG_ARGS_${target_env}=$bindgen_args"
+    export BINDGEN_EXTRA_CLANG_ARGS="$bindgen_args"
     # 16KB ELF page-size alignment for Android 15+ devices + static C++ runtime
     # for Oboe's C++ symbols (e.g. __cxa_pure_virtual) without needing libc++_shared.so
     export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_static -C link-arg=-lc++abi"

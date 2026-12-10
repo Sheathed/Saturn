@@ -230,9 +230,6 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:

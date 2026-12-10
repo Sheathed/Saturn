@@ -535,7 +535,8 @@ fn open_android_aaudio_stream(
         .open_stream()
         .map_err(|e| format!("Failed to open Android AAudio stream: {e:?}"))?;
 
-    let is_exclusive = stream.sharing_mode() == AudioSharingMode::Exclusive;
+    let is_exclusive =
+        stream.sharing_mode().ok() == Some(AudioSharingMode::Exclusive);
     Ok((stream, is_exclusive))
 }
 

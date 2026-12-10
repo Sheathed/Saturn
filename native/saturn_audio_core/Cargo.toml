@@ -47,6 +47,9 @@ souvlaki = "0.7"
 [target.'cfg(target_os = "macos")'.dependencies]
 souvlaki = "0.7"
 
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+rquickjs = { version = "0.9", features = ["array-buffer", "bindgen"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk = { version = "0.8", features = ["audio", "api-level-28"] }

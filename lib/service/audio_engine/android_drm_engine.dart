@@ -168,32 +168,23 @@ class AndroidMediaBridge {
     required int currentIndex,
   }) async {
     if (!Platform.isAndroid || queue.isEmpty) return;
-    // Send a 40-item window centered around currentIndex to keep Binder IPC fast
-    // while giving WearOS / Android Auto a rich browsable queue.
-    const maxWindow = 40;
     final clampedIndex = currentIndex.clamp(0, queue.length - 1);
-    final start = (clampedIndex - 10).clamp(
-      0,
-      (queue.length - maxWindow).clamp(0, queue.length),
-    );
-    final end = (start + maxWindow).clamp(0, queue.length);
-    final items = <Map<String, dynamic>>[];
-    for (int i = start; i < end; i++) {
-      final item = queue[i];
-      items.add({
-        'id': item.id,
-        'title': item.title,
-        'artist': item.artist ?? '',
-        'album': item.album ?? '',
-        'artUrl': item.artUri?.toString() ?? '',
-        'durationMs': item.duration?.inMilliseconds ?? 0,
-      });
-    }
+    final items = <Map<String, dynamic>>[
+      for (final item in queue)
+        {
+          'id': item.id,
+          'title': item.title,
+          'artist': item.artist ?? '',
+          'album': item.album ?? '',
+          'artUrl': item.artUri?.toString() ?? '',
+          'durationMs': item.duration?.inMilliseconds ?? 0,
+        },
+    ];
     try {
       await _channel.invokeMethod('updateQueue', {
         'items': items,
-        'currentIndex': clampedIndex - start,
-        'baseOffset': start,
+        'currentIndex': clampedIndex,
+        'baseOffset': 0,
       });
     } catch (_) {}
   }

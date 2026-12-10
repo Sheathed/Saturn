@@ -580,8 +580,8 @@ pub use linux_mpris::OsMediaControls;
 // Windows & macOS: souvlaki (SMTC / NowPlaying)
 // ============================================================================
 
-#[cfg(target_os = "windows")]
-enum SmtcCmd {
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+enum MediaControlCmd {
     SetMetadata {
         title: Option<String>,
         artist: Option<String>,
@@ -596,25 +596,17 @@ enum SmtcCmd {
     Shutdown,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub struct OsMediaControls {
-    tx: std::sync::mpsc::Sender<SmtcCmd>,
+    tx: std::sync::mpsc::Sender<MediaControlCmd>,
     events: Arc<Mutex<VecDeque<OsControlEvent>>>,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 impl Drop for OsMediaControls {
     fn drop(&mut self) {
-        let _ = self.tx.send(SmtcCmd::Shutdown);
+        let _ = self.tx.send(MediaControlCmd::Shutdown);
     }
-}
-
-#[cfg(target_os = "macos")]
-pub struct OsMediaControls {
-    controls: souvlaki::MediaControls,
-    events: Arc<Mutex<VecDeque<OsControlEvent>>>,
-    last_playing: Option<bool>,
-    last_playback_update: Option<std::time::Instant>,
 }
 
 #[cfg(target_os = "windows")]
@@ -666,26 +658,32 @@ fn find_process_hwnd() -> Option<*mut std::ffi::c_void> {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 impl OsMediaControls {
     pub fn new(dbus_name: &str, display_name: &str) -> Result<Self, String> {
-        let hwnd_addr = find_process_hwnd()
-            .ok_or_else(|| "Windows SMTC requires a visible top-level HWND".to_string())?
-            as usize;
+        #[cfg(target_os = "windows")]
+        let hwnd_addr: Option<usize> = Some(
+            find_process_hwnd()
+                .ok_or_else(|| "Windows SMTC requires a visible top-level HWND".to_string())?
+                as usize,
+        );
+        #[cfg(not(target_os = "windows"))]
+        let hwnd_addr: Option<usize> = None;
+
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let q = Arc::clone(&events);
         let dbus_owned = dbus_name.to_owned();
         let display_owned = display_name.to_owned();
-        let (tx, rx) = std::sync::mpsc::channel::<SmtcCmd>();
+        let (tx, rx) = std::sync::mpsc::channel::<MediaControlCmd>();
         let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
 
         std::thread::Builder::new()
-            .name("saturn-smtc".into())
+            .name("saturn-os-controls".into())
             .spawn(move || {
                 let config = souvlaki::PlatformConfig {
                     dbus_name: &dbus_owned,
                     display_name: &display_owned,
-                    hwnd: Some(hwnd_addr as *mut std::ffi::c_void),
+                    hwnd: hwnd_addr.map(|addr| addr as *mut std::ffi::c_void),
                 };
                 let mut controls = match souvlaki::MediaControls::new(config) {
                     Ok(c) => c,
@@ -745,14 +743,14 @@ impl OsMediaControls {
                 }
                 let _ = init_tx.send(Ok(()));
 
-                // Drain & coalesce burst SMTC commands off the Flutter UI thread.
+                // Drain & coalesce burst OS media control commands off the Flutter UI thread.
                 while let Ok(first) = rx.recv() {
                     let mut latest_meta = None;
                     let mut latest_pb = None;
                     let mut shutdown = false;
 
-                    let mut apply_cmd = |cmd: SmtcCmd| match cmd {
-                        SmtcCmd::SetMetadata {
+                    let mut apply_cmd = |cmd: MediaControlCmd| match cmd {
+                        MediaControlCmd::SetMetadata {
                             title,
                             artist,
                             album,
@@ -761,13 +759,13 @@ impl OsMediaControls {
                         } => {
                             latest_meta = Some((title, artist, album, cover_url, duration_ms));
                         }
-                        SmtcCmd::SetPlayback {
+                        MediaControlCmd::SetPlayback {
                             playing,
                             position_ms,
                         } => {
                             latest_pb = Some((playing, position_ms));
                         }
-                        SmtcCmd::Shutdown => {
+                        MediaControlCmd::Shutdown => {
                             shutdown = true;
                         }
                     };
@@ -805,12 +803,12 @@ impl OsMediaControls {
                     }
                 }
             })
-            .map_err(|e| format!("Failed to spawn Windows SMTC thread: {e}"))?;
+            .map_err(|e| format!("Failed to spawn OS media controls thread: {e}"))?;
 
         match init_rx.recv() {
             Ok(Ok(())) => Ok(Self { tx, events }),
             Ok(Err(e)) => Err(e),
-            Err(_) => Err("Windows SMTC worker exited during init".into()),
+            Err(_) => Err("OS media controls worker exited during init".into()),
         }
     }
 
@@ -822,7 +820,7 @@ impl OsMediaControls {
         cover_url: Option<&str>,
         duration_ms: u64,
     ) {
-        let _ = self.tx.send(SmtcCmd::SetMetadata {
+        let _ = self.tx.send(MediaControlCmd::SetMetadata {
             title: title.map(str::to_owned),
             artist: artist.map(str::to_owned),
             album: album.map(str::to_owned),
@@ -832,130 +830,10 @@ impl OsMediaControls {
     }
 
     pub fn set_playback(&mut self, playing: bool, position_ms: u64) {
-        let _ = self.tx.send(SmtcCmd::SetPlayback {
+        let _ = self.tx.send(MediaControlCmd::SetPlayback {
             playing,
             position_ms,
         });
-    }
-
-    pub fn set_shuffle_repeat_volume(&mut self, _shuffle: bool, _repeat_mode: u32, _volume: f64) {}
-
-    pub fn poll_event(&self) -> Option<OsControlEvent> {
-        self.events.lock().ok()?.pop_front()
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl OsMediaControls {
-    pub fn new(dbus_name: &str, display_name: &str) -> Result<Self, String> {
-        let config = souvlaki::PlatformConfig {
-            dbus_name,
-            display_name,
-            hwnd: None,
-        };
-        let mut controls = souvlaki::MediaControls::new(config)
-            .map_err(|e| format!("souvlaki init failed: {e:?}"))?;
-        let events = Arc::new(Mutex::new(VecDeque::new()));
-        let q = Arc::clone(&events);
-
-        controls
-            .attach(move |event: souvlaki::MediaControlEvent| {
-                let mapped = match event {
-                    souvlaki::MediaControlEvent::Play => Some(OsControlEvent {
-                        code: OsControlCode::Play,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::Pause => Some(OsControlEvent {
-                        code: OsControlCode::Pause,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::Toggle => Some(OsControlEvent {
-                        code: OsControlCode::Toggle,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::Stop => Some(OsControlEvent {
-                        code: OsControlCode::Stop,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::Next => Some(OsControlEvent {
-                        code: OsControlCode::Next,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::Previous => Some(OsControlEvent {
-                        code: OsControlCode::Previous,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::SetPosition(pos) => Some(OsControlEvent {
-                        code: OsControlCode::Seek,
-                        value: pos.0.as_millis() as i64,
-                    }),
-                    souvlaki::MediaControlEvent::Raise => Some(OsControlEvent {
-                        code: OsControlCode::RaiseWindow,
-                        value: 0,
-                    }),
-                    souvlaki::MediaControlEvent::Quit => Some(OsControlEvent {
-                        code: OsControlCode::Quit,
-                        value: 0,
-                    }),
-                    _ => None,
-                };
-                if let Some(ev) = mapped {
-                    if let Ok(mut guard) = q.lock() {
-                        guard.push_back(ev);
-                    }
-                }
-            })
-            .map_err(|e| format!("souvlaki attach failed: {e:?}"))?;
-
-        Ok(Self {
-            controls,
-            events,
-            last_playing: None,
-            last_playback_update: None,
-        })
-    }
-
-    pub fn set_metadata(
-        &mut self,
-        title: Option<&str>,
-        artist: Option<&str>,
-        album: Option<&str>,
-        cover_url: Option<&str>,
-        duration_ms: u64,
-    ) {
-        let _ = self.controls.set_metadata(souvlaki::MediaMetadata {
-            title,
-            artist,
-            album,
-            cover_url,
-            duration: if duration_ms > 0 {
-                Some(std::time::Duration::from_millis(duration_ms))
-            } else {
-                None
-            },
-        });
-    }
-
-    pub fn set_playback(&mut self, playing: bool, position_ms: u64) {
-        let now = std::time::Instant::now();
-        if self.last_playing == Some(playing) {
-            if let Some(prev) = self.last_playback_update {
-                if now.duration_since(prev) < std::time::Duration::from_millis(150) {
-                    return;
-                }
-            }
-        }
-        self.last_playing = Some(playing);
-        self.last_playback_update = Some(now);
-        let progress = Some(souvlaki::MediaPosition(std::time::Duration::from_millis(
-            position_ms,
-        )));
-        let pb = if playing {
-            souvlaki::MediaPlayback::Playing { progress }
-        } else {
-            souvlaki::MediaPlayback::Paused { progress }
-        };
-        let _ = self.controls.set_playback(pb);
     }
 
     pub fn set_shuffle_repeat_volume(&mut self, _shuffle: bool, _repeat_mode: u32, _volume: f64) {}

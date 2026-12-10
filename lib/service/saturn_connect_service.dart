@@ -9,6 +9,8 @@ import 'package:universal_io/io.dart';
 
 import '../api/cache.dart';
 import '../api/definitions.dart';
+import '../api/download.dart';
+import '../api/local_playlist_manager.dart';
 import '../settings.dart';
 import 'audio_service.dart';
 import 'connect/connect_ws.dart';
@@ -131,6 +133,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _reconnectTimer;
   Timer? _clockSyncTimer;
   Timer? _playbackPublishDebounce;
+  Timer? _settingsPushDebounce;
   StreamSubscription? _playbackSub;
   StreamSubscription? _mediaItemSub;
   StreamSubscription? _queueSub;
@@ -139,6 +142,8 @@ class SaturnConnectService extends ChangeNotifier {
   bool _connected = false;
   bool _syncing = false;
   bool _applyingRemoteTransfer = false;
+  bool _applyingRemoteSettings = false;
+  bool _isLocallyActive = false;
   int _clockOffsetMs = 0;
   int _clockRttMs = 0;
   int _queueRev = 0;
@@ -181,7 +186,8 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   bool get isThisDeviceActive =>
-      deviceId != null && _remotePlayback.activeDeviceId == deviceId;
+      _isLocallyActive ||
+      (deviceId != null && _remotePlayback.activeDeviceId == deviceId);
 
   bool get isPlayingOnAnotherDevice =>
       isSignedIn &&
@@ -435,6 +441,8 @@ class SaturnConnectService extends ChangeNotifier {
     _clockSyncTimer = null;
     _playbackPublishDebounce?.cancel();
     _playbackPublishDebounce = null;
+    _settingsPushDebounce?.cancel();
+    _settingsPushDebounce = null;
     _detachAudioListeners();
     await _ws?.close();
     _ws = null;
@@ -445,6 +453,7 @@ class SaturnConnectService extends ChangeNotifier {
     await settings.save();
 
     _connected = false;
+    _isLocallyActive = false;
     _devices = const [];
     _remotePlayback = const ConnectPlaybackState();
     _lastError = null;
@@ -622,6 +631,9 @@ class SaturnConnectService extends ChangeNotifier {
           _remotePlayback = ConnectPlaybackState.fromJson(
             Map<String, dynamic>.from(msg['playback'] as Map),
           );
+          if (_remotePlayback.activeDeviceId != deviceId) {
+            _isLocallyActive = false;
+          }
           notifyListeners();
         }
         break;
@@ -650,6 +662,8 @@ class SaturnConnectService extends ChangeNotifier {
           unawaited(_pullSettings());
         } else if (scope == 'history' && settings.connectSyncHistory) {
           unawaited(_pullHistory());
+        } else if (scope == 'playlists' && settings.connectSyncPlaylists) {
+          unawaited(_pullPlaylists());
         }
         break;
     }
@@ -671,9 +685,12 @@ class SaturnConnectService extends ChangeNotifier {
 
     _playbackSub = handler.playbackState.listen((_) => _schedulePublishPlayback());
     _mediaItemSub = handler.mediaItem.listen((_) => _schedulePublishPlayback());
-    _queueSub = handler.queue.listen((_) {
+    _queueSub = handler.queue.listen((items) {
       _queueRev++;
-      if (isThisDeviceActive || (handler.playbackState.value.playing)) {
+      if (items.isEmpty && isThisDeviceActive) {
+        _schedulePublishPlayback();
+        _publishQueueSnapshot();
+      } else if (isThisDeviceActive || handler.playbackState.value.playing) {
         _publishQueueSnapshot();
       }
     });
@@ -714,11 +731,21 @@ class SaturnConnectService extends ChangeNotifier {
 
     final state = handler.playbackState.value;
     final playing = state.playing;
-    // Only claim / broadcast playback if we are currently playing OR already the active device.
-    if (!playing && !isThisDeviceActive) return;
-
     final item = handler.mediaItem.value;
     final queue = handler.queue.value;
+    final queueCleared = !playing && item == null && queue.isEmpty;
+
+    if (playing) {
+      final wasLocallyActive = _isLocallyActive;
+      _isLocallyActive = true;
+      if (!wasLocallyActive) {
+        // Also send the current queue right away when claiming active playback
+        _publishQueueSnapshot();
+      }
+    } else if (!isThisDeviceActive) {
+      return;
+    }
+
     final currentIndex = item != null
         ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
         : 0;
@@ -734,18 +761,23 @@ class SaturnConnectService extends ChangeNotifier {
       'type': 'playback_update',
       'snapshot': {
         'playing': playing,
-        'positionMs': handler.player.position.inMilliseconds,
+        'positionMs': queueCleared ? 0 : handler.player.position.inMilliseconds,
         'serverTimestampMs': serverNow,
-        'pausedAtServerMs': playing ? null : serverNow,
+        'pausedAtServerMs': (playing || queueCleared) ? null : serverNow,
         'speed': state.speed,
         'volume': handler.player.volume,
         'shuffle': state.shuffleMode != AudioServiceShuffleMode.none,
         'repeatMode': repeatStr,
-        'currentIndex': currentIndex,
+        'currentIndex': queueCleared ? 0 : currentIndex,
         'queueRev': _queueRev,
         'currentTrack': item != null ? _mediaItemToWire(item) : null,
       },
     });
+
+    if (queueCleared) {
+      _isLocallyActive = false;
+      _publishQueueSnapshot();
+    }
   }
 
   void _publishQueueSnapshot() {
@@ -938,6 +970,7 @@ class SaturnConnectService extends ChangeNotifier {
     final handler = _audioHandler;
     if (handler == null) return;
     _applyingRemoteTransfer = true;
+    _isLocallyActive = false;
     try {
       if (handler.playbackState.value.playing) {
         await handler.pause();
@@ -945,6 +978,21 @@ class SaturnConnectService extends ChangeNotifier {
     } finally {
       _applyingRemoteTransfer = false;
     }
+  }
+
+  /// Called by [Settings.save] to debounce-push portable settings changes
+  /// (including per-song lyric provider preferences) to Saturn Connect.
+  void notifyLocalSettingsChanged() {
+    if (!isSignedIn ||
+        !settings.connectSyncSettings ||
+        _applyingRemoteSettings) {
+      return;
+    }
+    _settingsPushDebounce?.cancel();
+    _settingsPushDebounce = Timer(
+      const Duration(seconds: 2),
+      () => unawaited(_pushSettings()),
+    );
   }
 
   // ==========================================================================
@@ -973,11 +1021,16 @@ class SaturnConnectService extends ChangeNotifier {
     notifyListeners();
     try {
       if (settings.connectSyncSettings) {
+        await _pullSettings();
         await _pushSettings();
       }
       if (settings.connectSyncHistory) {
         await _pushHistory();
         await _pullHistory();
+      }
+      if (settings.connectSyncPlaylists) {
+        await _pushPlaylists();
+        await _pullPlaylists();
       }
       _lastSyncAt = DateTime.now();
     } catch (e) {
@@ -1018,27 +1071,60 @@ class SaturnConnectService extends ChangeNotifier {
     final data = body['data'];
     if (data is! Map) return;
 
-    // Apply only safe portable preferences
-    if (data['crossfadeSeconds'] is num) {
-      settings.crossfadeSeconds = (data['crossfadeSeconds'] as num).toDouble();
+    // Apply only safe portable preferences (including per-song lyric choices)
+    _applyingRemoteSettings = true;
+    try {
+      if (data['crossfadeSeconds'] is num) {
+        settings.crossfadeSeconds = (data['crossfadeSeconds'] as num).toDouble();
+      }
+      if (data['enableNormalization'] is bool) {
+        settings.enableNormalization = data['enableNormalization'] as bool;
+      }
+      if (data['normalizationTargetLufs'] is num) {
+        settings.normalizationTargetLufs =
+            (data['normalizationTargetLufs'] as num).toDouble();
+      }
+      if (data['enableVisualizer'] is bool) {
+        settings.enableVisualizer = data['enableVisualizer'] as bool;
+      }
+      if (data['visualizerStyle'] is String) {
+        settings.visualizerStyle = data['visualizerStyle'] as String;
+      }
+      if (data['darkMode'] is bool) {
+        settings.darkMode = data['darkMode'] as bool;
+      }
+      if (data['lyricsChoices'] is Map) {
+        final incoming = Map<String, dynamic>.from(data['lyricsChoices'] as Map);
+        for (final e in incoming.entries) {
+          if (e.value is String) {
+            settings.lyricsChoices[e.key] = e.value as String;
+          }
+        }
+      }
+      if (data['lyricsTranslationVisibility'] is Map) {
+        final incoming = Map<String, dynamic>.from(
+          data['lyricsTranslationVisibility'] as Map,
+        );
+        for (final e in incoming.entries) {
+          if (e.value is bool) {
+            settings.lyricsTranslationVisibility[e.key] = e.value as bool;
+          }
+        }
+      }
+      if (data['lyricsRomanizationVisibility'] is Map) {
+        final incoming = Map<String, dynamic>.from(
+          data['lyricsRomanizationVisibility'] as Map,
+        );
+        for (final e in incoming.entries) {
+          if (e.value is bool) {
+            settings.lyricsRomanizationVisibility[e.key] = e.value as bool;
+          }
+        }
+      }
+      await settings.save();
+    } finally {
+      _applyingRemoteSettings = false;
     }
-    if (data['enableNormalization'] is bool) {
-      settings.enableNormalization = data['enableNormalization'] as bool;
-    }
-    if (data['normalizationTargetLufs'] is num) {
-      settings.normalizationTargetLufs =
-          (data['normalizationTargetLufs'] as num).toDouble();
-    }
-    if (data['enableVisualizer'] is bool) {
-      settings.enableVisualizer = data['enableVisualizer'] as bool;
-    }
-    if (data['visualizerStyle'] is String) {
-      settings.visualizerStyle = data['visualizerStyle'] as String;
-    }
-    if (data['darkMode'] is bool) {
-      settings.darkMode = data['darkMode'] as bool;
-    }
-    await settings.save();
     notifyListeners();
   }
 
@@ -1112,6 +1198,128 @@ class SaturnConnectService extends ChangeNotifier {
     }
     if (changed) {
       await cache.save();
+    }
+  }
+
+  Future<void> _pushPlaylists() async {
+    if (kIsWeb) return;
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final payload = <Map<String, dynamic>>[];
+
+    // 1. All local playlists (including those marked offline)
+    try {
+      final localPlaylists =
+          await downloadManager.localPlaylistManager.getAllPlaylists();
+      for (final lp in localPlaylists) {
+        final tracks = <Map<String, dynamic>>[];
+        for (final storedId in lp.trackIds) {
+          final ref = LocalPlaylistTrackReference.parse(storedId);
+          tracks.add({
+            'id': ref.trackId,
+            'platformId': ref.platformId,
+            'title': ref.trackId,
+            'artist': '',
+          });
+        }
+        payload.add({
+          'id': 'local:${lp.id}',
+          'title': lp.title,
+          if (lp.description != null) 'description': lp.description,
+          'keepOffline': lp.offline,
+          'deleted': false,
+          'updatedAtMs': lp.updatedAt.millisecondsSinceEpoch,
+          'tracks': tracks,
+        });
+      }
+    } catch (e) {
+      _log.fine('Could not read LocalPlaylists for Connect sync: $e');
+    }
+
+    // 2. Platform playlists saved for offline use
+    try {
+      final offlinePlaylists = await downloadManager.getOfflinePlaylists();
+      for (final pl in offlinePlaylists) {
+        if (pl.id == null || pl.id!.isEmpty) continue;
+        if (pl.platformId == 'local' || pl.id!.startsWith('local_')) continue;
+        final tracks = <Map<String, dynamic>>[];
+        for (final t in pl.tracks ?? const <Track>[]) {
+          if (t.id == null || t.id!.isEmpty) continue;
+          tracks.add({
+            'id': t.id!,
+            'platformId': t.platformId,
+            'title': t.title ?? 'Unknown',
+            'artist': t.artistString ?? '',
+            if (t.album?.title != null) 'album': t.album!.title,
+            if (t.albumArt?.thumb != null) 'artUrl': t.albumArt!.thumb,
+            if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
+          });
+        }
+        payload.add({
+          'id': '${pl.platformId}:${pl.id}',
+          'title': pl.title ?? 'Offline Playlist',
+          if (pl.description != null) 'description': pl.description,
+          if (pl.image?.thumb != null) 'coverUrl': pl.image!.thumb,
+          'keepOffline': true,
+          'deleted': false,
+          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+          'tracks': tracks,
+        });
+      }
+    } catch (e) {
+      _log.fine('Could not read offline platform playlists for Connect sync: $e');
+    }
+
+    if (payload.isEmpty) return;
+
+    await http.put(
+      Uri.parse('$base/api/connect/sync/playlists'),
+      headers: _authHeaders(),
+      body: jsonEncode({'playlists': payload}),
+    );
+  }
+
+  Future<void> _pullPlaylists() async {
+    if (kIsWeb) return;
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.get(
+      Uri.parse('$base/api/connect/sync/playlists'),
+      headers: _authHeaders(),
+    );
+    if (res.statusCode != 200) return;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final rawList = (body['playlists'] as List? ?? const []).whereType<Map>();
+    for (final raw in rawList) {
+      final id = raw['id']?.toString() ?? '';
+      if (!id.startsWith('local:') || raw['deleted'] == true) continue;
+      final cleanId = id.substring(6);
+      final title = raw['title']?.toString() ?? 'Playlist';
+      final description = raw['description']?.toString();
+      final keepOffline = raw['keepOffline'] == true;
+      final updatedAtMs = (raw['updatedAtMs'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch;
+      final rawTracks = (raw['tracks'] as List? ?? const []).whereType<Map>();
+      final trackIds = <String>[];
+      for (final t in rawTracks) {
+        final tid = t['id']?.toString();
+        final pid = t['platformId']?.toString() ?? 'deezer';
+        if (tid == null || tid.isEmpty) continue;
+        trackIds.add(pid == 'deezer' ? tid : '$pid:$tid');
+      }
+      final updatedAt = DateTime.fromMillisecondsSinceEpoch(updatedAtMs);
+      final lp = LocalPlaylist(
+        id: cleanId,
+        title: title,
+        description: description,
+        trackIds: trackIds,
+        createdAt: updatedAt,
+        updatedAt: updatedAt,
+        offline: keepOffline,
+      );
+      try {
+        await downloadManager.localPlaylistManager.upsertSyncedPlaylist(lp);
+      } catch (e) {
+        _log.fine('Failed to upsert synced playlist $cleanId: $e');
+      }
     }
   }
 }

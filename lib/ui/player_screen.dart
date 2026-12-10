@@ -2229,7 +2229,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                       if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
                         return;
                       }
-                      if (newIndex > oldIndex) newIndex--;
                       newIndex = newIndex.clamp(0, loadedItemCount - 1);
                       if (oldIndex != newIndex) {
                         await _handler.moveQueueItem(oldIndex, newIndex);
@@ -4215,7 +4214,6 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
                     if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
                       return;
                     }
-                    if (newIndex > oldIndex) newIndex -= 1;
                     newIndex = newIndex.clamp(0, loadedItemCount - 1);
                     if (oldIndex == newIndex) return;
                     await audioHandler.moveQueueItem(oldIndex, newIndex);

@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart' show getDownloadsDirectory;
 import 'api/download.dart';
 import 'main.dart';
 import 'service/audio_service.dart';
+import 'service/saturn_connect_service.dart';
 import 'ui/app_theme.dart';
 import 'ui/cached_image.dart';
 import 'utils/web_backend.dart';
@@ -466,11 +467,13 @@ class Settings {
     if (preventSave) return;
     if (kIsWeb) {
       await WebBackend.writeState('settings', jsonEncode(toJson()));
+      SaturnConnectService.instance.notifyLocalSettingsChanged();
       return;
     }
     File f = File(await getPath());
     await f.writeAsString(jsonEncode(toJson()));
     await downloadManager.updateServiceSettings();
+    SaturnConnectService.instance.notifyLocalSettingsChanged();
   }
 
   //AudioQuality to deezer int

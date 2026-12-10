@@ -232,6 +232,28 @@ class LocalPlaylistManager {
     _invalidatePlaylistsCache();
   }
 
+  /// Inserts or updates a synced local playlist if the incoming timestamp is
+  /// newer than any existing local copy.
+  Future<bool> upsertSyncedPlaylist(LocalPlaylist incoming) async {
+    if (db == null) return false;
+    final cleanId = incoming.id.startsWith('local_')
+        ? incoming.id.substring(6)
+        : incoming.id;
+    final existing = await getPlaylist(cleanId);
+    if (existing != null && !incoming.updatedAt.isAfter(existing.updatedAt)) {
+      return false;
+    }
+    final sqlData = incoming.toSQL();
+    sqlData['id'] = cleanId;
+    await db!.insert(
+      'LocalPlaylists',
+      sqlData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    _invalidatePlaylistsCache();
+    return true;
+  }
+
   Future<void> addTracksToPlaylist(
     String playlistId,
     List<String> trackIds,

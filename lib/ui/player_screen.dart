@@ -2294,13 +2294,22 @@ class _DesktopInfoTab extends StatelessWidget {
             track.navigableArtists ?? track.artists ?? const <Artist>[];
         final textTheme = Theme.of(context).textTheme;
 
+        final colorScheme = Theme.of(context).colorScheme;
+        final cardColor = colorScheme.surfaceContainerLow.withValues(
+          alpha: 0.28,
+        );
+        final cardBorder = BorderSide(
+          color: colorScheme.onSurface.withValues(alpha: 0.12),
+        );
         final sectionShape = RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
+          side: cardBorder,
         );
         Widget section(String title, Widget content) => Card(
           margin: EdgeInsets.zero,
-          elevation: 1,
-          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          elevation: 0,
+          shadowColor: Colors.transparent,
+          color: cardColor,
           shape: sectionShape,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
@@ -2340,8 +2349,9 @@ class _DesktopInfoTab extends StatelessWidget {
           children: [
             Card(
               margin: EdgeInsets.zero,
-              elevation: 2,
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              elevation: 0,
+              shadowColor: Colors.transparent,
+              color: cardColor,
               shape: sectionShape,
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -2461,12 +2471,12 @@ class _DesktopInfoTab extends StatelessWidget {
                         width: cardWidth,
                         child: Card(
                           margin: EdgeInsets.zero,
-                          elevation: 1,
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surfaceContainerLow,
+                          elevation: 0,
+                          shadowColor: Colors.transparent,
+                          color: cardColor,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
+                            side: cardBorder,
                           ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(

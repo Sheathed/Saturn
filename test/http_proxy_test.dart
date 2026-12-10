@@ -170,8 +170,9 @@ void main() {
       });
 
       try {
+        // Use hostname ('localhost') rather than IP to mirror real domain proxies like proxy.example.com
         AppHttpProxy.configure(
-          '127.0.0.1:${server.port}',
+          'localhost:${server.port}',
           username: 'proxyuser',
           password: 'secret',
         );

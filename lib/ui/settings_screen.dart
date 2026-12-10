@@ -1706,6 +1706,29 @@ class GeneralSettings extends StatefulWidget {
 }
 
 class _GeneralSettingsState extends State<GeneralSettings> {
+  bool _checkingProxy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkProxyStatusIfNeeded();
+  }
+
+  Future<void> _checkProxyStatusIfNeeded() async {
+    if (kIsWeb) return;
+    final address = settings.proxyAddress;
+    if (address == null || address.isEmpty || AppHttpProxy.lastTestResult != null) {
+      return;
+    }
+    if (mounted) setState(() => _checkingProxy = true);
+    await AppHttpProxy.testConnection(
+      address,
+      username: settings.proxyUsername,
+      password: settings.proxyPassword,
+    );
+    if (mounted) setState(() => _checkingProxy = false);
+  }
+
   Future<void> _editProxy() async {
     final controller = TextEditingController(text: settings.proxyAddress ?? '');
     final usernameController = TextEditingController(
@@ -1953,13 +1976,14 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 await settings.save();
                 // Verify connectivity in the background so General Settings
                 // shows a live Connected / Error status right on the tile.
+                if (mounted) setState(() => _checkingProxy = true);
                 unawaited(
                   AppHttpProxy.testConnection(
                     address,
                     username: settings.proxyUsername,
                     password: settings.proxyPassword,
-                  ).then((_) {
-                    if (mounted) setState(() {});
+                  ).whenComplete(() {
+                    if (mounted) setState(() => _checkingProxy = false);
                   }),
                 );
                 if (mounted) setState(() {});
@@ -2032,23 +2056,32 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               subtitle: Text(
                 settings.proxyAddress == null
                     ? 'Not set'.i18n
-                    : AppHttpProxy.lastTestResult == null
-                        ? settings.proxyAddress!
-                        : '${settings.proxyAddress!} • ${AppHttpProxy.lastTestResult!.message}',
+                    : _checkingProxy
+                        ? '${settings.proxyAddress!} • Checking connection...'
+                        : AppHttpProxy.lastTestResult == null
+                            ? settings.proxyAddress!
+                            : '${settings.proxyAddress!} • ${AppHttpProxy.lastTestResult!.message}',
               ),
               leading: const Icon(Icons.language),
               trailing:
-                  settings.proxyAddress == null ||
-                          AppHttpProxy.lastTestResult == null
+                  settings.proxyAddress == null
                       ? null
-                      : Icon(
-                          AppHttpProxy.lastTestResult!.ok
-                              ? Icons.check_circle_outline
-                              : Icons.error_outline,
-                          color: AppHttpProxy.lastTestResult!.ok
-                              ? Theme.of(context).colorScheme.primary
-                              : Theme.of(context).colorScheme.error,
-                        ),
+                      : _checkingProxy
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : AppHttpProxy.lastTestResult == null
+                              ? null
+                              : Icon(
+                                  AppHttpProxy.lastTestResult!.ok
+                                      ? Icons.check_circle_outline
+                                      : Icons.error_outline,
+                                  color: AppHttpProxy.lastTestResult!.ok
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.error,
+                                ),
               onTap: _editProxy,
             ),
           if (!kIsWeb && !Platform.isIOS)

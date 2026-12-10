@@ -268,18 +268,24 @@ class _VisualizerPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (bands.isEmpty || size.width <= 0 || size.height <= 0) return;
+    double maxLevel = 0.0;
+    for (final b in bands) {
+      if (b > maxLevel) maxLevel = b;
+    }
+    if (maxLevel <= 0.004) return;
+    final presence = (maxLevel / 0.10).clamp(0.0, 1.0);
 
     switch (style) {
       case VisualizerStyle.bars:
         _paintBars(canvas, size);
       case VisualizerStyle.wave:
-        _paintWave(canvas, size);
+        _paintWave(canvas, size, presence);
       case VisualizerStyle.mirror:
         _paintMirror(canvas, size);
       case VisualizerStyle.orb:
-        _paintOrb(canvas, size);
+        _paintOrb(canvas, size, presence);
       case VisualizerStyle.aurora:
-        _paintAurora(canvas, size);
+        _paintAurora(canvas, size, presence);
     }
   }
 
@@ -315,14 +321,15 @@ class _VisualizerPainter extends CustomPainter {
     for (int i = 0; i < count; i++) {
       final t = count > 1 ? i / (count - 1) : 0.0;
       final level = bands[i].clamp(0.0, 1.0);
-      final barHeight = (maxH * (0.04 + level * 0.96)).clamp(2.0, maxH);
+      if (level <= 0.004) continue;
+      final barHeight = maxH * level;
+      if (barHeight < 0.5) continue;
       final x = startX + i * (barWidth + spacing);
       final y = size.height - barHeight;
 
       final barColor = Color.lerp(primary, secondary, t) ?? primary;
-      paint.color = barColor.withValues(
-        alpha: (0.22 + level * 0.78) * alphaScale,
-      );
+      final levelAlpha = ((level / 0.08).clamp(0.0, 1.0)) * (0.22 + level * 0.78);
+      paint.color = barColor.withValues(alpha: levelAlpha * alphaScale);
       canvas.drawRRect(
         RRect.fromRectAndCorners(
           Rect.fromLTWH(x, y, barWidth, barHeight),
@@ -336,10 +343,10 @@ class _VisualizerPainter extends CustomPainter {
     }
   }
 
-  void _paintWave(Canvas canvas, Size size) {
-    final baseY = backgroundMode ? size.height * 0.92 : size.height;
-    final amp = backgroundMode ? size.height * 0.36 : size.height * 0.90;
-    final alphaScale = backgroundMode ? 0.45 : 0.90;
+  void _paintWave(Canvas canvas, Size size, double presence) {
+    final baseY = size.height;
+    final amp = backgroundMode ? size.height * 0.40 : size.height * 0.90;
+    final alphaScale = (backgroundMode ? 0.45 : 0.90) * presence;
 
     // Single clean, silky-smooth wave ribbon with vertical gradient fade
     final count = bands.length;
@@ -355,7 +362,7 @@ class _VisualizerPainter extends CustomPainter {
             0.0,
             1.0,
           );
-      final ripple = math.sin(phase * 1.2 + i * 0.30) * (0.02 + smooth * 0.05);
+      final ripple = math.sin(phase * 1.2 + i * 0.30) * (smooth * 0.06);
       final h = ((smooth * 0.94 + ripple).clamp(0.0, 1.0)) * amp;
       return (baseY - h).clamp(0.0, size.height);
     }
@@ -430,11 +437,14 @@ class _VisualizerPainter extends CustomPainter {
       final bandIdx =
           (distFromCenter * (count - 1)).round().clamp(0, count - 1);
       final level = bands[bandIdx].clamp(0.0, 1.0);
-      final halfH = (maxHalf * (0.04 + level * 0.96)).clamp(1.5, maxHalf);
+      if (level <= 0.004) continue;
+      final halfH = maxHalf * level;
+      if (halfH < 0.5) continue;
       final x = startX + i * (barWidth + spacing);
 
       final color = Color.lerp(primary, secondary, distFromCenter) ?? primary;
-      paint.color = color.withValues(alpha: (0.24 + level * 0.76) * alphaScale);
+      final levelAlpha = ((level / 0.08).clamp(0.0, 1.0)) * (0.24 + level * 0.76);
+      paint.color = color.withValues(alpha: levelAlpha * alphaScale);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTRB(x, midY - halfH, x + barWidth, midY + halfH),
@@ -445,13 +455,13 @@ class _VisualizerPainter extends CustomPainter {
     }
   }
 
-  void _paintOrb(Canvas canvas, Size size) {
+  void _paintOrb(Canvas canvas, Size size, double presence) {
     final center = Offset(size.width * 0.5, size.height * 0.5);
     final minDim = math.min(size.width, size.height);
     final baseRadius = backgroundMode ? minDim * 0.24 : minDim * 0.26;
     final maxExtend = backgroundMode ? minDim * 0.16 : minDim * 0.18;
     final bass = _energyRange(0, math.max(1, bands.length ~/ 6));
-    final alphaScale = backgroundMode ? 0.48 : 0.95;
+    final alphaScale = (backgroundMode ? 0.48 : 0.95) * presence;
 
     // Closed smooth radial spectrum loop (no spiky ticks, no circle quad artifacts)
     final count = bands.length;
@@ -515,12 +525,12 @@ class _VisualizerPainter extends CustomPainter {
     );
   }
 
-  void _paintAurora(Canvas canvas, Size size) {
+  void _paintAurora(Canvas canvas, Size size, double presence) {
     final len = bands.length;
     final bass = _energyRange(0, math.max(1, len ~/ 5));
     final mids = _energyRange(len ~/ 5, math.max(2, (len * 3) ~/ 5));
     final highs = _energyRange((len * 3) ~/ 5, len);
-    final alphaScale = backgroundMode ? 0.50 : 0.90;
+    final alphaScale = (backgroundMode ? 0.50 : 0.90) * presence;
 
     // 2 flowing Northern-Lights curtain ribbons with vertical fade (transparent top & bottom)
     final curtains = [

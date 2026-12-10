@@ -3265,7 +3265,7 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
             ),
             leading: const Icon(Icons.history_toggle_off),
           ),
-          const Divider(),
+          const FreezerDivider(),
           ...PlatformRegistry.instance.allPlatforms
               .where(
                 (platform) =>

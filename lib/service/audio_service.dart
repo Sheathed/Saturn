@@ -2757,12 +2757,17 @@ class AudioPlayerHandler {
       }
       final selectedQualityCode =
           await (qualityCode?.call() ?? _preferredQualityCode());
-      if (kIsWeb) {
-        // Web does not run Dart's local StreamProxyServer; return a lightweight
-        // placeholder source whose `127.0.0.1` host triggers `_resolveDirectAudioSource`
-        // right at play/preload time (which WebAudioEngine routes through /api/stream).
+      final track = Track.fromMediaItem(sourceItem);
+      final provider = platform.getStreamProvider();
+      final probeHint = provider.playbackHint(
+        track,
+        Uri.parse('http://127.0.0.1/license'),
+      );
+      if (kIsWeb || probeHint?.drm == null) {
+        // Normal playback resolves direct CDN URLs + inline Rust decryption in
+        // `_resolveDirectAudioSource()` without binding a local HTTP proxy.
         final lazyUri = Uri.parse(
-          'http://127.0.0.1/web-lazy/${Uri.encodeComponent(platformId)}/${Uri.encodeComponent(sourceItem.id)}?quality=$selectedQualityCode',
+          'http://127.0.0.1/lazy/${Uri.encodeComponent(platformId)}/${Uri.encodeComponent(sourceItem.id)}?quality=$selectedQualityCode',
         );
         final currentExtras = Map<String, dynamic>.from(
           sourceItem.extras ?? {},
@@ -2773,6 +2778,9 @@ class AudioPlayerHandler {
           tag: mediaItem.copyWith(extras: currentExtras),
         );
       }
+      // Widevine DRM fallback: lazily bind the local loopback proxy only when
+      // a DRM-protected track is actually queued.
+      await StreamProxyServer.instance.start();
       final streamUri = StreamProxyServer.instance.streamUriFor(
         sourceItem,
         selectedQualityCode,
@@ -2782,8 +2790,8 @@ class AudioPlayerHandler {
 
       final updated = mediaItem.copyWith(extras: currentExtras);
       return PlatformAudioSourceFactory.forProvider(
-        provider: platform.getStreamProvider(),
-        track: Track.fromMediaItem(sourceItem),
+        provider: provider,
+        track: track,
         streamUri: streamUri,
         licenseUri: StreamProxyServer.instance.licenseUriFor(
           sourceItem,

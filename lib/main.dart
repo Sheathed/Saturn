@@ -21,7 +21,6 @@ import 'package:windows_taskbar/windows_taskbar.dart';
 import 'api/cache.dart';
 import 'api/download.dart';
 import 'platform/deezer/deezer_platform.dart';
-import 'platform/stream_proxy_server.dart';
 import 'platform/platform_manager.dart';
 import 'platform/music_platform.dart';
 import 'platform/platform_registry.dart';
@@ -355,11 +354,9 @@ Future<void> prepareRun() async {
     'Active platform: ${PlatformManager.instance.activePlatformId}',
   );
 
-  // Every native platform uses the local stream proxy. On Web, streams are
-  // proxied and decrypted by saturn_web_server on /api/stream.
-  if (!kIsWeb) {
-    await StreamProxyServer.instance.start();
-  }
+  // StreamProxyServer is started lazily on-demand only when a platform track
+  // actually requires Widevine DRM proxying. Normal playback and downloads
+  // stream directly from platform CDNs with inline Rust decryption.
 
   if (Platform.isAndroid) AudioPlayerHandler.markAndroidRuntimeReady();
 }

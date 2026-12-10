@@ -6,7 +6,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/download_isolate.dart';
 import '../api/download_log.dart';
-import '../platform/stream_proxy_server.dart';
 import '../platform/youtube_music/youtube_music_javascript.dart';
 import '../settings.dart';
 import '../service/download_background_service.dart';
@@ -81,15 +80,7 @@ class DownloadServiceDart {
     // Initialize isolate manager
     _logger!.log('[DownloadService] Initializing isolate manager...');
     _isolateManager = DownloadIsolateManager();
-    final streamProxyPort = StreamProxyServer.instance.port;
-    if (streamProxyPort == null) {
-      throw StateError('Stream proxy must be started before downloads');
-    }
-    await _isolateManager!.start(
-      _db!.path,
-      settings.toJson(),
-      streamProxyPort: streamProxyPort,
-    );
+    await _isolateManager!.start(_db!.path, settings.toJson());
     _logger!.log('[DownloadService] Isolate manager started');
 
     // Listen for isolate responses

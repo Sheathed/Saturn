@@ -14,7 +14,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../platform/download_metadata.dart';
 import '../platform/download_platform_factory.dart';
 import '../platform/music_platform.dart';
-import '../platform/stream_proxy_server.dart';
 import '../lyrics/lyrics_registry.dart';
 import '../settings.dart';
 import '../utils/app_http_proxy.dart';
@@ -170,16 +169,14 @@ class DownloadIsolateManager {
 
   Future<void> start(
     String dbPath,
-    Map<String, dynamic> settings, {
-    required int streamProxyPort,
-  }) async {
+    Map<String, dynamic> settings,
+  ) async {
     if (_isolate != null) return;
     _isolate = await Isolate.spawn(_coordinatorEntryPoint, {
       'sendPort': _receivePort.sendPort,
       'dbPath': dbPath,
       'rootIsolateToken': RootIsolateToken.instance!,
       'settings': settings,
-      'streamProxyPort': streamProxyPort,
     });
     _receivePort.listen((message) {
       if (_isolateSendPort == null && message is SendPort) {
@@ -229,7 +226,6 @@ class DownloadIsolateManager {
       dbPath: arguments['dbPath'] as String,
       rootIsolateToken: arguments['rootIsolateToken'] as RootIsolateToken,
       settings: arguments['settings'] as Map<String, dynamic>,
-      streamProxyPort: arguments['streamProxyPort'] as int,
     );
     await coordinator.init();
 
@@ -250,7 +246,6 @@ class _DownloadCoordinator {
   final SendPort mainSendPort;
   final String dbPath;
   final RootIsolateToken rootIsolateToken;
-  final int streamProxyPort;
   Map<String, dynamic> settings;
 
   Database? _db;
@@ -269,12 +264,10 @@ class _DownloadCoordinator {
     required this.dbPath,
     required this.rootIsolateToken,
     required this.settings,
-    required this.streamProxyPort,
   });
 
   Future<void> init() async {
     BackgroundIsolateBinaryMessenger.ensureInitialized(rootIsolateToken);
-    StreamProxyServer.instance.configureRemotePort(streamProxyPort);
     _configureHttpProxy();
     _javascriptBridge = _RootIsolateJavaScriptBridge(mainSendPort);
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -968,12 +961,8 @@ class _DownloadWorker {
 
     try {
       final quality = _qualityFromIndex(download.quality);
-      _log('Registering track with shared stream proxy');
-      await StreamProxyServer.instance.registerTrackWithProxy(
-        metadata.track.toMediaItem(),
-      );
       if (cancelToken.isCancelled) return;
-      _log('Resolving download stream');
+      _log('Resolving direct download stream');
       final stream = await platform
           .getStreamProvider()
           .getStream(metadata.track, quality)
@@ -1084,8 +1073,19 @@ class _DownloadWorker {
       if (cancelToken.isCancelled) return;
       await outputFile.parent.create(recursive: true);
       if (await outputFile.exists()) await outputFile.delete();
-      await tempFile.copy(outputFile.path);
-      await tempFile.delete();
+      if (stream.requiresDecryption) {
+        _log('Decrypting downloaded audio file');
+        await platform.getStreamProvider().decryptFile(
+          metadata.track.id!,
+          tempFile.path,
+          outputFile.path,
+          stream.meta,
+        );
+        if (await tempFile.exists()) await tempFile.delete();
+      } else {
+        await tempFile.copy(outputFile.path);
+        await tempFile.delete();
+      }
 
       if (!download.private) {
         _log('Audio file saved; applying optional tags and artwork');

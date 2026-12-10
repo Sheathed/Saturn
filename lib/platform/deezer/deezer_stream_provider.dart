@@ -13,10 +13,9 @@ import '../../api/definitions.dart';
 import '../../platform/stream_provider.dart';
 import '../../settings.dart';
 import '../../utils/format_utils.dart';
-import '../stream_proxy_server.dart';
 
-/// Deezer playback is served by the shared local proxy. Token resolution and
-/// decryption stay entirely on the server side.
+/// Deezer stream provider. Resolves direct CDN URLs + Blowfish keys for
+/// inline Rust decryption in both playback and background downloads.
 class DeezerStreamProvider extends StreamProvider {
   static const _flac24DisplayFormat = 'FLAC 24-bit';
 
@@ -45,33 +44,24 @@ class DeezerStreamProvider extends StreamProvider {
   Future<StreamResponse> getStream(Track track, AudioQuality quality) async {
     final trackId = track.id!;
     final streamTrackId = track.fallback?.id ?? trackId;
-    final isUploadedMp3 = streamTrackId.startsWith('-');
-
-    // The shared proxy uses the process-specific port selected at startup.
-    final qualityCode = switch (quality) {
-      AudioQuality.MP3_128 => 1,
-      AudioQuality.MP3_320 => 3,
-      AudioQuality.FLAC => 9,
-      AudioQuality.ASK => 3,
-    };
-    final effectiveQualityCode =
-        _resolvedUrls['$trackId:$qualityCode']?.quality ?? qualityCode;
-    final proxyUrl = StreamProxyServer.instance
-        .streamUriFor(track.toMediaItem(), qualityCode)
-        .toString();
-
-    final isFlac = effectiveQualityCode == 9 && !isUploadedMp3;
-    final resolved = _resolvedUrls['$trackId:$qualityCode'];
-    final resolvedFormat = resolved?.format;
-    final format = _displayFormat(resolvedFormat) ??
-        (isUploadedMp3 ? 'MP3' : (isFlac ? 'FLAC' : 'MP3'));
+    final direct = await resolveDirectStream(track, quality);
+    if (direct == null || direct.url.isEmpty) {
+      throw StreamUnavailableException(
+        'Could not resolve Deezer stream for $trackId',
+      );
+    }
     return StreamResponse(
-      url: proxyUrl,
-      format: format,
-      bitrate: null,
-      requiresFormatProbe: true,
-      requiresDecryption: false, // Proxy handles decryption in-flight
-      meta: {'trackId': trackId, 'streamTrackId': streamTrackId},
+      url: direct.url,
+      format: direct.format,
+      bitrate: direct.bitrate,
+      requiresFormatProbe: false,
+      requiresDecryption: direct.blowfishStripeKey != null,
+      requestHeaders: direct.headers,
+      meta: {
+        'trackId': trackId,
+        'streamTrackId': streamTrackId,
+        if (direct.loudnessDb != null) 'loudnessDb': direct.loudnessDb,
+      },
     );
   }
 
@@ -82,9 +72,8 @@ class DeezerStreamProvider extends StreamProvider {
     String outputPath,
     Map<String, dynamic> meta,
   ) async {
-    throw UnsupportedError(
-      'Deezer stream-server responses are already decrypted',
-    );
+    final streamTrackId = (meta['streamTrackId'] as String?) ?? trackId;
+    await DeezerDecryptor.decryptFile(streamTrackId, inputPath, outputPath);
   }
 
   @override

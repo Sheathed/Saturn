@@ -1,4 +1,3 @@
-import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:universal_io/io.dart';
@@ -21,9 +20,6 @@ class StreamProxyServer {
   int? _remotePort;
   DownloadLog? _logger;
   Future<void>? _startRequest;
-  Future<void>? _persistRequest;
-  Timer? _persistTimer;
-  File? _stateFile;
   final Map<String, MediaItem> _registeredItems = {};
   final Map<String, ({MusicPlatform platform, StreamProvider provider})>
   _streamProviders = {};
@@ -105,58 +101,12 @@ class StreamProxyServer {
     await _logger!.open();
 
     try {
-      final appDirectory = await getFlavorSupportDirectory();
-      _stateFile = File('${appDirectory.path}/stream_proxy_state.json');
-      final savedState = await _readSavedState();
-
-      // Pick a port dynamically on first launch, then keep it for this app
-      // installation. Android media resumption can retain the prior stream
-      // URI after the process dies, so changing ports on every launch breaks
-      // those saved sessions. App variants have separate support directories.
-      final savedPort = savedState?['port'] as int?;
-      if (savedPort != null && savedPort > 0 && savedPort < 65536) {
-        try {
-          _server = await HttpServer.bind(
-            InternetAddress.loopbackIPv4,
-            savedPort,
-          );
-        } on SocketException {
-          // Another process may have claimed it. Move this installation to a
-          // free port and persist that choice for its next launch.
-          _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        }
-      } else {
-        _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      }
-
-      final savedItems = savedState?['items'];
-      if (savedItems is List) {
-        // Keep only the most recent 200 entries so old proxy caches don't
-        // bloat startup Dart heap or disk serialization.
-        final start =
-            savedItems.length > _maxRegisteredItems
-                ? savedItems.length - _maxRegisteredItems
-                : 0;
-        for (int i = start; i < savedItems.length; i++) {
-          final entry = savedItems[i];
-          if (entry is! Map) continue;
-          try {
-            final item = MediaItemConverter.mediaItemFromMap(
-              Map<String, dynamic>.from(entry),
-            );
-            final token = _tokenFor(item);
-            _registeredItems[token] = item;
-          } catch (_) {
-            // Ignore damaged cache entries; the saved queue will re-register
-            // valid items when AudioService restores its playlist.
-          }
-        }
-      }
-
-      _scheduleStatePersist();
+      // Lazy DRM-only loopback proxy: bind an ephemeral localhost port on demand
+      // with zero disk state file or startup I/O.
+      _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       unawaited(_removeStaleAudioCacheFiles());
       _logger!.log(
-        'Stream proxy started on ${_server!.address.address}:${_server!.port}',
+        'Lazy DRM stream proxy started on ${_server!.address.address}:${_server!.port}',
       );
 
       _server!.listen(
@@ -195,8 +145,6 @@ class StreamProxyServer {
   Future<void> stop() async {
     final pendingStart = _startRequest;
     if (pendingStart != null) await pendingStart;
-    _persistTimer?.cancel();
-    if (_server != null) await _persistState();
     if (_server != null) {
       _logger?.log('Stopping stream server');
       await _server?.close(force: true);
@@ -214,7 +162,6 @@ class StreamProxyServer {
     _cachedAudio = null;
     cachedAudio?.retire();
     _logger = null;
-    _stateFile = null;
   }
 
   /// Handle incoming HTTP requests
@@ -318,7 +265,6 @@ class StreamProxyServer {
       _resolvedStreams.removeWhere((key, _) => key.startsWith('$oldest:'));
       _precacheRequests.removeWhere((key, _) => key.startsWith('$oldest:'));
     }
-    _scheduleStatePersist();
     return token;
   }
 
@@ -327,52 +273,6 @@ class StreamProxyServer {
     return base64Url
         .encode(utf8.encode('$platformId\u0000${item.id}'))
         .replaceAll('=', '');
-  }
-
-  Future<Map<String, dynamic>?> _readSavedState() async {
-    final file = _stateFile;
-    if (file == null || !await file.exists()) return null;
-    try {
-      final decoded = jsonDecode(await file.readAsString());
-      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
-    } catch (error) {
-      _logger?.log('Could not read saved stream proxy state: $error');
-      return null;
-    }
-  }
-
-  void _scheduleStatePersist() {
-    _persistTimer?.cancel();
-    _persistTimer = Timer(const Duration(milliseconds: 250), () {
-      unawaited(_persistState());
-    });
-  }
-
-  Future<void> _persistState() async {
-    final file = _stateFile;
-    final boundPort = port;
-    if (file == null || boundPort == null) return;
-    final previousWrite = _persistRequest;
-    final write = () async {
-      if (previousWrite != null) await previousWrite;
-      final state = {
-        'port': boundPort,
-        'items': _registeredItems.values
-            .map(MediaItemConverter.mediaItemToMap)
-            .toList(growable: false),
-      };
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(state));
-      await temporary.rename(file.path);
-    }();
-    _persistRequest = write;
-    try {
-      await write;
-    } catch (error) {
-      _logger?.log('Could not save stream proxy state: $error');
-    } finally {
-      if (identical(_persistRequest, write)) _persistRequest = null;
-    }
   }
 
   Uri streamUriFor(MediaItem item, int quality) {

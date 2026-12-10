@@ -2139,13 +2139,21 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           if (!kIsWeb)
             ListTile(
               title: Text('Ignore interruptions'.i18n),
-              subtitle: Text('Requires app restart to apply!'.i18n),
+              subtitle: const Text(
+                'Keep playing during notifications, navigation, or other apps',
+              ),
               leading: const Icon(Icons.not_interested),
               trailing: Switch(
                 value: settings.ignoreInterruptions,
                 onChanged: (bool v) async {
                   setState(() => settings.ignoreInterruptions = v);
                   await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(
+                      GetIt.I<AudioPlayerHandler>().player.engine
+                          .setIgnoreInterruptions(v),
+                    );
+                  }
                 },
               ),
             ),

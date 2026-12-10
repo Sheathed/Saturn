@@ -115,9 +115,20 @@ class AndroidMediaBridge {
           OsMediaControlAction.skipToQueueItem,
           queueIndex: (seekMs ?? 0).clamp(0, 1 << 30),
         );
+      case 'duck':
+        return const OsMediaControlEvent(OsMediaControlAction.duck);
+      case 'unduck':
+        return const OsMediaControlEvent(OsMediaControlAction.unduck);
       default:
         return null;
     }
+  }
+
+  Future<void> setIgnoreInterruptions(bool ignore) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setIgnoreInterruptions', {'ignore': ignore});
+    } catch (_) {}
   }
 
   Future<void> updateSessionMetadata({

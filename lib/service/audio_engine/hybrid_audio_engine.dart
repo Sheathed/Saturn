@@ -299,6 +299,15 @@ class HybridAudioEngine implements SaturnAudioEngine {
   }
 
   @override
+  Future<void> setIgnoreInterruptions(bool ignore) async {
+    if (Platform.isAndroid) {
+      await _android.setIgnoreInterruptions(ignore);
+    } else if (Platform.isIOS) {
+      await _ios.setIgnoreInterruptions(ignore);
+    }
+  }
+
+  @override
   Future<void> updateOsMediaMetadata({
     required String title,
     String? artist,

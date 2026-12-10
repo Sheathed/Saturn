@@ -1146,6 +1146,18 @@ class AudioPlayerHandler {
             unawaited(skipToQueueItem(event.queueIndex!));
           }
           break;
+        case OsMediaControlAction.duck:
+          unawaited(
+            _player.engine.setVolume(
+              (settings.playerVolume * 0.25).clamp(0.0, 1.0),
+            ),
+          );
+          break;
+        case OsMediaControlAction.unduck:
+          unawaited(
+            _player.engine.setVolume(settings.playerVolume.clamp(0.0, 1.0)),
+          );
+          break;
       }
     });
 
@@ -2245,6 +2257,7 @@ class AudioPlayerHandler {
     );
     await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
     await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
+    await _player.engine.setIgnoreInterruptions(settings.ignoreInterruptions);
     await _loadEmptyPlaylist();
     Logger.root.info('Saturn audio engine initialized!');
   }

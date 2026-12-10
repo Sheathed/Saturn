@@ -45,6 +45,8 @@ enum OsMediaControlAction {
   setRepeat,
   setVolume,
   skipToQueueItem,
+  duck,
+  unduck,
 }
 
 class OsMediaControlEvent {
@@ -163,6 +165,9 @@ abstract class SaturnAudioEngine {
     required List<MediaItem> queue,
     required int currentIndex,
   }) async {}
+
+  /// Configure whether mobile OS audio focus / interruptions should be ignored.
+  Future<void> setIgnoreInterruptions(bool ignore) async {}
 
   Future<void> dispose();
 }

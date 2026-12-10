@@ -17,6 +17,9 @@ import WebKit
   private var artworkCache: [String: MPMediaItemArtwork] = [:]
   private var remoteCommandsConfigured = false
   private var audioNotificationsConfigured = false
+  private var ignoreInterruptions = false
+  private var isPlayingState = false
+  private var wasPlayingBeforeInterruption = false
 
   override func application(
     _ application: UIApplication,
@@ -77,13 +80,17 @@ import WebKit
         name: "s.s.saturn/ios_audio_session",
         binaryMessenger: controller.binaryMessenger
       )
-      iosAudioSessionChannel?.setMethodCallHandler { call, result in
+      iosAudioSessionChannel?.setMethodCallHandler { [weak self] call, result in
         let session = AVAudioSession.sharedInstance()
         do {
           if call.method == "activate" {
-            // Long-form audio policy enables iOS low-power background buffering
-            // and proper AirPlay / lockscreen routing.
-            try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            if self?.ignoreInterruptions == true {
+              try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            } else {
+              // Long-form audio policy enables iOS low-power background buffering
+              // and proper AirPlay / lockscreen routing.
+              try session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            }
             try session.setActive(true)
           } else if call.method == "deactivate" {
             // Deactivating on pause allows iOS to cleanly suspend the app and
@@ -115,7 +122,17 @@ import WebKit
           self.handleUpdateMetadata(args)
           result(nil)
         case "updatePlaybackState":
+          self.isPlayingState = (args["playing"] as? Bool) ?? false
           self.handleUpdatePlaybackState(args)
+          result(nil)
+        case "setIgnoreInterruptions":
+          self.ignoreInterruptions = (args["ignore"] as? Bool) ?? false
+          if self.ignoreInterruptions {
+            self.wasPlayingBeforeInterruption = false
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+          } else {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
+          }
           result(nil)
         default:
           result(FlutterMethodNotImplemented)
@@ -206,31 +223,38 @@ import WebKit
   }
 
   @objc private func handleAudioInterruption(_ notification: Notification) {
+    if ignoreInterruptions { return }
     guard let info = notification.userInfo,
           let typeVal = info[AVAudioSessionInterruptionTypeKey] as? UInt,
           let type = AVAudioSession.InterruptionType(rawValue: typeVal) else {
       return
     }
     if type == .began {
-      emitMediaControl("pause")
+      wasPlayingBeforeInterruption = isPlayingState
+      if isPlayingState {
+        emitMediaControl("pause")
+      }
     } else if type == .ended {
-      if let optsVal = info[AVAudioSessionInterruptionOptionKey] as? UInt {
-        let opts = AVAudioSession.InterruptionOptions(rawValue: optsVal)
-        if opts.contains(.shouldResume) {
-          emitMediaControl("play")
-        }
+      let shouldResume = (info[AVAudioSessionInterruptionOptionKey] as? UInt)
+        .map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+      let wasPlaying = wasPlayingBeforeInterruption
+      wasPlayingBeforeInterruption = false
+      if shouldResume && wasPlaying {
+        emitMediaControl("play")
       }
     }
   }
 
   @objc private func handleRouteChange(_ notification: Notification) {
+    if ignoreInterruptions { return }
     guard let info = notification.userInfo,
           let reasonVal = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
           let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal) else {
       return
     }
     // Auto-pause when headphones / AirPods are disconnected
-    if reason == .oldDeviceUnavailable {
+    if reason == .oldDeviceUnavailable && isPlayingState {
+      wasPlayingBeforeInterruption = false
       emitMediaControl("pause")
     }
   }

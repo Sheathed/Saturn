@@ -99,6 +99,13 @@ class IosMediaBridge {
     } catch (_) {}
   }
 
+  Future<void> setIgnoreInterruptions(bool ignore) async {
+    if (!Platform.isIOS) return;
+    try {
+      await _channel.invokeMethod('setIgnoreInterruptions', {'ignore': ignore});
+    } catch (_) {}
+  }
+
   Future<void> dispose() async {
     if (Platform.isIOS && _initialized) {
       _channel.setMethodCallHandler(null);

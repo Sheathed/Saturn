@@ -684,6 +684,9 @@ class RustAudioEngine implements SaturnAudioEngine {
   }) async {}
 
   @override
+  Future<void> setIgnoreInterruptions(bool ignore) async {}
+
+  @override
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;

@@ -1,12 +1,18 @@
 package s.s.saturn;
 
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.audiofx.AudioEffect;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -51,13 +57,140 @@ import java.util.concurrent.Executors;
  */
 @OptIn(markerClass = UnstableApi.class)
 public class SaturnMediaSessionService extends MediaSessionService {
+    public static final String EXTRA_AUTO_RESUME = "saturn_auto_resume";
+
     private static volatile SaturnMediaSessionService instance;
     private static volatile Context appContext;
     private static volatile int activeAudioSessionId = 0;
+    private static volatile boolean ignoreInterruptions = false;
 
     private MediaSession mediaSession;
     private SaturnProxyPlayer proxyPlayer;
     private PowerManager.WakeLock wakeLock;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private boolean hasAudioFocus = false;
+    private boolean resumeOnFocusGain = false;
+    private boolean isDucked = false;
+    private boolean noisyReceiverRegistered = false;
+
+    private final BroadcastReceiver becomingNoisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                if (!ignoreInterruptions && proxyPlayer != null && proxyPlayer.playing) {
+                    resumeOnFocusGain = false;
+                    dispatchControl("pause", 0);
+                }
+            }
+        }
+    };
+
+    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener =
+            new AudioManager.OnAudioFocusChangeListener() {
+                @Override
+                public void onAudioFocusChange(int focusChange) {
+                    if (ignoreInterruptions) {
+                        return;
+                    }
+                    switch (focusChange) {
+                        case AudioManager.AUDIOFOCUS_LOSS:
+                            hasAudioFocus = false;
+                            resumeOnFocusGain = false;
+                            isDucked = false;
+                            if (proxyPlayer != null && proxyPlayer.playing) {
+                                dispatchControl("pause", 0);
+                            }
+                            break;
+                        case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                            hasAudioFocus = false;
+                            if (proxyPlayer != null && proxyPlayer.playing) {
+                                resumeOnFocusGain = true;
+                                dispatchControl("pause", 0);
+                            }
+                            break;
+                        case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                            if (proxyPlayer != null && proxyPlayer.playing) {
+                                isDucked = true;
+                                dispatchControl("duck", 25);
+                            }
+                            break;
+                        case AudioManager.AUDIOFOCUS_GAIN:
+                            hasAudioFocus = true;
+                            if (isDucked) {
+                                isDucked = false;
+                                dispatchControl("unduck", 100);
+                            }
+                            if (resumeOnFocusGain) {
+                                resumeOnFocusGain = false;
+                                dispatchControl("play", 0);
+                            }
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            };
+
+    public static void setIgnoreInterruptions(boolean ignore) {
+        ignoreInterruptions = ignore;
+        SaturnMediaSessionService svc = instance;
+        if (svc != null) {
+            if (ignore) {
+                svc.resumeOnFocusGain = false;
+                if (svc.isDucked) {
+                    svc.isDucked = false;
+                    dispatchControl("unduck", 100);
+                }
+                svc.abandonAudioFocus();
+            } else if (svc.proxyPlayer != null && svc.proxyPlayer.playing) {
+                svc.requestAudioFocus();
+            }
+        }
+    }
+
+    private void requestAudioFocus() {
+        if (ignoreInterruptions || audioManager == null || hasAudioFocus) return;
+        try {
+            int res;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setWillPauseWhenDucked(false)
+                            .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                            .build();
+                }
+                res = audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                res = audioManager.requestAudioFocus(
+                        audioFocusChangeListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+            hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        } catch (Throwable t) {
+            android.util.Log.w("SaturnAudio", "requestAudioFocus failed: " + t.getMessage());
+        }
+    }
+
+    private void abandonAudioFocus() {
+        if (audioManager == null || !hasAudioFocus) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(audioFocusChangeListener);
+            }
+        } catch (Throwable ignored) {
+        }
+        hasAudioFocus = false;
+    }
 
     private static final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -166,6 +299,9 @@ public class SaturnMediaSessionService extends MediaSessionService {
         if (svc == null || svc.proxyPlayer == null) return;
         byte[] cachedArt = (artUrl != null && !artUrl.isEmpty()) ? artCache.get(artUrl) : null;
         svc.proxyPlayer.updateMetadata(title, artist, album, artUrl, cachedArt, durationMs);
+        if (svc.mediaSession != null && title != null && !title.isEmpty()) {
+            svc.onUpdateNotification(svc.mediaSession, svc.proxyPlayer.playing);
+        }
         if (artUrl != null && !artUrl.isEmpty() && cachedArt == null) {
             loadArtworkAsync(artUrl);
         }
@@ -189,6 +325,10 @@ public class SaturnMediaSessionService extends MediaSessionService {
         pendingPositionMs = positionMs;
         SaturnMediaSessionService svc = instance;
         if (svc != null && svc.proxyPlayer != null) {
+            if (playing) {
+                svc.resumeOnFocusGain = false;
+                svc.requestAudioFocus();
+            }
             svc.updateWakeLock(playing);
             svc.proxyPlayer.updatePlayback(playing, positionMs);
             if (svc.mediaSession != null) {
@@ -304,6 +444,19 @@ public class SaturnMediaSessionService extends MediaSessionService {
         super.onCreate();
         instance = this;
         appContext = getApplicationContext();
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+
+        try {
+            IntentFilter noisyFilter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(becomingNoisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(becomingNoisyReceiver, noisyFilter);
+            }
+            noisyReceiverRegistered = true;
+        } catch (Throwable t) {
+            android.util.Log.w("SaturnAudio", "Failed to register becoming-noisy receiver: " + t.getMessage());
+        }
 
         DefaultMediaNotificationProvider notificationProvider =
                 new DefaultMediaNotificationProvider.Builder(this).build();
@@ -352,7 +505,19 @@ public class SaturnMediaSessionService extends MediaSessionService {
                                 .setMediaId("saturn-resume")
                                 .setMediaMetadata(mb.build())
                                 .build();
-                        dispatchControl("play", 0);
+                        if (controlCallback != null) {
+                            dispatchControl("play", 0);
+                        } else {
+                            // Cold start from Android Media Resumption: boot MainActivity with auto-resume
+                            try {
+                                Intent resumeIntent = new Intent(SaturnMediaSessionService.this, MainActivity.class);
+                                resumeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                                resumeIntent.putExtra(EXTRA_AUTO_RESUME, true);
+                                startActivity(resumeIntent);
+                            } catch (Throwable err) {
+                                android.util.Log.w("SaturnAudio", "Media resumption launch failed: " + err.getMessage());
+                            }
+                        }
                         return Futures.immediateFuture(
                                 new MediaSession.MediaItemsWithStartPosition(
                                         Collections.singletonList(item), 0, C.TIME_UNSET
@@ -363,12 +528,26 @@ public class SaturnMediaSessionService extends MediaSessionService {
                 .build();
         addSession(mediaSession);
 
-        // Apply any pending metadata/queue/playback state queued while starting
+        // Apply any pending metadata/queue/playback state queued while starting,
+        // or restore persisted metadata so paused / cold-resumption notifications stay populated.
         if (pendingQueueItems != null) {
             proxyPlayer.updateQueue(pendingQueueItems, pendingQueueIndex, pendingQueueBaseOffset);
         }
         if (pendingTitle != null) {
             updateMetadata(pendingTitle, pendingArtist, pendingAlbum, pendingArtUrl, pendingDurationMs);
+        } else {
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences("saturn_media_resumption", MODE_PRIVATE);
+            String savedTitle = prefs.getString("title", null);
+            if (savedTitle != null && !savedTitle.isEmpty()) {
+                updateMetadata(
+                        savedTitle,
+                        prefs.getString("artist", ""),
+                        prefs.getString("album", ""),
+                        prefs.getString("artUrl", ""),
+                        prefs.getLong("durationMs", 0L)
+                );
+            }
         }
         if (pendingPlaying || pendingPositionMs > 0) {
             updatePlaybackState(pendingPlaying, pendingPositionMs);
@@ -383,14 +562,28 @@ public class SaturnMediaSessionService extends MediaSessionService {
 
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
-        if (proxyPlayer == null || !proxyPlayer.getPlayWhenReady()) {
-            stopSelf();
+        // Keep the paused Media3 session/notification alive so SystemUI retains
+        // the Media Resumption card when the user swipes Saturn from recents.
+        if (proxyPlayer != null && !proxyPlayer.getPlayWhenReady()) {
+            if (mediaSession != null) {
+                onUpdateNotification(mediaSession, false);
+            }
+            abandonAudioFocus();
+            updateWakeLock(false);
         }
         super.onTaskRemoved(rootIntent);
     }
 
     @Override
     public void onDestroy() {
+        if (noisyReceiverRegistered) {
+            try {
+                unregisterReceiver(becomingNoisyReceiver);
+            } catch (Throwable ignored) {
+            }
+            noisyReceiverRegistered = false;
+        }
+        abandonAudioFocus();
         updateWakeLock(false);
         if (activeAudioSessionId > 0) {
             broadcastAudioEffectSession(this, activeAudioSessionId, false);

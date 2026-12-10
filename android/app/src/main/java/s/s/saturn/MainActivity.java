@@ -175,7 +175,24 @@ public class MainActivity extends FlutterActivity {
             switch (call.method) {
                 case "initialize": {
                     ensureMediaSessionServiceStarted();
+                    boolean autoResume = getIntent() != null &&
+                            getIntent().getBooleanExtra(SaturnMediaSessionService.EXTRA_AUTO_RESUME, false);
+                    if (autoResume) {
+                        getIntent().removeExtra(SaturnMediaSessionService.EXTRA_AUTO_RESUME);
+                        mainHandler.postDelayed(() -> {
+                            Map<String, Object> payload = new HashMap<>();
+                            payload.put("action", "play");
+                            payload.put("seekMs", 0L);
+                            audioBridge.invokeMethod("onMediaControl", payload);
+                        }, 400);
+                    }
                     result.success(true);
+                    break;
+                }
+                case "setIgnoreInterruptions": {
+                    Boolean ignore = call.argument("ignore");
+                    SaturnMediaSessionService.setIgnoreInterruptions(Boolean.TRUE.equals(ignore));
+                    result.success(null);
                     break;
                 }
                 case "updateMetadata": {

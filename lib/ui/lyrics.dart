@@ -147,6 +147,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   );
   StreamSubscription? _mediaItemSub;
   StreamSubscription? _radioStateSub;
+  StreamSubscription? _playbackSub;
   late Future<List<dynamic>> _providersFuture;
   bool _hadRadioClock = false;
   LinearGradient? _bgGradient;
@@ -207,7 +208,21 @@ class _LyricsScreenState extends State<LyricsScreen>
       });
     });
 
+    DesktopWindowState.instance.renderingActive.addListener(_onRenderingChanged);
+    _playbackSub = handler.playbackState.listen((state) {
+      if (!mounted) return;
+      _syncLyricsTick();
+      _startSyncTimer();
+    });
     _updateColor();
+  }
+
+  void _onRenderingChanged() {
+    if (!mounted) return;
+    if (DesktopWindowState.instance.isRenderingActive) {
+      _syncLyricsTick();
+    }
+    _startSyncTimer();
   }
 
   void _handleTrackChange(MediaItem item) {
@@ -354,9 +369,13 @@ class _LyricsScreenState extends State<LyricsScreen>
       scrollToCurrentLyric: null,
     );
     WidgetsBinding.instance.removeObserver(this);
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _onRenderingChanged,
+    );
     _syncTimer?.cancel();
     _mediaItemSub?.cancel();
     _radioStateSub?.cancel();
+    _playbackSub?.cancel();
     _scrollController.dispose();
     _providerScrollController.dispose();
     _positionNotifier.dispose();
@@ -1245,34 +1264,17 @@ class _LyricsScreenState extends State<LyricsScreen>
                             );
                           }
 
-                          if (handler.isRadio) {
-                            return PlaybackTickBuilder(
-                              audioHandler: handler,
-                              builder: (context) => buildProgressRow(
-                                handler.syncedPosition,
-                                handler.effectiveDuration ??
-                                    duration ??
-                                    Duration.zero,
-                              ),
-                            );
-                          }
-
-                          return StreamBuilder<Duration>(
-                            stream: handler.player.positionStream,
-                            initialData: handler.player.position,
-                            builder: (context, positionSnapshot) =>
-                                StreamBuilder<Duration?>(
-                                  stream: handler.player.durationStream,
-                                  initialData:
-                                      handler.effectiveDuration ?? duration,
-                                  builder: (context, durationSnapshot) =>
-                                      buildProgressRow(
-                                        _seekPreview ??
-                                            positionSnapshot.data ??
-                                            Duration.zero,
-                                        durationSnapshot.data ?? Duration.zero,
-                                      ),
-                                ),
+                          return PlaybackTickBuilder(
+                            audioHandler: handler,
+                            builder: (context) => buildProgressRow(
+                              _seekPreview ??
+                                  (handler.isRadio
+                                      ? handler.syncedPosition
+                                      : handler.player.position),
+                              handler.effectiveDuration ??
+                                  duration ??
+                                  Duration.zero,
+                            ),
                           );
                         },
                       ),
@@ -1322,70 +1324,86 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   void _startSyncTimer() {
-    _syncTimer?.cancel();
-    // Update word timing at 30fps. A 16ms timer woke and rebuilt the active
-    // lyric line every display frame, even when no word boundary changed.
-    _syncTimer = Timer.periodic(const Duration(milliseconds: 33), (timer) {
-      if (!mounted ||
-          !DesktopWindowState.instance.isRenderingActive ||
-          _loading ||
-          lyrics?.syncedLyrics == null ||
-          lyrics!.syncedLyrics!.isEmpty) {
-        return;
+    final handler = GetIt.I<AudioPlayerHandler>();
+    final shouldRun =
+        mounted &&
+        DesktopWindowState.instance.isRenderingActive &&
+        !_loading &&
+        lyrics?.syncedLyrics?.isNotEmpty == true &&
+        handler.playbackState.value.playing;
+    if (!shouldRun) {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      return;
+    }
+    if (_syncTimer != null) return;
+    // Update word timing at 30fps only while visible and actively playing.
+    _syncTimer = Timer.periodic(
+      const Duration(milliseconds: 33),
+      (_) => _syncLyricsTick(),
+    );
+  }
+
+  void _syncLyricsTick() {
+    if (!mounted ||
+        !DesktopWindowState.instance.isRenderingActive ||
+        _loading ||
+        lyrics?.syncedLyrics == null ||
+        lyrics!.syncedLyrics!.isEmpty) {
+      return;
+    }
+
+    final playerHandler = GetIt.I<AudioPlayerHandler>();
+    // Use real-time audio pipeline position for millisecond-accurate sync
+    final position = playerHandler.isRadio
+        ? playerHandler.syncedPosition
+        : playerHandler.player.position;
+
+    // If paused and position hasn't changed, skip update
+    if (_currentPosition == position &&
+        !playerHandler.playbackState.value.playing) {
+      return;
+    }
+
+    final newIndex = _lyricIndexAt(position);
+
+    final previousIndex = _currentIndex;
+    final indexChanged = (newIndex != _currentIndex);
+    final previousPosition = _currentPosition;
+    final wasInInstrumentalGap =
+        _instrumentalCardAt(previousPosition, activeIndex: previousIndex) !=
+        null;
+    final isInInstrumentalGap =
+        _instrumentalCardAt(position, activeIndex: newIndex) != null;
+
+    // Rich word highlights are driven by a notifier in the active line.
+    // Rebuild this screen only when the active line changes or an
+    // instrumental card needs to appear, disappear, or tick its countdown.
+    final updateInstrumentalCard =
+        wasInInstrumentalGap != isInInstrumentalGap ||
+        (isInInstrumentalGap &&
+            previousPosition.inSeconds != position.inSeconds);
+    _currentPosition = position;
+    final synced = lyrics!.syncedLyrics!;
+    final activeHasWords =
+        newIndex >= 0 &&
+        newIndex < synced.length &&
+        (synced[newIndex].words?.isNotEmpty == true);
+    if (indexChanged || activeHasWords) {
+      _positionNotifier.value = position;
+    }
+    if (indexChanged || updateInstrumentalCard) {
+      if (mounted) {
+        setState(() {
+          _currentIndex = newIndex;
+        });
       }
+    }
 
-      final playerHandler = GetIt.I<AudioPlayerHandler>();
-      // Use real-time audio pipeline position for millisecond-accurate sync
-      final position = playerHandler.isRadio
-          ? playerHandler.syncedPosition
-          : playerHandler.player.position;
-
-      // If paused and position hasn't changed, skip update
-      if (_currentPosition == position &&
-          !playerHandler.playbackState.value.playing) {
-        return;
-      }
-
-      final newIndex = _lyricIndexAt(position);
-
-      final previousIndex = _currentIndex;
-      final indexChanged = (newIndex != _currentIndex);
-      final previousPosition = _currentPosition;
-      final wasInInstrumentalGap =
-          _instrumentalCardAt(previousPosition, activeIndex: previousIndex) !=
-          null;
-      final isInInstrumentalGap =
-          _instrumentalCardAt(position, activeIndex: newIndex) != null;
-
-      // Rich word highlights are driven by a notifier in the active line.
-      // Rebuild this screen only when the active line changes or an
-      // instrumental card needs to appear, disappear, or tick its countdown.
-      final updateInstrumentalCard =
-          wasInInstrumentalGap != isInInstrumentalGap ||
-          (isInInstrumentalGap &&
-              previousPosition.inSeconds != position.inSeconds);
-      _currentPosition = position;
-      final synced = lyrics!.syncedLyrics!;
-      final activeHasWords =
-          newIndex >= 0 &&
-          newIndex < synced.length &&
-          (synced[newIndex].words?.isNotEmpty == true);
-      if (indexChanged || activeHasWords) {
-        _positionNotifier.value = position;
-      }
-      if (indexChanged || updateInstrumentalCard) {
-        if (mounted) {
-          setState(() {
-            _currentIndex = newIndex;
-          });
-        }
-      }
-
-      if (indexChanged && newIndex >= 0 && !_isUserScrolling) {
-        _pendingAutoScrollIndex = newIndex;
-        _schedulePendingAutoScroll();
-      }
-    });
+    if (indexChanged && newIndex >= 0 && !_isUserScrolling) {
+      _pendingAutoScrollIndex = newIndex;
+      _schedulePendingAutoScroll();
+    }
   }
 
   int _lyricIndexAt(Duration position) {

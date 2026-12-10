@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
 import 'package:saturn/settings.dart';
 import 'package:saturn/utils/app_config.dart';
+import 'package:saturn/utils/desktop_window_state.dart';
 
 export 'package:saturn/service/discord_presence/saturn_discord_presence.dart'
     show
@@ -92,7 +93,16 @@ class DiscordRPCService {
     unawaited(_backend.initialize(_applicationId));
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
-      if (!settings.enableDiscordRPC) return;
+      if (!settings.enableDiscordRPC) {
+        _reconnectTimer?.cancel();
+        _reconnectTimer = null;
+        _started = false;
+        return;
+      }
+      if (!DesktopWindowState.instance.isRenderingActive &&
+          _lastActivity == null) {
+        return;
+      }
       if (!_backend.isConnected) {
         final ok = await _backend.initialize(_applicationId);
         if (ok && _lastActivity != null) {
@@ -167,6 +177,11 @@ class DiscordRPCService {
   Future<void> clearRPC() async {
     _lastActivity = null;
     await _backend.clearActivity();
+    if (!settings.enableDiscordRPC) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      _started = false;
+    }
   }
 
   void disconnect() {

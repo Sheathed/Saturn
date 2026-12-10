@@ -18,7 +18,7 @@
 
 Saturn combines music libraries, playback, playlists, downloads, lyrics, and listening history in one app. It is built with Flutter and targets Android, iOS, Windows, macOS, and Linux.
 
-## Music services 
+## Music services
 
 | Service | Integration |
 | --- | --- |

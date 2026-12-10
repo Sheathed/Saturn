@@ -143,4 +143,65 @@ void main() {
       }
     },
   );
+
+  test(
+    'HTTPS CONNECT sends Proxy-Authorization proactively on first request (Squid-compatible)',
+    () async {
+      final capturedConnects = <String>[];
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((sock) async {
+        final buf = <int>[];
+        await for (final chunk in sock) {
+          buf.addAll(chunk);
+          final text = latin1.decode(buf);
+          if (text.contains('\r\n\r\n')) {
+            capturedConnects.add(text);
+            // Return 502 so client finishes cleanly without needing a real TLS peer
+            sock.add(
+              ascii.encode(
+                'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
+              ),
+            );
+            await sock.flush();
+            await sock.close();
+            break;
+          }
+        }
+      });
+
+      try {
+        AppHttpProxy.configure(
+          '127.0.0.1:${server.port}',
+          username: 'proxyuser',
+          password: 'secret',
+        );
+        final client = HttpClient();
+        try {
+          final req = await client.getUrl(
+            Uri.parse('https://api.deezer.com/infos'),
+          );
+          await req.close();
+        } on HttpException {
+          // Expected 502 from mock CONNECT proxy
+        } finally {
+          client.close(force: true);
+        }
+
+        expect(capturedConnects.length, 1);
+        expect(
+          capturedConnects.first,
+          startsWith('CONNECT api.deezer.com:443 HTTP/1.1'),
+        );
+        final expected =
+            'basic ${base64Encode(utf8.encode('proxyuser:secret'))}'.toLowerCase();
+        expect(
+          capturedConnects.first.toLowerCase(),
+          contains('proxy-authorization: $expected'),
+        );
+      } finally {
+        AppHttpProxy.configure(null);
+        await server.close();
+      }
+    },
+  );
 }

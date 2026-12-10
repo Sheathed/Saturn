@@ -227,16 +227,35 @@ class _AppHttpOverrides extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     final client =
         previous?.createHttpClient(context) ?? super.createHttpClient(context);
+    // Pre-seed Basic proxy credentials so dart:io sends Proxy-Authorization
+    // proactively on the very first HTTPS CONNECT (like curl/browsers/Steam),
+    // avoiding Squid 407 + Connection: close failures and saving 1 RTT.
+    final initialAddress = AppHttpProxy._address;
+    final initialUsername = AppHttpProxy._username;
+    if (initialAddress != null && initialUsername != null) {
+      final endpoint = Uri.parse('http://$initialAddress');
+      client.addProxyCredentials(
+        endpoint.host,
+        endpoint.port,
+        '',
+        HttpClientBasicCredentials(
+          initialUsername,
+          AppHttpProxy._password ?? '',
+        ),
+      );
+    }
     client.authenticateProxy = (host, port, scheme, realm) async {
       final address = AppHttpProxy._address;
       final username = AppHttpProxy._username;
       if (address == null || username == null) return false;
       final endpoint = Uri.parse('http://$address');
-      if (host.toLowerCase() != endpoint.host.toLowerCase() ||
-          port != endpoint.port) {
-        return false;
-      }
-      final credentials = switch (scheme.toLowerCase()) {
+      if (port != endpoint.port) return false;
+      final hostMatches =
+          host.toLowerCase() == endpoint.host.toLowerCase() ||
+          InternetAddress.tryParse(host) != null;
+      if (!hostMatches) return false;
+      final normalizedScheme = scheme.trim().split(RegExp(r'\s+')).first.toLowerCase();
+      final credentials = switch (normalizedScheme) {
         'basic' => HttpClientBasicCredentials(
           username,
           AppHttpProxy._password ?? '',

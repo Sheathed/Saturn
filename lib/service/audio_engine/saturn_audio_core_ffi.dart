@@ -150,6 +150,7 @@ class SaturnAudioCoreFfi {
   ) jsEval;
   late final void Function(Pointer<Utf8>) jsFreeString;
   late final void Function(Pointer<Void>) jsDestroy;
+  late final void Function(Pointer<Utf8>)? setHttpProxy;
 
   SaturnAudioCoreFfi._(this._lib) {
     engineCreate = _lib
@@ -417,6 +418,15 @@ class SaturnAudioCoreFfi {
           Void Function(Pointer<Void>),
           void Function(Pointer<Void>)
         >('saturn_js_destroy');
+    try {
+      setHttpProxy = _lib
+          .lookupFunction<
+            Void Function(Pointer<Utf8>),
+            void Function(Pointer<Utf8>)
+          >('saturn_set_http_proxy');
+    } catch (_) {
+      setHttpProxy = null;
+    }
   }
 
   /// Try to load `saturn_audio_core` dynamically. Returns `null` if the native
@@ -536,6 +546,23 @@ class SaturnAudioCoreFfi {
       calloc.free(keyPtr);
       calloc.free(inPtr);
       calloc.free(outPtr);
+    }
+  }
+
+  /// Configures (or clears when null/empty) the HTTP proxy URL used by Rust
+  /// `saturn_audio_core` for all non-loopback audio stream & HLS requests.
+  void configureHttpProxy(String? proxyUrl) {
+    final fn = setHttpProxy;
+    if (fn == null) return;
+    if (proxyUrl == null || proxyUrl.trim().isEmpty) {
+      fn(nullptr);
+      return;
+    }
+    final ptr = proxyUrl.toNativeUtf8();
+    try {
+      fn(ptr);
+    } finally {
+      calloc.free(ptr);
     }
   }
 

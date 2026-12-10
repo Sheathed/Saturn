@@ -1,0 +1,127 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:saturn/utils/app_http_proxy.dart';
+
+void main() {
+  tearDown(() {
+    AppHttpProxy.configure(null);
+  });
+
+  test('normalize validates and formats HTTP proxy addresses', () {
+    expect(AppHttpProxy.normalize('127.0.0.1:8888'), '127.0.0.1:8888');
+    expect(AppHttpProxy.normalize('http://proxy.local:3128/'), 'proxy.local:3128');
+    expect(AppHttpProxy.normalize('[::1]:8080'), '[::1]:8080');
+    expect(AppHttpProxy.normalize(''), isNull);
+    expect(AppHttpProxy.normalize('socks5://127.0.0.1:1080'), isNull);
+    expect(AppHttpProxy.normalize('proxy.local'), isNull); // missing port
+  });
+
+  test(
+    'Dart http + dio route through HTTP proxy with Basic Auth and bypass loopback',
+    () async {
+      final seenRequests = <String>[];
+      final seenAuth = <String?>[];
+      const expectedAuth = 'Basic dXNlcjpwYXNz'; // base64("user:pass")
+
+      final proxyServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      proxyServer.listen((HttpRequest req) async {
+        seenRequests.add(req.requestedUri.toString());
+        final auth = req.headers.value(HttpHeaders.proxyAuthorizationHeader);
+        seenAuth.add(auth);
+        if (auth != expectedAuth) {
+          req.response
+            ..statusCode = HttpStatus.proxyAuthenticationRequired
+            ..headers.set(
+              HttpHeaders.proxyAuthenticateHeader,
+              'Basic realm="SaturnProxyTest"',
+            )
+            ..write('Proxy auth required');
+          await req.response.close();
+          return;
+        }
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..write('proxied-ok');
+        await req.response.close();
+      });
+
+      // Local loopback server to confirm DIRECT bypass
+      final directServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      var directHits = 0;
+      directServer.listen((HttpRequest req) async {
+        directHits++;
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..write('direct-ok');
+        await req.response.close();
+      });
+
+      try {
+        AppHttpProxy.configure(
+          '127.0.0.1:${proxyServer.port}',
+          username: 'user',
+          password: 'pass',
+        );
+
+        expect(
+          AppHttpProxy.credentialsForHost('127.0.0.1'),
+          (user: 'user', password: 'pass'),
+        );
+        expect(AppHttpProxy.credentialsForHost('other.example'), isNull);
+
+        // 1. package:http routes through proxy with 407 -> Basic Auth retry
+        final httpRes = await http.get(
+          Uri.parse('http://saturn-proxy-e2e.invalid/from-http'),
+        );
+        expect(httpRes.statusCode, 200);
+        expect(httpRes.body, 'proxied-ok');
+
+        // 2. dart:io HttpClient routes through proxy with Basic Auth
+        final ioClient = HttpClient();
+        final ioReq = await ioClient.getUrl(
+          Uri.parse('http://saturn-proxy-e2e.invalid/from-io'),
+        );
+        final ioRes = await ioReq.close();
+        final ioBody = await utf8.decoder.bind(ioRes).join();
+        expect(ioRes.statusCode, 200);
+        expect(ioBody, 'proxied-ok');
+        ioClient.close(force: true);
+
+        // 3. Loopback bypasses proxy directly
+        final directRes = await http.get(
+          Uri.parse('http://127.0.0.1:${directServer.port}/ping'),
+        );
+        expect(directRes.statusCode, 200);
+        expect(directRes.body, 'direct-ok');
+        expect(directHits, 1);
+
+        expect(
+          seenRequests.any((u) => u.contains('saturn-proxy-e2e.invalid/from-http')),
+          isTrue,
+        );
+        expect(
+          seenRequests.any((u) => u.contains('saturn-proxy-e2e.invalid/from-io')),
+          isTrue,
+        );
+        expect(seenAuth.contains(expectedAuth), isTrue);
+        expect(
+          seenRequests.any((u) => u.contains(':${directServer.port}/ping')),
+          isFalse,
+        );
+
+        // Verify base64 matches utf8("user:pass")
+        expect(
+          'Basic ${base64Encode(utf8.encode('user:pass'))}',
+          expectedAuth,
+        );
+      } finally {
+        AppHttpProxy.configure(null);
+        await proxyServer.close(force: true);
+        await directServer.close(force: true);
+      }
+    },
+  );
+}

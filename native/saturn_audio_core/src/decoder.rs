@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use symphonia::core::audio::SampleBuffer;
@@ -625,7 +625,7 @@ fn decode_hls_playlist(
     target_sr_atomic: &Arc<AtomicU32>,
     bit_perfect_atomic: &Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let agent = build_http_agent();
+    let agent = build_http_agent_for(&spec.uri);
     let playlist_text = fetch_text(&agent, &spec.uri, &spec.headers)?;
     let (segments, init_segment, total_dur_ms) =
         parse_m3u8_segments(&agent, &spec.uri, &playlist_text, &spec.headers)?;
@@ -735,15 +735,116 @@ fn decode_hls_playlist(
     Ok(())
 }
 
-fn build_http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+static HTTP_PROXY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+/// Configure (or clear with `None`) the HTTP proxy URL used by `saturn_audio_core`
+/// for all non-loopback audio stream & HLS requests (e.g. `http://host:port` or
+/// `http://user:pass@host:port`).
+pub fn set_http_proxy(proxy_url: Option<String>) {
+    let cleaned = proxy_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let lock = HTTP_PROXY.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = cleaned;
+    }
+}
+
+fn current_http_proxy() -> Option<String> {
+    HTTP_PROXY
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.clone())
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .trim_start_matches('[')
+            .split(']')
+            .next()
+            .unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host.ends_with(".localhost")
+        || host == "127.0.0.1"
+        || host == "::1"
+}
+
+fn proxy_basic_auth_header(target_url: &str) -> Option<String> {
+    // ureq 2.x sends Proxy-Authorization automatically for HTTPS CONNECT tunnels,
+    // but omits it on plain http:// proxy requests; attach it explicitly there.
+    if !target_url.starts_with("http://") || is_loopback_url(target_url) {
+        return None;
+    }
+    let proxy_url = current_http_proxy()?;
+    let rest = proxy_url
+        .strip_prefix("http://")
+        .or_else(|| proxy_url.strip_prefix("https://"))?;
+    let authority = rest.split('/').next()?;
+    let (user_info, _) = authority.rsplit_once('@')?;
+    let (raw_user, raw_pass) = user_info.split_once(':').unwrap_or((user_info, ""));
+    let creds = format!("{}:{}", percent_decode(raw_user), percent_decode(raw_pass));
+    Some(format!("Basic {}", base64_encode(creds.as_bytes())))
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn build_http_agent_for(target_url: &str) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(30))
-        .build()
+        .timeout_read(Duration::from_secs(30));
+    if !is_loopback_url(target_url) {
+        if let Some(proxy_url) = current_http_proxy() {
+            match ureq::Proxy::new(&proxy_url) {
+                Ok(proxy) => {
+                    builder = builder.proxy(proxy);
+                }
+                Err(e) => {
+                    log::warn!("Ignoring invalid Rust HTTP proxy URL: {e}");
+                }
+            }
+        }
+    }
+    builder.build()
 }
 
 fn fetch_text(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<String, String> {
     let mut req = agent.get(url);
+    if let Some(auth) = proxy_basic_auth_header(url) {
+        req = req.set("Proxy-Authorization", &auth);
+    }
     for (k, v) in headers {
         req = req.set(k, v);
     }
@@ -753,6 +854,9 @@ fn fetch_text(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> R
 
 fn fetch_bytes(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
     let mut req = agent.get(url);
+    if let Some(auth) = proxy_basic_auth_header(url) {
+        req = req.set("Proxy-Authorization", &auth);
+    }
     for (k, v) in headers {
         req = req.set(k, v);
     }
@@ -909,7 +1013,7 @@ impl HttpMediaSource {
         headers: Vec<(String, String)>,
         blowfish_stripe_key: Option<Vec<u8>>,
     ) -> Result<Self, String> {
-        let agent = build_http_agent();
+        let agent = build_http_agent_for(&url);
         let mut src = Self {
             agent,
             url,
@@ -935,6 +1039,9 @@ impl HttpMediaSource {
         let skip_bytes = (offset - aligned_offset) as usize;
 
         let mut req = self.agent.get(&self.url);
+        if let Some(auth) = proxy_basic_auth_header(&self.url) {
+            req = req.set("Proxy-Authorization", &auth);
+        }
         for (k, v) in &self.headers {
             req = req.set(k, v);
         }
@@ -1212,5 +1319,51 @@ impl LinearStereoResampler {
             self.prev_l
         };
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    #[test]
+    fn http_proxy_routes_non_loopback_with_basic_auth_and_bypasses_loopback() {
+        assert!(is_loopback_url("http://127.0.0.1:8080/stream"));
+        assert!(is_loopback_url("http://localhost:8080/stream"));
+        assert!(is_loopback_url("http://[::1]:8080/stream"));
+        assert!(!is_loopback_url("https://cdn.example.com/audio.flac"));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            stream.write_all(resp.as_bytes()).unwrap();
+            req
+        });
+
+        set_http_proxy(Some(format!("http://alice:s3cr3t@{addr}")));
+        let agent = build_http_agent_for("http://saturn-proxy-test.invalid/track.mp3");
+        let body = fetch_text(&agent, "http://saturn-proxy-test.invalid/track.mp3", &[]).unwrap();
+        set_http_proxy(None);
+
+        let captured_req = handle.join().unwrap();
+        assert_eq!(body, "OK");
+        assert!(
+            captured_req.starts_with("GET http://saturn-proxy-test.invalid/track.mp3 HTTP/1.1"),
+            "unexpected proxy request: {captured_req}"
+        );
+        // Basic base64("alice:s3cr3t") == "YWxpY2U6czNjcjN0"
+        assert!(
+            captured_req
+                .to_ascii_lowercase()
+                .contains("proxy-authorization: basic ywxpy2u6cznjcjn0"),
+            "missing Proxy-Authorization header in: {captured_req}"
+        );
     }
 }

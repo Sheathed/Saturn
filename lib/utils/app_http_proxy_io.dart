@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../service/audio_engine/saturn_audio_core_ffi.dart';
+
 class AppHttpProxy {
   static String? _address;
   static String? _username;
@@ -43,6 +45,25 @@ class AppHttpProxy {
     _password = _username == null ? null : password ?? '';
     if (HttpOverrides.current is! _AppHttpOverrides) {
       HttpOverrides.global = _AppHttpOverrides(HttpOverrides.current);
+    }
+    _syncRustProxy();
+  }
+
+  static void _syncRustProxy() {
+    final ffi = SaturnAudioCoreFfi.tryLoad();
+    if (ffi == null) return;
+    final addr = _address;
+    if (addr == null) {
+      ffi.configureHttpProxy(null);
+      return;
+    }
+    final user = _username;
+    if (user != null && user.isNotEmpty) {
+      final encodedUser = Uri.encodeComponent(user);
+      final encodedPass = Uri.encodeComponent(_password ?? '');
+      ffi.configureHttpProxy('http://$encodedUser:$encodedPass@$addr');
+    } else {
+      ffi.configureHttpProxy('http://$addr');
     }
   }
 }

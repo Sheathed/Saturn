@@ -113,6 +113,9 @@ public class MainActivity extends FlutterActivity {
                         } else {
                             ProxyConfig config = new ProxyConfig.Builder()
                                     .addProxyRule("http://" + address)
+                                    .addBypassRule("localhost")
+                                    .addBypassRule("127.0.0.1")
+                                    .addBypassRule("::1")
                                     .build();
                             ProxyController.getInstance().setProxyOverride(
                                     config, getMainExecutor(), () -> result.success(null));

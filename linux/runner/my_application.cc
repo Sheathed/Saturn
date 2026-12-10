@@ -32,12 +32,29 @@ static void webview_proxy_method_call_cb(FlMethodChannel* channel,
   const gchar* address = address_value != nullptr &&
       fl_value_get_type(address_value) == FL_VALUE_TYPE_STRING
       ? fl_value_get_string(address_value) : nullptr;
+  FlValue* user_value = fl_value_lookup_string(args, "username");
+  const gchar* username = user_value != nullptr &&
+      fl_value_get_type(user_value) == FL_VALUE_TYPE_STRING
+      ? fl_value_get_string(user_value) : nullptr;
+  FlValue* pass_value = fl_value_lookup_string(args, "password");
+  const gchar* password = pass_value != nullptr &&
+      fl_value_get_type(pass_value) == FL_VALUE_TYPE_STRING
+      ? fl_value_get_string(pass_value) : "";
   WebKitWebContext* context = webkit_web_context_get_default();
   if (address == nullptr || address[0] == '\0') {
     webkit_web_context_set_network_proxy_settings(
         context, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, nullptr);
   } else {
-    gchar* proxy_uri = g_strdup_printf("http://%s", address);
+    gchar* proxy_uri = nullptr;
+    if (username != nullptr && username[0] != '\0') {
+      gchar* esc_user = g_uri_escape_string(username, nullptr, FALSE);
+      gchar* esc_pass = g_uri_escape_string(password != nullptr ? password : "", nullptr, FALSE);
+      proxy_uri = g_strdup_printf("http://%s:%s@%s", esc_user, esc_pass, address);
+      g_free(esc_user);
+      g_free(esc_pass);
+    } else {
+      proxy_uri = g_strdup_printf("http://%s", address);
+    }
     const gchar* bypass[] = {"localhost", "127.0.0.1", "::1", nullptr};
     WebKitNetworkProxySettings* proxy =
         webkit_network_proxy_settings_new(proxy_uri, bypass);

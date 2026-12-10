@@ -821,15 +821,62 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn parse_http_proxy(proxy_url: &str) -> Result<ureq::Proxy, String> {
+    let rest = proxy_url
+        .strip_prefix("http://")
+        .or_else(|| proxy_url.strip_prefix("https://"))
+        .unwrap_or(proxy_url);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let (creds, host_port) = match authority.rsplit_once('@') {
+        Some((u, hp)) => (Some(u), hp),
+        None => (None, authority),
+    };
+    let (host, port) = if host_port.starts_with('[') {
+        let end = host_port
+            .find(']')
+            .ok_or_else(|| "invalid IPv6 proxy host".to_string())?;
+        let h = &host_port[1..end];
+        let p = host_port[end + 1..]
+            .strip_prefix(':')
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(80);
+        (h, p)
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((h, p)) => (
+                h,
+                p.parse::<u16>()
+                    .map_err(|_| "invalid proxy port".to_string())?,
+            ),
+            None => (host_port, 80),
+        }
+    };
+    let mut pb = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
+        .host(host)
+        .port(port);
+    if let Some(user_info) = creds {
+        let (raw_user, raw_pass) = user_info.split_once(':').unwrap_or((user_info, ""));
+        pb = pb
+            .username(&percent_decode(raw_user))
+            .password(&percent_decode(raw_pass));
+    }
+    pb.build().map_err(|e| e.to_string())
+}
+
 fn build_http_agent_for(target_url: &str) -> ureq::Agent {
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(30));
+    static RUSTLS_INIT: std::sync::Once = std::sync::Once::new();
+    RUSTLS_INIT.call_once(|| {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)));
     if !is_loopback_url(target_url) {
         if let Some(proxy_url) = current_http_proxy() {
-            match ureq::Proxy::new(&proxy_url) {
+            match parse_http_proxy(&proxy_url) {
                 Ok(proxy) => {
-                    builder = builder.proxy(proxy);
+                    builder = builder.proxy(Some(proxy));
                 }
                 Err(e) => {
                     log::warn!("Ignoring invalid Rust HTTP proxy URL: {e}");
@@ -837,32 +884,35 @@ fn build_http_agent_for(target_url: &str) -> ureq::Agent {
             }
         }
     }
-    builder.build()
+    builder.build().into()
 }
 
 fn fetch_text(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<String, String> {
     let mut req = agent.get(url);
     if let Some(auth) = proxy_basic_auth_header(url) {
-        req = req.set("Proxy-Authorization", &auth);
+        req = req.header("Proxy-Authorization", &auth);
     }
     for (k, v) in headers {
-        req = req.set(k, v);
+        req = req.header(k.as_str(), v.as_str());
     }
-    let resp = req.call().map_err(|e| format!("HTTP GET failed: {e}"))?;
-    resp.into_string().map_err(|e| format!("HTTP read failed: {e}"))
+    let mut resp = req.call().map_err(|e| format!("HTTP GET failed: {e}"))?;
+    resp.body_mut()
+        .read_to_string()
+        .map_err(|e| format!("HTTP read failed: {e}"))
 }
 
 fn fetch_bytes(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
     let mut req = agent.get(url);
     if let Some(auth) = proxy_basic_auth_header(url) {
-        req = req.set("Proxy-Authorization", &auth);
+        req = req.header("Proxy-Authorization", &auth);
     }
     for (k, v) in headers {
-        req = req.set(k, v);
+        req = req.header(k.as_str(), v.as_str());
     }
-    let resp = req.call().map_err(|e| format!("HTTP GET failed: {e}"))?;
+    let mut resp = req.call().map_err(|e| format!("HTTP GET failed: {e}"))?;
     let mut buf = Vec::new();
-    resp.into_reader()
+    resp.body_mut()
+        .as_reader()
         .read_to_end(&mut buf)
         .map_err(|e| format!("HTTP body read failed: {e}"))?;
     Ok(buf)
@@ -1040,30 +1090,34 @@ impl HttpMediaSource {
 
         let mut req = self.agent.get(&self.url);
         if let Some(auth) = proxy_basic_auth_header(&self.url) {
-            req = req.set("Proxy-Authorization", &auth);
+            req = req.header("Proxy-Authorization", &auth);
         }
         for (k, v) in &self.headers {
-            req = req.set(k, v);
+            req = req.header(k.as_str(), v.as_str());
         }
         if aligned_offset > 0 {
-            req = req.set("Range", &format!("bytes={aligned_offset}-"));
+            req = req.header("Range", &format!("bytes={aligned_offset}-"));
         }
         let resp = req
             .call()
             .map_err(|e| format!("HTTP stream open failed: {e}"))?;
 
         if self.total_len.is_none() {
-            if let Some(cr) = resp.header("Content-Range") {
+            if let Some(cr) = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()) {
                 if let Some(total) = cr.split('/').nth(1).and_then(|s| s.parse::<u64>().ok()) {
                     self.total_len = Some(total);
                 }
-            } else if let Some(cl) = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok())
+            } else if let Some(cl) = resp
+                .headers()
+                .get("Content-Length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
             {
                 self.total_len = Some(aligned_offset + cl);
             }
         }
 
-        let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_reader());
+        let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
         let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key {
             Box::new(BlowfishStripeDecryptingReader::new(
                 raw_reader,
@@ -1326,10 +1380,26 @@ impl LinearStereoResampler {
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+
+    static PROXY_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn read_http_headers(stream: &mut TcpStream) -> String {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !data.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+        }
+        String::from_utf8_lossy(&data).to_string()
+    }
 
     #[test]
     fn http_proxy_routes_non_loopback_with_basic_auth_and_bypasses_loopback() {
+        let _guard = PROXY_TEST_LOCK.lock().unwrap();
         assert!(is_loopback_url("http://127.0.0.1:8080/stream"));
         assert!(is_loopback_url("http://localhost:8080/stream"));
         assert!(is_loopback_url("http://[::1]:8080/stream"));
@@ -1339,12 +1409,20 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 2048];
-            let n = stream.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let first_req = read_http_headers(&mut stream);
+            if first_req.starts_with("CONNECT ") {
+                stream
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .unwrap();
+                let inner_req = read_http_headers(&mut stream);
+                assert!(
+                    inner_req.starts_with("GET /track.mp3 HTTP/1.1"),
+                    "unexpected tunneled request: {inner_req}"
+                );
+            }
             let resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
             stream.write_all(resp.as_bytes()).unwrap();
-            req
+            first_req
         });
 
         set_http_proxy(Some(format!("http://alice:s3cr3t@{addr}")));
@@ -1355,15 +1433,47 @@ mod tests {
         let captured_req = handle.join().unwrap();
         assert_eq!(body, "OK");
         assert!(
-            captured_req.starts_with("GET http://saturn-proxy-test.invalid/track.mp3 HTTP/1.1"),
+            captured_req.starts_with("CONNECT saturn-proxy-test.invalid:80 HTTP/1.1")
+                || captured_req.starts_with("GET http://saturn-proxy-test.invalid/track.mp3 HTTP/1.1"),
             "unexpected proxy request: {captured_req}"
         );
         // Basic base64("alice:s3cr3t") == "YWxpY2U6czNjcjN0"
         assert!(
-            captured_req
-                .to_ascii_lowercase()
-                .contains("proxy-authorization: basic ywxpy2u6cznjcjn0"),
-            "missing Proxy-Authorization header in: {captured_req}"
+            captured_req.contains("Proxy-Authorization: Basic YWxpY2U6czNjcjN0"),
+            "missing canonical Proxy-Authorization header in: {captured_req}"
+        );
+    }
+
+    #[test]
+    fn https_connect_proxy_sends_canonical_basic_auth_and_decodes_special_chars() {
+        let _guard = PROXY_TEST_LOCK.lock().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let req = read_http_headers(&mut stream);
+            let resp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(resp.as_bytes()).unwrap();
+            req
+        });
+
+        // Password "p@ss!word$%" percent-encoded as Dart's Uri.encodeComponent does
+        set_http_proxy(Some(format!("http://proxyuser:p%40ss%21word%24%25@{addr}")));
+        let agent = build_http_agent_for("https://f-cdnt-stream.dzcdn.net/track.mp3");
+        let _ = agent.get("https://f-cdnt-stream.dzcdn.net/track.mp3").call();
+        set_http_proxy(None);
+
+        let captured_req = handle.join().unwrap();
+        assert!(
+            captured_req.starts_with("CONNECT f-cdnt-stream.dzcdn.net:443 HTTP/1.1"),
+            "unexpected CONNECT request: {captured_req}"
+        );
+        // Must use canonical "Basic" (capital B) and decoded "proxyuser:p@ss!word$%"
+        let expected_b64 = base64_encode(b"proxyuser:p@ss!word$%");
+        let expected_header = format!("Proxy-Authorization: Basic {expected_b64}");
+        assert!(
+            captured_req.contains(&expected_header),
+            "expected `{expected_header}` in CONNECT request:\n{captured_req}"
         );
     }
 }

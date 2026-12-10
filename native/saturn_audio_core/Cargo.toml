@@ -16,8 +16,9 @@ opus = "0.3"
 # Audio output (cross-platform default)
 cpal = "0.15"
 
-# HTTP streaming (lightweight, pure-rust TLS via rustls)
-ureq = { version = "2.10", default-features = false, features = ["tls", "gzip"] }
+# HTTP streaming (lightweight, pure-rust TLS via rustls + ring)
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # Native Blowfish-CBC for Deezer stripe decryption
 blowfish = "0.9"

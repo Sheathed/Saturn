@@ -262,15 +262,28 @@ class SaturnConnectService extends ChangeNotifier {
       _remotePlayback.activeDeviceId != deviceId &&
       _remotePlayback.playing;
 
+  /// True when the remote active device has been paused for longer than
+  /// [_pauseGraceWindowSec] (so pressing Play or picking a new queue should
+  /// default back to playing locally on this device).
+  bool get isRemotePauseStale {
+    if (_remotePlayback.playing || _remotePlayback.buffering) return false;
+    final pausedAt = _remotePlayback.pausedAtServerMs;
+    if (pausedAt == null) return true;
+    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+    return (serverNow - pausedAt) >= (_pauseGraceWindowSec * 1000);
+  }
+
   /// True when another online Saturn Connect device is the active output device
-  /// and this device's player UI should mirror & control it (Spotify Connect style).
+  /// (playing or recently paused within the grace window) and this device's
+  /// player UI should mirror & control it (Spotify Connect style).
   bool get isControllingRemoteDevice =>
       isSignedIn &&
       _connected &&
       !_isLocallyActive &&
       _remotePlayback.activeDeviceId != null &&
       _remotePlayback.activeDeviceId != deviceId &&
-      (activeDevice?.online == true);
+      (activeDevice?.online == true) &&
+      !isRemotePauseStale;
 
   /// Latency-compensated live playback position of the active remote device.
   Duration get remoteEstimatedPosition {
@@ -739,10 +752,20 @@ class SaturnConnectService extends ChangeNotifier {
 
   void claimPlaybackHere({bool startPlaying = true}) {
     if (!_connected) return;
+    _isLocallyActive = true;
     _sendWs({
       'type': 'claim_active',
       'startPlaying': startPlaying,
     });
+    // If nothing is active on the server yet, start playing the local queue right away.
+    final handler = _audioHandler;
+    if (_remotePlayback.activeDeviceId == null &&
+        startPlaying &&
+        handler != null &&
+        handler.queue.value.isNotEmpty) {
+      unawaited(handler.play());
+    }
+    notifyListeners();
   }
 
   void sendRemoteCommand(
@@ -1406,6 +1429,9 @@ class SaturnConnectService extends ChangeNotifier {
   Future<void> _handleTransferReceive(Map<String, dynamic> msg) async {
     final handler = _audioHandler;
     if (handler == null) return;
+    // Mark locally active BEFORE calling playFromTrackList so AudioPlayerHandler
+    // never routes the transfer back out as a remote command.
+    _isLocallyActive = true;
     _applyingRemoteTransfer = true;
     try {
       final pb = msg['playback'] is Map
@@ -1419,7 +1445,12 @@ class SaturnConnectService extends ChangeNotifier {
       final startPlaying = msg['startPlaying'] != false;
 
       final tracks = _tracksFromWire(qMap, pb.currentTrack);
-      if (tracks.isEmpty) return;
+      if (tracks.isEmpty) {
+        if (startPlaying && handler.queue.value.isNotEmpty) {
+          await handler.play();
+        }
+        return;
+      }
 
       final targetIdx = pb.currentIndex.clamp(0, tracks.length - 1);
       final targetTrackId = tracks[targetIdx].id!;
@@ -1434,11 +1465,16 @@ class SaturnConnectService extends ChangeNotifier {
         }
       }
 
+      final transferSource = QueueSource(
+        source: 'connect',
+        id: 'transfer_${DateTime.now().millisecondsSinceEpoch}',
+        text: 'Saturn Connect',
+      );
       if (startPlaying) {
         await handler.playFromTrackList(
           tracks,
           targetTrackId,
-          QueueSource(source: 'connect', id: 'transfer', text: 'Saturn Connect'),
+          transferSource,
         );
         if (seekMs > 500) {
           await handler.seek(Duration(milliseconds: seekMs));
@@ -1447,16 +1483,17 @@ class SaturnConnectService extends ChangeNotifier {
         await handler.restoreQueueFromTrackList(
           tracks,
           targetIdx,
-          QueueSource(source: 'connect', id: 'transfer', text: 'Saturn Connect'),
+          transferSource,
           position: Duration(milliseconds: seekMs > 0 ? seekMs : 0),
         );
       }
-      _isLocallyActive = true;
     } catch (e) {
       _log.warning('Failed to apply transfer_receive: $e');
     } finally {
       _applyingRemoteTransfer = false;
-      _schedulePublishPlayback();
+      _publishPlaybackSnapshot(forcePublish: true);
+      _publishQueueSnapshot();
+      notifyListeners();
     }
   }
 

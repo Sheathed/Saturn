@@ -1087,7 +1087,9 @@ class AudioPlayerHandler {
         _player.engine.updateOsModes(
           shuffle: state.shuffleMode != AudioServiceShuffleMode.none,
           repeatMode: state.repeatMode,
-          volume: _player.volume,
+          volume: SaturnConnectService.instance.isControllingRemoteDevice
+              ? SaturnConnectService.instance.remotePlayback.volume
+              : _player.volume,
         ),
       );
     });
@@ -1145,7 +1147,11 @@ class AudioPlayerHandler {
           break;
         case OsMediaControlAction.setVolume:
           if (event.volume != null) {
-            unawaited(_player.setVolume(event.volume!));
+            if (SaturnConnectService.instance.isControllingRemoteDevice) {
+              SaturnConnectService.instance.sendRemoteVolume(event.volume!);
+            } else {
+              unawaited(_player.setVolume(event.volume!));
+            }
           }
           break;
         case OsMediaControlAction.skipToQueueItem:
@@ -1593,6 +1599,16 @@ class AudioPlayerHandler {
             : queueIndex,
       ),
     );
+    // Keep OS media notifications (MPRIS, SMTC, Now Playing, Android Media3,
+    // Web MediaSession) alive and in sync while controlling another output device.
+    if (_playerInitializedCompleter.isCompleted) {
+      unawaited(
+        _player.engine.updateOsPlaybackState(
+          playing: playing,
+          position: position,
+        ),
+      );
+    }
   }
 
   Future<void> play() async {

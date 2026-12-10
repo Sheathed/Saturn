@@ -1742,6 +1742,15 @@ class AudioPlayerHandler {
     await _queueReadyCompleter.future;
   }
 
+  /// Always pauses the local audio engine without routing to Saturn Connect
+  /// (used when yielding or transferring playback to another device).
+  Future<void> pauseLocalPlayback() async {
+    _playbackRequested = false;
+    if (_player.playing) {
+      await _player.pause();
+    }
+  }
+
   Future<void> pause() async {
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
@@ -3565,6 +3574,17 @@ class AudioPlayerHandler {
     int? sourceItemsConsumed,
   }) async {
     if (newQueue.isEmpty || index < 0 || index >= newQueue.length) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice &&
+        newQueueSource.source != 'connect') {
+      currentQueue = List<MediaItem>.from(newQueue);
+      currentIndex = index;
+      queueSource = newQueueSource;
+      queue.add(List.unmodifiable(currentQueue));
+      _publishMediaItem(currentQueue[index]);
+      connect.sendRemotePlayQueue(newQueue, index);
+      return;
+    }
     if (newQueueSource.source == 'radio') {
       _resetRadioStreamClock();
       _radioSongStart = null;
@@ -4858,6 +4878,10 @@ class AudioPlayerHandler {
 
   Future<void> _replayOrSkipToQueueItem(int index) async {
     if (index < 0 || index >= currentQueue.length) return;
+    if (SaturnConnectService.instance.isControllingRemoteDevice) {
+      await skipToQueueItem(index);
+      return;
+    }
     // A completed/idle player may still have the same queue installed, but a
     // normal queue seek does not reliably restart its final item. Reinstall
     // that item at zero so tapping it behaves like a fresh play request.

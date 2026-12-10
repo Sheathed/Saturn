@@ -702,6 +702,39 @@ class SaturnConnectService extends ChangeNotifier {
       'targetDeviceId': targetDeviceId,
       'startPlaying': startPlaying,
     });
+    // Immediately stop local audio when handing off to another device instead
+    // of waiting for a server round-trip transfer_yield.
+    if (targetDeviceId != deviceId && handler != null) {
+      _isLocallyActive = false;
+      _applyingRemoteTransfer = true;
+      unawaited(
+        handler.pauseLocalPlayback().whenComplete(() {
+          _applyingRemoteTransfer = false;
+        }),
+      );
+      notifyListeners();
+    }
+  }
+
+  /// Sends a full new queue + start index to the currently active remote output
+  /// device so selecting a track/album/playlist on a controller plays on the
+  /// destination device instead of locally.
+  void sendRemotePlayQueue(List<MediaItem> items, int index) {
+    if (!isControllingRemoteDevice || items.isEmpty) return;
+    final clampedIndex = index.clamp(0, items.length - 1);
+    final wireItems = items.take(250).map(_mediaItemToWire).toList();
+    final safeIdx = clampedIndex.clamp(0, wireItems.length - 1);
+    optimisticRemotePlayback(
+      playing: true,
+      positionMs: 0,
+      currentIndex: safeIdx,
+    );
+    sendRemoteCommand({
+      'kind': 'play_queue',
+      'index': safeIdx,
+      'items': wireItems,
+      'startPlaying': true,
+    });
   }
 
   void claimPlaybackHere({bool startPlaying = true}) {
@@ -1153,6 +1186,25 @@ class SaturnConnectService extends ChangeNotifier {
             await handler.moveQueueItem(oldIdx, newIdx);
           }
           break;
+        case 'play_queue':
+          final tracks = _tracksFromWire(cmd, null);
+          if (tracks.isEmpty) break;
+          final rawIdx = (cmd['index'] as num?)?.toInt() ?? 0;
+          final targetIdx = rawIdx.clamp(0, tracks.length - 1);
+          final targetTrackId = tracks[targetIdx].id!;
+          _isLocallyActive = true;
+          await handler.playFromTrackList(
+            tracks,
+            targetTrackId,
+            QueueSource(
+              source: 'connect',
+              id: 'remote_queue',
+              text: 'Saturn Connect',
+            ),
+          );
+          _publishPlaybackSnapshot(forcePublish: true);
+          _publishQueueSnapshot();
+          return;
       }
       _schedulePublishPlayback();
     } catch (e) {
@@ -1399,12 +1451,11 @@ class SaturnConnectService extends ChangeNotifier {
     _applyingRemoteTransfer = true;
     _isLocallyActive = false;
     try {
-      if (handler.playbackState.value.playing) {
-        await handler.pause();
-      }
+      await handler.pauseLocalPlayback();
     } finally {
       _applyingRemoteTransfer = false;
     }
+    notifyListeners();
   }
 
   /// Called by [Settings.save] to debounce-push portable settings changes

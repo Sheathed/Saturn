@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:saturn/utils/app_http_proxy.dart';
+import 'package:saturn/utils/windows_webview_proxy_relay.dart';
 
 void main() {
   tearDown(() {
@@ -202,6 +203,98 @@ void main() {
       } finally {
         AppHttpProxy.configure(null);
         await server.close();
+      }
+    },
+  );
+
+  test(
+    'WindowsWebViewProxyRelay switches live between direct and authenticated upstream proxy without restarting',
+    () async {
+      final relay = WindowsWebViewProxyRelay.instance;
+      final relayPort = await relay.ensureStarted();
+
+      // 1. Direct target HTTP server
+      final directTarget = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      directTarget.listen((req) {
+        req.response
+          ..statusCode = 200
+          ..write('DIRECT_OK')
+          ..close();
+      });
+
+      // 2. Mock authenticated upstream proxy capturing CONNECT requests
+      final upstreamProxy = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final capturedConnects = <String>[];
+      upstreamProxy.listen((socket) {
+        final buf = StringBuffer();
+        socket.listen(
+          (chunk) {
+            buf.write(latin1.decode(chunk));
+            if (buf.toString().contains('\r\n\r\n')) {
+              capturedConnects.add(buf.toString());
+              socket.add(
+                latin1.encode(
+                  'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
+                ),
+              );
+              socket.destroy();
+            }
+          },
+          onError: (_) {},
+        );
+      });
+
+      try {
+        // Phase A: Direct mode (no upstream proxy)
+        relay.update(null);
+        final sock1 = await Socket.connect('127.0.0.1', relayPort);
+        sock1.write(
+          'GET http://127.0.0.1:${directTarget.port}/hello HTTP/1.1\r\n'
+          'Host: 127.0.0.1:${directTarget.port}\r\n\r\n',
+        );
+        final resp1 = await utf8.decoder.bind(sock1).join();
+        expect(resp1, contains('DIRECT_OK'));
+
+        // Phase B: Live switch to authenticated upstream proxy (no relay restart!)
+        relay.update(
+          '127.0.0.1:${upstreamProxy.port}',
+          username: 'webuser',
+          password: 'p@ss!',
+        );
+        final sock2 = await Socket.connect('127.0.0.1', relayPort);
+        sock2.write(
+          'CONNECT music.youtube.com:443 HTTP/1.1\r\n'
+          'Host: music.youtube.com:443\r\n\r\n',
+        );
+        await sock2.flush();
+        final resp2 = await latin1.decoder.bind(sock2).join();
+        expect(resp2, contains('502 Bad Gateway'));
+        expect(capturedConnects.length, 1);
+        expect(
+          capturedConnects.first,
+          startsWith('CONNECT music.youtube.com:443 HTTP/1.1'),
+        );
+        final expectedAuth =
+            'Proxy-Authorization: Basic ${base64Encode(utf8.encode('webuser:p@ss!'))}';
+        expect(capturedConnects.first, contains(expectedAuth));
+
+        // Phase C: Live switch back to direct mode (no relay restart!)
+        relay.update(null);
+        final sock3 = await Socket.connect('127.0.0.1', relayPort);
+        sock3.write(
+          'GET http://127.0.0.1:${directTarget.port}/again HTTP/1.1\r\n'
+          'Host: 127.0.0.1:${directTarget.port}\r\n\r\n',
+        );
+        final resp3 = await utf8.decoder.bind(sock3).join();
+        expect(resp3, contains('DIRECT_OK'));
+      } finally {
+        relay.update(null);
+        await relay.close();
+        await directTarget.close(force: true);
+        await upstreamProxy.close();
       }
     },
   );

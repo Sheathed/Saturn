@@ -1890,7 +1890,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 ),
               const SizedBox(height: 10),
               Text(
-                'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+. Windows needs a restart after changes.',
+                'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: cs.onSurfaceVariant,
                 ),

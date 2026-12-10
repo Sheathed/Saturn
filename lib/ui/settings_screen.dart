@@ -1580,20 +1580,21 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
               ),
             ),
           ),
-          ListTile(
-            title: Text('Create .nomedia files'.i18n),
-            subtitle: Text(
-              'To prevent gallery being filled with album art'.i18n,
+          if (!kIsWeb && Platform.isAndroid)
+            ListTile(
+              title: Text('Create .nomedia files'.i18n),
+              subtitle: Text(
+                'To prevent gallery being filled with album art'.i18n,
+              ),
+              trailing: Switch(
+                value: settings.nomediaFiles,
+                onChanged: (v) {
+                  setState(() => settings.nomediaFiles = v);
+                  settings.save();
+                },
+              ),
+              leading: const Icon(Icons.insert_drive_file),
             ),
-            trailing: Switch(
-              value: settings.nomediaFiles,
-              onChanged: (v) {
-                setState(() => settings.nomediaFiles = v);
-                settings.save();
-              },
-            ),
-            leading: const Icon(Icons.insert_drive_file),
-          ),
           ListTile(
             title: Text('Artist separator'.i18n),
             leading: const Icon(WebSymbols.tag),
@@ -2306,7 +2307,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               },
             ),
           ),
-          if (!kIsWeb)
+          if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
             ListTile(
               title: Text('Ignore interruptions'.i18n),
               subtitle: const Text(

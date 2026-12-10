@@ -314,6 +314,7 @@ class SaturnConnectService extends ChangeNotifier {
     bool? shuffle,
     String? repeatMode,
     int? currentIndex,
+    Map<String, dynamic>? currentTrack,
   }) {
     if (!isControllingRemoteDevice) return;
     final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
@@ -324,6 +325,7 @@ class SaturnConnectService extends ChangeNotifier {
       shuffle: shuffle,
       repeatMode: repeatMode,
       currentIndex: currentIndex,
+      currentTrack: currentTrack,
     );
     _syncRemotePlaybackToHandler();
     notifyListeners();
@@ -742,6 +744,7 @@ class SaturnConnectService extends ChangeNotifier {
       playing: true,
       positionMs: 0,
       currentIndex: safeIdx,
+      currentTrack: wireItems[safeIdx],
     );
     sendRemoteCommand({
       'kind': 'play_queue',
@@ -1250,7 +1253,7 @@ class SaturnConnectService extends ChangeNotifier {
             targetTrackId,
             QueueSource(
               source: 'connect',
-              id: 'remote_queue',
+              id: 'remote_queue_${DateTime.now().millisecondsSinceEpoch}',
               text: 'Saturn Connect',
             ),
           );

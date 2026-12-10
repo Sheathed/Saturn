@@ -74,6 +74,7 @@ translations/Saturn (translations).zip
 native/saturn_audio_core/target/
 native/saturn_web_server/target/
 saturn_web_data/
+.saturn_web_data/
 android/app/src/main/jniLibs/
 android/app/libs/discord_partner_sdk.aar
 ios/Runner/libsaturn_audio_core.a

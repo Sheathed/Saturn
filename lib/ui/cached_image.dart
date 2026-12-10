@@ -139,9 +139,9 @@ class _CachedImageState extends State<CachedImage> {
       if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
         return null;
       }
-      // Decode at 1.5x physical size so BoxFit.cover stays sharp on non-square
-      // artwork without allocating 9x uncompressed RGBA textures per tile.
-      const oversampling = 1.5;
+      // Decode at 1.25x physical size so BoxFit.cover stays sharp on non-square
+      // artwork while saving ~30% RGBA texture RAM per cover.
+      const oversampling = 1.25;
       return (logicalSize * devicePixelRatio * oversampling)
           .round()
           .clamp(1, 2048)

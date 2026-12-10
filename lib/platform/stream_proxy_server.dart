@@ -131,7 +131,14 @@ class StreamProxyServer {
 
       final savedItems = savedState?['items'];
       if (savedItems is List) {
-        for (final entry in savedItems) {
+        // Keep only the most recent 200 entries so old proxy caches don't
+        // bloat startup Dart heap or disk serialization.
+        final start =
+            savedItems.length > _maxRegisteredItems
+                ? savedItems.length - _maxRegisteredItems
+                : 0;
+        for (int i = start; i < savedItems.length; i++) {
+          final entry = savedItems[i];
           if (entry is! Map) continue;
           try {
             final item = MediaItemConverter.mediaItemFromMap(
@@ -297,13 +304,15 @@ class StreamProxyServer {
     await request.response.close();
   }
 
+  static const int _maxRegisteredItems = 200;
+
   /// Register queue metadata so the proxy can resolve a stream without asking
   /// the platform API for metadata again (especially important for NeuroKaraoke).
   String registerTrack(MediaItem item) {
     final token = _tokenFor(item);
     _registeredItems.remove(token);
     _registeredItems[token] = item;
-    while (_registeredItems.length > 8192) {
+    while (_registeredItems.length > _maxRegisteredItems) {
       final oldest = _registeredItems.keys.first;
       _registeredItems.remove(oldest);
       _resolvedStreams.removeWhere((key, _) => key.startsWith('$oldest:'));

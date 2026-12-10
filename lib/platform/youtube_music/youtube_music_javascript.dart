@@ -27,6 +27,20 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
   final _memPlayer = <String, String>{};
   final _memSigCache = <(String, String, JSChallengeType), String>{};
   Future<void>? _ready;
+  Timer? _idleDisposeTimer;
+
+  void _touchIdleTimer() {
+    _idleDisposeTimer?.cancel();
+    _idleDisposeTimer = Timer(const Duration(minutes: 3), () {
+      _ready = null;
+      _memPreprocessed.clear();
+      _memPlayer.clear();
+      if (_memSigCache.length > 256) {
+        _memSigCache.clear();
+      }
+      unawaited(_runtime.close());
+    });
+  }
 
   Future<void> _initialize() async {
     final modules = await EJSBuilder.getJSModules().timeout(
@@ -213,6 +227,7 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
       if (result.isEmpty) {
         throw StateError('Invalid YouTube signature result');
       }
+      _touchIdleTimer();
       return result;
     } catch (error) {
       _ready = null;
@@ -230,6 +245,10 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
 
   @override
   void dispose() {
+    _idleDisposeTimer?.cancel();
+    _idleDisposeTimer = null;
+    _memPreprocessed.clear();
+    _memPlayer.clear();
     unawaited(_runtime.close());
     super.dispose();
   }

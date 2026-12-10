@@ -157,6 +157,17 @@ Future<void> _runSaturnMain() async {
   if (Platform.isAndroid) await setupServiceLocator();
 
   await prepareRun();
+  // Bound Flutter's decoded image cache (default is 100 MB / 1000 images) so
+  // browsing large playlists doesn't bloat native RAM/VRAM.
+  final imageCache = PaintingBinding.instance.imageCache;
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    imageCache.maximumSize = 120;
+    imageCache.maximumSizeBytes = 28 << 20; // 28 MB
+  } else {
+    imageCache.maximumSize = 200;
+    imageCache.maximumSizeBytes = 48 << 20; // 48 MB
+  }
+
   await _configureDesktopWindow();
 
   runApp(const Restartable(child: SaturnApp()));
@@ -865,6 +876,11 @@ class _AppInitializerState extends State<AppInitializer> {
       case AppLifecycleState.paused:
         if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
           unawaited(GetIt.I<AudioPlayerHandler>().saveQueueToFile());
+        }
+        // Release decoded album-art bitmaps from RAM/VRAM while backgrounded.
+        PaintingBinding.instance.imageCache.clear();
+        if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+          PaintingBinding.instance.imageCache.clearLiveImages();
         }
     }
   }

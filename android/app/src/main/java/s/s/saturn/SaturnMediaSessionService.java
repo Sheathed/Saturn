@@ -71,6 +71,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
     private AudioFocusRequest audioFocusRequest;
     private boolean hasAudioFocus = false;
     private boolean resumeOnFocusGain = false;
+    private boolean awaitingTransientPause = false;
     private boolean isDucked = false;
     private boolean noisyReceiverRegistered = false;
 
@@ -97,6 +98,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
                         case AudioManager.AUDIOFOCUS_LOSS:
                             hasAudioFocus = false;
                             resumeOnFocusGain = false;
+                            awaitingTransientPause = false;
                             isDucked = false;
                             if (proxyPlayer != null && proxyPlayer.playing) {
                                 dispatchControl("pause", 0);
@@ -106,6 +108,7 @@ public class SaturnMediaSessionService extends MediaSessionService {
                             hasAudioFocus = false;
                             if (proxyPlayer != null && proxyPlayer.playing) {
                                 resumeOnFocusGain = true;
+                                awaitingTransientPause = true;
                                 dispatchControl("pause", 0);
                             }
                             break;
@@ -325,8 +328,16 @@ public class SaturnMediaSessionService extends MediaSessionService {
         pendingPositionMs = positionMs;
         SaturnMediaSessionService svc = instance;
         if (svc != null && svc.proxyPlayer != null) {
-            if (playing) {
+            boolean wasPlaying = svc.proxyPlayer.playing;
+            if (!playing) {
+                svc.awaitingTransientPause = false;
+            } else if (!wasPlaying && !svc.awaitingTransientPause) {
+                // Only clear resumeOnFocusGain and request audio focus on a genuine
+                // paused -> playing transition, never on periodic position ticks (which
+                // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
                 svc.resumeOnFocusGain = false;
+                svc.requestAudioFocus();
+            } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
                 svc.requestAudioFocus();
             }
             svc.updateWakeLock(playing);

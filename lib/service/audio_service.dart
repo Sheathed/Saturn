@@ -3294,11 +3294,16 @@ class AudioPlayerHandler {
             _player.processingState != AudioProcessingState.idle &&
             _player.processingState != AudioProcessingState.loading &&
             playerPos >= 0) {
-          await _player.seek(targetPosition, index: playerPos);
+          await _player.seek(
+            targetPosition,
+            index: playerPos,
+            autoPlay: autoPlay,
+          );
           if (requestId != _playRequestId) return;
           _pendingQueueSources = null;
           _requestedIndex = -1;
           _onSelectedSourceReady(index);
+          unawaited(_broadcastState(_player.playerEvent));
         } else if (!canSeekLoadedQueue ||
             pendingSources != null ||
             playerPos < 0 ||
@@ -3334,10 +3339,15 @@ class AudioPlayerHandler {
             unawaited(sourceLoad);
           }
         } else {
-          await _player.seek(targetPosition, index: playerPos);
+          await _player.seek(
+            targetPosition,
+            index: playerPos,
+            autoPlay: autoPlay,
+          );
           if (requestId != _playRequestId) return;
           _requestedIndex = -1;
           _onSelectedSourceReady(index);
+          unawaited(_broadcastState(_player.playerEvent));
         }
         if (autoPlay) {
           unawaited(_player.play());

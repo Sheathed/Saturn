@@ -126,6 +126,23 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   List<double> getVisualizerBands({int bandCount = 32}) =>
       List<double>.filled(bandCount, 0.0);
   @override
+  Future<void> setIgnoreInterruptions(bool ignore) async {}
+
+  void simulateMidStreamError(String message) {
+    _playing = false;
+    _state = AudioProcessingState.error;
+    _stateCtrl.add(
+      AudioEngineSnapshot(
+        processingState: _state,
+        playing: false,
+        position: _position,
+        duration: lastTrack?.tag.duration,
+      ),
+    );
+    _errCtrl.add(message);
+  }
+
+  @override
   Future<void> updateOsMediaMetadata({
     required String title,
     String? artist,
@@ -339,5 +356,97 @@ void main() {
       expect(json['status_display_type'], 0);
       expect(json['name'], formatted);
     });
+
+    test(
+      'setAudioSources does not block on slow next-track resolution',
+      () async {
+        final fake = _FakeAudioEngine();
+        final slowNextCompleter = Completer<SaturnAudioSource?>();
+        final player = SaturnPlaylistPlayer(
+          engine: fake,
+          sourceResolver: (item) async {
+            if (item.id == 'track-2') {
+              return slowNextCompleter.future;
+            }
+            return SaturnAudioSource(
+              uri: Uri.parse('https://example.com/${item.id}.flac'),
+              tag: item,
+            );
+          },
+        );
+        await player.initialize(appTitle: 'Saturn Test');
+
+        final sources = [
+          SaturnAudioSource(
+            uri: Uri.parse('https://example.com/track-1.flac'),
+            tag: const MediaItem(
+              id: 'track-1',
+              title: 'Track 1',
+              duration: Duration(seconds: 180),
+            ),
+          ),
+          SaturnAudioSource(
+            uri: Uri.parse('https://example.com/track-2.flac'),
+            tag: const MediaItem(
+              id: 'track-2',
+              title: 'Track 2',
+              duration: Duration(seconds: 200),
+            ),
+          ),
+        ];
+
+        // Must complete immediately without waiting for slowNextCompleter!
+        await player
+            .setAudioSources(sources, initialIndex: 0)
+            .timeout(const Duration(seconds: 1));
+        expect(player.processingState, AudioProcessingState.ready);
+        expect(fake.lastTrack?.tag.id, 'track-1');
+
+        slowNextCompleter.complete(sources[1]);
+        await player.dispose();
+      },
+    );
+
+    test(
+      'mid-stream HTTP error transparently recovers instead of pausing',
+      () async {
+        final fake = _FakeAudioEngine();
+        var resolveCount = 0;
+        final player = SaturnPlaylistPlayer(
+          engine: fake,
+          sourceResolver: (item) async {
+            resolveCount++;
+            return SaturnAudioSource(
+              uri: Uri.parse('https://example.com/${item.id}?v=$resolveCount'),
+              tag: item,
+            );
+          },
+        );
+        await player.initialize(appTitle: 'Saturn Test');
+
+        final src = SaturnAudioSource(
+          uri: Uri.parse('https://example.com/track-1.flac'),
+          tag: const MediaItem(
+            id: 'track-1',
+            title: 'Track 1',
+            duration: Duration(seconds: 180),
+          ),
+        );
+
+        await player.setAudioSources([src], initialIndex: 0);
+        await player.play();
+        await fake.seek(const Duration(seconds: 42));
+
+        // Simulate Rust emitting snapshot(error, playing=false) followed by errorStream
+        fake.simulateMidStreamError('Stream connection expired');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(resolveCount, greaterThanOrEqualTo(2));
+        expect(fake.playing, isTrue);
+        expect(fake.lastAutoPlay, isTrue);
+        expect(fake.position, const Duration(seconds: 42));
+        await player.dispose();
+      },
+    );
   });
 }

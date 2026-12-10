@@ -104,12 +104,21 @@ class SaturnPlaylistPlayer {
     _subs.add(
       engine.stateStream.listen((snap) {
         if (_disposed) return;
-        if (snap.processingState == AudioProcessingState.error) {
-          _desiredPlaying = false;
-        }
         if (_loadingTrack) {
           // Suppress stale state snapshots from the previous track while the
           // newly selected track is resolving its stream URL.
+          return;
+        }
+        if (snap.processingState == AudioProcessingState.ready &&
+            snap.playing &&
+            snap.position >= const Duration(seconds: 5)) {
+          _streamRecoveryAttempts = 0;
+        }
+        // When there is a next track (or repeat-one), `trackCompletedStream`
+        // handles seamless advancement; don't forward `completed` to
+        // AudioPlayerHandler or it will race and double-advance / pause.
+        if (snap.processingState == AudioProcessingState.completed &&
+            (_loopMode == LoopMode.one || _computeNextIndex() != null)) {
           return;
         }
         _processingStateSubject.add(snap.processingState);
@@ -179,7 +188,7 @@ class SaturnPlaylistPlayer {
               _loadingTrack = false;
               await engine.setTrack(fresh, autoPlay: _desiredPlaying);
               if (_disposed || gen != _loadGeneration) return;
-              await _syncNextDeck();
+              unawaited(_syncNextDeck(expectedGeneration: gen));
             }),
           );
         } else {
@@ -192,9 +201,9 @@ class SaturnPlaylistPlayer {
     _subs.add(
       engine.errorStream.listen((msg) {
         if (_disposed) return;
-        // If an HTTP stream expired mid-playback (e.g. after a long pause or
-        // system sleep), transparently refresh the signed URL once and resume
-        // at the current position instead of stopping or skipping.
+        // If an HTTP stream expired or dropped mid-playback (e.g. after a long
+        // pause, cellular handoff, or CDN timeout), transparently refresh the
+        // signed URL and resume at the current position instead of pausing.
         final idx = _currentIndex;
         final src = audioSource;
         final isHttp =
@@ -204,7 +213,7 @@ class SaturnPlaylistPlayer {
             isHttp &&
             sourceResolver != null &&
             idx != null &&
-            _streamRecoveryAttempts < 1 &&
+            _streamRecoveryAttempts < 2 &&
             !_loadingTrack) {
           _streamRecoveryAttempts++;
           final resumePos = engine.position;
@@ -220,11 +229,12 @@ class SaturnPlaylistPlayer {
                 autoPlay: _desiredPlaying,
               );
               if (_disposed || gen != _loadGeneration) return;
-              await _syncNextDeck();
+              unawaited(_syncNextDeck(expectedGeneration: gen));
             }),
           );
           return;
         }
+        _desiredPlaying = false;
         _errorController.add(SaturnPlayerError(msg, index: _currentIndex));
       }),
     );
@@ -298,8 +308,12 @@ class SaturnPlaylistPlayer {
     return existing;
   }
 
-  Future<void> _syncNextDeck({bool force = false}) async {
+  Future<void> _syncNextDeck({
+    bool force = false,
+    int? expectedGeneration,
+  }) async {
     if (_disposed || !_deckLoaded) return;
+    final gen = expectedGeneration ?? _loadGeneration;
     final nextIdx = _computeNextIndex();
     if (nextIdx != null && nextIdx >= 0 && nextIdx < _sources.length) {
       final targetId = _sources[nextIdx].tag.id;
@@ -307,8 +321,16 @@ class SaturnPlaylistPlayer {
         return;
       }
       final fresh = await _resolveFreshSource(nextIdx);
+      if (_disposed || !_deckLoaded || gen != _loadGeneration) return;
+      final currentNextIdx = _computeNextIndex();
+      if (currentNextIdx != nextIdx ||
+          currentNextIdx == null ||
+          currentNextIdx >= _sources.length ||
+          _sources[currentNextIdx].tag.id != fresh.tag.id) {
+        return;
+      }
       final accepted = await engine.setNextTrack(fresh);
-      if (accepted) {
+      if (accepted && gen == _loadGeneration) {
         _preloadedNextTrackId = fresh.tag.id;
       }
     } else {
@@ -316,7 +338,7 @@ class SaturnPlaylistPlayer {
         return;
       }
       final accepted = await engine.setNextTrack(null);
-      if (accepted) {
+      if (accepted && gen == _loadGeneration) {
         _preloadedNextTrackId = null;
       }
     }
@@ -402,7 +424,9 @@ class SaturnPlaylistPlayer {
         autoPlay: _desiredPlaying,
       );
       if (_disposed || gen != _loadGeneration) return;
-      await _syncNextDeck();
+      // Preload Deck B asynchronously so the active track exits loading/buffering
+      // immediately instead of waiting on the next track's network resolution.
+      unawaited(_syncNextDeck(expectedGeneration: gen));
     } else {
       // Lazy restore (e.g. app startup): keep paused at initialPosition with
       // zero network I/O until the user actually presses Play.
@@ -566,7 +590,7 @@ class SaturnPlaylistPlayer {
         autoPlay: _desiredPlaying,
       );
       if (_disposed || gen != _loadGeneration) return;
-      await _syncNextDeck();
+      unawaited(_syncNextDeck(expectedGeneration: gen));
       return;
     }
     await engine.play();
@@ -589,11 +613,11 @@ class SaturnPlaylistPlayer {
     return engine.stop();
   }
 
-  Future<void> seek(Duration? position, {int? index}) async {
+  Future<void> seek(Duration? position, {int? index, bool? autoPlay}) async {
     final targetPos = position ?? Duration.zero;
     if (index != null && index >= 0 && index < _sources.length) {
       final gen = ++_loadGeneration;
-      final shouldPlay = _desiredPlaying || engine.playing;
+      final shouldPlay = autoPlay ?? (_desiredPlaying || engine.playing);
       _desiredPlaying = shouldPlay;
       _currentIndex = index;
       _currentIndexSubject.add(_currentIndex);
@@ -628,7 +652,7 @@ class SaturnPlaylistPlayer {
         autoPlay: _desiredPlaying,
       );
       if (_disposed || gen != _loadGeneration) return;
-      await _syncNextDeck();
+      unawaited(_syncNextDeck(expectedGeneration: gen));
       return;
     }
     if (!_deckLoaded && _currentIndex != null) {

@@ -772,9 +772,14 @@ class SaturnConnectService extends ChangeNotifier {
     }
 
     _lastPublishedPlaying = playing;
-    final currentIndex = item != null
-        ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
-        : 0;
+    final stateQueueIdx = state.queueIndex;
+    final currentIndex = (stateQueueIdx != null &&
+            stateQueueIdx >= 0 &&
+            stateQueueIdx < queue.length)
+        ? stateQueueIdx
+        : (item != null
+            ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
+            : 0);
     final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
 
     final repeatStr = switch (state.repeatMode) {
@@ -814,10 +819,13 @@ class SaturnConnectService extends ChangeNotifier {
     final handler = _audioHandler;
     if (handler == null) return;
     final items = handler.queue.value;
+    final stateQueueIdx = handler.playbackState.value.queueIndex;
     final activeId = handler.mediaItem.value?.id;
-    final idx = activeId != null
-        ? items.indexWhere((i) => i.id == activeId)
-        : 0;
+    final idx = (stateQueueIdx != null &&
+            stateQueueIdx >= 0 &&
+            stateQueueIdx < items.length)
+        ? stateQueueIdx
+        : (activeId != null ? items.indexWhere((i) => i.id == activeId) : 0);
 
     _sendWs({
       'type': 'queue_update',

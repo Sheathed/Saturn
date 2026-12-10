@@ -41,6 +41,7 @@ pub struct DecodedDeck {
     buffer: Arc<(Mutex<DeckBuffer>, Condvar)>,
     cancel: Arc<AtomicBool>,
     seek_request_ms: Arc<Mutex<Option<u64>>>,
+    seek_gen: Arc<AtomicU64>,
     pub sample_rate: Arc<AtomicU32>,
     pub duration_ms: Arc<AtomicU64>,
     pub buffered_ms: Arc<AtomicU64>,
@@ -85,6 +86,7 @@ impl DecodedDeck {
         ));
         let cancel = Arc::new(AtomicBool::new(false));
         let seek_request_ms = Arc::new(Mutex::new(None));
+        let seek_gen = Arc::new(AtomicU64::new(0));
         let sample_rate = Arc::new(AtomicU32::new(target_sample_rate.max(8000)));
         let duration_ms = Arc::new(AtomicU64::new(0));
         let buffered_ms = Arc::new(AtomicU64::new(0));
@@ -99,6 +101,7 @@ impl DecodedDeck {
         let t_buf = Arc::clone(&buffer);
         let t_cancel = Arc::clone(&cancel);
         let t_seek = Arc::clone(&seek_request_ms);
+        let t_seek_gen = Arc::clone(&seek_gen);
         let t_sr = Arc::clone(&sample_rate);
         let t_dur = Arc::clone(&duration_ms);
         let t_buffered = Arc::clone(&buffered_ms);
@@ -117,6 +120,7 @@ impl DecodedDeck {
                     &t_buf,
                     &t_cancel,
                     &t_seek,
+                    &t_seek_gen,
                     &t_sr,
                     &t_dur,
                     &t_buffered,
@@ -140,6 +144,7 @@ impl DecodedDeck {
             buffer,
             cancel,
             seek_request_ms,
+            seek_gen,
             sample_rate,
             duration_ms,
             buffered_ms,
@@ -174,6 +179,7 @@ impl DecodedDeck {
     }
 
     pub fn request_seek(&self, position_ms: u64) {
+        self.seek_gen.fetch_add(1, Ordering::AcqRel);
         *self.seek_request_ms.lock().unwrap() = Some(position_ms);
         self.eof.store(false, Ordering::Release);
         self.ready.store(false, Ordering::Release);
@@ -273,6 +279,7 @@ fn decode_loop(
     buffer: &Arc<(Mutex<DeckBuffer>, Condvar)>,
     cancel: &Arc<AtomicBool>,
     seek_request_ms: &Arc<Mutex<Option<u64>>>,
+    seek_gen: &Arc<AtomicU64>,
     sample_rate_out: &Arc<AtomicU32>,
     duration_ms_out: &Arc<AtomicU64>,
     buffered_ms_out: &Arc<AtomicU64>,
@@ -297,7 +304,8 @@ fn decode_loop(
         );
     }
 
-    let (source, ext_hint) = open_media_source(spec)?;
+    let active_seek_gen = Arc::new(AtomicU64::new(seek_gen.load(Ordering::Acquire)));
+    let (source, ext_hint) = open_media_source(spec, cancel, seek_gen, &active_seek_gen)?;
     let mss = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext_hint {
@@ -390,6 +398,8 @@ fn decode_loop(
         // seeking/rewinding MP3/Opus/WebM doesn't linearly download & decode
         // megabytes from the start/keyframe over the network.
         if let Some(seek_ms) = seek_request_ms.lock().unwrap().take() {
+            let gen = seek_gen.load(Ordering::Acquire);
+            active_seek_gen.store(gen, Ordering::Release);
             let secs = seek_ms / 1000;
             let frac = (seek_ms % 1000) as f64 / 1000.0;
             let make_target = || SeekTo::Time {
@@ -401,9 +411,23 @@ fn decode_loop(
             } else {
                 (SeekMode::Accurate, SeekMode::Coarse)
             };
-            let seek_res = format
-                .seek(primary, make_target())
-                .or_else(|_| format.seek(fallback, make_target()));
+            let seek_res = format.seek(primary, make_target()).or_else(|e| {
+                // If superseded by a newer seek, abort immediately instead of
+                // running a second fallback seek pass.
+                if seek_gen.load(Ordering::Acquire) != gen || cancel.load(Ordering::Acquire) {
+                    Err(e)
+                } else {
+                    format.seek(fallback, make_target())
+                }
+            });
+            // If a newer seek arrived while this seek was in flight, loop
+            // immediately to execute only the latest target.
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if seek_gen.load(Ordering::Acquire) != gen {
+                continue;
+            }
             match seek_res {
                 Ok(_) => {
                     decoder.reset();
@@ -467,6 +491,10 @@ fn decode_loop(
             }
             Err(SymphoniaError::ResetRequired) => {
                 decoder.reset();
+                continue;
+            }
+            Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::Interrupted => {
+                // Superseded by a newer seek or cancellation; loop immediately.
                 continue;
             }
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::ConnectionAborted => {
@@ -984,7 +1012,12 @@ fn resolve_relative_url(base: &str, rel: &str) -> String {
     }
 }
 
-fn open_media_source(spec: &TrackSpec) -> Result<(Box<dyn MediaSource>, Option<String>), String> {
+fn open_media_source(
+    spec: &TrackSpec,
+    cancel: &Arc<AtomicBool>,
+    seek_gen: &Arc<AtomicU64>,
+    active_seek_gen: &Arc<AtomicU64>,
+) -> Result<(Box<dyn MediaSource>, Option<String>), String> {
     let ext = guess_ext_from_uri(&spec.uri);
     if let Some(path) = spec.uri.strip_prefix("file://") {
         let decoded_path = percent_decode(path);
@@ -1002,6 +1035,9 @@ fn open_media_source(spec: &TrackSpec) -> Result<(Box<dyn MediaSource>, Option<S
         spec.uri.clone(),
         spec.headers.clone(),
         spec.blowfish_stripe_key.clone(),
+        Arc::clone(cancel),
+        Arc::clone(seek_gen),
+        Arc::clone(active_seek_gen),
     )?;
     Ok((Box::new(http_src), ext))
 }
@@ -1055,13 +1091,25 @@ struct HttpMediaSource {
     stream_pos: u64,
     header_cache: Vec<u8>,
     reader: Option<Box<dyn Read + Send + Sync>>,
+    cancel: Arc<AtomicBool>,
+    seek_gen: Arc<AtomicU64>,
+    active_seek_gen: Arc<AtomicU64>,
 }
 
 impl HttpMediaSource {
+    #[inline]
+    fn is_interrupted(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+            || self.seek_gen.load(Ordering::Acquire) != self.active_seek_gen.load(Ordering::Acquire)
+    }
+
     fn open(
         url: String,
         headers: Vec<(String, String)>,
         blowfish_stripe_key: Option<Vec<u8>>,
+        cancel: Arc<AtomicBool>,
+        seek_gen: Arc<AtomicU64>,
+        active_seek_gen: Arc<AtomicU64>,
     ) -> Result<Self, String> {
         let agent = build_http_agent_for(&url);
         let mut src = Self {
@@ -1074,6 +1122,9 @@ impl HttpMediaSource {
             stream_pos: 0,
             header_cache: Vec::with_capacity(64 * 1024),
             reader: None,
+            cancel,
+            seek_gen,
+            active_seek_gen,
         };
         src.connect_at(0)?;
         Ok(src)
@@ -1144,6 +1195,12 @@ impl HttpMediaSource {
 
 impl Read for HttpMediaSource {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.is_interrupted() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "superseded by newer seek",
+            ));
+        }
         if buf.is_empty() {
             return Ok(0);
         }
@@ -1171,6 +1228,12 @@ impl Read for HttpMediaSource {
                 let mut to_skip = (self.pos - self.stream_pos) as usize;
                 let mut tmp = [0u8; 4096];
                 while to_skip > 0 {
+                    if self.is_interrupted() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "superseded by newer seek",
+                        ));
+                    }
                     let want = to_skip.min(tmp.len());
                     let n = self.reader.as_mut().unwrap().read(&mut tmp[..want])?;
                     if n == 0 {

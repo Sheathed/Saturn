@@ -584,6 +584,8 @@ pub use linux_mpris::OsMediaControls;
 pub struct OsMediaControls {
     controls: souvlaki::MediaControls,
     events: Arc<Mutex<VecDeque<OsControlEvent>>>,
+    last_playing: Option<bool>,
+    last_playback_update: Option<std::time::Instant>,
 }
 
 #[cfg(target_os = "windows")]
@@ -705,7 +707,12 @@ impl OsMediaControls {
             })
             .map_err(|e| format!("souvlaki attach failed: {e:?}"))?;
 
-        Ok(Self { controls, events })
+        Ok(Self {
+            controls,
+            events,
+            last_playing: None,
+            last_playback_update: None,
+        })
     }
 
     pub fn set_metadata(
@@ -730,6 +737,16 @@ impl OsMediaControls {
     }
 
     pub fn set_playback(&mut self, playing: bool, position_ms: u64) {
+        let now = std::time::Instant::now();
+        if self.last_playing == Some(playing) {
+            if let Some(prev) = self.last_playback_update {
+                if now.duration_since(prev) < std::time::Duration::from_millis(150) {
+                    return;
+                }
+            }
+        }
+        self.last_playing = Some(playing);
+        self.last_playback_update = Some(now);
         let progress = Some(souvlaki::MediaPosition(std::time::Duration::from_millis(
             position_ms,
         )));

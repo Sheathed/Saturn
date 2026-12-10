@@ -57,6 +57,11 @@ class RustAudioEngine implements SaturnAudioEngine {
   final _osControlController =
       StreamController<OsMediaControlEvent>.broadcast();
 
+  static const _seekCoalesceWindow = Duration(milliseconds: 80);
+  Timer? _pendingSeekTimer;
+  Duration? _pendingSeekPosition;
+  DateTime _lastNativeSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   @override
   bool get playing => _playing;
 
@@ -357,6 +362,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     Duration initialPosition = Duration.zero,
     bool autoPlay = false,
   }) async {
+    _cancelPendingSeek();
     _duration = source.tag.duration;
     _position = initialPosition;
     _processingState = AudioProcessingState.loading;
@@ -481,6 +487,7 @@ class RustAudioEngine implements SaturnAudioEngine {
 
   @override
   Future<void> stop() async {
+    _cancelPendingSeek();
     _playing = false;
     _processingState = AudioProcessingState.idle;
     _position = Duration.zero;
@@ -490,13 +497,38 @@ class RustAudioEngine implements SaturnAudioEngine {
     _emitSnapshot();
   }
 
+  void _cancelPendingSeek() {
+    _pendingSeekTimer?.cancel();
+    _pendingSeekTimer = null;
+    _pendingSeekPosition = null;
+  }
+
   @override
   Future<void> seek(Duration position) async {
     final clamped = position < Duration.zero ? Duration.zero : position;
     _position = clamped;
     _lastEmittedPosition = clamped;
     _lastEmittedAt = DateTime.now();
-    if (isNativeAvailable) _ffi!.seekMs(_handle, clamped.inMilliseconds);
+    if (isNativeAvailable) {
+      final now = DateTime.now();
+      final elapsed = now.difference(_lastNativeSeekAt);
+      if (elapsed >= _seekCoalesceWindow && _pendingSeekTimer == null) {
+        _lastNativeSeekAt = now;
+        _ffi!.seekMs(_handle, clamped.inMilliseconds);
+      } else {
+        _pendingSeekPosition = clamped;
+        _pendingSeekTimer ??= Timer(_seekCoalesceWindow, () {
+          _pendingSeekTimer = null;
+          final target = _pendingSeekPosition;
+          _pendingSeekPosition = null;
+          if (!_disposed && target != null && isNativeAvailable) {
+            _lastNativeSeekAt = DateTime.now();
+            _ffi!.seekMs(_handle, target.inMilliseconds);
+            _scheduleFastPoll();
+          }
+        });
+      }
+    }
     _emitSnapshot();
     _scheduleFastPoll();
   }
@@ -708,6 +740,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     );
     _pollTimer?.cancel();
     _pollTimer = null;
+    _cancelPendingSeek();
     _setIosAudioSessionActive(false);
 
     if (isNativeAvailable) {

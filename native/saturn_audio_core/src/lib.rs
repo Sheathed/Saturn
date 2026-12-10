@@ -554,7 +554,7 @@ pub unsafe extern "C" fn saturn_engine_seek_ms(handle: *mut SaturnEngineHandle, 
         } else {
             (false, false, None)
         };
-        if is_playing {
+        if is_playing && engine.sink_sample_rate.load(Ordering::Relaxed) == 0 {
             let _ = engine.sink_tx.send(SinkCmd::EnsurePlaying {
                 exclusive,
                 preferred_sr: None,

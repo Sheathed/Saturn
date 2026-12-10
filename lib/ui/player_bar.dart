@@ -49,6 +49,7 @@ class PlayerBarState extends State<PlayerBar> {
   StreamSubscription? _mediaItemSub;
   String? _lastPaletteSource;
   int _paletteRequestId = 0;
+  double? _dragProgress;
   late final FocusNode _focusNode;
 
   double get _progress {
@@ -390,7 +391,7 @@ class PlayerBarState extends State<PlayerBar> {
                           backgroundColor: Theme.of(
                             context,
                           ).primaryColor.withValues(alpha: 0.1),
-                          value: _progress,
+                          value: _dragProgress ?? _progress,
                         );
                       },
                     ),
@@ -580,7 +581,7 @@ class PlayerBarState extends State<PlayerBar> {
                       backgroundColor: Theme.of(
                         context,
                       ).primaryColor.withValues(alpha: 0.1),
-                      value: _progress,
+                      value: _dragProgress ?? _progress,
                     );
                   },
                 ),
@@ -596,16 +597,35 @@ class PlayerBarState extends State<PlayerBar> {
               child: LayoutBuilder(
                 builder: (context, constraints) => GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (details) => _seekFromProgress(
+                  onTapUp: (details) => _seekFromProgress(
                     details.localPosition.dx,
                     constraints.maxWidth,
                     audioHandler.effectiveDuration!,
                   ),
-                  onHorizontalDragUpdate: (details) => _seekFromProgress(
+                  onHorizontalDragStart: (details) => _updateDragProgress(
                     details.localPosition.dx,
                     constraints.maxWidth,
-                    audioHandler.effectiveDuration!,
                   ),
+                  onHorizontalDragUpdate: (details) => _updateDragProgress(
+                    details.localPosition.dx,
+                    constraints.maxWidth,
+                  ),
+                  onHorizontalDragEnd: (_) {
+                    final target = _dragProgress;
+                    setState(() => _dragProgress = null);
+                    if (target != null &&
+                        audioHandler.effectiveDuration != null) {
+                      _commitProgressSeek(
+                        target,
+                        audioHandler.effectiveDuration!,
+                      );
+                    }
+                  },
+                  onHorizontalDragCancel: () {
+                    if (_dragProgress != null) {
+                      setState(() => _dragProgress = null);
+                    }
+                  },
                   child: const SizedBox.expand(),
                 ),
               ),
@@ -621,14 +641,27 @@ class PlayerBarState extends State<PlayerBar> {
     return '$minutes:$seconds';
   }
 
-  void _seekFromProgress(double offset, double width, Duration duration) {
-    if (width <= 0 || duration <= Duration.zero) return;
-    final progress = (offset / width).clamp(0.0, 1.0);
+  void _updateDragProgress(double offset, double width) {
+    if (width <= 0) return;
+    final next = (offset / width).clamp(0.0, 1.0);
+    if (_dragProgress != next) {
+      setState(() => _dragProgress = next);
+    }
+  }
+
+  void _commitProgressSeek(double progress, Duration duration) {
+    if (duration <= Duration.zero) return;
     unawaited(
       audioHandler.seek(
         Duration(milliseconds: (duration.inMilliseconds * progress).round()),
       ),
     );
+  }
+
+  void _seekFromProgress(double offset, double width, Duration duration) {
+    if (width <= 0 || duration <= Duration.zero) return;
+    final progress = (offset / width).clamp(0.0, 1.0);
+    _commitProgressSeek(progress, duration);
   }
 }
 

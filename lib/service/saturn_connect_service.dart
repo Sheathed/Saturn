@@ -742,15 +742,54 @@ class SaturnConnectService extends ChangeNotifier {
     );
   }
 
-  Map<String, dynamic> _mediaItemToWire(MediaItem item) => {
-    'id': item.id,
-    'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
-    'title': item.title,
-    'artist': item.artist ?? '',
-    if (item.album != null) 'album': item.album,
-    if (item.artUri != null) 'artUrl': item.artUri.toString(),
-    if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
-  };
+  static bool _isPublicHttpUrl(String? raw) {
+    if (raw == null) return false;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return false;
+    if (uri.scheme != 'https' && uri.scheme != 'http') return false;
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1') {
+      return false;
+    }
+    return true;
+  }
+
+  static String? _resolveCdnArtUrl(MediaItem item) {
+    final candidates = <String?>[
+      item.extras?['saturnOriginalArtUri']?.toString(),
+      item.artUri?.toString(),
+      item.extras?['thumb']?.toString(),
+    ];
+    for (final c in candidates) {
+      if (_isPublicHttpUrl(c)) return c!.trim();
+    }
+    return null;
+  }
+
+  static String? _resolveTrackCdnArtUrl(ImageDetails? art) {
+    if (art == null) return null;
+    if (_isPublicHttpUrl(art.full)) return art.full!.trim();
+    if (_isPublicHttpUrl(art.thumb)) return art.thumb!.trim();
+    return null;
+  }
+
+  Map<String, dynamic> _mediaItemToWire(MediaItem item) {
+    final cdnArt = _resolveCdnArtUrl(item);
+    return {
+      'id': item.id,
+      'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
+      'title': item.title,
+      'artist': item.artist ?? '',
+      if (item.album != null) 'album': item.album,
+      if (cdnArt != null) 'artUrl': cdnArt,
+      if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+    };
+  }
 
   void _publishPlaybackSnapshot({
     int? overridePositionMs,
@@ -1190,6 +1229,7 @@ class SaturnConnectService extends ChangeNotifier {
     for (int i = 0; i < recent.length; i++) {
       final t = recent[i];
       if (t.id == null || t.id!.isEmpty) continue;
+      final cdnArt = _resolveTrackCdnArtUrl(t.albumArt);
       entries.add({
         'platformId': t.platformId,
         'trackId': t.id!,
@@ -1197,7 +1237,7 @@ class SaturnConnectService extends ChangeNotifier {
         'title': t.title ?? 'Unknown',
         'artist': t.artistString ?? '',
         if (t.album?.title != null) 'album': t.album!.title,
-        if (t.albumArt?.thumb != null) 'artUrl': t.albumArt!.thumb,
+        if (cdnArt != null) 'artUrl': cdnArt,
         if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
       });
     }
@@ -1296,21 +1336,23 @@ class SaturnConnectService extends ChangeNotifier {
         final tracks = <Map<String, dynamic>>[];
         for (final t in pl.tracks ?? const <Track>[]) {
           if (t.id == null || t.id!.isEmpty) continue;
+          final trackArt = _resolveTrackCdnArtUrl(t.albumArt);
           tracks.add({
             'id': t.id!,
             'platformId': t.platformId,
             'title': t.title ?? 'Unknown',
             'artist': t.artistString ?? '',
             if (t.album?.title != null) 'album': t.album!.title,
-            if (t.albumArt?.thumb != null) 'artUrl': t.albumArt!.thumb,
+            if (trackArt != null) 'artUrl': trackArt,
             if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
           });
         }
+        final coverArt = _resolveTrackCdnArtUrl(pl.image);
         payload.add({
           'id': '${pl.platformId}:${pl.id}',
           'title': pl.title ?? 'Offline Playlist',
           if (pl.description != null) 'description': pl.description,
-          if (pl.image?.thumb != null) 'coverUrl': pl.image!.thumb,
+          if (coverArt != null) 'coverUrl': coverArt,
           'keepOffline': true,
           'deleted': false,
           'updatedAtMs': DateTime.now().millisecondsSinceEpoch,

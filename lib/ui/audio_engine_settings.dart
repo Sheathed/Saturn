@@ -41,7 +41,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late bool _normEnabled;
   late double _targetLufs;
   late bool _exclusive;
-  late bool _bitPerfect;
   late bool _visualizer;
   late String _visualizerStyle;
   String? _outputDevice;
@@ -77,7 +76,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     _normEnabled = settings.enableNormalization;
     _targetLufs = settings.normalizationTargetLufs;
     _exclusive = settings.enableExclusiveMode;
-    _bitPerfect = settings.enableBitPerfectMode;
     _visualizer = settings.enableVisualizer;
     _visualizerStyle = settings.visualizerStyle;
     _outputDevice = settings.audioOutputDevice;
@@ -114,8 +112,8 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     settings.enableNormalization = _normEnabled;
     settings.normalizationTargetLufs = _targetLufs;
     settings.enableExclusiveMode = _exclusive;
+    settings.enableBitPerfectMode = _exclusive;
     settings.audioOutputDevice = _outputDevice;
-    settings.enableBitPerfectMode = _bitPerfect;
     settings.enableVisualizer = _visualizer;
     settings.visualizerStyle = _visualizerStyle;
     notifyVisualizerConfigChanged();
@@ -210,6 +208,24 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                 _applyAndSave();
               },
             ),
+            if (!kIsWeb)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.settings_input_component),
+                title: const Text('Exclusive / Bit-Perfect Output'),
+                subtitle: Text(
+                  _exclusive
+                      ? (_exclusiveActive
+                          ? 'Active — direct hardware DAC access, bypassing mixer & DSP'
+                          : 'Requested — locks hardware device and bypasses EQ, normalization & crossfade')
+                      : 'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)',
+                ),
+                value: _exclusive,
+                onChanged: (v) {
+                  setState(() => _exclusive = v);
+                  _applyAndSave();
+                },
+              ),
             if (_devices.isNotEmpty) ...[
               const SizedBox(height: 4),
               Row(
@@ -264,38 +280,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               ),
               const SizedBox(height: 8),
             ],
-            if (!kIsWeb) ...[
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.settings_input_component),
-                title: const Text('Exclusive Audio Output'),
-                subtitle: Text(
-                  _exclusive
-                      ? (_exclusiveActive
-                          ? 'Active — direct hardware DAC access (system mixer bypassed)'
-                          : 'Requested — will lock selected hardware device while playing')
-                      : 'Direct hardware DAC access (ALSA hw / WASAPI Exclusive / Android AAudio)',
-                ),
-                value: _exclusive,
-                onChanged: (v) {
-                  setState(() => _exclusive = v);
-                  _applyAndSave();
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.high_quality),
-                title: const Text('Bit-Perfect Bypass'),
-                subtitle: const Text(
-                  'Bypasses EQ, normalization, and crossfade to preserve raw source PCM',
-                ),
-                value: _bitPerfect,
-                onChanged: (v) {
-                  setState(() => _bitPerfect = v);
-                  _applyAndSave();
-                },
-              ),
-            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.bar_chart),
@@ -340,7 +324,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               },
             ),
             Opacity(
-              opacity: _eqEnabled && !_bitPerfect ? 1.0 : 0.45,
+              opacity: _eqEnabled && !_exclusive ? 1.0 : 0.45,
               child: SizedBox(
                 height: 180,
                 child: Row(
@@ -361,7 +345,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                                 max: 12,
                                 value: _bands[i].clamp(-12.0, 12.0),
                                 onChanged:
-                                    _eqEnabled && !_bitPerfect
+                                    _eqEnabled && !_exclusive
                                         ? (v) {
                                           setState(() => _bands[i] = v);
                                           _applyAndSave();

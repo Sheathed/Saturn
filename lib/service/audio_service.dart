@@ -211,7 +211,7 @@ class AudioPlayerHandler {
           ? settings.equalizerBands
           : List<double>.filled(10, 0.0),
     );
-    await eng.setBitPerfectMode(settings.enableBitPerfectMode);
+    await eng.setBitPerfectMode(settings.enableExclusiveMode);
     await eng.setOutputDevice(settings.audioOutputDevice);
     await eng.setExclusiveMode(settings.enableExclusiveMode);
   }

@@ -292,9 +292,22 @@ impl AudioMixer {
             let should_start_fade = self
                 .deck_a
                 .as_ref()
-                .and_then(|a| a.remaining_ms())
-                .map(|rem| {
+                .map(|a| {
+                    if !a.ready.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    let dur_ms = a.duration_ms.load(Ordering::Relaxed);
                     let fade_ms = (self.crossfade_sec * 1000.0) as u64;
+                    // Never crossfade a track with unknown/tiny duration or shorter than 2x fade.
+                    if dur_ms < fade_ms.saturating_mul(2).max(10_000) {
+                        return false;
+                    }
+                    let pos_ms = a.position_ms();
+                    // Never trigger crossfade near the start of a song (must be past 2s and past midpoint).
+                    if pos_ms < 2_000 || pos_ms < dur_ms / 2 {
+                        return false;
+                    }
+                    let rem = dur_ms.saturating_sub(pos_ms);
                     rem <= fade_ms && rem > 100
                 })
                 .unwrap_or(false);

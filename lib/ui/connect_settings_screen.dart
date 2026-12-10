@@ -474,10 +474,7 @@ class _SaturnConnectSettingsScreenState
             else
               for (final dev in _connect.devices)
                 ListTile(
-                  leading: Icon(
-                    _platformIcon(dev.platform),
-                    color: dev.online ? cs.primary : cs.onSurfaceVariant,
-                  ),
+                  leading: Icon(_platformIcon(dev.platform)),
                   title: Text(
                     dev.id == _connect.deviceId
                         ? '${dev.name} (This device)'

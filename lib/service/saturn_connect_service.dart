@@ -1342,13 +1342,26 @@ class SaturnConnectService extends ChangeNotifier {
     final rawList = (body['playlists'] as List? ?? const []).whereType<Map>();
     for (final raw in rawList) {
       final id = raw['id']?.toString() ?? '';
-      if (!id.startsWith('local:') || raw['deleted'] == true) continue;
+      if (!id.startsWith('local:')) continue;
       final cleanId = id.substring(6);
+      final updatedAtMs = (raw['updatedAtMs'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch;
+      if (raw['deleted'] == true) {
+        try {
+          final existing =
+              await downloadManager.localPlaylistManager.getPlaylist(cleanId);
+          if (existing != null &&
+              updatedAtMs >= existing.updatedAt.millisecondsSinceEpoch) {
+            await downloadManager.localPlaylistManager.deletePlaylist(cleanId);
+          }
+        } catch (e) {
+          _log.fine('Failed to delete tombstoned playlist $cleanId: $e');
+        }
+        continue;
+      }
       final title = raw['title']?.toString() ?? 'Playlist';
       final description = raw['description']?.toString();
       final keepOffline = raw['keepOffline'] == true;
-      final updatedAtMs = (raw['updatedAtMs'] as num?)?.toInt() ??
-          DateTime.now().millisecondsSinceEpoch;
       final rawTracks = (raw['tracks'] as List? ?? const []).whereType<Map>();
       final trackIds = <String>[];
       for (final t in rawTracks) {

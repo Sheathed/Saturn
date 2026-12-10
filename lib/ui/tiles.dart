@@ -764,7 +764,7 @@ class AlbumTile extends StatelessWidget {
       title: Text(album.title ?? '', maxLines: 1),
       subtitle: subtitle,
       leading: _pinnedImage(
-        CachedImage(url: album.art?.thumb ?? '', width: 48),
+        CachedImage(url: album.art?.thumb ?? '', width: 48, rounded: true),
         album.pinned,
       ),
       onTap: onTap,

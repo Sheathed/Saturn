@@ -23,7 +23,7 @@ use std::os::raw::{c_char, c_int};
 use std::path::Path;
 use std::ptr;
 use std::slice;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
@@ -136,6 +136,8 @@ pub struct SaturnEngineHandle {
     mixer: Arc<Mutex<AudioMixer>>,
     visualizer: Arc<Mutex<FftVisualizer>>,
     visualizer_active_countdown: Arc<AtomicU32>,
+    callback_seq: Arc<AtomicU64>,
+    sink_needs_reopen: Arc<AtomicBool>,
     sink_tx: mpsc::Sender<SinkCmd>,
     sink_sample_rate: Arc<AtomicU32>,
     sink_exclusive_active: Arc<AtomicBool>,
@@ -143,6 +145,11 @@ pub struct SaturnEngineHandle {
     last_error_cache: Mutex<Option<CString>>,
     last_rate_switch_attempt: u32,
     idle_since: Option<std::time::Instant>,
+    last_callback_seq: u64,
+    last_callback_progress: std::time::Instant,
+    last_reopen_attempt: Option<std::time::Instant>,
+    last_viz_callback_seq: u64,
+    last_viz_progress: std::time::Instant,
 }
 
 #[repr(C)]
@@ -236,6 +243,8 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
     let mixer_inner = AudioMixer::new(48000);
     let visualizer = Arc::clone(&mixer_inner.visualizer);
     let visualizer_active_countdown = Arc::clone(&mixer_inner.visualizer_active_countdown);
+    let callback_seq = Arc::clone(&mixer_inner.callback_seq);
+    let sink_needs_reopen = Arc::clone(&mixer_inner.sink_needs_reopen);
     let mixer = Arc::new(Mutex::new(mixer_inner));
     let sink_sample_rate = Arc::new(AtomicU32::new(0));
     let sink_exclusive_active = Arc::new(AtomicBool::new(false));
@@ -244,10 +253,13 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         Arc::clone(&sink_sample_rate),
         Arc::clone(&sink_exclusive_active),
     );
+    let now = std::time::Instant::now();
     let handle = Box::new(SaturnEngineHandle {
         mixer,
         visualizer,
         visualizer_active_countdown,
+        callback_seq,
+        sink_needs_reopen,
         sink_tx,
         sink_sample_rate,
         sink_exclusive_active,
@@ -255,6 +267,11 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         last_error_cache: Mutex::new(None),
         last_rate_switch_attempt: 0,
         idle_since: None,
+        last_callback_seq: 0,
+        last_callback_progress: now,
+        last_reopen_attempt: None,
+        last_viz_callback_seq: 0,
+        last_viz_progress: now,
     });
     let raw = Box::into_raw(handle);
     *ACTIVE_ENGINE_PTR.lock().unwrap() = raw as usize;
@@ -769,12 +786,13 @@ pub unsafe extern "C" fn saturn_engine_get_state(
     let (Some(engine), Some(out)) = (handle.as_mut(), out_state.as_mut()) else {
         return 0;
     };
-    let (snap, want_rate_switch) = {
+    let (snap, want_rate_switch, sink_cfg) = {
         let Ok(guard) = engine.mixer.lock() else {
             return 0;
         };
         let snap = guard.snapshot();
         let sink_sr = engine.sink_sample_rate.load(Ordering::Relaxed);
+        let cfg = (guard.exclusive_mode, guard.output_device.clone());
         let switch_target = if guard.bit_perfect
             && snap.playing
             && snap.sample_rate >= 8000
@@ -789,14 +807,20 @@ pub unsafe extern "C" fn saturn_engine_get_state(
         } else {
             None
         };
-        (snap, switch_target)
+        (snap, switch_target, cfg)
     };
-    if !snap.playing && engine.sink_sample_rate.load(Ordering::Relaxed) != 0 {
+    let now = std::time::Instant::now();
+    let cb_seq = engine.callback_seq.load(Ordering::Relaxed);
+    if cb_seq != engine.last_callback_seq {
+        engine.last_callback_seq = cb_seq;
+        engine.last_callback_progress = now;
+    }
+    let sink_sr = engine.sink_sample_rate.load(Ordering::Relaxed);
+    if !snap.playing && sink_sr != 0 {
         // Keep the OS audio sink warm during brief pauses (e.g. track-switch
         // URL resolution over a high-latency proxy) so Windows WASAPI isn't
         // torn down and cold-reopened on every skip. Release after 3s idle or
         // immediately on a fatal Error state.
-        let now = std::time::Instant::now();
         let since = *engine.idle_since.get_or_insert(now);
         let should_close = snap.processing_state == mixer::ProcessingState::Error
             || now.duration_since(since) >= std::time::Duration::from_secs(3);
@@ -804,9 +828,38 @@ pub unsafe extern "C" fn saturn_engine_get_state(
             engine.idle_since = None;
             let _ = engine.sink_tx.send(SinkCmd::Close);
         }
-    } else {
+        engine.last_callback_progress = now;
+    } else if snap.playing {
         engine.idle_since = None;
-        if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
+        let errored = engine.sink_needs_reopen.swap(false, Ordering::Relaxed);
+        let stalled = sink_sr != 0
+            && now.duration_since(engine.last_callback_progress)
+                >= std::time::Duration::from_millis(1200);
+        let can_reopen = engine
+            .last_reopen_attempt
+            .map(|t| now.duration_since(t) >= std::time::Duration::from_millis(800))
+            .unwrap_or(true);
+        if (sink_sr == 0 || errored || stalled) && can_reopen {
+            engine.last_reopen_attempt = Some(now);
+            engine.last_callback_progress = now;
+            let (exclusive, output_device) = sink_cfg;
+            if sink_sr == 0 && !errored {
+                let _ = engine.sink_tx.send(SinkCmd::EnsurePlaying {
+                    exclusive,
+                    preferred_sr: None,
+                    output_device,
+                });
+            } else {
+                log::warn!(
+                    "Audio sink watchdog reopening stream (sink_sr={sink_sr}, errored={errored}, stalled={stalled})"
+                );
+                let _ = engine.sink_tx.send(SinkCmd::Reopen {
+                    exclusive,
+                    preferred_sr: None,
+                    output_device,
+                });
+            }
+        } else if let Some((exclusive, desired_sr, output_device)) = want_rate_switch {
             engine.last_rate_switch_attempt = desired_sr;
             let _ = engine.sink_tx.send(SinkCmd::Reopen {
                 exclusive,
@@ -814,6 +867,9 @@ pub unsafe extern "C" fn saturn_engine_get_state(
                 output_device,
             });
         }
+    } else {
+        engine.idle_since = None;
+        engine.last_callback_progress = now;
     }
     out.processing_state = snap.processing_state as u32;
     out.playing = if snap.playing { 1 } else { 0 };
@@ -852,14 +908,28 @@ pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
     if handle.is_null() || out_bands.is_null() || band_count == 0 {
         return 0;
     }
-    let engine = &*handle;
+    let engine = &mut *handle;
     // Mark visualizer active for the next ~60 audio callbacks (~1.2s).
     engine
         .visualizer_active_countdown
         .store(60, Ordering::Relaxed);
+    let now = std::time::Instant::now();
+    let cb_seq = engine.callback_seq.load(Ordering::Relaxed);
+    if cb_seq != engine.last_viz_callback_seq {
+        engine.last_viz_callback_seq = cb_seq;
+        engine.last_viz_progress = now;
+    }
     let Ok(mut viz) = engine.visualizer.try_lock() else {
         return 0;
     };
+    // If no audio callback has produced samples for >200ms (sink closed,
+    // paused, or momentarily stalled), feed zeros so the visualizer decays
+    // smoothly instead of freezing on stale samples.
+    if now.duration_since(engine.last_viz_progress) >= std::time::Duration::from_millis(200) {
+        for _ in 0..128 {
+            viz.push_mono(0.0);
+        }
+    }
     let out_slice = slice::from_raw_parts_mut(out_bands, band_count.min(64));
     viz.compute_bands(out_slice);
     1

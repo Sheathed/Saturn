@@ -331,8 +331,13 @@ fn start_cpal_sink(
         guard.set_output_sample_rate(sample_rate);
     }
 
-    let err_fn = |err| {
+    let sink_needs_reopen = mixer
+        .lock()
+        .map(|g| Arc::clone(&g.sink_needs_reopen))
+        .unwrap_or_else(|_| Arc::new(AtomicBool::new(false)));
+    let err_fn = move |err| {
         log::error!("cpal output stream error: {err}");
+        sink_needs_reopen.store(true, Ordering::Relaxed);
     };
 
     let stream = match default_config.sample_format() {

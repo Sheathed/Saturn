@@ -9,7 +9,7 @@
 use crate::decoder::DecodedDeck;
 use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer};
 use std::f32::consts::FRAC_PI_2;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Matches `AudioProcessingState` in Dart (`saturn_audio_models.dart`).
@@ -65,6 +65,13 @@ pub struct AudioMixer {
     /// Reset to ~60 whenever `saturn_engine_get_visualizer_bands` is polled;
     /// auto-idles to 0 when no visualizer is visible or screen is off.
     pub visualizer_active_countdown: Arc<AtomicU32>,
+    /// Monotonic counter incremented on every OS audio callback (`render_stereo`).
+    /// Used by the sink watchdog to detect silent PipeWire/WASAPI/AAudio stalls
+    /// and prevent the visualizer from freezing on stale samples.
+    pub callback_seq: Arc<AtomicU64>,
+    /// Set by audio sink error callbacks (e.g. `cpal` stream error on device switch)
+    /// so `saturn_engine_get_state` immediately triggers `SinkCmd::Reopen`.
+    pub sink_needs_reopen: Arc<AtomicBool>,
 
     /// 5ms linear de-click fade-in gain (`0.0..=1.0`) reset on play/seek/track start.
     fade_gain: f32,
@@ -98,6 +105,8 @@ impl AudioMixer {
             normalizer: LoudnessNormalizer::new(),
             visualizer: Arc::new(Mutex::new(FftVisualizer::new())),
             visualizer_active_countdown: Arc::new(AtomicU32::new(0)),
+            callback_seq: Arc::new(AtomicU64::new(0)),
+            sink_needs_reopen: Arc::new(AtomicBool::new(false)),
             fade_gain: 0.0,
             track_completed_seq: 0,
             next_transition_seq: 0,
@@ -255,6 +264,7 @@ impl AudioMixer {
     /// Render interleaved stereo `f32` PCM frames into `out`.
     /// Called by the OS audio sink callback (`cpal` / `alsa` / `wasapi` / Android `AudioTrack`).
     pub fn render_stereo(&mut self, out: &mut [f32]) {
+        self.callback_seq.fetch_add(1, Ordering::Relaxed);
         let frames = out.len() / 2;
         if !self.playing || self.deck_a.is_none() {
             out.fill(0.0);

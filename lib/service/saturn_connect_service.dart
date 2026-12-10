@@ -320,7 +320,9 @@ class SaturnConnectService extends ChangeNotifier {
   }) async {
     final base = _normalizeBaseUrl(serverUrl);
     final res = await http.get(
-      Uri.parse('$base/api/devices/pair/poll/${Uri.encodeComponent(code.trim().toUpperCase())}'),
+      Uri.parse(
+        '$base/api/devices/pair/poll?code=${Uri.encodeQueryComponent(code.trim().toUpperCase())}',
+      ),
     );
     if (res.statusCode == 404 || res.statusCode == 410) return 'expired';
     if (res.statusCode < 200 || res.statusCode >= 300) return 'pending';
@@ -334,18 +336,20 @@ class SaturnConnectService extends ChangeNotifier {
           ? deviceName!.trim()
           : defaultDeviceName;
 
-      // Fetch username via /api/auth/me
-      String? resolvedUsername;
-      try {
-        final meRes = await http.get(
-          Uri.parse('$base/api/auth/me'),
-          headers: _authHeaders(token: token),
-        );
-        if (meRes.statusCode == 200) {
-          final me = jsonDecode(meRes.body) as Map<String, dynamic>;
-          resolvedUsername = (me['user'] as Map?)?['username']?.toString();
-        }
-      } catch (_) {}
+      String? resolvedUsername =
+          (body['user'] as Map?)?['username']?.toString();
+      if (resolvedUsername == null || resolvedUsername.isEmpty) {
+        try {
+          final meRes = await http.get(
+            Uri.parse('$base/api/auth/me'),
+            headers: _authHeaders(token: token),
+          );
+          if (meRes.statusCode == 200) {
+            final me = jsonDecode(meRes.body) as Map<String, dynamic>;
+            resolvedUsername = (me['user'] as Map?)?['username']?.toString();
+          }
+        } catch (_) {}
+      }
 
       settings.connectServerUrl = base;
       settings.connectDeviceToken = token;

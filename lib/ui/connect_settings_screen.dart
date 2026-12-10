@@ -217,26 +217,6 @@ class _SaturnConnectSettingsScreenState
     _ => Icons.computer_rounded,
   };
 
-  Widget _sectionHeader(BuildContext context, String title, {Widget? trailing}) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: cs.primary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          ?trailing,
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -255,8 +235,7 @@ class _SaturnConnectSettingsScreenState
                 'Optional sync for playback, queue, history, lyric preferences, and offline playlists. Platform logins are never synced.',
               ),
             ),
-            const Divider(),
-            _sectionHeader(context, 'Server'),
+            const FreezerDivider(),
             ListTile(
               leading: const Icon(Icons.dns_outlined),
               title: TextField(
@@ -275,8 +254,7 @@ class _SaturnConnectSettingsScreenState
                 decoration: const InputDecoration(labelText: 'Device name'),
               ),
             ),
-            const Divider(),
-            _sectionHeader(context, 'Authentication'),
+            const FreezerDivider(),
             ListTile(
               leading: const Icon(Icons.qr_code_2_rounded),
               title: const Text('Pair with 6-character code'),
@@ -423,8 +401,7 @@ class _SaturnConnectSettingsScreenState
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 child: Text(_statusMessage!, style: TextStyle(color: cs.primary)),
               ),
-            const Divider(),
-            _sectionHeader(context, 'Sync'),
+            const FreezerDivider(),
             SwitchListTile(
               secondary: const Icon(Icons.tune_rounded),
               title: const Text('Portable settings & lyric preferences'),
@@ -457,10 +434,10 @@ class _SaturnConnectSettingsScreenState
                 await settings.save();
               },
             ),
-            const Divider(),
-            _sectionHeader(
-              context,
-              'Paired Devices (${_connect.devices.length})',
+            const FreezerDivider(),
+            ListTile(
+              leading: const Icon(Icons.devices_rounded),
+              title: Text('Paired devices (${_connect.devices.length})'),
               trailing: IconButton(
                 tooltip: 'Refresh devices',
                 icon: const Icon(Icons.refresh_rounded, size: 20),
@@ -500,7 +477,7 @@ class _SaturnConnectSettingsScreenState
                     ],
                   ),
                 ),
-            const Divider(),
+            const FreezerDivider(),
             ListTile(
               leading: Icon(Icons.logout_rounded, color: cs.error),
               title: Text(

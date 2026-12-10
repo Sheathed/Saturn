@@ -312,7 +312,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               ),
               const SizedBox(height: 8),
             ],
-            const Divider(),
+            const FreezerDivider(),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.equalizer),

@@ -365,6 +365,9 @@ jobs:
       - name: Generate application code
         run: dart run build_runner build
 
+      - name: Precache macOS Flutter artifacts
+        run: flutter precache --macos
+
       - name: Install macOS pods
         working-directory: macos
         run: pod install --repo-update
@@ -429,6 +432,9 @@ jobs:
 
       - name: Generate application code
         run: dart run build_runner build
+
+      - name: Precache iOS Flutter artifacts
+        run: flutter precache --ios
 
       - name: Install iOS pods
         working-directory: ios

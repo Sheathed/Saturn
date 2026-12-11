@@ -35,16 +35,15 @@ impl VisualizerTiming {
         ), Ordering::Release);
     }
 
-    fn delay_frames_at(&self, now_ns: u64, additional_ms: u32) -> usize {
-        let deadline = self.end_ns.load(Ordering::Acquire)
-            .saturating_add(additional_ms.min(500) as u64 * 1_000_000);
+    fn delay_frames_at(&self, now_ns: u64) -> usize {
+        let deadline = self.end_ns.load(Ordering::Acquire);
         let remaining = deadline.saturating_sub(now_ns);
         (remaining.saturating_mul(self.sample_rate.load(Ordering::Relaxed) as u64)
             / 1_000_000_000) as usize
     }
 
-    pub fn delay_frames(&self, additional_ms: u32) -> usize {
-        self.delay_frames_at(monotonic_nanos(), additional_ms)
+    pub fn delay_frames(&self) -> usize {
+        self.delay_frames_at(monotonic_nanos())
     }
 
 }
@@ -456,10 +455,9 @@ mod tests {
         let clock = VisualizerTiming::new();
         clock.sample_rate.store(48000, Ordering::Relaxed);
         clock.end_ns.store(1_000_000_000, Ordering::Release);
-        assert_eq!(clock.delay_frames_at(900_000_000, 0), 4800);
-        assert_eq!(clock.delay_frames_at(950_000_000, 0), 2400);
-        assert_eq!(clock.delay_frames_at(1_100_000_000, 0), 0);
-        assert_eq!(clock.delay_frames_at(1_100_000_000, 200), 4800);
+        assert_eq!(clock.delay_frames_at(900_000_000), 4800);
+        assert_eq!(clock.delay_frames_at(950_000_000), 2400);
+        assert_eq!(clock.delay_frames_at(1_100_000_000), 0);
     }
 
     #[test]

@@ -28,7 +28,6 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..enableBitPerfectMode = json['enableBitPerfectMode'] as bool? ?? false
       ..enableVisualizer = json['enableVisualizer'] as bool? ?? true
       ..visualizerStyle = json['visualizerStyle'] as String? ?? 'bars'
-      ..visualizerDelayMs = (json['visualizerDelayMs'] as num?)?.toInt() ?? 0
       ..eastereggsDisabled = json['eastereggsDisabled'] as bool? ?? false
       ..spacebarPlaybackToggle = json['spacebarPlaybackToggle'] as bool? ?? true
       ..playerVolume = (json['playerVolume'] as num?)?.toDouble() ?? 1.0
@@ -179,7 +178,6 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'enableBitPerfectMode': instance.enableBitPerfectMode,
   'enableVisualizer': instance.enableVisualizer,
   'visualizerStyle': instance.visualizerStyle,
-  'visualizerDelayMs': instance.visualizerDelayMs,
   'eastereggsDisabled': instance.eastereggsDisabled,
   'spacebarPlaybackToggle': instance.spacebarPlaybackToggle,
   'playerVolume': instance.playerVolume,

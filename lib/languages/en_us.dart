@@ -599,8 +599,6 @@ const language_en_US = {
     'Are you sure you want to clear the download log?': 'Are you sure you want to clear the download log?',
     'Artist message': 'Artist message',
     'Audio Visualizer': 'Audio Visualizer',
-    'Visualizer timing': 'Visualizer timing',
-    'Add delay if the visuals lead your Bluetooth audio.': 'Add delay if the visuals lead your Bluetooth audio.',
     'Aurora': 'Aurora',
     'Bars': 'Bars',
     'Biography': 'Biography',

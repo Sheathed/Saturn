@@ -536,12 +536,14 @@ fn open_android_aaudio_stream(
                     std::slice::from_raw_parts_mut(audio_data as *mut f32, frames * 2)
                 };
                 if let Ok(mut guard) = mixer_cb.lock() {
+                    if guard.visualizer_active_countdown.load(Ordering::Relaxed) != 0 {
                     let queued = stream.frames_written().saturating_sub(stream.frames_read()).max(0) as u64;
                     let sr = guard.sample_rate.max(8000);
                     guard.visualizer_timing.record_output(
                         std::time::Duration::from_nanos(queued.saturating_mul(1_000_000_000) / sr as u64),
                         frames, sr,
                     );
+                    }
                     guard.render_stereo(out);
                 } else {
                     out.fill(0.0);
@@ -604,6 +606,7 @@ fn start_android_aaudio_sink(
 }
 
 fn record_cpal_visualizer_timing(mixer: &AudioMixer, info: &cpal::OutputCallbackInfo, frames: usize) {
+    if mixer.visualizer_active_countdown.load(Ordering::Relaxed) == 0 { return; }
     let stamp = info.timestamp();
     let delay = stamp.playback.duration_since(&stamp.callback).unwrap_or_default();
     mixer.visualizer_timing.record_output(delay, frames, mixer.sample_rate);

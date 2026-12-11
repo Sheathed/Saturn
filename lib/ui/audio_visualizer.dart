@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
@@ -115,14 +116,24 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
 
   bool get _hasEnergy => _smoothed.any((b) => b > 0.004);
 
+  bool get _isVisible {
+    final mobile = defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    return _tickerModeEnabled && DesktopWindowState.instance.isRenderingActive &&
+        (!mobile || DesktopWindowState.instance.isAnimationsActive);
+  }
+
   void _syncTicker() {
     if (!mounted) return;
-    final visible =
-        _tickerModeEnabled && DesktopWindowState.instance.isRenderingActive;
+    final visible = _isVisible;
     final shouldRun =
         visible &&
         (_isPlaying || _hasEnergy) &&
         GetIt.I.isRegistered<AudioPlayerHandler>();
+
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      GetIt.I<AudioPlayerHandler>().setVisualizerVisible(this, shouldRun);
+    }
 
     if (!shouldRun) {
       if (_ticker?.isActive == true) {
@@ -130,12 +141,12 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
       }
       _lastTickElapsed = Duration.zero;
       _nextSampleElapsedUs = 0;
-      if (!_isPlaying && _hasEnergy) {
+      if ((!visible || !_isPlaying) && _hasEnergy) {
         for (int i = 0; i < _smoothed.length; i++) {
           _smoothed[i] = 0.0;
           _peaks[i] = 0.0;
         }
-        _frameState.notify();
+        if (visible) _frameState.notify();
       }
       return;
     }
@@ -149,6 +160,10 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
 
   void _onTick(Duration elapsed) {
     if (!mounted || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    if (!_isVisible) {
+      _syncTicker();
+      return;
+    }
     final focused = DesktopWindowState.instance.isAnimationsActive;
     // Keep spectrum sampling modest even on 120/144Hz displays.
     final sampleIntervalUs = focused ? 16667 : 33333;
@@ -216,6 +231,9 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
 
   @override
   void dispose() {
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      GetIt.I<AudioPlayerHandler>().setVisualizerVisible(this, false);
+    }
     _ticker?.dispose();
     _frameState.dispose();
     _playingSub?.cancel();

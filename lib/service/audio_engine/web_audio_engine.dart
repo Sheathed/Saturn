@@ -526,7 +526,10 @@ class WebAudioEngine implements SaturnAudioEngine {
   bool get isExclusiveActive => false;
 
   @override
-  List<double> getVisualizerBands({int bandCount = 32, int additionalDelayMs = 0}) {
+  void setVisualizerActive(bool active) {}
+
+  @override
+  List<double> getVisualizerBands({int bandCount = 32}) {
     final analyser = _analyser;
     final bytes = _fftBytes;
     if (!_playing || analyser == null || bytes == null || bandCount <= 0) {

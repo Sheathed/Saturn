@@ -54,8 +54,6 @@ class Settings {
   late bool enableVisualizer;
   @JsonKey(defaultValue: 'bars')
   String visualizerStyle = 'bars';
-  @JsonKey(defaultValue: 0)
-  int visualizerDelayMs = 0;
   @JsonKey(defaultValue: false)
   late bool eastereggsDisabled;
   @JsonKey(defaultValue: true)

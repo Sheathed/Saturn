@@ -229,12 +229,23 @@ class AudioPlayerHandler {
     return _player.engine.isExclusiveActive;
   }
 
-  /// Zero-latency 60fps FFT spectrum bands (`0.0..1.0`) for the audio visualizer.
+  final Set<Object> _visibleVisualizers = <Object>{};
+
+  void setVisualizerVisible(Object owner, bool visible) {
+    final changed = visible
+        ? _visibleVisualizers.add(owner)
+        : _visibleVisualizers.remove(owner);
+    if (changed && _playerInitializedCompleter.isCompleted) {
+      _player.engine.setVisualizerActive(_visibleVisualizers.isNotEmpty);
+    }
+  }
+
+  /// Presentation-aligned FFT spectrum bands (`0.0..1.0`).
   List<double> getVisualizerBands({int bandCount = 32}) {
     if (!_playerInitializedCompleter.isCompleted) {
       return List<double>.filled(bandCount.clamp(1, 64), 0.0);
     }
-    return _player.engine.getVisualizerBands(bandCount: bandCount, additionalDelayMs: settings.visualizerDelayMs);
+    return _player.engine.getVisualizerBands(bandCount: bandCount);
   }
 
   /// The queue item may not contain a duration even after the player has

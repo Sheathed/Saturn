@@ -903,20 +903,22 @@ pub unsafe extern "C" fn saturn_engine_get_last_error(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn saturn_engine_set_visualizer_active(
+    handle: *mut SaturnEngineHandle, active: u8,
+) {
+    if let Some(engine) = handle.as_ref() {
+        let previous = engine.visualizer_active_countdown.swap(if active != 0 { 60 } else { 0 }, Ordering::Relaxed);
+        if active != 0 && previous == 0 {
+            if let Ok(mut viz) = engine.visualizer.try_lock() { viz.clear(); }
+        }
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
     handle: *mut SaturnEngineHandle,
     out_bands: *mut f32,
     band_count: usize,
-) -> c_int {
-    saturn_engine_get_visualizer_bands_delayed(handle, out_bands, band_count, 0)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn saturn_engine_get_visualizer_bands_delayed(
-    handle: *mut SaturnEngineHandle,
-    out_bands: *mut f32,
-    band_count: usize,
-    additional_delay_ms: u32,
 ) -> c_int {
     if handle.is_null() || out_bands.is_null() || band_count == 0 {
         return 0;
@@ -937,7 +939,7 @@ pub unsafe extern "C" fn saturn_engine_get_visualizer_bands_delayed(
     };
     // Do not advance PCM history artificially while the output is stalled.
     // Let queued Bluetooth audio drain first, then release stale energy.
-    let delay_frames = engine.visualizer_timing.delay_frames(additional_delay_ms);
+    let delay_frames = engine.visualizer_timing.delay_frames();
     if delay_frames == 0 && now.duration_since(engine.last_viz_progress)
         >= std::time::Duration::from_millis(200) {
         viz.clear();

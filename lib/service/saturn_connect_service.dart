@@ -180,7 +180,6 @@ class SaturnConnectService extends ChangeNotifier {
     'proxyPassword',
     'downloadPath',
     'audioOutputDevice',
-    'visualizerDelayMs',
     'connectServerUrl',
     'connectDeviceToken',
     'connectDeviceId',

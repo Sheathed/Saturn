@@ -44,7 +44,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late bool _exclusive;
   late bool _visualizer;
   late String _visualizerStyle;
-  late int _visualizerDelayMs;
   String? _outputDevice;
   List<AudioOutputDevice> _devices = const [];
   bool _exclusiveActive = false;
@@ -80,7 +79,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     _exclusive = settings.enableExclusiveMode;
     _visualizer = settings.enableVisualizer;
     _visualizerStyle = settings.visualizerStyle;
-    _visualizerDelayMs = settings.visualizerDelayMs.clamp(0, 500);
     _outputDevice = settings.audioOutputDevice;
     _exclusiveActive = _handler?.isExclusiveActive ?? false;
     _loadOutputDevices();
@@ -297,25 +295,6 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               },
             ),
             if (_visualizer) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('Visualizer timing'.i18n),
-                subtitle: Text('Add delay if the visuals lead your Bluetooth audio.'.i18n),
-                trailing: Text('$_visualizerDelayMs ms'),
-              ),
-              Slider(
-                value: _visualizerDelayMs.toDouble(),
-                min: 0, max: 500, divisions: 50,
-                label: '$_visualizerDelayMs ms',
-                onChanged: (value) {
-                  setState(() => _visualizerDelayMs = value.round());
-                  settings.visualizerDelayMs = _visualizerDelayMs;
-                  _saveDebounce?.cancel();
-                  _saveDebounce = Timer(const Duration(milliseconds: 300), () {
-                    settings.save();
-                  });
-                },
-              ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text('Style'.i18n, style: theme.textTheme.labelMedium),

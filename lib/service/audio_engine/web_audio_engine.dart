@@ -690,6 +690,14 @@ class WebAudioEngine implements SaturnAudioEngine {
         }).toJS,
       );
       ms.setActionHandler(
+        'stop',
+        (() {
+          _osControlController.add(
+            const OsMediaControlEvent(OsMediaControlAction.stop),
+          );
+        }).toJS,
+      );
+      ms.setActionHandler(
         'previoustrack',
         (() {
           _osControlController.add(

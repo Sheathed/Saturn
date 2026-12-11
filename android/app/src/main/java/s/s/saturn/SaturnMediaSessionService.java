@@ -39,6 +39,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -352,11 +353,46 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         }
     }
 
+    private static final String RESUME_ART_FILENAME = "saturn_resume_art.jpg";
+
+    private static void saveResumptionArtToDisk(@Nullable Context ctx, byte[] bytes) {
+        if (ctx == null || bytes == null || bytes.length == 0) return;
+        try {
+            File out = new File(ctx.getCacheDir(), RESUME_ART_FILENAME);
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(bytes);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Nullable
+    private static byte[] loadResumptionArtFromDisk(@Nullable Context ctx) {
+        if (ctx == null) return null;
+        File f = new File(ctx.getCacheDir(), RESUME_ART_FILENAME);
+        if (!f.exists() || f.length() <= 0 || f.length() > 256 * 1024) return null;
+        try (FileInputStream fis = new FileInputStream(f);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static void loadArtworkAsync(final String artUrl) {
         artExecutor.execute(() -> {
             byte[] bytes = fetchArtworkBytes(artUrl);
             if (bytes == null || bytes.length == 0) return;
             artCache.put(artUrl, bytes);
+            Context ctx = appContext != null ? appContext : instance;
+            if (artUrl.equals(pendingArtUrl)) {
+                saveResumptionArtToDisk(ctx, bytes);
+            }
             mainHandler.post(() -> {
                 SaturnMediaSessionService svc = instance;
                 if (svc != null && svc.proxyPlayer != null) {
@@ -625,7 +661,10 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 .setIsPlayable(true);
         if (art != null && !art.isEmpty()) {
             byte[] cached = artCache.get(art);
-            if (cached != null) {
+            if (cached == null) {
+                cached = loadResumptionArtFromDisk(this);
+            }
+            if (cached != null && cached.length > 0) {
                 mb.setArtworkData(cached, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
             } else {
                 mb.setArtworkUri(Uri.parse(art));
@@ -689,6 +728,20 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         ControlCallback cb = controlCallback;
         if (cb != null) {
             cb.onControl(action, value);
+        } else if ("play".equals(action)) {
+            // Activity was swiped away and process is headless: cold-boot MainActivity
+            // with EXTRA_AUTO_RESUME so tapping Play on the detached notification resumes.
+            Context ctx = instance != null ? instance : appContext;
+            if (ctx != null) {
+                try {
+                    Intent resumeIntent = new Intent(ctx, MainActivity.class);
+                    resumeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    resumeIntent.putExtra(EXTRA_AUTO_RESUME, true);
+                    ctx.startActivity(resumeIntent);
+                } catch (Throwable err) {
+                    android.util.Log.w("SaturnAudio", "Cold resume launch failed: " + err.getMessage());
+                }
+            }
         }
     }
 
@@ -851,6 +904,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             }
 
             Player.Commands commands = new Player.Commands.Builder()
+                    .add(Player.COMMAND_PREPARE)
                     .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_STOP)
                     .add(Player.COMMAND_SEEK_TO_NEXT)
@@ -866,14 +920,31 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .add(Player.COMMAND_GET_MEDIA_ITEMS_METADATA)
                     .build();
 
+            androidx.media3.common.AudioAttributes media3AudioAttrs =
+                    new androidx.media3.common.AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build();
+
+            PositionSupplier posSupplier = playing
+                    ? PositionSupplier.getExtrapolating(positionMs, 1.0f)
+                    : PositionSupplier.getConstant(positionMs);
+
             return new State.Builder()
                     .setAvailableCommands(commands)
+                    .setAudioAttributes(media3AudioAttrs)
                     .setPlayWhenReady(playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                     .setPlaybackState(STATE_READY)
                     .setPlaylist(playlist)
                     .setCurrentMediaItemIndex(activeIdx)
-                    .setContentPositionMs(positionMs)
+                    .setContentPositionMs(posSupplier)
                     .build();
+        }
+
+        @NonNull
+        @Override
+        protected ListenableFuture<?> handlePrepare() {
+            return Futures.immediateVoidFuture();
         }
 
         @NonNull

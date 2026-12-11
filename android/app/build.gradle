@@ -102,6 +102,15 @@ android {
             path file('src/main/jni/Android.mk')
         }
     }*/
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        dex {
+            useLegacyPackaging = true
+        }
+    }
+
     lint {
         disable 'InvalidPackage'
     }

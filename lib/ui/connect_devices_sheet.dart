@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../service/saturn_connect_service.dart';
+import '../translations.i18n.dart';
 import 'elements.dart';
 
 /// Self-hiding Saturn Connect output device switcher button.
@@ -30,8 +31,8 @@ class ConnectDevicesButton extends StatelessWidget {
 
         return IconButton(
           tooltip: isRemoteActive && activeName != null
-              ? 'Playing on $activeName (Saturn Connect)'
-              : 'Output Devices',
+              ? '${'Playing on'.i18n} $activeName (${'Saturn Connect'.i18n})'
+              : 'Output Devices'.i18n,
           visualDensity: VisualDensity.compact,
           padding: padding ?? EdgeInsets.zero,
           icon: Icon(
@@ -103,23 +104,23 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
                 children: [
                   ListTile(
                     leading: const Icon(Icons.speaker_group),
-                    title: const Text('Output Devices'),
+                    title: Text('Output Devices'.i18n),
                     subtitle: Text(
                       connect.isConnected
-                          ? 'Saturn Connect · ${connect.clockRttMs}ms'
-                          : 'Reconnecting...',
+                          ? '${'Saturn Connect'.i18n} · ${connect.clockRttMs}ms'
+                          : 'Reconnecting...'.i18n,
                     ),
                     trailing: IconButton(
-                      tooltip: 'Refresh devices',
+                      tooltip: 'Refresh devices'.i18n,
                       icon: const Icon(Icons.refresh),
                       onPressed: () => connect.refreshDevices(),
                     ),
                   ),
                   const FreezerDivider(),
                   if (onlineDevices.isEmpty)
-                    const ListTile(
-                      leading: Icon(Icons.devices_other),
-                      title: Text('No online Saturn devices found'),
+                    ListTile(
+                      leading: const Icon(Icons.devices_other),
+                      title: Text('No online Saturn devices found'.i18n),
                     )
                   else
                     for (final dev in onlineDevices)
@@ -132,7 +133,9 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
                               color: dev.isActive ? primaryColor : null,
                             ),
                             title: Text(
-                              isThis ? '${dev.name} (This device)' : dev.name,
+                              isThis
+                                  ? '${dev.name} (${'This device'.i18n})'
+                                  : dev.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: dev.isActive
@@ -144,7 +147,7 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
                             ),
                             subtitle: Text(
                               dev.isActive
-                                  ? '${_platformLabel(dev.platform)} · Active'
+                                  ? '${_platformLabel(dev.platform)} · ${'Active'.i18n}'
                                   : _platformLabel(dev.platform),
                             ),
                             trailing: dev.isActive

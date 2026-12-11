@@ -1891,7 +1891,8 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 ),
               const SizedBox(height: 10),
               Text(
-                'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.',
+                'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.'
+                    .i18n,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: cs.onSurfaceVariant,
                 ),
@@ -1901,7 +1902,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           actions: [
             TextButton(
               onPressed: testing ? null : runProxyTest,
-              child: const Text('Test'),
+              child: Text('Test'.i18n),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
@@ -2083,10 +2084,6 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           if (!kIsWeb && !Platform.isIOS)
             ListTile(
               title: Text('Enable Discord RPC'.i18n),
-              subtitle:
-                  Platform.isAndroid
-                      ? const Text('Uses local Discord app (no OAuth required)')
-                      : null,
               leading: const Icon(Icons.discord),
               trailing: Switch(
                 value: settings.enableDiscordRPC,
@@ -2101,9 +2098,9 @@ class _GeneralSettingsState extends State<GeneralSettings> {
             ),
           if (!kIsWeb && !Platform.isIOS && settings.enableDiscordRPC)
             ListTile(
-              title: const Text('Discord "Listening to" text'),
-              subtitle: const Text(
-                'Choose what Discord shows in your status line',
+              title: Text('Discord "Listening to" text'.i18n),
+              subtitle: Text(
+                'Choose what Discord shows in your status line'.i18n,
               ),
               leading: const Icon(Icons.subtitles_outlined),
               trailing: DropdownButton<String>(
@@ -2112,11 +2109,11 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                     )
                     ? settings.discordRpcDisplayMode
                     : 'details',
-                items: const [
-                  DropdownMenuItem(value: 'details', child: Text('Song title')),
-                  DropdownMenuItem(value: 'state', child: Text('Artist')),
-                  DropdownMenuItem(value: 'name', child: Text('Saturn')),
-                  DropdownMenuItem(value: 'custom', child: Text('Custom')),
+                items: [
+                  DropdownMenuItem(value: 'details', child: Text('Song title'.i18n)),
+                  DropdownMenuItem(value: 'state', child: Text('Artist'.i18n)),
+                  DropdownMenuItem(value: 'name', child: Text('Saturn'.i18n)),
+                  DropdownMenuItem(value: 'custom', child: Text('Custom'.i18n)),
                 ],
                 onChanged: (v) async {
                   if (v == null) return;
@@ -3451,11 +3448,11 @@ class _DiscordCustomTemplateEditorState
         children: [
           TextField(
             controller: _controller,
-            decoration: const InputDecoration(
-              labelText: 'Custom "Listening to" template',
+            decoration: InputDecoration(
+              labelText: 'Custom "Listening to" template'.i18n,
               hintText: '{title} — {artist}',
               isDense: true,
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
             ),
             maxLength: 128,
             onChanged: _onChanged,
@@ -3466,7 +3463,7 @@ class _DiscordCustomTemplateEditorState
           ),
           const SizedBox(height: 4),
           Text(
-            'Preview: Listening to ${_previewText()}',
+            '${'Preview: Listening to'.i18n} ${_previewText()}',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

@@ -1685,7 +1685,7 @@ class AudioPlayerHandler {
       );
       return;
     }
-    unawaited(_player.play());
+    await _player.play();
   }
 
   Future<void> playFromMediaId(
@@ -2152,7 +2152,7 @@ class AudioPlayerHandler {
         _player.processingState != AudioProcessingState.idle &&
         _player.processingState != AudioProcessingState.loading) {
       _playbackRequested = true;
-      await _player.seek(Duration.zero, index: 0);
+      await _player.seek(Duration.zero, index: 0, autoPlay: true);
       _addToHistory(currentQueue.first);
       unawaited(_saveQueueToFile());
       return;
@@ -2278,11 +2278,15 @@ class AudioPlayerHandler {
       return;
     }
     playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
-    // The window is only ever a few tracks long, so wrapping at the end of the
-    // queue is handled by skipToNext rather than by the native loop mode.
-    await _player.setLoopMode(
-      repeatMode == AudioServiceRepeatMode.one ? LoopMode.one : LoopMode.off,
-    );
+    // SaturnPlaylistPlayer holds the full queue, so pass LoopMode.all directly
+    // to enable seamless Deck B preloading and equal-power crossfade when
+    // wrapping from the last track back to track 0.
+    final loopMode = switch (repeatMode) {
+      AudioServiceRepeatMode.one => LoopMode.one,
+      AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => LoopMode.all,
+      AudioServiceRepeatMode.none => LoopMode.off,
+    };
+    await _player.setLoopMode(loopMode);
   }
 
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
@@ -3232,16 +3236,23 @@ class AudioPlayerHandler {
     if (currentQueueIndex < 0 || currentQueueIndex >= currentQueue.length) {
       return;
     }
+    final repeatAll =
+        playbackState.value.repeatMode == AudioServiceRepeatMode.all ||
+        playbackState.value.repeatMode == AudioServiceRepeatMode.group;
     var nextIndex = currentQueueIndex + 1;
     if (_shuffleModeEnabled && _shuffleIndices.length == currentQueue.length) {
       final shufflePosition = _shuffleIndices.indexOf(currentQueueIndex);
-      if (shufflePosition < 0 ||
-          shufflePosition + 1 >= _shuffleIndices.length) {
-        return;
+      if (shufflePosition < 0) return;
+      if (shufflePosition + 1 >= _shuffleIndices.length) {
+        if (!repeatAll || _shuffleIndices.isEmpty) return;
+        nextIndex = _shuffleIndices.first;
+      } else {
+        nextIndex = _shuffleIndices[shufflePosition + 1];
       }
-      nextIndex = _shuffleIndices[shufflePosition + 1];
+    } else if (nextIndex >= currentQueue.length) {
+      if (!repeatAll) return;
+      nextIndex = 0;
     }
-    if (nextIndex >= currentQueue.length) return;
     await _precacheQueueItem(
       currentQueue[nextIndex],
       generation,

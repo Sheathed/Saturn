@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import '../service/audio_engine/saturn_audio_engine.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
+import '../translations.i18n.dart';
 import 'audio_visualizer.dart';
 import 'elements.dart';
 
@@ -156,7 +157,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                     });
                     _applyAndSave();
                   },
-                  child: const Text('Reset EQ'),
+                  child: Text('Reset EQ'.i18n),
                 ),
               ],
             ),
@@ -165,9 +166,9 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.graphic_eq),
-              title: const Text('Loudness Normalization'),
+              title: Text('Loudness Normalization'.i18n),
               subtitle: Text(
-                'Target ${_targetLufs.toStringAsFixed(0)} LUFS across platforms',
+                '${'Target'.i18n} ${_targetLufs.toStringAsFixed(0)} LUFS ${'across platforms'.i18n}',
               ),
               value: _normEnabled,
               onChanged: (v) {
@@ -190,11 +191,11 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.compare_arrows),
-              title: const Text('Crossfade'),
+              title: Text('Crossfade'.i18n),
               subtitle: Text(
                 _crossfadeSec <= 0.05
-                    ? 'Off (Gapless)'
-                    : '${_crossfadeSec.toStringAsFixed(1)}s equal-power crossfade',
+                    ? 'Off (Gapless)'.i18n
+                    : '${_crossfadeSec.toStringAsFixed(1)}s ${'equal-power crossfade'.i18n}',
               ),
             ),
             Slider(
@@ -212,13 +213,16 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 secondary: const Icon(Icons.settings_input_component),
-                title: const Text('Exclusive / Bit-Perfect Output'),
+                title: Text('Exclusive / Bit-Perfect Output'.i18n),
                 subtitle: Text(
                   _exclusive
                       ? (_exclusiveActive
                           ? 'Active — direct hardware DAC access, bypassing mixer & DSP'
-                          : 'Requested — locks hardware device and bypasses EQ, normalization & crossfade')
-                      : 'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)',
+                              .i18n
+                          : 'Requested — locks hardware device and bypasses EQ, normalization & crossfade'
+                              .i18n)
+                      : 'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)'
+                          .i18n,
                 ),
                 value: _exclusive,
                 onChanged: (v) {
@@ -232,10 +236,10 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                 children: [
                   const Icon(Icons.speaker),
                   const SizedBox(width: 16),
-                  Text('Output Device', style: theme.textTheme.titleSmall),
+                  Text('Output Device'.i18n, style: theme.textTheme.titleSmall),
                   const Spacer(),
                   IconButton(
-                    tooltip: 'Refresh audio devices',
+                    tooltip: 'Refresh audio devices'.i18n,
                     icon: const Icon(Icons.refresh, size: 18),
                     visualDensity: VisualDensity.compact,
                     onPressed: _loadOutputDevices,
@@ -259,10 +263,10 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                   ),
                 ),
                 items: [
-                  const DropdownMenuItem<String?>(
+                  DropdownMenuItem<String?>(
                     value: null,
                     child: Text(
-                      'System Default',
+                      'System Default'.i18n,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -283,7 +287,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.bar_chart),
-              title: const Text('Audio Visualizer'),
+              title: Text('Audio Visualizer'.i18n),
               value: _visualizer,
               onChanged: (v) {
                 setState(() => _visualizer = v);
@@ -293,7 +297,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             if (_visualizer) ...[
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text('Style', style: theme.textTheme.labelMedium),
+                child: Text('Style'.i18n, style: theme.textTheme.labelMedium),
               ),
               Wrap(
                 spacing: 8,
@@ -301,7 +305,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                 children: VisualizerStyle.values.map((s) {
                   final selected = _visualizerStyle == s.id;
                   return ChoiceChip(
-                    label: Text(s.label),
+                    label: Text(s.label.i18n),
                     selected: selected,
                     onSelected: (_) {
                       setState(() => _visualizerStyle = s.id);
@@ -316,7 +320,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.equalizer),
-              title: const Text('10-Band Equalizer'),
+              title: Text('10-Band Equalizer'.i18n),
               value: _eqEnabled,
               onChanged: (v) {
                 setState(() => _eqEnabled = v);
@@ -371,7 +375,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     if (widget.asPage) {
       return Scaffold(
         appBar: FreezerAppBar(
-          'Player',
+          'Player'.i18n,
           actions: [
             TextButton(
               onPressed: () {
@@ -380,7 +384,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                 });
                 _applyAndSave();
               },
-              child: const Text('Reset EQ'),
+              child: Text('Reset EQ'.i18n),
             ),
           ],
         ),

@@ -1376,6 +1376,7 @@ class SaturnConnectService extends ChangeNotifier {
     try {
       switch (kind) {
         case 'play':
+          _isLocallyActive = true;
           await handler.play();
           break;
         case 'pause':
@@ -1385,13 +1386,16 @@ class SaturnConnectService extends ChangeNotifier {
           if (handler.playbackState.value.playing) {
             await handler.pause();
           } else {
+            _isLocallyActive = true;
             await handler.play();
           }
           break;
         case 'next':
+          _isLocallyActive = true;
           await handler.skipToNext();
           break;
         case 'previous':
+          _isLocallyActive = true;
           await handler.skipToPrevious();
           break;
         case 'seek':

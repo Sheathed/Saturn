@@ -74,11 +74,52 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
+    private static final long PAUSE_FOREGROUND_GRACE_MS = 180_000L;
+
     private boolean hasAudioFocus = false;
     private boolean resumeOnFocusGain = false;
     private boolean awaitingTransientPause = false;
     private boolean isDucked = false;
     private boolean noisyReceiverRegistered = false;
+    private boolean pausedForegroundGraceActive = false;
+
+    private final Runnable pauseForegroundDetachRunnable = new Runnable() {
+        @Override
+        public void run() {
+            pausedForegroundGraceActive = false;
+            if (proxyPlayer != null && !proxyPlayer.playing) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        stopForeground(STOP_FOREGROUND_DETACH);
+                    } else {
+                        stopForeground(false);
+                    }
+                } catch (Throwable ignored) {
+                }
+                safeUpdateNotification(false);
+            }
+        }
+    };
+
+    private void cancelPauseForegroundGrace() {
+        mainHandler.removeCallbacks(pauseForegroundDetachRunnable);
+        pausedForegroundGraceActive = false;
+    }
+
+    private void safeUpdateNotification(boolean startInForegroundRequired) {
+        if (mediaSession == null) return;
+        try {
+            onUpdateNotification(mediaSession, startInForegroundRequired);
+        } catch (Throwable t) {
+            android.util.Log.w("SaturnAudio", "onUpdateNotification(" + startInForegroundRequired + ") failed: " + t.getMessage());
+            if (startInForegroundRequired) {
+                try {
+                    onUpdateNotification(mediaSession, false);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
 
     private final BroadcastReceiver becomingNoisyReceiver = new BroadcastReceiver() {
         @Override
@@ -308,7 +349,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         byte[] cachedArt = (artUrl != null && !artUrl.isEmpty()) ? artCache.get(artUrl) : null;
         svc.proxyPlayer.updateMetadata(title, artist, album, artUrl, cachedArt, durationMs);
         if (svc.mediaSession != null && title != null && !title.isEmpty()) {
-            svc.onUpdateNotification(svc.mediaSession, svc.proxyPlayer.playing);
+            svc.safeUpdateNotification(svc.proxyPlayer.playing || svc.pausedForegroundGraceActive);
         }
         if (artUrl != null && !artUrl.isEmpty() && cachedArt == null) {
             loadArtworkAsync(artUrl);
@@ -348,6 +389,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 // Mirroring another Saturn Connect device: do not hijack local
                 // Android AudioFocus or hold a local playback WakeLock, so phone
                 // notifications/videos never send phantom pauses to the remote PC.
+                svc.cancelPauseForegroundGrace();
                 svc.resumeOnFocusGain = false;
                 svc.awaitingTransientPause = false;
                 svc.abandonAudioFocus();
@@ -356,21 +398,31 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 boolean wasPlaying = svc.proxyPlayer.playing;
                 if (!playing) {
                     svc.awaitingTransientPause = false;
-                } else if (!wasPlaying && !svc.awaitingTransientPause) {
-                    // Only clear resumeOnFocusGain and request audio focus on a genuine
-                    // paused -> playing transition, never on periodic position ticks (which
-                    // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
-                    svc.resumeOnFocusGain = false;
-                    svc.requestAudioFocus();
-                } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
-                    svc.requestAudioFocus();
+                    if (wasPlaying) {
+                        // Keep the mediaPlayback foreground service alive for a brief
+                        // grace window after pausing so Android's Cached App Freezer
+                        // doesn't immediately freeze the process and block remote
+                        // resume commands from Saturn Connect.
+                        svc.pausedForegroundGraceActive = true;
+                        mainHandler.removeCallbacks(svc.pauseForegroundDetachRunnable);
+                        mainHandler.postDelayed(svc.pauseForegroundDetachRunnable, PAUSE_FOREGROUND_GRACE_MS);
+                    }
+                } else {
+                    svc.cancelPauseForegroundGrace();
+                    if (!wasPlaying && !svc.awaitingTransientPause) {
+                        // Only clear resumeOnFocusGain and request audio focus on a genuine
+                        // paused -> playing transition, never on periodic position ticks (which
+                        // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
+                        svc.resumeOnFocusGain = false;
+                        svc.requestAudioFocus();
+                    } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
+                        svc.requestAudioFocus();
+                    }
                 }
                 svc.updateWakeLock(playing);
             }
             svc.proxyPlayer.updatePlayback(playing, positionMs);
-            if (svc.mediaSession != null) {
-                svc.onUpdateNotification(svc.mediaSession, playing);
-            }
+            svc.safeUpdateNotification(!isRemote && (playing || svc.pausedForegroundGraceActive));
         }
     }
 
@@ -709,6 +761,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         // implementation calls stopSelf() when paused, which destroys the
         // notification instead of keeping it / handing off to Media Resumption.
         if (proxyPlayer != null && !proxyPlayer.getPlayWhenReady()) {
+            cancelPauseForegroundGrace();
             abandonAudioFocus();
             updateWakeLock(false);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -716,9 +769,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             } else {
                 stopForeground(false);
             }
-            if (mediaSession != null) {
-                onUpdateNotification(mediaSession, false);
-            }
+            safeUpdateNotification(false);
         }
     }
 
@@ -731,6 +782,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             }
             noisyReceiverRegistered = false;
         }
+        cancelPauseForegroundGrace();
         abandonAudioFocus();
         updateWakeLock(false);
         if (activeAudioSessionId > 0) {

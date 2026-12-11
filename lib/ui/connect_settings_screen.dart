@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../service/saturn_connect_service.dart';
 import '../settings.dart';
+import '../translations.i18n.dart';
 import 'elements.dart';
 
 class SaturnConnectSettingsScreen extends StatefulWidget {
@@ -179,14 +180,14 @@ class _SaturnConnectSettingsScreenState
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Approve another device'),
+        title: Text('Approve another device'.i18n),
         content: TextField(
           controller: _approveCodeController,
           autofocus: true,
           textCapitalization: TextCapitalization.characters,
           maxLength: 6,
-          decoration: const InputDecoration(
-            labelText: '6-character pairing code',
+          decoration: InputDecoration(
+            labelText: '6-character pairing code'.i18n,
             hintText: 'A7K9M2',
           ),
           onSubmitted: (_) {
@@ -197,14 +198,14 @@ class _SaturnConnectSettingsScreenState
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
+            child: Text('Cancel'.i18n),
           ),
           TextButton(
             onPressed: () {
               Navigator.of(dialogContext).pop();
               unawaited(_handleApproveOtherDevice());
             },
-            child: const Text('Approve'),
+            child: Text('Approve'.i18n),
           ),
         ],
       ),
@@ -223,16 +224,17 @@ class _SaturnConnectSettingsScreenState
     final cs = theme.colorScheme;
 
     return Scaffold(
-      appBar: FreezerAppBar('Saturn Connect'),
+      appBar: FreezerAppBar('Saturn Connect'.i18n),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           if (!_connect.isSignedIn) ...[
-            const ListTile(
-              leading: Icon(Icons.hub_rounded),
-              title: Text('Self-Hosted Saturn Connect'),
+            ListTile(
+              leading: const Icon(Icons.hub_rounded),
+              title: Text('Self-Hosted Saturn Connect'.i18n),
               subtitle: Text(
-                'Optional sync for playback, queue, history, lyric preferences, and offline playlists. Platform logins are never synced.',
+                'Optional sync for playback, queue, history, lyric preferences, and offline playlists. Platform logins are never synced.'
+                    .i18n,
               ),
             ),
             const FreezerDivider(),
@@ -241,8 +243,8 @@ class _SaturnConnectSettingsScreenState
               title: TextField(
                 controller: _serverController,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Server URL',
+                decoration: InputDecoration(
+                  labelText: 'Server URL'.i18n,
                   hintText: 'https://connect.example.com',
                 ),
               ),
@@ -251,14 +253,16 @@ class _SaturnConnectSettingsScreenState
               leading: const Icon(Icons.devices_outlined),
               title: TextField(
                 controller: _deviceNameController,
-                decoration: const InputDecoration(labelText: 'Device name'),
+                decoration: InputDecoration(labelText: 'Device name'.i18n),
               ),
             ),
             const FreezerDivider(),
             ListTile(
               leading: const Icon(Icons.qr_code_2_rounded),
-              title: const Text('Pair with 6-character code'),
-              subtitle: const Text('Recommended for Authentik SSO or quick linking'),
+              title: Text('Pair with 6-character code'.i18n),
+              subtitle: Text(
+                'Recommended for Authentik SSO or quick linking'.i18n,
+              ),
               trailing: Switch(
                 value: _useCodePairing,
                 onChanged: (v) {
@@ -284,9 +288,9 @@ class _SaturnConnectSettingsScreenState
                       color: cs.primary,
                     ),
                   ),
-                  subtitle: const Text('Waiting for approval...'),
+                  subtitle: Text('Waiting for approval...'.i18n),
                   trailing: IconButton(
-                    tooltip: 'Copy code',
+                    tooltip: 'Copy code'.i18n,
                     icon: const Icon(Icons.copy),
                     onPressed: () =>
                         Clipboard.setData(ClipboardData(text: _pendingCode!)),
@@ -296,11 +300,12 @@ class _SaturnConnectSettingsScreenState
                 leading: const Icon(Icons.link_rounded),
                 title: Text(
                   _pendingCode == null
-                      ? 'Generate pairing code'
-                      : 'Generate new pairing code',
+                      ? 'Generate pairing code'.i18n
+                      : 'Generate new pairing code'.i18n,
                 ),
-                subtitle: const Text(
-                  'Approve in the Connect web UI or another paired Saturn app',
+                subtitle: Text(
+                  'Approve in the Connect web UI or another paired Saturn app'
+                      .i18n,
                 ),
                 trailing: _busy
                     ? const SizedBox(
@@ -316,7 +321,7 @@ class _SaturnConnectSettingsScreenState
                 leading: const Icon(Icons.person_outline),
                 title: TextField(
                   controller: _usernameController,
-                  decoration: const InputDecoration(labelText: 'Username'),
+                  decoration: InputDecoration(labelText: 'Username'.i18n),
                 ),
               ),
               ListTile(
@@ -324,13 +329,13 @@ class _SaturnConnectSettingsScreenState
                 title: TextField(
                   controller: _passwordController,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password'),
+                  decoration: InputDecoration(labelText: 'Password'.i18n),
                   onSubmitted: (_) => _handlePasswordLogin(),
                 ),
               ),
               ListTile(
                 leading: const Icon(Icons.login_rounded),
-                title: const Text('Sign in & pair device'),
+                title: Text('Sign in & pair device'.i18n),
                 trailing: _busy
                     ? const SizedBox(
                         width: 20,
@@ -361,8 +366,8 @@ class _SaturnConnectSettingsScreenState
               ),
               title: Text(
                 _connect.isConnected
-                    ? 'Connected as @${_connect.username ?? 'user'}'
-                    : 'Reconnecting to Connect Hub...',
+                    ? '${'Connected as'.i18n} @${_connect.username ?? 'user'}'
+                    : 'Reconnecting to Connect Hub...'.i18n,
               ),
               subtitle: Text(
                 '${_connect.serverUrl ?? ''} · ${_connect.deviceName ?? ''}\n'
@@ -378,16 +383,16 @@ class _SaturnConnectSettingsScreenState
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.sync_rounded),
-              title: Text(_connect.isSyncing ? 'Syncing...' : 'Sync now'),
+              title: Text(_connect.isSyncing ? 'Syncing...'.i18n : 'Sync now'.i18n),
               subtitle: _connect.lastSyncAt != null
-                  ? Text('Last synced ${_connect.lastSyncAt!.toLocal().toString().substring(11, 19)}')
-                  : const Text('Push and pull portable settings, history & playlists'),
+                  ? Text('${'Last synced'.i18n} ${_connect.lastSyncAt!.toLocal().toString().substring(11, 19)}')
+                  : Text('Push and pull portable settings, history & playlists'.i18n),
               onTap: _connect.isSyncing ? null : () => _connect.syncNow(),
             ),
             ListTile(
               leading: const Icon(Icons.add_link_rounded),
-              title: const Text('Approve another device'),
-              subtitle: const Text('Enter a 6-character code from another Saturn app'),
+              title: Text('Approve another device'.i18n),
+              subtitle: Text('Enter a 6-character code from another Saturn app'.i18n),
               trailing: const Icon(Icons.chevron_right),
               onTap: _showApproveDeviceDialog,
             ),
@@ -404,10 +409,7 @@ class _SaturnConnectSettingsScreenState
             const FreezerDivider(),
             SwitchListTile(
               secondary: const Icon(Icons.tune_rounded),
-              title: const Text('Portable settings & lyric preferences'),
-              subtitle: const Text(
-                'EQ, crossfade, visualizer, theme, and per-song lyric provider choices. Platform accounts are never synced.',
-              ),
+              title: Text('Portable settings & lyric preferences'.i18n),
               value: settings.connectSyncSettings,
               onChanged: (v) async {
                 setState(() => settings.connectSyncSettings = v);
@@ -416,8 +418,8 @@ class _SaturnConnectSettingsScreenState
             ),
             SwitchListTile(
               secondary: const Icon(Icons.history_rounded),
-              title: const Text('Listening history'),
-              subtitle: const Text('Merge recently played tracks across devices'),
+              title: Text('Listening history'.i18n),
+              subtitle: Text('Merge recently played tracks across devices'.i18n),
               value: settings.connectSyncHistory,
               onChanged: (v) async {
                 setState(() => settings.connectSyncHistory = v);
@@ -426,8 +428,8 @@ class _SaturnConnectSettingsScreenState
             ),
             SwitchListTile(
               secondary: const Icon(Icons.library_music_outlined),
-              title: const Text('Local & offline playlists'),
-              subtitle: const Text('Keep local and offline playlists in sync'),
+              title: Text('Local & offline playlists'.i18n),
+              subtitle: Text('Keep local and offline playlists in sync'.i18n),
               value: settings.connectSyncPlaylists,
               onChanged: (v) async {
                 setState(() => settings.connectSyncPlaylists = v);
@@ -437,16 +439,16 @@ class _SaturnConnectSettingsScreenState
             const FreezerDivider(),
             ListTile(
               leading: const Icon(Icons.devices_rounded),
-              title: Text('Paired devices (${_connect.devices.length})'),
+              title: Text('${'Paired devices'.i18n} (${_connect.devices.length})'),
               trailing: IconButton(
-                tooltip: 'Refresh devices',
+                tooltip: 'Refresh devices'.i18n,
                 icon: const Icon(Icons.refresh_rounded, size: 20),
                 onPressed: () => _connect.refreshDevices(),
               ),
             ),
             if (_connect.devices.isEmpty)
-              const ListTile(
-                title: Text('No paired devices found'),
+              ListTile(
+                title: Text('No paired devices found'.i18n),
               )
             else
               for (final dev in _connect.devices)
@@ -454,11 +456,11 @@ class _SaturnConnectSettingsScreenState
                   leading: Icon(_platformIcon(dev.platform)),
                   title: Text(
                     dev.id == _connect.deviceId
-                        ? '${dev.name} (This device)'
+                        ? '${dev.name} (${'This device'.i18n})'
                         : dev.name,
                   ),
                   subtitle: Text(
-                    '${dev.platform} · ${dev.online ? 'Online' : 'Offline'}${dev.isActive ? ' · Active' : ''}',
+                    '${dev.platform} · ${dev.online ? 'Online'.i18n : 'Offline'.i18n}${dev.isActive ? ' · ${'Active'.i18n}' : ''}',
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -467,10 +469,10 @@ class _SaturnConnectSettingsScreenState
                         TextButton(
                           onPressed: () =>
                               _connect.transferPlaybackTo(dev.id),
-                          child: const Text('Play here'),
+                          child: Text('Play here'.i18n),
                         ),
                       IconButton(
-                        tooltip: 'Revoke device',
+                        tooltip: 'Revoke device'.i18n,
                         icon: const Icon(Icons.delete_outline),
                         onPressed: () => _connect.revokeDevice(dev.id),
                       ),
@@ -481,7 +483,7 @@ class _SaturnConnectSettingsScreenState
             ListTile(
               leading: Icon(Icons.logout_rounded, color: cs.error),
               title: Text(
-                'Disconnect from Saturn Connect',
+                'Disconnect from Saturn Connect'.i18n,
                 style: TextStyle(color: cs.error),
               ),
               onTap: () => _connect.signOut(),

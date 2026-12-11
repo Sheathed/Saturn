@@ -2,6 +2,7 @@ package s.s.saturn;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -55,6 +56,15 @@ public class MainActivity extends FlutterActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // Lock phones (smallestScreenWidthDp < 600) to portrait natively so
+        // orientation is enforced immediately even with a cached FlutterEngine,
+        // while tablets and unfolded foldables rotate freely to landscape.
+        boolean isPhone = getResources().getConfiguration().smallestScreenWidthDp < 600;
+        setRequestedOrientation(
+                isPhone
+                        ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        );
         SaturnMediaSessionService.setAppContext(getApplicationContext());
         try {
             Class<?> initCls = Class.forName("com.discord.socialsdk.DiscordSocialSdkInit");

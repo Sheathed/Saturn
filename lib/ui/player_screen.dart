@@ -2985,7 +2985,6 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                         isDesktop ? 22 : 12,
                         afterOnPressed: updateColor,
                       ),
-                      ConnectDevicesButton(iconSize: actionIconSize),
                       if (!GetIt.I<AudioPlayerHandler>().isRadio &&
                           !AudioPlayerHandler.isRadioItem(
                             GetIt.I<AudioPlayerHandler>().mediaItem.value,
@@ -3457,6 +3456,7 @@ class PlayerMenuButton extends StatelessWidget {
             ]);
           }
         } else {
+          final connect = SaturnConnectService.instance;
           m.defaultShowEpisodeMenu(
             Show.fromJson(
               jsonDecode(
@@ -3469,6 +3469,20 @@ class PlayerMenuButton extends StatelessWidget {
             context: context,
             includeHeader: includeAlbumAndArtists,
             options: [
+              if (connect.isSignedIn)
+                ListTile(
+                  leading: const Icon(Icons.speaker_group_rounded),
+                  title: const Text('Output Devices'),
+                  subtitle: Text(
+                    connect.activeDevice != null
+                        ? 'Playing on ${connect.activeDevice!.name}'
+                        : 'Saturn Connect',
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    showConnectDevicesSheet(context);
+                  },
+                ),
               m.playbackSpeed(context),
               m.sleepTimer(context),
               m.wakelock(context),

@@ -658,12 +658,15 @@ class RustAudioEngine implements SaturnAudioEngine {
   }
 
   @override
-  List<double> getVisualizerBands({int bandCount = 32}) {
+  List<double> getVisualizerBands({int bandCount = 32, int additionalDelayMs = 0}) {
     final count = bandCount.clamp(1, 64);
     if (!isNativeAvailable || _vizBuf == null) {
       return List<double>.filled(count, 0.0);
     }
-    final ok = _ffi!.getVisualizerBands(_handle, _vizBuf!, count);
+    final delayed = _ffi!.getVisualizerBandsDelayed;
+    final ok = delayed != null
+        ? delayed(_handle, _vizBuf!, count, additionalDelayMs.clamp(0, 500))
+        : _ffi!.getVisualizerBands(_handle, _vizBuf!, count);
     if (ok == 0) return List<double>.filled(count, 0.0);
     return List<double>.generate(count, (i) => _vizBuf![i].clamp(0.0, 1.0));
   }

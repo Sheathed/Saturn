@@ -346,7 +346,7 @@ fn start_cpal_sink(
             let mut scratch = Vec::<f32>::with_capacity(4096);
             device.build_output_stream(
                 &config,
-                move |data: &mut [f32], _| render_to_channels(&m, data, channels, &mut scratch),
+                move |data: &mut [f32], info| render_to_channels(&m, data, channels, &mut scratch, info),
                 err_fn,
                 None,
             )
@@ -356,7 +356,7 @@ fn start_cpal_sink(
             let mut tmp = Vec::<f32>::with_capacity(4096);
             device.build_output_stream(
                 &config,
-                move |data: &mut [i16], _| {
+                move |data: &mut [i16], info| {
                     let frames = data.len() / channels.max(1);
                     let needed = frames * 2;
                     if tmp.len() < needed {
@@ -364,6 +364,7 @@ fn start_cpal_sink(
                     }
                     let slice = &mut tmp[..needed];
                     if let Ok(mut guard) = m.lock() {
+                        record_cpal_visualizer_timing(&guard, info, frames);
                         guard.render_stereo(slice);
                     } else {
                         slice.fill(0.0);
@@ -385,7 +386,7 @@ fn start_cpal_sink(
             let mut tmp = Vec::<f32>::with_capacity(4096);
             device.build_output_stream(
                 &config,
-                move |data: &mut [u16], _| {
+                move |data: &mut [u16], info| {
                     let frames = data.len() / channels.max(1);
                     let needed = frames * 2;
                     if tmp.len() < needed {
@@ -393,6 +394,7 @@ fn start_cpal_sink(
                     }
                     let slice = &mut tmp[..needed];
                     if let Ok(mut guard) = m.lock() {
+                        record_cpal_visualizer_timing(&guard, info, frames);
                         guard.render_stereo(slice);
                     } else {
                         slice.fill(0.0);
@@ -527,13 +529,19 @@ fn open_android_aaudio_stream(
 
     let mixer_cb = Arc::clone(&mixer);
     let stream = builder
-        .data_callback(Box::new(move |_stream, audio_data, num_frames| {
+        .data_callback(Box::new(move |stream, audio_data, num_frames| {
             let frames = num_frames.max(0) as usize;
             if frames > 0 && !audio_data.is_null() {
                 let out = unsafe {
                     std::slice::from_raw_parts_mut(audio_data as *mut f32, frames * 2)
                 };
                 if let Ok(mut guard) = mixer_cb.lock() {
+                    let queued = stream.frames_written().saturating_sub(stream.frames_read()).max(0) as u64;
+                    let sr = guard.sample_rate.max(8000);
+                    guard.visualizer_timing.record_output(
+                        std::time::Duration::from_nanos(queued.saturating_mul(1_000_000_000) / sr as u64),
+                        frames, sr,
+                    );
                     guard.render_stereo(out);
                 } else {
                     out.fill(0.0);
@@ -595,14 +603,22 @@ fn start_android_aaudio_sink(
     })
 }
 
+fn record_cpal_visualizer_timing(mixer: &AudioMixer, info: &cpal::OutputCallbackInfo, frames: usize) {
+    let stamp = info.timestamp();
+    let delay = stamp.playback.duration_since(&stamp.callback).unwrap_or_default();
+    mixer.visualizer_timing.record_output(delay, frames, mixer.sample_rate);
+}
+
 fn render_to_channels(
     mixer: &Arc<Mutex<AudioMixer>>,
     data: &mut [f32],
     channels: usize,
     scratch: &mut Vec<f32>,
+    info: &cpal::OutputCallbackInfo,
 ) {
     if channels == 2 {
         if let Ok(mut guard) = mixer.lock() {
+            record_cpal_visualizer_timing(&guard, info, data.len() / 2);
             guard.render_stereo(data);
         } else {
             data.fill(0.0);
@@ -617,6 +633,7 @@ fn render_to_channels(
     }
     let slice = &mut scratch[..needed];
     if let Ok(mut guard) = mixer.lock() {
+        record_cpal_visualizer_timing(&guard, info, frames);
         guard.render_stereo(slice);
     } else {
         slice.fill(0.0);

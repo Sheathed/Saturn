@@ -137,8 +137,8 @@ abstract class SaturnAudioEngine {
   /// Whether the active output sink is currently running in hardware exclusive mode.
   bool get isExclusiveActive => false;
 
-  /// Zero-latency FFT spectrum bands (`0.0..1.0`) for the 60fps audio visualizer.
-  List<double> getVisualizerBands({int bandCount = 32});
+  /// Presentation-aligned FFT bands (`0.0..1.0`) with optional receiver delay.
+  List<double> getVisualizerBands({int bandCount = 32, int additionalDelayMs = 0});
 
   /// OS media control metadata & state updates (souvlaki on desktop, Media3 on Android).
   Future<void> updateOsMediaMetadata({

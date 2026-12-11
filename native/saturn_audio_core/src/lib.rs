@@ -135,6 +135,7 @@ fn spawn_sink_worker(
 pub struct SaturnEngineHandle {
     mixer: Arc<Mutex<AudioMixer>>,
     visualizer: Arc<Mutex<FftVisualizer>>,
+    visualizer_timing: Arc<dsp::VisualizerTiming>,
     visualizer_active_countdown: Arc<AtomicU32>,
     callback_seq: Arc<AtomicU64>,
     sink_needs_reopen: Arc<AtomicBool>,
@@ -242,6 +243,7 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
 
     let mixer_inner = AudioMixer::new(48000);
     let visualizer = Arc::clone(&mixer_inner.visualizer);
+    let visualizer_timing = Arc::clone(&mixer_inner.visualizer_timing);
     let visualizer_active_countdown = Arc::clone(&mixer_inner.visualizer_active_countdown);
     let callback_seq = Arc::clone(&mixer_inner.callback_seq);
     let sink_needs_reopen = Arc::clone(&mixer_inner.sink_needs_reopen);
@@ -257,6 +259,7 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
     let handle = Box::new(SaturnEngineHandle {
         mixer,
         visualizer,
+        visualizer_timing,
         visualizer_active_countdown,
         callback_seq,
         sink_needs_reopen,
@@ -905,6 +908,16 @@ pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
     out_bands: *mut f32,
     band_count: usize,
 ) -> c_int {
+    saturn_engine_get_visualizer_bands_delayed(handle, out_bands, band_count, 0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn saturn_engine_get_visualizer_bands_delayed(
+    handle: *mut SaturnEngineHandle,
+    out_bands: *mut f32,
+    band_count: usize,
+    additional_delay_ms: u32,
+) -> c_int {
     if handle.is_null() || out_bands.is_null() || band_count == 0 {
         return 0;
     }
@@ -922,16 +935,15 @@ pub unsafe extern "C" fn saturn_engine_get_visualizer_bands(
     let Ok(mut viz) = engine.visualizer.try_lock() else {
         return 0;
     };
-    // If no audio callback has produced samples for >200ms (sink closed,
-    // paused, or momentarily stalled), feed zeros so the visualizer decays
-    // smoothly instead of freezing on stale samples.
-    if now.duration_since(engine.last_viz_progress) >= std::time::Duration::from_millis(200) {
-        for _ in 0..128 {
-            viz.push_mono(0.0);
-        }
+    // Do not advance PCM history artificially while the output is stalled.
+    // Let queued Bluetooth audio drain first, then release stale energy.
+    let delay_frames = engine.visualizer_timing.delay_frames(additional_delay_ms);
+    if delay_frames == 0 && now.duration_since(engine.last_viz_progress)
+        >= std::time::Duration::from_millis(200) {
+        viz.clear();
     }
     let out_slice = slice::from_raw_parts_mut(out_bands, band_count.min(64));
-    viz.compute_bands(out_slice);
+    viz.compute_bands_delayed(out_slice, delay_frames);
     1
 }
 

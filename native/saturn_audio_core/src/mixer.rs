@@ -7,7 +7,7 @@
 //! - Lock-free 60fps FFT visualizer tap
 
 use crate::decoder::DecodedDeck;
-use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer};
+use crate::dsp::{FftVisualizer, LoudnessNormalizer, TenBandEqualizer, VisualizerTiming};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -61,6 +61,7 @@ pub struct AudioMixer {
     pub eq: TenBandEqualizer,
     pub normalizer: LoudnessNormalizer,
     pub visualizer: Arc<Mutex<FftVisualizer>>,
+    pub visualizer_timing: Arc<VisualizerTiming>,
     /// Countdown of audio callbacks during which visualizer samples are pushed.
     /// Reset to ~60 whenever `saturn_engine_get_visualizer_bands` is polled;
     /// auto-idles to 0 when no visualizer is visible or screen is off.
@@ -104,6 +105,7 @@ impl AudioMixer {
             eq: TenBandEqualizer::new(sr),
             normalizer: LoudnessNormalizer::new(),
             visualizer: Arc::new(Mutex::new(FftVisualizer::new())),
+            visualizer_timing: Arc::new(VisualizerTiming::new()),
             visualizer_active_countdown: Arc::new(AtomicU32::new(0)),
             callback_seq: Arc::new(AtomicU64::new(0)),
             sink_needs_reopen: Arc::new(AtomicBool::new(false)),
@@ -129,6 +131,7 @@ impl AudioMixer {
     }
 
     pub fn swap_track(&mut self, deck: DecodedDeck, auto_play: bool) -> Option<DecodedDeck> {
+        if let Ok(mut viz) = self.visualizer.try_lock() { viz.clear(); }
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.crossfade_total_frames = 0;
@@ -188,6 +191,7 @@ impl AudioMixer {
     }
 
     pub fn seek_ms(&mut self, position_ms: u64) {
+        if let Ok(mut viz) = self.visualizer.try_lock() { viz.clear(); }
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.fade_gain = 0.0;

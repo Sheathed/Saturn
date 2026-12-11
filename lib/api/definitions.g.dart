@@ -27,6 +27,7 @@ Track _$TrackFromJson(Map<String, dynamic> json) => Track(
   offline: json['offline'] as bool?,
   qualityFormat: json['qualityFormat'] as String?,
   qualityBitrate: (json['qualityBitrate'] as num?)?.toInt(),
+  loudnessDb: (json['loudnessDb'] as num?)?.toDouble(),
   lyrics: json['lyrics'] == null
       ? null
       : LyricsFull.fromJson(json['lyrics'] as Map<String, dynamic>),
@@ -63,6 +64,7 @@ Map<String, dynamic> _$TrackToJson(Track instance) => <String, dynamic>{
   'offline': instance.offline,
   'qualityFormat': instance.qualityFormat,
   'qualityBitrate': instance.qualityBitrate,
+  'loudnessDb': instance.loudnessDb,
   'lyrics': instance.lyrics,
   'favorite': instance.favorite,
   'pinned': instance.pinned,
@@ -464,6 +466,7 @@ QueueSource _$QueueSourceFromJson(Map<String, dynamic> json) => QueueSource(
   sort: json['sort'] == null
       ? null
       : Sorting.fromJson(json['sort'] as Map<String, dynamic>),
+  totalCount: (json['totalCount'] as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$QueueSourceToJson(QueueSource instance) =>
@@ -472,6 +475,7 @@ Map<String, dynamic> _$QueueSourceToJson(QueueSource instance) =>
       'text': instance.text,
       'source': instance.source,
       'sort': instance.sort,
+      'totalCount': instance.totalCount,
     };
 
 SmartTrackList _$SmartTrackListFromJson(Map<String, dynamic> json) =>

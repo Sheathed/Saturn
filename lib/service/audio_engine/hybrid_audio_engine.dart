@@ -293,9 +293,9 @@ class HybridAudioEngine implements SaturnAudioEngine {
   bool get isExclusiveActive => !_usingDrm && _rust.isExclusiveActive;
 
   @override
-  List<double> getVisualizerBands({int bandCount = 32}) {
+  List<double> getVisualizerBands({int bandCount = 32, int additionalDelayMs = 0}) {
     if (_usingDrm) return List<double>.filled(bandCount.clamp(1, 64), 0.0);
-    return _rust.getVisualizerBands(bandCount: bandCount);
+    return _rust.getVisualizerBands(bandCount: bandCount, additionalDelayMs: additionalDelayMs);
   }
 
   @override

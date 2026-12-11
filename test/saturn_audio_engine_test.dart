@@ -125,7 +125,7 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   @override
   bool get isExclusiveActive => false;
   @override
-  List<double> getVisualizerBands({int bandCount = 32}) =>
+  List<double> getVisualizerBands({int bandCount = 32, int additionalDelayMs = 0}) =>
       List<double>.filled(bandCount, 0.0);
   @override
   Future<void> setIgnoreInterruptions(bool ignore) async {}

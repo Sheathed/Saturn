@@ -4,6 +4,51 @@
 //! - Lock-free 60fps FFT spectrum analyzer (1024-sample Hann-windowed radix-2 FFT)
 
 use std::f32::consts::PI;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+fn monotonic_nanos() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_nanos() as u64
+}
+
+/// End-of-buffer presentation deadline, updated by the output callback.
+/// Reading advances through the submitted buffer rather than using a fixed lag.
+pub struct VisualizerTiming {
+    end_ns: AtomicU64,
+    sample_rate: AtomicU32,
+}
+
+impl VisualizerTiming {
+    pub fn new() -> Self {
+        let _ = monotonic_nanos();
+        Self { end_ns: AtomicU64::new(0), sample_rate: AtomicU32::new(48000) }
+    }
+
+    pub fn record_output(&self, queue_delay: Duration, frames: usize, sample_rate: u32) {
+        let sr = sample_rate.max(8000);
+        self.sample_rate.store(sr, Ordering::Relaxed);
+        let duration_ns = (frames as u64 * 1_000_000_000) / sr as u64;
+        self.end_ns.store(monotonic_nanos().saturating_add(
+            queue_delay.as_nanos().min(2_000_000_000) as u64 + duration_ns,
+        ), Ordering::Release);
+    }
+
+    fn delay_frames_at(&self, now_ns: u64, additional_ms: u32) -> usize {
+        let deadline = self.end_ns.load(Ordering::Acquire)
+            .saturating_add(additional_ms.min(500) as u64 * 1_000_000);
+        let remaining = deadline.saturating_sub(now_ns);
+        (remaining.saturating_mul(self.sample_rate.load(Ordering::Relaxed) as u64)
+            / 1_000_000_000) as usize
+    }
+
+    pub fn delay_frames(&self, additional_ms: u32) -> usize {
+        self.delay_frames_at(monotonic_nanos(), additional_ms)
+    }
+
+}
+
 
 pub const EQ_BAND_FREQUENCIES: [f32; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
@@ -238,10 +283,13 @@ pub fn soft_limit(x: f32) -> f32 {
 
 /// 1024-sample Hann-windowed radix-2 FFT visualizer producing up to 64 log-spaced bands.
 pub const FFT_SIZE: usize = 1024;
+// One bounded mono history (~1 MiB), allocated at engine creation, never in a callback.
+const FFT_HISTORY_SIZE: usize = 262144;
 
 pub struct FftVisualizer {
-    ring: [f32; FFT_SIZE],
+    ring: Vec<f32>,
     write_pos: usize,
+    valid_samples: usize,
     hann: [f32; FFT_SIZE],
     smoothed: [f32; 64],
 }
@@ -253,8 +301,9 @@ impl FftVisualizer {
             *w = 0.5 * (1.0 - (2.0 * PI * i as f32 / (FFT_SIZE - 1) as f32).cos());
         }
         Self {
-            ring: [0.0; FFT_SIZE],
+            ring: vec![0.0; FFT_HISTORY_SIZE],
             write_pos: 0,
+            valid_samples: 0,
             hann,
             smoothed: [0.0; 64],
         }
@@ -262,24 +311,34 @@ impl FftVisualizer {
 
     #[inline]
     pub fn push_mono(&mut self, sample: f32) {
+        self.valid_samples = (self.valid_samples + 1).min(FFT_HISTORY_SIZE);
         self.ring[self.write_pos] = sample;
-        self.write_pos = (self.write_pos + 1) & (FFT_SIZE - 1);
+        self.write_pos = (self.write_pos + 1) & (FFT_HISTORY_SIZE - 1);
     }
 
     pub fn clear(&mut self) {
-        self.ring = [0.0; FFT_SIZE];
+        self.valid_samples = 0;
         self.smoothed = [0.0; 64];
     }
 
     /// Compute `band_count` (clamped 8..=64) logarithmically-spaced normalized FFT bars (`0.0..=1.0`).
+    #[cfg(test)]
     pub fn compute_bands(&mut self, out: &mut [f32]) {
+        self.compute_bands_delayed(out, 0);
+    }
+
+    pub fn compute_bands_delayed(&mut self, out: &mut [f32], delay_frames: usize) {
         let band_count = out.len().clamp(1, 64);
         let mut re = [0.0_f32; FFT_SIZE];
         let mut im = [0.0_f32; FFT_SIZE];
 
+        let delay = delay_frames.min(FFT_HISTORY_SIZE - FFT_SIZE);
+        let start = self.write_pos.wrapping_sub(FFT_SIZE + delay);
         for i in 0..FFT_SIZE {
-            let idx = (self.write_pos + i) & (FFT_SIZE - 1);
-            re[i] = self.ring[idx] * self.hann[i];
+            let idx = start.wrapping_add(i) & (FFT_HISTORY_SIZE - 1);
+            if FFT_SIZE + delay - i <= self.valid_samples {
+                re[i] = self.ring[idx] * self.hann[i];
+            }
         }
 
         fft_radix2(&mut re, &mut im);
@@ -366,6 +425,42 @@ fn fft_radix2(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spectrum_waits_for_presentation_and_advances_between_callbacks() {
+        let mut viz = FftVisualizer::new();
+        // An output callback submits three windows together, ahead of playback.
+        for i in 0..FFT_SIZE * 3 {
+            let frequency = if i < FFT_SIZE { 400.0 } else { 6000.0 };
+            viz.push_mono((2.0 * PI * frequency * i as f32 / 48000.0).sin());
+        }
+        let mut before_playback = [0.0; 32];
+        viz.compute_bands_delayed(&mut before_playback, FFT_SIZE * 3);
+        assert!(before_playback.iter().all(|x| *x == 0.0));
+        let mut first_window = [0.0; 32];
+        viz.compute_bands_delayed(&mut first_window, FFT_SIZE * 2);
+        let mut later_window = [0.0; 32];
+        viz.compute_bands_delayed(&mut later_window, 0);
+        let peak = |bands: &[f32]| bands.iter().enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+        assert!(peak(&later_window) > peak(&first_window));
+        // No additional samples were pushed between these FFTs.
+        viz.clear();
+        let mut cleared = [0.0; 32];
+        viz.compute_bands_delayed(&mut cleared, FFT_SIZE);
+        assert!(cleared.iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
+    fn output_clock_advances_without_another_audio_callback() {
+        let clock = VisualizerTiming::new();
+        clock.sample_rate.store(48000, Ordering::Relaxed);
+        clock.end_ns.store(1_000_000_000, Ordering::Release);
+        assert_eq!(clock.delay_frames_at(900_000_000, 0), 4800);
+        assert_eq!(clock.delay_frames_at(950_000_000, 0), 2400);
+        assert_eq!(clock.delay_frames_at(1_100_000_000, 0), 0);
+        assert_eq!(clock.delay_frames_at(1_100_000_000, 200), 4800);
+    }
 
     #[test]
     fn eq_boosts_target_frequency() {

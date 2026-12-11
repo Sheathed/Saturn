@@ -234,7 +234,7 @@ class AudioPlayerHandler {
     if (!_playerInitializedCompleter.isCompleted) {
       return List<double>.filled(bandCount.clamp(1, 64), 0.0);
     }
-    return _player.engine.getVisualizerBands(bandCount: bandCount);
+    return _player.engine.getVisualizerBands(bandCount: bandCount, additionalDelayMs: settings.visualizerDelayMs);
   }
 
   /// The queue item may not contain a duration even after the player has

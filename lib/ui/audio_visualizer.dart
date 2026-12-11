@@ -40,10 +40,8 @@ void notifyVisualizerConfigChanged() {
 /// Real-time audio spectrum visualizer powered by `saturn_audio_core`'s
 /// lock-free 1024-sample Hann-windowed FFT ring buffer.
 ///
-/// Uses a `Timer.periodic` gated on [DesktopWindowState.renderingActive] and
-/// playback state rather than a Flutter [Ticker], so it keeps animating even
-/// when the window is unfocused on a second monitor while dropping to 0% CPU/GPU
-/// whenever audio is paused or the window is minimized/occluded.
+/// Uses a vsync ticker, capped at 60 spectrum updates per second while focused
+/// and 30 while unfocused. Hidden routes and idle playback stop the ticker.
 class SaturnAudioVisualizer extends StatefulWidget {
   final int bandCount;
   final double? height;
@@ -75,6 +73,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
     with SingleTickerProviderStateMixin {
   Ticker? _ticker;
   Duration _lastTickElapsed = Duration.zero;
+  int _nextSampleElapsedUs = 0;
   StreamSubscription<bool>? _playingSub;
   late List<double> _smoothed;
   late List<double> _peaks;
@@ -130,6 +129,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
         _ticker!.stop();
       }
       _lastTickElapsed = Duration.zero;
+      _nextSampleElapsedUs = 0;
       if (!_isPlaying && _hasEnergy) {
         for (int i = 0; i < _smoothed.length; i++) {
           _smoothed[i] = 0.0;
@@ -142,6 +142,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
 
     if (_ticker != null && !_ticker!.isActive) {
       _lastTickElapsed = Duration.zero;
+      _nextSampleElapsedUs = 0;
       _ticker!.start();
     }
   }
@@ -149,13 +150,18 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
   void _onTick(Duration elapsed) {
     if (!mounted || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final focused = DesktopWindowState.instance.isAnimationsActive;
-    // Cap unfocused desktop windows to ~30fps; run at full vsync when focused.
-    final minIntervalUs = focused ? 0 : 33000;
+    // Keep spectrum sampling modest even on 120/144Hz displays.
+    final sampleIntervalUs = focused ? 16667 : 33333;
+    final elapsedUs = elapsed.inMicroseconds;
+    if (elapsedUs + 500 < _nextSampleElapsedUs) return;
+    _nextSampleElapsedUs = elapsedUs > _nextSampleElapsedUs + sampleIntervalUs
+        ? elapsedUs + sampleIntervalUs
+        : _nextSampleElapsedUs + sampleIntervalUs;
     final dtUs =
         _lastTickElapsed == Duration.zero
             ? 16667
             : (elapsed - _lastTickElapsed).inMicroseconds;
-    if (minIntervalUs > 0 && dtUs < minIntervalUs) return;
+
     _lastTickElapsed = elapsed;
 
     final handler = GetIt.I<AudioPlayerHandler>();
@@ -165,7 +171,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
     }
 
     final raw =
-        _isPlaying
+        _isPlaying && handler.playbackState.value.processingState == AudioProcessingState.ready
             ? handler.getVisualizerBands(bandCount: widget.bandCount)
             : null;
     final dtScale = (dtUs / 16667.0).clamp(0.25, 3.0);

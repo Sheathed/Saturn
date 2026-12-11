@@ -50,6 +50,8 @@ class SaturnAudioCoreFfi {
 
   final DynamicLibrary _lib;
 
+  int Function(Pointer<Void>, Pointer<Float>, int, int)? getVisualizerBandsDelayed;
+
   // Engine lifecycle
   late final Pointer<Void> Function() engineCreate;
   late final void Function(Pointer<Void>) engineDestroy;
@@ -340,6 +342,12 @@ class SaturnAudioCoreFfi {
           Pointer<Utf8> Function(Pointer<Void>),
           Pointer<Utf8> Function(Pointer<Void>)
         >('saturn_engine_get_last_error');
+    if (_lib.providesSymbol('saturn_engine_get_visualizer_bands_delayed')) {
+      getVisualizerBandsDelayed = _lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<Float>, IntPtr, Uint32),
+          int Function(Pointer<Void>, Pointer<Float>, int, int)
+        >('saturn_engine_get_visualizer_bands_delayed');
+    }
     getVisualizerBands = _lib
         .lookupFunction<
           Int32 Function(Pointer<Void>, Pointer<Float>, IntPtr),

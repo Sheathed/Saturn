@@ -591,6 +591,7 @@ class AudioPlayerHandler {
         (_radioStationItem != null || _radioStateSubject.value != null)) {
       _stopRadioPolling();
     }
+    if (identical(item, mediaItem.value)) return;
     final generation = ++_publishedMediaGeneration;
     if (item == null) {
       mediaItem.add(null);
@@ -1041,6 +1042,7 @@ class AudioPlayerHandler {
   bool _rearranging = false;
   bool _recoveringPlayerError = false;
   bool _playbackRequested = false;
+  Timer? _osMetadataDebounce;
   int _publishedMediaGeneration = 0;
   final Map<String, Future<Uri>> _croppedArtworkUris = {};
 
@@ -1191,24 +1193,29 @@ class AudioPlayerHandler {
     // item cannot override the speed for the newly selected item.
     mediaItem.listen((item) {
       _schedulePlaybackSpeedForCurrentItem();
+      _osMetadataDebounce?.cancel();
       if (item != null && _playerInitializedCompleter.isCompleted) {
-        unawaited(
-          _player.engine.updateOsMediaMetadata(
-            title: item.title,
-            artist: item.artist,
-            album: item.album,
-            artUrl: item.artUri?.toString(),
-            duration: item.duration,
-          ),
-        );
-        if (currentQueue.isNotEmpty) {
+        // Keep UI metadata immediate. Coalesce notification artwork requests,
+        // native queue hashing and desktop OS calls during a burst of skips.
+        _osMetadataDebounce = Timer(const Duration(milliseconds: 120), () {
           unawaited(
-            _player.engine.updateOsQueue(
-              queue: currentQueue,
-              currentIndex: currentIndex,
+            _player.engine.updateOsMediaMetadata(
+              title: item.title,
+              artist: item.artist,
+              album: item.album,
+              artUrl: item.artUri?.toString(),
+              duration: item.duration,
             ),
           );
-        }
+          if (currentQueue.isNotEmpty) {
+            unawaited(
+              _player.engine.updateOsQueue(
+                queue: currentQueue,
+                currentIndex: currentIndex,
+              ),
+            );
+          }
+        });
       }
       if (_radioStateSubject.value != null &&
           (item == null || !isRadioItem(item))) {
@@ -1628,6 +1635,7 @@ class AudioPlayerHandler {
       unawaited(
         _player.engine.updateOsPlaybackState(
           playing: playing,
+          buffering: buffering,
           position: position,
           isRemote: true,
         ),
@@ -2135,30 +2143,8 @@ class AudioPlayerHandler {
     }
     if (currentQueue.isEmpty) return;
     final nextIndex = currentIndex + 1;
-    if (nextIndex < currentQueue.length &&
-        _playerQueueCanSeekTo(nextIndex) &&
-        _requestedIndex < 0 &&
-        _player.processingState != AudioProcessingState.idle &&
-        _player.processingState != AudioProcessingState.loading) {
-      _playbackRequested = true;
-      await _player.seekToNext();
-      _addToHistory(currentQueue[nextIndex]);
-      unawaited(_saveQueueToFile());
-      return;
-    }
     if (nextIndex < currentQueue.length) {
       await _playTrackAtIndex(nextIndex, autoPlay: true);
-      return;
-    }
-    if (playbackState.value.repeatMode == AudioServiceRepeatMode.all &&
-        _playerQueueCanSeekTo(0) &&
-        _requestedIndex < 0 &&
-        _player.processingState != AudioProcessingState.idle &&
-        _player.processingState != AudioProcessingState.loading) {
-      _playbackRequested = true;
-      await _player.seek(Duration.zero, index: 0, autoPlay: true);
-      _addToHistory(currentQueue.first);
-      unawaited(_saveQueueToFile());
       return;
     }
     if (playbackState.value.repeatMode == AudioServiceRepeatMode.all) {
@@ -2196,20 +2182,6 @@ class AudioPlayerHandler {
         : playbackState.value.repeatMode == AudioServiceRepeatMode.all
         ? currentQueue.length - 1
         : 0;
-    if (_playerQueueCanSeekTo(previousIndex) &&
-        _requestedIndex < 0 &&
-        _player.processingState != AudioProcessingState.idle &&
-        _player.processingState != AudioProcessingState.loading) {
-      _playbackRequested = true;
-      if (currentIndex == 0 && previousIndex == currentQueue.length - 1) {
-        await _player.seek(Duration.zero, index: previousIndex);
-      } else {
-        await _player.seekToPrevious();
-      }
-      _addToHistory(currentQueue[previousIndex]);
-      unawaited(_saveQueueToFile());
-      return;
-    }
     await _playTrackAtIndex(previousIndex, autoPlay: true);
   }
 
@@ -2226,16 +2198,6 @@ class AudioPlayerHandler {
             _player.processingState == AudioProcessingState.idle ||
             _playerAtTrackEnd())) {
       await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
-      return;
-    }
-    if (_playerQueueCanSeekTo(index) &&
-        _requestedIndex < 0 &&
-        _player.processingState != AudioProcessingState.idle &&
-        _player.processingState != AudioProcessingState.loading) {
-      _playbackRequested = true;
-      await _player.seek(Duration.zero, index: index);
-      _addToHistory(currentQueue[index]);
-      unawaited(_saveQueueToFile());
       return;
     }
     await _playTrackAtIndex(index, autoPlay: true);
@@ -2466,6 +2428,7 @@ class AudioPlayerHandler {
     Logger.root.info('Saturn audio engine initialized!');
   }
 
+  bool? _lastOsBuffering;
   bool? _lastOsShuffle;
   AudioServiceRepeatMode? _lastOsRepeatMode;
   double? _lastOsVolume;
@@ -2572,12 +2535,19 @@ class AudioPlayerHandler {
         (!nextState.playing ||
             !DesktopWindowState.instance.isRenderingActive ||
             prev.bufferedPosition == nextState.bufferedPosition);
-    if (!stateUnchanged) {
-      playbackState.add(nextState);
+    if (!stateUnchanged) playbackState.add(nextState);
+    final osBuffering =
+        nextState.processingState == AudioProcessingState.loading ||
+        nextState.processingState == AudioProcessingState.buffering;
+    // A selection can publish loading directly before this listener runs.
+    // Compare with the last OS update too so that transition is never swallowed.
+    if (!stateUnchanged || _lastOsBuffering != osBuffering) {
       if (_playerInitializedCompleter.isCompleted) {
+        _lastOsBuffering = osBuffering;
         unawaited(
           _player.engine.updateOsPlaybackState(
             playing: nextState.playing,
+            buffering: osBuffering,
             position: nextState.updatePosition,
           ),
         );
@@ -3392,30 +3362,23 @@ class AudioPlayerHandler {
   }
 
   bool _playerQueueCanSeekTo(int index) {
-    final sources = _player.audioSources;
     if (_player.audioSource == null ||
         index < 0 ||
-        index >= sources.length ||
-        sources.length > currentQueue.length) {
+        index >= _player.sourceCount ||
+        _player.sourceCount > currentQueue.length) {
       return false;
     }
-    final source = sources[index];
-    return (source.tag).id == currentQueue[index].id;
+    return _player.sourceAt(index).tag.id == currentQueue[index].id;
   }
 
   bool _playerQueueHasMatchingPrefix() {
-    final sources = _player.audioSources;
-    if (_player.audioSource == null || sources.length > currentQueue.length) {
+    if (_player.audioSource == null ||
+        _player.sourceCount > currentQueue.length) {
       return false;
     }
-    // Queue paging appends MediaItems before it finishes constructing and
-    // appending their AudioSources. The already loaded prefix is still valid
-    // for skips within that prefix and must not cause a playlist replacement.
-    for (var i = 0; i < sources.length; i++) {
-      final source = sources[i];
-      if ((source.tag).id != currentQueue[i].id) {
-        return false;
-      }
+    // Queue paging publishes items before their sources finish appending.
+    for (var i = 0; i < _player.sourceCount; i++) {
+      if (_player.sourceAt(i).tag.id != currentQueue[i].id) return false;
     }
     return true;
   }
@@ -3499,7 +3462,7 @@ class AudioPlayerHandler {
         if (!canSeekLoadedQueue &&
             pendingSources == null &&
             _playerQueueHasMatchingPrefix() &&
-            playerPos >= _player.audioSources.length) {
+            playerPos >= _player.sourceCount) {
           // New MediaItems are published before their sources finish appending.
           // Wait for that append rather than rebuilding the loaded prefix.
           try {
@@ -3531,7 +3494,6 @@ class AudioPlayerHandler {
         }
         if (canSeekLoadedQueue &&
             _player.processingState != AudioProcessingState.idle &&
-            _player.processingState != AudioProcessingState.loading &&
             playerPos >= 0) {
           await _player.seek(
             targetPosition,
@@ -3679,11 +3641,7 @@ class AudioPlayerHandler {
       queueSource = newQueueSource;
       queue.add(List.unmodifiable(currentQueue));
       _publishMediaItem(currentQueue[index]);
-      connect.sendRemotePlayQueue(
-        newQueue,
-        index,
-        queueSource: newQueueSource,
-      );
+      connect.sendRemotePlayQueue(newQueue, index, queueSource: newQueueSource);
       return;
     }
     if (newQueueSource.source == 'radio') {
@@ -4394,7 +4352,9 @@ class AudioPlayerHandler {
         final List<String> itemStrings;
         final String rest;
         try {
-          itemStrings = [for (final item in currentQueue) _encodedQueueItem(item)];
+          itemStrings = [
+            for (final item in currentQueue) _encodedQueueItem(item),
+          ];
           rest = jsonEncode(<String, dynamic>{
             'index': currentIndex,
             'position': _player.position.inMilliseconds,
@@ -4449,6 +4409,7 @@ class AudioPlayerHandler {
   Future<void> dispose() => _disposeRequest ??= _disposeInternal();
 
   Future<void> _disposeInternal() async {
+    _osMetadataDebounce?.cancel();
     await _unavailableStreamSub.cancel();
     await _offlineTracksRemovedSub.cancel();
     await _connectivitySub.cancel();

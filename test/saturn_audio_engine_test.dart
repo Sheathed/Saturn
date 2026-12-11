@@ -15,6 +15,7 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   AudioProcessingState _state = AudioProcessingState.idle;
   Duration _position = Duration.zero;
   SaturnAudioSource? lastTrack;
+  final loadedTrackIds = <String>[];
   bool? lastAutoPlay;
 
   final _stateCtrl = StreamController<AudioEngineSnapshot>.broadcast();
@@ -56,6 +57,7 @@ class _FakeAudioEngine implements SaturnAudioEngine {
     Duration initialPosition = Duration.zero,
     bool autoPlay = false,
   }) async {
+    loadedTrackIds.add(source.tag.id);
     lastTrack = source;
     lastAutoPlay = autoPlay;
     _playing = autoPlay;
@@ -155,6 +157,7 @@ class _FakeAudioEngine implements SaturnAudioEngine {
     required bool playing,
     required Duration position,
     bool isRemote = false,
+    bool buffering = false,
   }) async {}
   @override
   Future<void> updateOsModes({
@@ -199,6 +202,71 @@ void main() {
   });
 
   group('SaturnPlaylistPlayer', () {
+    test('rapid selections resolve and load only the final track', () async {
+      final engine = _FakeAudioEngine();
+      final resolvedIds = <String>[];
+      final player = SaturnPlaylistPlayer(
+        engine: engine,
+        sourceResolver: (item) async {
+          resolvedIds.add(item.id);
+          return null;
+        },
+      );
+      await player.initialize(appTitle: 'test');
+      final sources = List.generate(
+        6,
+        (i) => SaturnAudioSource(
+          uri: Uri.parse('https://example.com/$i.flac'),
+          tag: MediaItem(id: '$i', title: 'Track $i'),
+        ),
+      );
+      await player.setAudioSources(sources, preload: false);
+      final selections = <Future<void>>[];
+      for (var i = 1; i < sources.length; i++) {
+        selections.add(player.seek(Duration.zero, index: i, autoPlay: true));
+        expect(player.currentIndex, i);
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      await Future.wait(selections);
+      expect(resolvedIds, ['5']);
+      expect(engine.loadedTrackIds, ['5']);
+      expect(engine.lastAutoPlay, isTrue);
+      await player.dispose();
+    });
+
+    test('an older URL resolution cannot replace a newer selection', () async {
+      final engine = _FakeAudioEngine();
+      final pending = Completer<SaturnAudioSource?>();
+      final started = Completer<void>();
+      final sources = List.generate(
+        3,
+        (i) => SaturnAudioSource(
+          uri: Uri.parse('https://example.com/$i.flac'),
+          tag: MediaItem(id: '$i', title: 'Track $i'),
+        ),
+      );
+      final player = SaturnPlaylistPlayer(
+        engine: engine,
+        sourceResolver: (item) async {
+          if (item.id == '1') {
+            started.complete();
+            return pending.future;
+          }
+          return null;
+        },
+      );
+      await player.initialize(appTitle: 'test');
+      await player.setAudioSources(sources, preload: false);
+      final oldSelection = player.seek(Duration.zero, index: 1, autoPlay: true);
+      await started.future;
+      await player.seek(Duration.zero, index: 2, autoPlay: true);
+      pending.complete(sources[1]);
+      await oldSelection;
+      expect(engine.loadedTrackIds, ['2']);
+      expect(player.currentIndex, 2);
+      await player.dispose();
+    });
+
     test('manages queue order, loop modes, and sources cleanly', () async {
       final player = SaturnPlaylistPlayer();
       final s1 = SaturnAudioSource(
@@ -269,8 +337,9 @@ void main() {
         'https://fresh.example.com/1.flac',
       );
 
-      await player.dispose();
-    });
+        await player.dispose();
+      },
+    );
 
     test(
       'switching tracks with unawaited setAudioSources + play auto-starts without pausing',
@@ -294,7 +363,11 @@ void main() {
 
         // Mirrors AudioPlayerHandler._playTrackAtIndex:
         // unawaited(setAudioSources(..., preload: true)); unawaited(play());
-        final loadFuture = player.setAudioSources([s1, s2], initialIndex: 1, preload: true);
+        final loadFuture = player.setAudioSources(
+          [s1, s2],
+          initialIndex: 1,
+          preload: true,
+        );
         await player.play();
 
         expect(player.playing, isTrue);

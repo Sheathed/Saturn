@@ -703,6 +703,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     required bool playing,
     required Duration position,
     bool isRemote = false,
+    bool buffering = false,
   }) async {
     if (!isNativeAvailable) return;
     _ffi!.osControlsSetPlayback(

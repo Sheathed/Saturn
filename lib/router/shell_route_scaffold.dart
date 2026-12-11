@@ -482,10 +482,15 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         if (loggedInList.isEmpty) {
           return PlatformLoginScreen(
             callback: () {
-              // After login, navigate to home
-              if (context.mounted) {
-                context.go(AppRoutes.home);
-              }
+              // Navigation to the same route does not invalidate FutureBuilder's
+              // cached unauthenticated result. Refresh it explicitly on Continue.
+              if (!mounted) return;
+              setState(() {
+                _lastKnownLoggedInPlatforms = null;
+                _loggedInPlatformsFuture =
+                    PlatformRegistry.instance.loggedInPlatforms;
+              });
+              context.go(AppRoutes.home);
             },
           );
         }

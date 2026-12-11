@@ -773,6 +773,7 @@ class WebAudioEngine implements SaturnAudioEngine {
     required bool playing,
     required Duration position,
     bool isRemote = false,
+    bool buffering = false,
   }) async {
     try {
       final ms = web.window.navigator.mediaSession;

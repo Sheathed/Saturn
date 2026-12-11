@@ -152,6 +152,7 @@ class AndroidMediaBridge {
 
   bool? _lastSentPlaying;
   bool? _lastSentRemote;
+  bool? _lastSentBuffering;
   int _lastSentPositionMs = 0;
   DateTime? _lastSentAt;
 
@@ -159,6 +160,7 @@ class AndroidMediaBridge {
     required bool playing,
     required Duration position,
     bool isRemote = false,
+    bool buffering = false,
   }) async {
     if (!Platform.isAndroid) return;
     final posMs = position.inMilliseconds;
@@ -169,8 +171,11 @@ class AndroidMediaBridge {
     // changes or position jumps by >= 1.5s from the extrapolated clock.
     if (_lastSentPlaying == playing &&
         _lastSentRemote == isRemote &&
+        _lastSentBuffering == buffering &&
         _lastSentAt != null) {
-      final elapsedMs = playing ? now.difference(_lastSentAt!).inMilliseconds : 0;
+      final elapsedMs = playing && !buffering
+          ? now.difference(_lastSentAt!).inMilliseconds
+          : 0;
       final expectedMs = _lastSentPositionMs + elapsedMs;
       if ((posMs - expectedMs).abs() < 1500) {
         return;
@@ -178,6 +183,7 @@ class AndroidMediaBridge {
     }
     _lastSentPlaying = playing;
     _lastSentRemote = isRemote;
+    _lastSentBuffering = buffering;
     _lastSentPositionMs = posMs;
     _lastSentAt = now;
     try {
@@ -185,6 +191,7 @@ class AndroidMediaBridge {
         'playing': playing,
         'positionMs': posMs,
         'isRemote': isRemote,
+        'buffering': buffering,
       });
     } catch (_) {}
   }

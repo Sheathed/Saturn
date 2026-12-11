@@ -313,6 +313,8 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     private static volatile String pendingArtUrl;
     private static volatile long pendingDurationMs = 0;
     private static volatile boolean pendingPlaying = false;
+    private static volatile boolean pendingBuffering = false;
+    private static volatile boolean pendingRemote = false;
     private static volatile long pendingPositionMs = 0;
     private static volatile List<Map<String, Object>> pendingQueueItems;
     private static volatile int pendingQueueIndex = 0;
@@ -381,6 +383,12 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     }
 
     public static void updatePlaybackState(boolean playing, long positionMs, boolean isRemote) {
+        updatePlaybackState(playing, positionMs, isRemote, false);
+    }
+
+    public static void updatePlaybackState(boolean playing, long positionMs, boolean isRemote, boolean buffering) {
+        pendingBuffering = buffering;
+        pendingRemote = isRemote;
         pendingPlaying = playing;
         pendingPositionMs = positionMs;
         SaturnMediaSessionService svc = instance;
@@ -421,7 +429,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 }
                 svc.updateWakeLock(playing);
             }
-            svc.proxyPlayer.updatePlayback(playing, positionMs);
+            svc.proxyPlayer.updatePlayback(playing, positionMs, buffering);
             svc.safeUpdateNotification(!isRemote && (playing || svc.pausedForegroundGraceActive));
         }
     }
@@ -710,8 +718,8 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 );
             }
         }
-        if (pendingPlaying || pendingPositionMs > 0) {
-            updatePlaybackState(pendingPlaying, pendingPositionMs);
+        if (pendingPlaying || pendingBuffering || pendingPositionMs > 0) {
+            updatePlaybackState(pendingPlaying, pendingPositionMs, pendingRemote, pendingBuffering);
         }
     }
 
@@ -842,6 +850,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
      */
     private static final class SaturnProxyPlayer extends SimpleBasePlayer {
         private boolean playing = false;
+        private boolean buffering = false;
         private long positionMs = 0;
         private long durationMs = 0;
         private String title = "Saturn";
@@ -962,8 +971,9 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             invalidateState();
         }
 
-        void updatePlayback(boolean playing, long positionMs) {
+        void updatePlayback(boolean playing, long positionMs, boolean buffering) {
             this.playing = playing;
+            this.buffering = buffering;
             this.positionMs = Math.max(0, positionMs);
             invalidateState();
         }
@@ -1029,7 +1039,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                             .build();
 
-            PositionSupplier posSupplier = playing
+            PositionSupplier posSupplier = playing && !buffering
                     ? PositionSupplier.getExtrapolating(positionMs, 1.0f)
                     : PositionSupplier.getConstant(positionMs);
 
@@ -1037,7 +1047,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .setAvailableCommands(commands)
                     .setAudioAttributes(media3AudioAttrs)
                     .setPlayWhenReady(playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-                    .setPlaybackState(STATE_READY)
+                    .setPlaybackState(buffering ? STATE_BUFFERING : STATE_READY)
                     .setPlaylist(playlist)
                     .setCurrentMediaItemIndex(activeIdx)
                     .setContentPositionMs(posSupplier)

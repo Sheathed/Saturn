@@ -241,6 +241,10 @@ class SaturnPlaylistPlayer {
   }
 
   List<SaturnAudioSource> get audioSources => List.unmodifiable(_sources);
+
+  // Selection checks must not copy the entire playlist on every button press.
+  int get sourceCount => _sources.length;
+  SaturnAudioSource sourceAt(int index) => _sources[index];
   SaturnAudioSource? get audioSource =>
       _currentIndex != null &&
               _currentIndex! >= 0 &&
@@ -299,7 +303,9 @@ class SaturnPlaylistPlayer {
     if (resolver != null) {
       try {
         final fresh = await resolver(existing.tag);
-        if (fresh != null && index < _sources.length) {
+        if (fresh != null &&
+            index < _sources.length &&
+            identical(_sources[index], existing)) {
           _sources[index] = fresh;
           return fresh;
         }
@@ -412,6 +418,8 @@ class SaturnPlaylistPlayer {
           currentIndex: _currentIndex,
         ),
       );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (_disposed || gen != _loadGeneration) return;
       if (engine.playing) {
         await engine.pause();
       }
@@ -640,8 +648,13 @@ class SaturnPlaylistPlayer {
           currentIndex: _currentIndex,
         ),
       );
+      // Publish the selected index immediately, but let rapid button presses
+      // settle before URL resolution, decoder allocation and native I/O.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (_disposed || gen != _loadGeneration) return;
       if (engine.playing) {
         await engine.pause();
+        if (_disposed || gen != _loadGeneration) return;
       }
       final fresh = await _resolveFreshSource(index);
       if (_disposed || gen != _loadGeneration) return;

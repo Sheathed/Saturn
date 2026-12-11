@@ -5,6 +5,9 @@
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 
 #include "flutter/generated_plugin_registrant.h"
 #include <gio/gio.h>
@@ -156,6 +159,124 @@ static void scale_factor_changed_cb(GObject* view,
 #define APP_ICON_ASSET "assets/icon.png"
 #endif
 
+#ifdef GDK_WINDOWING_WAYLAND
+struct WaylandOverlayReparentData {
+  GtkWidget* overlay;
+  GtkWidget* child;
+  GtkWindow* main_window;
+};
+
+static void sync_wayland_webview_popup_visibility(GtkWidget* child,
+                                                  GtkWindow* popup) {
+  if (!GTK_IS_WIDGET(child) || !GTK_IS_WINDOW(popup)) {
+    return;
+  }
+  gint w = 0;
+  gint h = 0;
+  gtk_widget_get_size_request(child, &w, &h);
+  if (gtk_widget_get_visible(child) && w >= 64 && h >= 64) {
+    gtk_window_resize(popup, w, h);
+    if (!gtk_widget_get_visible(GTK_WIDGET(popup))) {
+      gtk_widget_show(GTK_WIDGET(popup));
+      gtk_window_present(popup);
+    }
+  } else {
+    gtk_widget_hide(GTK_WIDGET(popup));
+  }
+}
+
+static void wayland_webview_child_show_cb(GtkWidget* child, gpointer user_data) {
+  sync_wayland_webview_popup_visibility(child, GTK_WINDOW(user_data));
+}
+
+static void wayland_webview_child_size_notify_cb(GObject* obj,
+                                                 GParamSpec* pspec,
+                                                 gpointer user_data) {
+  (void)pspec;
+  sync_wayland_webview_popup_visibility(GTK_WIDGET(obj), GTK_WINDOW(user_data));
+}
+
+static void wayland_webview_child_hide_cb(GtkWidget* child, gpointer user_data) {
+  (void)child;
+  if (GTK_IS_WIDGET(user_data)) {
+    gtk_widget_hide(GTK_WIDGET(user_data));
+  }
+}
+
+static void wayland_webview_child_destroy_cb(GtkWidget* child,
+                                             gpointer user_data) {
+  (void)child;
+  if (GTK_IS_WIDGET(user_data)) {
+    gtk_widget_destroy(GTK_WIDGET(user_data));
+  }
+}
+
+static gboolean wayland_webview_popup_delete_cb(GtkWidget* popup,
+                                                GdkEvent* event,
+                                                gpointer user_data) {
+  (void)event;
+  (void)user_data;
+  gtk_widget_hide(popup);
+  return TRUE;
+}
+
+static gboolean wayland_reparent_overlay_child_idle(gpointer user_data) {
+  auto* data = static_cast<WaylandOverlayReparentData*>(user_data);
+  if (GTK_IS_CONTAINER(data->overlay) && GTK_IS_WIDGET(data->child) &&
+      GTK_IS_WINDOW(data->main_window) &&
+      gtk_widget_get_parent(data->child) == data->overlay) {
+    GtkWidget* popup = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_transient_for(GTK_WINDOW(popup), data->main_window);
+    gtk_window_set_position(GTK_WINDOW(popup), GTK_WIN_POS_CENTER_ON_PARENT);
+    gtk_window_set_title(GTK_WINDOW(popup), WINDOW_TITLE);
+    gtk_window_set_default_size(GTK_WINDOW(popup), 820, 640);
+
+    g_object_ref(data->child);
+    gtk_container_remove(GTK_CONTAINER(data->overlay), data->child);
+    gtk_container_add(GTK_CONTAINER(popup), data->child);
+    g_object_unref(data->child);
+
+    g_signal_connect(data->child, "show",
+                     G_CALLBACK(wayland_webview_child_show_cb), popup);
+    g_signal_connect(data->child, "notify::width-request",
+                     G_CALLBACK(wayland_webview_child_size_notify_cb), popup);
+    g_signal_connect(data->child, "notify::height-request",
+                     G_CALLBACK(wayland_webview_child_size_notify_cb), popup);
+    g_signal_connect(data->child, "hide",
+                     G_CALLBACK(wayland_webview_child_hide_cb), popup);
+    g_signal_connect(data->child, "destroy",
+                     G_CALLBACK(wayland_webview_child_destroy_cb), popup);
+    g_signal_connect(popup, "delete-event",
+                     G_CALLBACK(wayland_webview_popup_delete_cb), nullptr);
+
+    sync_wayland_webview_popup_visibility(data->child, GTK_WINDOW(popup));
+  }
+  g_object_unref(data->overlay);
+  g_object_unref(data->child);
+  g_object_unref(data->main_window);
+  delete data;
+  return G_SOURCE_REMOVE;
+}
+
+static void wayland_overlay_add_cb(GtkContainer* overlay,
+                                   GtkWidget* child,
+                                   gpointer user_data) {
+  GtkWindow* main_window = GTK_WINDOW(user_data);
+  if (FL_IS_VIEW(child) ||
+      g_object_get_data(G_OBJECT(child), "saturn-wayland-hosted") != nullptr) {
+    return;
+  }
+  g_object_set_data(G_OBJECT(child), "saturn-wayland-hosted",
+                    GINT_TO_POINTER(1));
+  auto* data = new WaylandOverlayReparentData{
+      GTK_WIDGET(g_object_ref(overlay)),
+      GTK_WIDGET(g_object_ref(child)),
+      GTK_WINDOW(g_object_ref(main_window)),
+  };
+  g_idle_add(wayland_reparent_overlay_child_idle, data);
+}
+#endif
+
 // Resolve the icon path across bundle, debug intermediates, or source tree
 static gchar* resolve_icon_path(const gchar* asset_rel_path) {
   g_autofree gchar* executable = g_file_read_link("/proc/self/exe", NULL);
@@ -247,6 +368,16 @@ static void my_application_activate(GApplication* application) {
   gtk_container_add(GTK_CONTAINER(overlay), GTK_WIDGET(view));
   gtk_widget_show(overlay);
   gtk_container_add(GTK_CONTAINER(window), overlay);
+#ifdef GDK_WINDOWING_WAYLAND
+  // On Wayland, Flutter 3.51+ renders FlView into a wl_subsurface placed above
+  // the parent GtkWindow surface, which obscures GTK3 GtkOverlay children such
+  // as webview_all_linux's WebKitWebView. Host overlay WebViews in a transient
+  // GtkWindow so the Wayland compositor renders them cleanly above Flutter.
+  if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window)))) {
+    g_signal_connect(overlay, "add", G_CALLBACK(wayland_overlay_add_cb),
+                     window);
+  }
+#endif
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.

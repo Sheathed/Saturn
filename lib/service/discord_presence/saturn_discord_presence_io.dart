@@ -69,6 +69,7 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
   int _applicationId = 0;
   Timer? _callbackTimer;
   bool _connected = false;
+  bool _hasActivePresence = false;
 
   @override
   bool get isConnected => _connected && _client != null;
@@ -112,13 +113,16 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   void _rescheduleCallbackTimer() {
     _callbackTimer?.cancel();
+    _callbackTimer = null;
     if (!_connected || _sdk == null) return;
-    // Pump callbacks at 1s when foregrounded, 10s when backgrounded to save
-    // mobile battery (setActivity/clearActivity also pump immediately).
-    final interval =
-        DesktopWindowState.instance.isRenderingActive
-            ? const Duration(seconds: 1)
-            : const Duration(seconds: 10);
+    final visible = DesktopWindowState.instance.isRenderingActive;
+    // When backgrounded with no active presence, stop pumping completely (0% CPU).
+    // While playing in background, pump every 2s so Discord's Android local IPC
+    // stays alive across track switches instead of timing out at 10s.
+    if (!visible && !_hasActivePresence) return;
+    final interval = visible
+        ? const Duration(seconds: 1)
+        : const Duration(seconds: 2);
     _callbackTimer = Timer.periodic(interval, (_) {
       try {
         _sdk?.runCallbacks();
@@ -132,13 +136,18 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
     final client = _client;
     if (!_connected || sdk == null || client == null) return false;
     try {
+      final wasActive = _hasActivePresence;
+      _hasActivePresence = true;
+      if (!wasActive) _rescheduleCallbackTimer();
       sdk.updateActivity(client, _applicationId, activity);
       sdk.runCallbacks();
-      Future<void>.delayed(const Duration(milliseconds: 250), () {
-        try {
-          _sdk?.runCallbacks();
-        } catch (_) {}
-      });
+      for (final delayMs in const [150, 500, 1200]) {
+        Future<void>.delayed(Duration(milliseconds: delayMs), () {
+          try {
+            _sdk?.runCallbacks();
+          } catch (_) {}
+        });
+      }
       return true;
     } catch (e) {
       _log.warning('Android Discord Social SDK setActivity failed: $e');
@@ -148,6 +157,8 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   @override
   Future<void> clearActivity() async {
+    _hasActivePresence = false;
+    _rescheduleCallbackTimer();
     final sdk = _sdk;
     final client = _client;
     if (sdk == null || client == null) return;

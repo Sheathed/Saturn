@@ -90,6 +90,12 @@ class DiscordRPCService {
   void initialize() {
     if (_started) return;
     _started = true;
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _onVisibilityChanged,
+    );
+    DesktopWindowState.instance.renderingActive.addListener(
+      _onVisibilityChanged,
+    );
     unawaited(_backend.initialize(_applicationId));
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
@@ -189,8 +195,28 @@ class DiscordRPCService {
     unawaited(_backend.disconnect());
   }
 
+  void _onVisibilityChanged() {
+    if (!settings.enableDiscordRPC ||
+        !DesktopWindowState.instance.isRenderingActive) {
+      return;
+    }
+    final activity = _lastActivity;
+    if (activity == null) return;
+    unawaited(() async {
+      if (!_backend.isConnected) {
+        await _backend.initialize(_applicationId);
+      }
+      if (_backend.isConnected && _lastActivity != null) {
+        await _backend.setActivity(_lastActivity!);
+      }
+    }());
+  }
+
   void dispose() {
     if (!_started) return;
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _onVisibilityChanged,
+    );
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _lastActivity = null;

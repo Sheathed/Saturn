@@ -14,7 +14,9 @@ import 'app_http_proxy.dart';
 /// proactively injects `Proxy-Authorization: Basic ...` on the first `CONNECT`
 /// so Squid never rejects WebView2 background probes with `407`.
 class WindowsWebViewProxyRelay {
-  WindowsWebViewProxyRelay._();
+  WindowsWebViewProxyRelay._() : connectOverride = null;
+  WindowsWebViewProxyRelay.withConnector(this.connectOverride);
+  final Future<Socket?> Function(String host, int port)? connectOverride;
 
   static final WindowsWebViewProxyRelay instance = WindowsWebViewProxyRelay._();
 
@@ -152,7 +154,12 @@ class WindowsWebViewProxyRelay {
       final authHeader = _basicAuthHeader;
 
       if (method == 'CONNECT') {
-        if (proxyHost != null && proxyPort != null) {
+        final (host, port) = _parseAuthority(target, defaultPort: 443);
+        final routed = await connectOverride?.call(host, port);
+        if (routed != null) {
+          upstream = routed;
+          client.add(latin1.encode('$httpVersion 200 Connection Established\r\n\r\n'));
+        } else if (proxyHost != null && proxyPort != null) {
           upstream = await Socket.connect(
             proxyHost,
             proxyPort,

@@ -31,6 +31,11 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..eastereggsDisabled = json['eastereggsDisabled'] as bool? ?? false
       ..spacebarPlaybackToggle = json['spacebarPlaybackToggle'] as bool? ?? true
       ..playerVolume = (json['playerVolume'] as num?)?.toDouble() ?? 1.0
+      ..privateSoundCloudRelayEnabled =
+          json['privateSoundCloudRelayEnabled'] as bool? ?? false
+      ..privateSoundCloudRelayUrl = json['privateSoundCloudRelayUrl'] as String?
+      ..privateSoundCloudRelayToken =
+          json['privateSoundCloudRelayToken'] as String?
       ..wifiQuality =
           $enumDecodeNullable(_$AudioQualityEnumMap, json['wifiQuality']) ??
           AudioQuality.MP3_320
@@ -181,6 +186,9 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'eastereggsDisabled': instance.eastereggsDisabled,
   'spacebarPlaybackToggle': instance.spacebarPlaybackToggle,
   'playerVolume': instance.playerVolume,
+  'privateSoundCloudRelayEnabled': instance.privateSoundCloudRelayEnabled,
+  'privateSoundCloudRelayUrl': instance.privateSoundCloudRelayUrl,
+  'privateSoundCloudRelayToken': instance.privateSoundCloudRelayToken,
   'wifiQuality': _$AudioQualityEnumMap[instance.wifiQuality]!,
   'mobileQuality': _$AudioQualityEnumMap[instance.mobileQuality]!,
   'offlineQuality': _$AudioQualityEnumMap[instance.offlineQuality]!,

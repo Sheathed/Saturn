@@ -803,6 +803,19 @@ fn hls_segment_decoder(
 }
 
 static HTTP_PROXY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static RELAY_BYPASS_HOST: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+pub fn set_relay_bypass_host(host: Option<String>) {
+    if let Ok(mut guard) = RELAY_BYPASS_HOST.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = host.filter(|s| !s.is_empty());
+    }
+}
+fn bypass_proxy(url: &str) -> bool {
+    if is_loopback_url(url) { return true; }
+    let authority = url.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("");
+    let host = authority.split(':').next().unwrap_or("");
+    RELAY_BYPASS_HOST.get_or_init(|| Mutex::new(None)).lock()
+        .map(|h| h.as_ref().is_some_and(|h| host.eq_ignore_ascii_case(h))).unwrap_or(false)
+}
 
 /// Configure (or clear with `None`) the HTTP proxy URL used by `saturn_audio_core`
 /// for all non-loopback audio stream & HLS requests (e.g. `http://host:port` or
@@ -849,7 +862,7 @@ fn is_loopback_url(url: &str) -> bool {
 fn proxy_basic_auth_header(target_url: &str) -> Option<String> {
     // ureq 2.x sends Proxy-Authorization automatically for HTTPS CONNECT tunnels,
     // but omits it on plain http:// proxy requests; attach it explicitly there.
-    if !target_url.starts_with("http://") || is_loopback_url(target_url) {
+    if !target_url.starts_with("http://") || bypass_proxy(target_url) {
         return None;
     }
     let proxy_url = current_http_proxy()?;
@@ -939,7 +952,9 @@ fn build_http_agent_for(target_url: &str) -> ureq::Agent {
     let mut builder = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)));
-    if !is_loopback_url(target_url) {
+    if bypass_proxy(target_url) {
+        builder = builder.proxy(None);
+    } else {
         if let Some(proxy_url) = current_http_proxy() {
             match parse_http_proxy(&proxy_url) {
                 Ok(proxy) => {

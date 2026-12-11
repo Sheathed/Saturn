@@ -1143,6 +1143,11 @@ pub unsafe extern "C" fn saturn_js_destroy(handle: *mut std::ffi::c_void) {
 /// Configures (or clears when null/empty) the HTTP proxy URL used by
 /// `saturn_audio_core` for all non-loopback audio stream and HLS fetches.
 #[no_mangle]
+pub unsafe extern "C" fn saturn_set_relay_bypass_host(host: *const c_char) {
+    decoder::set_relay_bypass_host(cstr_to_string(host));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn saturn_set_http_proxy(proxy_url: *const c_char) {
     if proxy_url.is_null() {
         decoder::set_http_proxy(None);

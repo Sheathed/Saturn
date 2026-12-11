@@ -6,6 +6,7 @@ import 'package:webview_all/webview_all.dart';
 import 'package:webview_all_windows/webview_all_windows.dart';
 
 import 'app_http_proxy.dart';
+import 'soundcloud_relay.dart';
 import 'windows_webview_proxy_relay.dart'
     if (dart.library.js_interop) 'windows_webview_proxy_relay_web.dart';
 
@@ -23,6 +24,8 @@ class AppWebViewProxy {
     String? username,
     String? password,
   }) async {
+    final relayAddress = await SoundCloudRelay.webViewProxyAddress(address,username:username,password:password);
+    if (relayAddress != null) {address=relayAddress;username=null;password=null;}
     if (Platform.isWindows) {
       WindowsWebViewProxyRelay.instance.update(
         address,

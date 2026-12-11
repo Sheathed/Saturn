@@ -1,4 +1,5 @@
 import '../utils/app_config.dart';
+import '../utils/soundcloud_relay.dart';
 import 'dart:async';
 import '../utils/clear_hls_download.dart';
 import 'package:universal_io/io.dart';
@@ -293,6 +294,9 @@ class _DownloadCoordinator {
   }
 
   void _configureHttpProxy() {
+    SoundCloudRelay.configure(enabled: settings['privateSoundCloudRelayEnabled'] == true,
+      endpoint: settings['privateSoundCloudRelayUrl'] as String?,
+      token: settings['privateSoundCloudRelayToken'] as String?);
     AppHttpProxy.configure(
       settings['proxyAddress'] as String?,
       username: settings['proxyUsername'] as String?,

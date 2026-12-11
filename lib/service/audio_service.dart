@@ -1,3 +1,4 @@
+import '../utils/soundcloud_relay.dart';
 import '../utils/startup_diagnostics.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -1209,13 +1210,22 @@ class AudioPlayerHandler {
       if (item != null && _playerInitializedCompleter.isCompleted) {
         // Keep UI metadata immediate. Coalesce notification artwork requests,
         // native queue hashing and desktop OS calls during a burst of skips.
-        _osMetadataDebounce = Timer(const Duration(milliseconds: 120), () {
+        _osMetadataDebounce = Timer(const Duration(milliseconds: 120), () async {
+          var artUrl = item.artUri?.toString();
+          if (item.artUri != null && SoundCloudRelay.shouldRelay(item.artUri!)) {
+            try {
+              final local = await _croppedArtworkUris.putIfAbsent(artUrl!,
+                () => _createSquareArtwork(item.artUri!, item.artHeaders));
+              artUrl = local.scheme == 'file' ? local.toString() : null;
+            } catch (_) { artUrl = null; }
+            if (mediaItem.value?.id != item.id) return;
+          }
           unawaited(
             _player.engine.updateOsMediaMetadata(
               title: item.title,
               artist: item.artist,
               album: item.album,
-              artUrl: item.artUri?.toString(),
+              artUrl: artUrl,
               duration: item.duration,
             ),
           );

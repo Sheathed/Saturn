@@ -11,6 +11,7 @@ import '../saturn_audio_models.dart';
 import '../../utils/desktop_window_state.dart';
 import 'saturn_audio_core_ffi.dart';
 import 'saturn_audio_engine.dart';
+import '../../utils/soundcloud_relay.dart';
 
 /// `SaturnAudioEngine` backed by Saturn's native Rust `saturn_audio_core` library.
 ///
@@ -365,6 +366,7 @@ class RustAudioEngine implements SaturnAudioEngine {
     Duration initialPosition = Duration.zero,
     bool autoPlay = false,
   }) async {
+    source = SoundCloudRelay.wrapSource(source);
     _cancelPendingSeek();
     _duration = source.tag.duration;
     _position = initialPosition;
@@ -416,6 +418,7 @@ class RustAudioEngine implements SaturnAudioEngine {
 
   @override
   Future<bool> setNextTrack(SaturnAudioSource? source) async {
+    if (source != null) source = SoundCloudRelay.wrapSource(source);
     if (!isNativeAvailable) return true;
     if (source == null) {
       final res = _ffi!.setNextTrack(

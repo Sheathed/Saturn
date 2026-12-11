@@ -61,6 +61,11 @@ class Settings {
   @JsonKey(defaultValue: 1.0)
   late double playerVolume;
 
+  @JsonKey(defaultValue: false)
+  bool privateSoundCloudRelayEnabled = false;
+  String? privateSoundCloudRelayUrl;
+  String? privateSoundCloudRelayToken;
+
   // Legacy Deezer ARL. Read only so startup can migrate old settings into
   // platformConfigs['deezer']; never write credentials back to the root.
   @JsonKey(includeToJson: false)

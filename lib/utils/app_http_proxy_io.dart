@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../service/audio_engine/saturn_audio_core_ffi.dart';
+import 'soundcloud_relay_io.dart';
 
 typedef ProxyTestResult = ({bool ok, int? latencyMs, String message});
 
@@ -202,6 +203,7 @@ class AppHttpProxy {
   static void _syncRustProxy() {
     final ffi = SaturnAudioCoreFfi.tryLoad();
     if (ffi == null) return;
+    ffi.configureRelayBypassHost(SoundCloudRelay.bypassHost);
     final addr = _address;
     if (addr == null) {
       ffi.configureHttpProxy(null);
@@ -270,11 +272,12 @@ class _AppHttpOverrides extends HttpOverrides {
       client.addProxyCredentials(host, port, realm ?? '', credentials);
       return true;
     };
-    return client;
+    return SoundCloudRelay.wrapClient(client);
   }
 
   @override
   String findProxyFromEnvironment(Uri url, Map<String, String>? environment) {
+    if (SoundCloudRelay.isRelayUri(url)) return 'DIRECT';
     final host = url.host;
     if (host == 'localhost' ||
         host.endsWith('.localhost') ||

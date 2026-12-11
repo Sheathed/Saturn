@@ -42,6 +42,7 @@ import 'utils/directory_migration.dart';
 import 'utils/desktop_window_state.dart';
 import 'utils/logging.dart';
 import 'utils/app_http_proxy.dart';
+import 'utils/soundcloud_relay.dart';
 import 'utils/app_webview_proxy.dart';
 import 'utils/update_service.dart';
 import 'utils/web_backend.dart';
@@ -318,6 +319,8 @@ Future<void> prepareRun() async {
 
   settings = await Settings().loadSettings();
   if (!kIsWeb) {
+    SoundCloudRelay.configure(enabled: settings.privateSoundCloudRelayEnabled,
+      endpoint: settings.privateSoundCloudRelayUrl, token: settings.privateSoundCloudRelayToken);
     AppHttpProxy.configure(
       settings.proxyAddress,
       username: settings.proxyUsername,

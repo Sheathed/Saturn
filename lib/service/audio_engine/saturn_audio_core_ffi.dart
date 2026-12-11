@@ -153,6 +153,7 @@ class SaturnAudioCoreFfi {
   late final void Function(Pointer<Utf8>) jsFreeString;
   late final void Function(Pointer<Void>) jsDestroy;
   late final void Function(Pointer<Utf8>)? setHttpProxy;
+  void Function(Pointer<Utf8>)? setRelayBypassHost;
 
   SaturnAudioCoreFfi._(this._lib) {
     engineCreate = _lib
@@ -426,6 +427,9 @@ class SaturnAudioCoreFfi {
           Void Function(Pointer<Void>),
           void Function(Pointer<Void>)
         >('saturn_js_destroy');
+    if (_lib.providesSymbol('saturn_set_relay_bypass_host')) {
+      setRelayBypassHost = _lib.lookupFunction<Void Function(Pointer<Utf8>), void Function(Pointer<Utf8>)>('saturn_set_relay_bypass_host');
+    }
     try {
       setHttpProxy = _lib
           .lookupFunction<
@@ -555,6 +559,14 @@ class SaturnAudioCoreFfi {
       calloc.free(inPtr);
       calloc.free(outPtr);
     }
+  }
+
+  void configureRelayBypassHost(String? host) {
+    final fn = setRelayBypassHost;
+    if (fn == null) return;
+    if (host == null) {fn(nullptr);return;}
+    final ptr = host.toNativeUtf8();
+    try {fn(ptr);} finally {calloc.free(ptr);}
   }
 
   /// Configures (or clears when null/empty) the HTTP proxy URL used by Rust

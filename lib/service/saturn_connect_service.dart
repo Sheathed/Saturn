@@ -170,6 +170,9 @@ class SaturnConnectService extends ChangeNotifier {
 
   static const Set<String> _forbiddenSettingsKeys = {
     'platformConfigs',
+    'privateSoundCloudRelayEnabled',
+    'privateSoundCloudRelayUrl',
+    'privateSoundCloudRelayToken',
     'arl',
     'lastFMUsername',
     'lastFMPassword',

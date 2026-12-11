@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions, CODEC_TYPE_MP3, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
@@ -668,6 +668,7 @@ fn decode_hls_playlist(
     };
 
     let mut resampler = LinearStereoResampler::new();
+    let mut mp3_decoder: Option<Box<dyn Decoder>> = None;
     for seg_url in segments {
         if cancel.load(Ordering::Acquire) {
             return Ok(());
@@ -709,12 +710,13 @@ fn decode_hls_playlist(
             continue;
         };
         let track_id = track.id;
-        let codec_registry = crate::opus_decoder::build_codec_registry();
-        let Ok(mut decoder) =
-            codec_registry.make(&track.codec_params, &DecoderOptions::default())
+        // MP3 frames can reference the previous segment's bit reservoir.
+        // Recreating the decoder at each HLS boundary loses those frames.
+        let Ok(mut decoder) = hls_segment_decoder(&track.codec_params, &mut mp3_decoder)
         else {
             continue;
         };
+        let keep_mp3_state = track.codec_params.codec == CODEC_TYPE_MP3;
 
         let mut sample_buf: Option<SampleBuffer<f32>> = None;
         while !cancel.load(Ordering::Acquire) {
@@ -757,10 +759,29 @@ fn decode_hls_playlist(
             );
             ready_out.store(true, Ordering::Release);
         }
+        if keep_mp3_state {
+            mp3_decoder = Some(decoder);
+        }
     }
 
     eof_out.store(true, Ordering::Release);
     Ok(())
+}
+
+fn hls_segment_decoder(
+    params: &CodecParameters,
+    cached_mp3: &mut Option<Box<dyn Decoder>>,
+) -> Result<Box<dyn Decoder>, SymphoniaError> {
+    if params.codec == CODEC_TYPE_MP3 {
+        if let Some(decoder) = cached_mp3.take() {
+            if decoder.codec_params().sample_rate == params.sample_rate
+                && decoder.codec_params().channels == params.channels
+            {
+                return Ok(decoder);
+            }
+        }
+    }
+    crate::opus_decoder::build_codec_registry().make(params, &DecoderOptions::default())
 }
 
 static HTTP_PROXY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -1667,6 +1688,44 @@ mod tests {
             data.extend_from_slice(&buf[..n]);
         }
         String::from_utf8_lossy(&data).to_string()
+    }
+
+    #[test]
+    fn hls_mp3_preserves_bit_reservoir_between_segments() {
+        // Synthetic 440Hz sine encoded once, split at MPEG frame boundaries.
+        // ffmpeg -f lavfi -i sine=frequency=440:duration=2 -ac 2 -ar 44100
+        // -c:a libmp3lame -b:a 128k -f segment -segment_time .5
+        // -segment_format mp3 -segment_format_options write_xing=0:id3v2_version=0
+        let first = include_bytes!("../tests/fixtures/hls_mp3_0.mp3").as_slice();
+        let second = include_bytes!("../tests/fixtures/hls_mp3_1.mp3").as_slice();
+        fn decode(parts: &[&[u8]], retain: bool) -> Vec<f32> {
+            let mut cached = None;
+            let mut samples = Vec::new();
+            for bytes in parts {
+                let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+                let mut hint = Hint::new(); hint.with_extension("mp3");
+                let mut format = symphonia::default::get_probe().format(
+                    &hint, mss, &FormatOptions::default(), &MetadataOptions::default(),
+                ).unwrap().format;
+                let params = format.default_track().unwrap().codec_params.clone();
+                let mut decoder = hls_segment_decoder(&params, &mut cached).unwrap();
+                while let Ok(packet) = format.next_packet() {
+                    if let Ok(decoded) = decoder.decode(&packet) {
+                        let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+                        buf.copy_interleaved_ref(decoded);
+                        samples.extend_from_slice(buf.samples());
+                    }
+                }
+                if retain { cached = Some(decoder); }
+            }
+            samples
+        }
+        let joined = [first, second].concat();
+        let reference = decode(&[&joined], true);
+        let retained = decode(&[first, second], true);
+        let recreated = decode(&[first, second], false);
+        assert_eq!(retained, reference, "HLS audio must match a continuous MP3 stream");
+        assert_ne!(recreated, reference, "Fixture must expose the old decoder reset bug");
     }
 
     #[test]

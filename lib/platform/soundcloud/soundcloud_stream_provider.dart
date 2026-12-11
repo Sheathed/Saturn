@@ -6,6 +6,7 @@ import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../stream_provider.dart';
 import 'soundcloud_api.dart';
+import '../../utils/clear_hls_download.dart';
 
 class SoundCloudStreamProvider extends StreamProvider {
   SoundCloudStreamProvider(this.api, {bool? supportsWidevine, bool? preferHls})
@@ -254,6 +255,28 @@ class SoundCloudStreamProvider extends StreamProvider {
   }
 
   @override
+  Future<StreamResponse> getDownloadStream(Track track, AudioQuality quality) async {
+    // Do not reuse mobile playback's HLS preference or its cached response.
+    final stream = await SoundCloudStreamProvider(
+      api, supportsWidevine: false, preferHls: false,
+    ).getStream(track, quality);
+    if (stream.format != 'HLS') return stream;
+    final mime = stream.meta['mimeType']?.toString().split(';').first;
+    if (mime != 'audio/mpeg' && mime != 'audio/mp3') {
+      throw UnsupportedError('SoundCloud offline playback requires a clear MP3 stream.');
+    }
+    final segments = await resolveClearHlsSegments(Uri.parse(stream.url));
+    return StreamResponse(
+      url: stream.url,
+      format: 'MP3',
+      bitrate: stream.bitrate,
+      requiresFormatProbe: false,
+      requestHeaders: stream.requestHeaders,
+      meta: {'downloadable': true, 'segmentUrls': segments},
+    );
+  }
+
+  @override
   Future<StreamResponse> getStream(Track track, AudioQuality quality) async {
     if (track.id == null) throw ArgumentError('SoundCloud track ID is missing');
     if (isSubscriberPreviewOnly(track)) {
@@ -398,6 +421,7 @@ class SoundCloudStreamProvider extends StreamProvider {
           expiresAt: DateTime.now().add(const Duration(minutes: 2)),
           meta: {
             'protocol': protocol,
+            'mimeType': mimeType,
             'snipped': isSnipped,
             'downloadable': protocol.toLowerCase() == 'progressive',
             if (encrypted) 'drmLicenseUrl': Uri.https(

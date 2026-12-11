@@ -1,3 +1,4 @@
+import '../utils/startup_diagnostics.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../utils/app_config.dart';
@@ -2428,6 +2429,8 @@ class AudioPlayerHandler {
     Logger.root.info('Saturn audio engine initialized!');
   }
 
+  DateTime? _bufferingStartedAt;
+  String? _bufferingItemId;
   bool? _lastOsBuffering;
   bool? _lastOsShuffle;
   AudioServiceRepeatMode? _lastOsRepeatMode;
@@ -2522,6 +2525,25 @@ class AudioPlayerHandler {
           : _player.speed,
       queueIndex: currentIndex,
     );
+
+    final waitingForAudio = nextState.processingState == AudioProcessingState.buffering;
+    if (waitingForAudio && _bufferingStartedAt == null) {
+      _bufferingStartedAt = DateTime.now();
+      _bufferingItemId = mediaItem.value?.id;
+      Logger('PlaybackDiagnostics').info(
+        'Buffering started: provider=${mediaItem.value?.extras?['platformId']} '
+        'track=$_bufferingItemId format=${_player.audioSource?.format} '
+        'source=${_player.audioSource?.uri.scheme} '
+        'bufferedAheadMs=${(_player.bufferedPosition - _player.position).inMilliseconds}',
+      );
+    } else if (!waitingForAudio && _bufferingStartedAt != null) {
+      Logger('PlaybackDiagnostics').info(
+        'Buffering ended: track=$_bufferingItemId '
+        'durationMs=${DateTime.now().difference(_bufferingStartedAt!).inMilliseconds} '
+        'state=${nextState.processingState.name}',
+      );
+      _bufferingStartedAt = null;
+    }
 
     final prev = playbackState.value;
     final stateUnchanged =
@@ -3573,6 +3595,7 @@ class AudioPlayerHandler {
     List<MediaItem> newQueue,
     int index, {
     Duration position = Duration.zero,
+    bool deferSourceResolution = false,
   }) async {
     _queueGeneration++;
     _pendingQueueSources = null;
@@ -3598,7 +3621,11 @@ class AudioPlayerHandler {
     currentIndex = target;
     _rearranging = true;
     try {
-      final sources = await _itemsToSources(currentQueue);
+      final sources = deferSourceResolution
+          ? [for (final item in currentQueue) SaturnAudioSource(
+              uri: Uri(scheme: 'saturn-unresolved', path: item.id), tag: item,
+            )]
+          : await _itemsToSources(currentQueue);
       queue.add(List.unmodifiable(currentQueue));
       _publishMediaItem(currentQueue[target]);
       await _player.setAudioSources(
@@ -3618,7 +3645,7 @@ class AudioPlayerHandler {
     }
     if (requestId != _playRequestId) return;
     _requestedIndex = -1;
-    _onSelectedSourceReady(target);
+    if (!deferSourceResolution) _onSelectedSourceReady(target);
     _updateShuffleIndices();
     _publishMediaItem(currentQueue[target]);
     playbackState.add(playbackState.value.copyWith(queueIndex: target));
@@ -4447,7 +4474,8 @@ class AudioPlayerHandler {
       }
       if (content != null && content.isNotEmpty) {
         Logger.root.info('saved queue file found, loading...');
-        final Map<String, dynamic> json = jsonDecode(content);
+        final queueJson = content;
+        final Map<String, dynamic> json = await runInBackground(() => jsonDecode(queueJson));
         List<MediaItem> savedQueue = (json['queue'] ?? []).map<MediaItem>((mi) {
           var item = MediaItemConverter.mediaItemFromMap(mi);
           final restoredPlatformId =
@@ -4482,7 +4510,9 @@ class AudioPlayerHandler {
             : AudioServiceRepeatMode.none;
         await setRepeatMode(repeatMode);
         //Restore queue & Broadcast
-        await _loadQueueAtIndex(savedQueue, lastIndex, position: lastPos);
+        await StartupDiagnostics.measure('queueRestore', () => _loadQueueAtIndex(
+          savedQueue, lastIndex, position: lastPos, deferSourceResolution: true,
+        ));
         _queueSourceOffset =
             (json['sourceOffset'] as int?) ?? consumedQueueLength;
         if (savedQueue.isNotEmpty &&

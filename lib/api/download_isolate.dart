@@ -1,5 +1,6 @@
 import '../utils/app_config.dart';
 import 'dart:async';
+import '../utils/clear_hls_download.dart';
 import 'package:universal_io/io.dart';
 import 'dart:isolate';
 
@@ -965,7 +966,7 @@ class _DownloadWorker {
       _log('Resolving direct download stream');
       final stream = await platform
           .getStreamProvider()
-          .getStream(metadata.track, quality)
+          .getDownloadStream(metadata.track, quality)
           .timeout(
             const Duration(seconds: 45),
             onTimeout: () => throw TimeoutException(
@@ -1048,11 +1049,17 @@ class _DownloadWorker {
       );
       await tempFile.parent.create(recursive: true);
       _log('Requesting audio bytes');
-      final downloaded = await _download(
-        stream.url,
-        tempFile,
-        requestHeaders: stream.requestHeaders,
-      );
+      final segmentUrls = (stream.meta['segmentUrls'] as List?)?.cast<String>();
+      final downloaded = segmentUrls == null
+          ? await _download(stream.url, tempFile, requestHeaders: stream.requestHeaders)
+          : await downloadClearHlsSegments(
+              segmentUrls, tempFile,
+              requestHeaders: stream.requestHeaders,
+              isCancelled: () => cancelToken.isCancelled,
+              onProgress: (bytes) => _updateProgress(bytes, 0),
+              addCancelListener: cancelToken.onCancel,
+              removeCancelListener: cancelToken.removeListener,
+            );
       if (cancelToken.isCancelled) return;
       if (downloaded == null) {
         await _updateState(DownloadStateDart.ERROR);

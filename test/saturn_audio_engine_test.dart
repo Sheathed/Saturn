@@ -202,6 +202,31 @@ void main() {
   });
 
   group('SaturnPlaylistPlayer', () {
+    test('restored placeholders resolve only the selected track and next deck', () async {
+      final engine = _FakeAudioEngine();
+      final resolved = <String>[];
+      final player = SaturnPlaylistPlayer(
+        engine: engine,
+        sourceResolver: (item) async {
+          resolved.add(item.id);
+          return SaturnAudioSource(uri: Uri.parse('https://example.com/${item.id}.mp3'), tag: item);
+        },
+      );
+      await player.initialize(appTitle: 'test');
+      await player.setAudioSources(List.generate(100, (i) => SaturnAudioSource(
+        uri: Uri(scheme: 'saturn-unresolved', path: '$i'),
+        tag: MediaItem(id: '$i', title: '$i'),
+      )), initialIndex: 17, preload: false);
+      expect(resolved, isEmpty);
+      expect(engine.loadedTrackIds, isEmpty);
+      await player.play();
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.lastTrack!.uri.scheme, 'https');
+      expect(engine.loadedTrackIds, ['17']);
+      expect(resolved, ['17', '18']);
+      await player.dispose();
+    });
+
     test('rapid selections resolve and load only the final track', () async {
       final engine = _FakeAudioEngine();
       final resolvedIds = <String>[];

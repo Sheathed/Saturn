@@ -120,6 +120,11 @@ abstract class StreamProvider {
   /// Called by the shared proxy when an item is prepared and by downloads.
   Future<StreamResponse> getStream(Track track, AudioQuality quality);
 
+  /// Resolve a stream suitable for a standalone offline file. Playback may
+  /// prefer an adaptive format even when a progressive download is available.
+  Future<StreamResponse> getDownloadStream(Track track, AudioQuality quality) =>
+      getStream(track, quality);
+
   /// Optionally resolve a direct CDN stream URL (and optional inline cipher key
   /// or headers) for direct playback in the audio engine. Returning `null`
   /// falls back to [getStream].

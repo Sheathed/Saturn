@@ -218,7 +218,7 @@ impl AudioMixer {
             if st == ProcessingState::Loading || st == ProcessingState::Buffering {
                 if a.failed.try_lock().map(|g| g.is_some()).unwrap_or(false) {
                     st = ProcessingState::Error;
-                } else if a.ready.load(Ordering::Acquire) {
+                } else if a.ready.load(Ordering::Acquire) && !a.is_buffer_empty() {
                     st = ProcessingState::Ready;
                 }
             }
@@ -611,6 +611,32 @@ pub fn equal_power_gains(t: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_does_not_hide_a_decoder_underrun() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hls_mp3_0.mp3");
+        let deck = DecodedDeck::spawn(crate::decoder::TrackSpec {
+            uri: path.to_string(), headers: Vec::new(), blowfish_stripe_key: None,
+            loudness_db: None, initial_position_ms: 0, is_hls: false,
+        }, 44100, false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !deck.eof.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut scratch = [0.0; 4096];
+        deck.cancel();
+        while !deck.is_buffer_empty() {
+            deck.pop_stereo_frames(&mut scratch);
+            std::thread::yield_now();
+        }
+        assert!(deck.ready.load(Ordering::Acquire));
+        deck.eof.store(false, Ordering::Release); // Simulate a stalled network, not EOF.
+        let mut mixer = AudioMixer::new(44100);
+        mixer.deck_a = Some(deck);
+        mixer.processing_state = ProcessingState::Buffering;
+        assert_eq!(mixer.snapshot().processing_state, ProcessingState::Buffering);
+    }
 
     #[test]
     fn equal_power_crossfade_preserves_constant_energy() {

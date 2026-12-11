@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'utils/startup_diagnostics.dart';
 import 'package:universal_io/io.dart';
 import 'dart:ui';
 
@@ -508,6 +509,7 @@ class AppInitializer extends StatefulWidget {
 }
 
 class _AppInitializerState extends State<AppInitializer> {
+  final _startupDiagnostics = StartupDiagnostics();
   late final AppLifecycleListener _lifeCycleListener;
   static const QuickActions _quickActions = QuickActions();
   Future<void>? _initialization;
@@ -517,6 +519,7 @@ class _AppInitializerState extends State<AppInitializer> {
   @override
   void initState() {
     super.initState();
+    _startupDiagnostics.start();
     _lifeCycleListener = AppLifecycleListener(
       onStateChange: _onLifeCycleChanged,
     );
@@ -560,9 +563,9 @@ class _AppInitializerState extends State<AppInitializer> {
       });
     }
 
-    _preloadFavoriteTracksToCache();
-    _initDownloadManager();
-    await _setupServiceLocator();
+    unawaited(StartupDiagnostics.measure('favorites', _preloadFavoriteTracksToCache));
+    unawaited(StartupDiagnostics.measure('downloads', _initDownloadManager));
+    await StartupDiagnostics.measure('audioServices', _setupServiceLocator);
     if (settings.useArtColor) {
       settings.initArtColorListener();
     }
@@ -593,7 +596,7 @@ class _AppInitializerState extends State<AppInitializer> {
     }
   }
 
-  void _preloadFavoriteTracksToCache() async {
+  Future<void> _preloadFavoriteTracksToCache() async {
     try {
       if (PlatformManager.instance.active.capabilities.supportsLibrarySync) {
         cache.activeLibraryTracks =
@@ -611,7 +614,7 @@ class _AppInitializerState extends State<AppInitializer> {
     }
   }
 
-  void _initDownloadManager() async {
+  Future<void> _initDownloadManager() async {
     await downloadManager.init();
     try {
       if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
@@ -928,6 +931,7 @@ class _AppInitializerState extends State<AppInitializer> {
 
   @override
   void dispose() {
+    _startupDiagnostics.stop();
     _urlLinkStream?.cancel();
     if (Platform.isAndroid || Platform.isIOS) {
       PlatformManager.instance.removeListener(_onActivePlatformChanged);

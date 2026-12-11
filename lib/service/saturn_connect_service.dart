@@ -773,8 +773,8 @@ class SaturnConnectService extends ChangeNotifier {
   }) {
     if (!isControllingRemoteDevice || items.isEmpty) return;
     final clampedIndex = index.clamp(0, items.length - 1);
-    final wireItems = items.take(250).map(_mediaItemToWire).toList();
-    final safeIdx = clampedIndex.clamp(0, wireItems.length - 1);
+    final wireItems = items.map(_mediaItemToWire).toList();
+    final safeIdx = clampedIndex;
     final wireSource = _queueSourceToWire(queueSource);
     optimisticRemotePlayback(
       playing: true,
@@ -1202,7 +1202,7 @@ class SaturnConnectService extends ChangeNotifier {
       'queue': {
         'queueRev': _queueRev,
         'currentIndex': idx < 0 ? 0 : idx,
-        'items': items.take(250).map(_mediaItemToWire).toList(),
+        'items': items.map(_mediaItemToWire).toList(),
         if (wireSource != null) 'queueSource': wireSource,
       },
     });

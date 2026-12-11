@@ -230,6 +230,11 @@ class SaturnConnectService extends ChangeNotifier {
   DateTime? _optimisticHoldUntil;
   final List<({Map<String, dynamic> payload, DateTime queuedAt})>
       _pendingRemoteCommands = [];
+  String? _lastPushedSettingsJson;
+  String? _lastPushedHistoryHeadKey;
+  int _lastPushedHistoryLen = 0;
+  final Set<String> _dirtyPlaylistIds = {};
+  final Set<String> _deletedPlaylistIds = {};
   String? _lastError;
 
   List<ConnectDeviceInfo> _devices = const [];
@@ -1751,32 +1756,54 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   /// Called when local listening history changes so Saturn Connect pushes
-  /// history updates live across devices.
+  /// only newly added history entries live across devices.
   void notifyLocalHistoryChanged() {
     if (!isSignedIn ||
         !settings.connectSyncHistory ||
         _applyingRemoteHistory) {
       return;
     }
+    if (cache.history.isEmpty) return;
+    final head = cache.history.last;
+    final headKey = '${head.platformId}:${head.id}';
+    if (headKey == _lastPushedHistoryHeadKey &&
+        cache.history.length == _lastPushedHistoryLen) {
+      return;
+    }
     _historyPushDebounce?.cancel();
     _historyPushDebounce = Timer(
       const Duration(milliseconds: 1500),
-      () => unawaited(_pushHistory()),
+      () => unawaited(_pushHistory(deltaOnly: true)),
     );
   }
 
-  /// Called when local/offline playlists are created, edited, or deleted so
-  /// Saturn Connect pushes playlist changes live across devices.
-  void notifyLocalPlaylistsChanged() {
+  /// Called when a local/offline playlist is created, edited, or deleted so
+  /// Saturn Connect pushes only the changed playlist live across devices.
+  void notifyLocalPlaylistsChanged({
+    String? playlistId,
+    bool deleted = false,
+  }) {
     if (!isSignedIn ||
         !settings.connectSyncPlaylists ||
         _applyingRemotePlaylists) {
       return;
     }
+    if (playlistId != null && playlistId.isNotEmpty) {
+      final cleanId = playlistId.startsWith('local_')
+          ? playlistId.substring(6)
+          : playlistId;
+      if (deleted) {
+        _dirtyPlaylistIds.remove(cleanId);
+        _deletedPlaylistIds.add(cleanId);
+      } else {
+        _deletedPlaylistIds.remove(cleanId);
+        _dirtyPlaylistIds.add(cleanId);
+      }
+    }
     _playlistsPushDebounce?.cancel();
     _playlistsPushDebounce = Timer(
       const Duration(milliseconds: 1500),
-      () => unawaited(_pushPlaylists()),
+      () => unawaited(_pushPlaylists(deltaOnly: true)),
     );
   }
 
@@ -1827,16 +1854,20 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _pushSettings() async {
+    final portable = _extractPortableSettings();
+    final encodedData = jsonEncode(portable);
+    if (encodedData == _lastPushedSettingsJson) return;
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
     final res = await http.put(
       Uri.parse('$base/api/connect/sync/settings'),
       headers: _authHeaders(),
       body: jsonEncode({
         'rev': _settingsRev,
-        'data': _extractPortableSettings(),
+        'data': portable,
       }),
     );
     if (res.statusCode == 200) {
+      _lastPushedSettingsJson = encodedData;
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
     }
@@ -1946,9 +1977,21 @@ class SaturnConnectService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _pushHistory() async {
+  Future<void> _pushHistory({bool deltaOnly = false}) async {
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
-    final recent = cache.history.reversed.take(100).toList();
+    if (cache.history.isEmpty) return;
+    final List<Track> recent;
+    if (deltaOnly && _lastPushedHistoryHeadKey != null) {
+      final collected = <Track>[];
+      for (final t in cache.history.reversed) {
+        if ('${t.platformId}:${t.id}' == _lastPushedHistoryHeadKey) break;
+        collected.add(t);
+        if (collected.length >= 20) break;
+      }
+      recent = collected;
+    } else {
+      recent = cache.history.reversed.take(100).toList();
+    }
     if (recent.isEmpty) return;
 
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -1970,11 +2013,16 @@ class SaturnConnectService extends ChangeNotifier {
     }
     if (entries.isEmpty) return;
 
-    await http.post(
+    final res = await http.post(
       Uri.parse('$base/api/connect/sync/history'),
       headers: _authHeaders(),
       body: jsonEncode({'entries': entries}),
     );
+    if (res.statusCode == 200) {
+      final head = cache.history.last;
+      _lastPushedHistoryHeadKey = '${head.platformId}:${head.id}';
+      _lastPushedHistoryLen = cache.history.length;
+    }
   }
 
   Future<void> _pullHistory() async {
@@ -2025,16 +2073,41 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
-  Future<void> _pushPlaylists() async {
+  Future<void> _pushPlaylists({bool deltaOnly = false}) async {
     if (kIsWeb) return;
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
+
+    // Send tombstones for any deleted local playlists first.
+    if (_deletedPlaylistIds.isNotEmpty) {
+      final toDelete = List<String>.from(_deletedPlaylistIds);
+      _deletedPlaylistIds.clear();
+      for (final cleanId in toDelete) {
+        try {
+          await http.delete(
+            Uri.parse('$base/api/connect/sync/playlists/${Uri.encodeComponent('local:$cleanId')}'),
+            headers: _authHeaders(),
+          );
+        } catch (e) {
+          _log.fine('Failed to tombstone deleted playlist $cleanId: $e');
+        }
+      }
+    }
+
     final payload = <Map<String, dynamic>>[];
 
-    // 1. All local playlists (including those marked offline)
+    // 1. Local playlists (only dirty ones on live delta push, or all on full sync)
     try {
+      final dirtyFilter = deltaOnly && _dirtyPlaylistIds.isNotEmpty
+          ? Set<String>.from(_dirtyPlaylistIds)
+          : null;
+      _dirtyPlaylistIds.clear();
+      if (deltaOnly && dirtyFilter == null) {
+        return;
+      }
       final localPlaylists =
           await downloadManager.localPlaylistManager.getAllPlaylists();
       for (final lp in localPlaylists) {
+        if (dirtyFilter != null && !dirtyFilter.contains(lp.id)) continue;
         final tracks = <Map<String, dynamic>>[];
         for (final storedId in lp.trackIds) {
           final ref = LocalPlaylistTrackReference.parse(storedId);

@@ -88,12 +88,15 @@ class PlayerBarState extends State<PlayerBar> {
     // just to apply a sigma-20 Gaussian blur).
     if (settings.blurPlayerBackground) {
       setState(() {
-        _blurImage = ResizeImage(imageProviderForSource(source), width: 256);
+        _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
       });
       // _bgGradient is only rendered when !settings.blurPlayerBackground, so
       // skip expensive PaletteGeneratorMaster quantization here.
       return;
     }
+
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted || requestId != _paletteRequestId) return;
 
     // Generate a color palette from the image
     final palette = await imagesDatabase.getPaletteGenerator(source);

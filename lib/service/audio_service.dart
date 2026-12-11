@@ -635,9 +635,9 @@ class AudioPlayerHandler {
     int generation,
   ) async {
     try {
-      // Debounce rapid multi-track queue jumps so we don't PNG-encode skipped
+      // Debounce rapid multi-track queue jumps so we don't decode/crop skipped
       // intermediate covers on the UI isolate.
-      await Future<void>.delayed(const Duration(milliseconds: 180));
+      await Future<void>.delayed(const Duration(milliseconds: 450));
       if (generation != _publishedMediaGeneration) return;
       final sourceUri = item.artUri!;
       final cacheKey = sourceUri.toString();
@@ -650,6 +650,7 @@ class AudioPlayerHandler {
         _croppedArtworkUris.remove(_croppedArtworkUris.keys.first);
       }
       if (generation != _publishedMediaGeneration) return;
+      if (croppedUri == sourceUri) return;
       // audio_service publishes this item both to native media controls and
       // to Saturn's own player UI. Keep the source URI in extras so the app
       // can continue showing the original artwork while the platform receives
@@ -704,12 +705,15 @@ class AudioPlayerHandler {
     try {
       final descriptor = await ui.ImageDescriptor.encoded(encodedImage);
       try {
-        // Decode with the shorter edge at 512px while letting the other edge
-        // follow the original aspect ratio. This preserves enough pixels for
-        // the square crop without stretching the source.
+        // Already square (standard album art) — skip GPU readback & PNG encode.
+        if ((descriptor.width - descriptor.height).abs() <= 2) {
+          return sourceUri;
+        }
+        // Decode with the shorter edge at 256px while letting the other edge
+        // follow the original aspect ratio.
         final codec = await descriptor.instantiateCodec(
-          targetWidth: descriptor.width <= descriptor.height ? 512 : null,
-          targetHeight: descriptor.height < descriptor.width ? 512 : null,
+          targetWidth: descriptor.width <= descriptor.height ? 256 : null,
+          targetHeight: descriptor.height < descriptor.width ? 256 : null,
         );
         try {
           final frame = await codec.getNextFrame();

@@ -954,10 +954,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _lastPaletteSource = source;
     final requestId = ++_paletteRequestId;
 
-    //BG Image (downscale to 256px before blurring to avoid full-res raster stalls)
+    //BG Image (downscale to 128px before blurring to avoid full-res raster stalls)
     if (settings.blurPlayerBackground) {
       setState(() {
-        _blurImage = ResizeImage(imageProviderForSource(source), width: 256);
+        _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
       });
       // When blurred artwork is used on desktop, the palette is only ever used
       // for mobile system-bar styling; skip CPU palette quantization on desktop.
@@ -968,6 +968,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
     }
+
+    // Debounce GPU palette readback during rapid skips.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted || requestId != _paletteRequestId) return;
 
     final palette = await imagesDatabase.getPaletteGenerator(source);
     if (!mounted || requestId != _paletteRequestId) return;

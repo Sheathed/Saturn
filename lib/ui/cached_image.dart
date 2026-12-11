@@ -25,7 +25,7 @@ ImageProvider<Object> imageProviderForSource(String source) {
 }
 
 class ImagesDatabase {
-  static const _paletteSize = Size(64, 64);
+  static const _paletteSize = Size(24, 24);
   final Map<String, Future<PaletteGeneratorMaster>> _paletteRequests = {};
   /*
   !!! Using the wrappers so i don't have to rewrite most of the code, because of migration to cached network image

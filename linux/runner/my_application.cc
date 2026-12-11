@@ -170,15 +170,30 @@ struct WaylandOverlayReparentData {
   gint height;
 };
 
+static gboolean is_window_minimized(GtkWindow* window) {
+  GdkWindow* gdk_win = gtk_widget_get_window(GTK_WIDGET(window));
+  if (gdk_win == nullptr) return TRUE;
+  GdkWindowState state = gdk_window_get_state(gdk_win);
+  return (state & (GDK_WINDOW_STATE_ICONIFIED | GDK_WINDOW_STATE_WITHDRAWN)) !=
+         0;
+}
+
 static void position_wayland_webview_popup(GtkWindow* popup,
                                            GtkWidget* child) {
   if (!GTK_IS_WINDOW(popup) || !GTK_IS_WIDGET(child)) {
     return;
   }
+  GtkWindow* main_window = gtk_window_get_transient_for(popup);
+  if (main_window != nullptr &&
+      (!gtk_widget_get_mapped(GTK_WIDGET(main_window)) ||
+       is_window_minimized(main_window))) {
+    gtk_widget_hide(GTK_WIDGET(popup));
+    return;
+  }
   gint w = 0;
   gint h = 0;
   gtk_widget_get_size_request(child, &w, &h);
-  if (w < 64 || h < 64) {
+  if (w < 64 || h < 64 || !gtk_widget_get_visible(child)) {
     gtk_widget_hide(GTK_WIDGET(popup));
     return;
   }
@@ -189,15 +204,16 @@ static void position_wayland_webview_popup(GtkWindow* popup,
   gtk_widget_realize(GTK_WIDGET(popup));
   GdkWindow* gdk_popup = gtk_widget_get_window(GTK_WIDGET(popup));
   if (gdk_popup != nullptr) {
+    // Re-anchor with move_to_rect before showing so Wayland xdg_positioner
+    // places the popup at the exact (x, y) inside the main window.
+    if (gtk_widget_get_visible(GTK_WIDGET(popup))) {
+      gtk_widget_hide(GTK_WIDGET(popup));
+    }
     GdkRectangle anchor = {x, y, 1, 1};
     gdk_window_move_to_rect(gdk_popup, &anchor, GDK_GRAVITY_NORTH_WEST,
                             GDK_GRAVITY_NORTH_WEST, GDK_ANCHOR_SLIDE, 0, 0);
   }
-  if (gtk_widget_get_visible(child)) {
-    gtk_widget_show(GTK_WIDGET(popup));
-  } else {
-    gtk_widget_hide(GTK_WIDGET(popup));
-  }
+  gtk_widget_show(GTK_WIDGET(popup));
 }
 
 static void sync_wayland_webview_popup_visibility(GtkWidget* child,
@@ -209,6 +225,30 @@ static void sync_wayland_webview_popup_visibility(GtkWidget* child,
     position_wayland_webview_popup(popup, child);
   } else {
     gtk_widget_hide(GTK_WIDGET(popup));
+  }
+}
+
+static gboolean wayland_main_window_state_cb(GtkWidget* main_window,
+                                             GdkEventWindowState* event,
+                                             gpointer user_data) {
+  (void)main_window;
+  GtkWindow* popup = GTK_WINDOW(user_data);
+  if (!GTK_IS_WINDOW(popup)) return FALSE;
+  GtkWidget* child = gtk_bin_get_child(GTK_BIN(popup));
+  if ((event->new_window_state &
+       (GDK_WINDOW_STATE_ICONIFIED | GDK_WINDOW_STATE_WITHDRAWN)) != 0) {
+    gtk_widget_hide(GTK_WIDGET(popup));
+  } else if (child != nullptr && gtk_widget_get_visible(child)) {
+    position_wayland_webview_popup(popup, child);
+  }
+  return FALSE;
+}
+
+static void wayland_main_window_unmap_cb(GtkWidget* main_window,
+                                         gpointer user_data) {
+  (void)main_window;
+  if (GTK_IS_WIDGET(user_data)) {
+    gtk_widget_hide(GTK_WIDGET(user_data));
   }
 }
 
@@ -233,7 +273,11 @@ static void wayland_webview_child_hide_cb(GtkWidget* child, gpointer user_data) 
 static void wayland_webview_child_destroy_cb(GtkWidget* child,
                                              gpointer user_data) {
   (void)child;
-  if (GTK_IS_WIDGET(user_data)) {
+  if (GTK_IS_WINDOW(user_data)) {
+    GtkWindow* main_window = gtk_window_get_transient_for(GTK_WINDOW(user_data));
+    if (main_window != nullptr) {
+      g_signal_handlers_disconnect_by_data(main_window, user_data);
+    }
     gtk_widget_destroy(GTK_WIDGET(user_data));
   }
 }
@@ -252,35 +296,30 @@ static gboolean wayland_reparent_overlay_child_idle(gpointer user_data) {
   if (GTK_IS_CONTAINER(data->overlay) && GTK_IS_WIDGET(data->child) &&
       GTK_IS_WINDOW(data->main_window) &&
       gtk_widget_get_parent(data->child) == data->overlay) {
-    GtkAllocation alloc;
-    gtk_widget_get_allocation(data->child, &alloc);
-    if (alloc.width < 64 || alloc.height < 64) {
-      g_object_set_data(G_OBJECT(data->child), "saturn-wayland-hosted",
-                        nullptr);
-      g_object_unref(data->overlay);
-      g_object_unref(data->child);
-      g_object_unref(data->main_window);
-      delete data;
-      return G_SOURCE_REMOVE;
-    }
     // Use a borderless GTK_WINDOW_POPUP anchored via gdk_window_move_to_rect
     // to the exact Flutter widget rectangle so the WebView sits inline inside
     // the Flutter dialog above FlViewRendererSubsurface on Wayland.
     GtkWidget* popup = gtk_window_new(GTK_WINDOW_POPUP);
     gtk_window_set_transient_for(GTK_WINDOW(popup), data->main_window);
+    gtk_window_set_attached_to(GTK_WINDOW(popup),
+                               GTK_WIDGET(data->main_window));
     gtk_window_set_decorated(GTK_WINDOW(popup), FALSE);
     gtk_window_set_accept_focus(GTK_WINDOW(popup), TRUE);
     gtk_window_set_resizable(GTK_WINDOW(popup), FALSE);
     g_object_set_data(G_OBJECT(popup), "saturn-rect-x",
-                      GINT_TO_POINTER(alloc.x));
+                      GINT_TO_POINTER(data->x));
     g_object_set_data(G_OBJECT(popup), "saturn-rect-y",
-                      GINT_TO_POINTER(alloc.y));
+                      GINT_TO_POINTER(data->y));
 
     g_object_ref(data->child);
     gtk_container_remove(GTK_CONTAINER(data->overlay), data->child);
     gtk_container_add(GTK_CONTAINER(popup), data->child);
     g_object_unref(data->child);
 
+    g_signal_connect(data->main_window, "window-state-event",
+                     G_CALLBACK(wayland_main_window_state_cb), popup);
+    g_signal_connect(data->main_window, "unmap",
+                     G_CALLBACK(wayland_main_window_unmap_cb), popup);
     g_signal_connect(data->child, "show",
                      G_CALLBACK(wayland_webview_child_show_cb), popup);
     g_signal_connect(data->child, "notify::width-request",
@@ -303,29 +342,60 @@ static gboolean wayland_reparent_overlay_child_idle(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
+static void wayland_child_size_allocate_cb(GtkWidget* child,
+                                           GtkAllocation* allocation,
+                                           gpointer user_data) {
+  GtkWindow* main_window = GTK_WINDOW(user_data);
+  if (allocation == nullptr || allocation->width < 64 ||
+      allocation->height < 64) {
+    return;
+  }
+  GtkWidget* parent = gtk_widget_get_parent(child);
+  if (parent == nullptr || !GTK_IS_OVERLAY(parent)) {
+    return;
+  }
+  if (g_object_get_data(G_OBJECT(child), "saturn-wayland-reparented") !=
+      nullptr) {
+    return;
+  }
+  g_object_set_data(G_OBJECT(child), "saturn-wayland-reparented",
+                    GINT_TO_POINTER(1));
+  g_signal_handlers_disconnect_by_func(
+      child, reinterpret_cast<gpointer>(wayland_child_size_allocate_cb),
+      user_data);
+
+  // Convert child allocation in overlay coordinates to main_window coordinates.
+  gint wx = allocation->x;
+  gint wy = allocation->y;
+  gtk_widget_translate_coordinates(parent, GTK_WIDGET(main_window),
+                                   allocation->x, allocation->y, &wx, &wy);
+  auto* data = new WaylandOverlayReparentData{
+      GTK_WIDGET(g_object_ref(parent)),
+      GTK_WIDGET(g_object_ref(child)),
+      GTK_WINDOW(g_object_ref(main_window)),
+      wx,
+      wy,
+      allocation->width,
+      allocation->height,
+  };
+  g_idle_add(wayland_reparent_overlay_child_idle, data);
+}
+
 static gboolean wayland_overlay_get_child_position_cb(
     GtkOverlay* overlay,
     GtkWidget* child,
     GtkAllocation* allocation,
     gpointer user_data) {
+  (void)overlay;
   (void)allocation;
-  GtkWindow* main_window = GTK_WINDOW(user_data);
   if (FL_IS_VIEW(child) ||
-      g_object_get_data(G_OBJECT(child), "saturn-wayland-hosted") != nullptr) {
+      g_object_get_data(G_OBJECT(child), "saturn-wayland-hooked") != nullptr) {
     return FALSE;
   }
-  g_object_set_data(G_OBJECT(child), "saturn-wayland-hosted",
+  g_object_set_data(G_OBJECT(child), "saturn-wayland-hooked",
                     GINT_TO_POINTER(1));
-  auto* data = new WaylandOverlayReparentData{
-      GTK_WIDGET(g_object_ref(overlay)),
-      GTK_WIDGET(g_object_ref(child)),
-      GTK_WINDOW(g_object_ref(main_window)),
-      0,
-      0,
-      0,
-      0,
-  };
-  g_idle_add(wayland_reparent_overlay_child_idle, data);
+  g_signal_connect(child, "size-allocate",
+                   G_CALLBACK(wayland_child_size_allocate_cb), user_data);
   return FALSE;
 }
 #endif

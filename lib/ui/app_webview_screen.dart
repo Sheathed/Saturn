@@ -1,10 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:universal_io/io.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
 import '../translations.i18n.dart';
+
+const _linuxWebViewChannel = MethodChannel('s.s.saturn/webview_proxy');
+
+bool get _isLinuxWayland =>
+    !kIsWeb &&
+    Platform.isLinux &&
+    (Platform.environment['WAYLAND_DISPLAY']?.isNotEmpty ?? false) &&
+    Platform.environment['GDK_BACKEND'] != 'x11';
 
 /// Opens a WebView either inside its own screen on mobile (Android/iOS)
 /// or inside a centered Dialog on desktop platforms (Linux/Windows/macOS).
@@ -29,6 +40,17 @@ Future<T?> openAppWebView<T>({
 
   final webViewWidget = child ?? WebViewWidget(controller: controller!);
   final isDesktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+
+  if (_isLinuxWayland) {
+    return showDialog<T>(
+      context: context,
+      barrierDismissible: barrierDismissible,
+      builder: (dialogContext) => _WaylandWebViewHostDialog(
+        serviceName: serviceName,
+        child: webViewWidget,
+      ),
+    );
+  }
 
   if (isDesktop) {
     return showDialog<T>(
@@ -174,6 +196,67 @@ class AppWebViewDialog extends StatelessWidget {
             bottomNavigationBar: bottomBar,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// On Linux Wayland, the native WebKitGTK WebView is hosted in a modal
+/// transient GtkWindow so Flutter's wl_subsurface cannot obscure it. Keep a
+/// transparent host box mounted so webview_all_linux sizes and owns the
+/// WebView lifecycle without showing a duplicate empty dialog behind it.
+class _WaylandWebViewHostDialog extends StatefulWidget {
+  const _WaylandWebViewHostDialog({
+    required this.serviceName,
+    required this.child,
+  });
+
+  final String serviceName;
+  final Widget child;
+
+  @override
+  State<_WaylandWebViewHostDialog> createState() =>
+      _WaylandWebViewHostDialogState();
+}
+
+class _WaylandWebViewHostDialogState extends State<_WaylandWebViewHostDialog> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      _linuxWebViewChannel
+          .invokeMethod('setWaylandWebViewTitle', {'title': widget.serviceName})
+          .catchError((_) {}),
+    );
+    _linuxWebViewChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onWaylandWebViewClosed' && mounted) {
+        Navigator.of(context).maybePop();
+      }
+      return null;
+    });
+  }
+
+  @override
+  void dispose() {
+    _linuxWebViewChannel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final width = (size.width * 0.80).clamp(480.0, 860.0).toDouble();
+    final height = (size.height * 0.82).clamp(480.0, 680.0).toDouble();
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: EdgeInsets.zero,
+      child: Opacity(
+        opacity: 0.0,
+        child: SizedBox(width: width, height: height, child: widget.child),
       ),
     );
   }

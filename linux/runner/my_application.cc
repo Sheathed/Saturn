@@ -19,12 +19,36 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+static FlMethodChannel* g_webview_proxy_channel = nullptr;
+static gchar* g_wayland_webview_title = nullptr;
+static GtkWindow* g_active_wayland_popup = nullptr;
+
 static void webview_proxy_method_call_cb(FlMethodChannel* channel,
                                          FlMethodCall* call,
                                          gpointer user_data) {
   (void)channel;
   (void)user_data;
-  if (g_strcmp0(fl_method_call_get_name(call), "configure") != 0) {
+  const gchar* method = fl_method_call_get_name(call);
+  if (g_strcmp0(method, "setWaylandWebViewTitle") == 0) {
+    FlValue* args = fl_method_call_get_args(call);
+    FlValue* title_val = fl_value_lookup_string(args, "title");
+    const gchar* title = title_val != nullptr &&
+        fl_value_get_type(title_val) == FL_VALUE_TYPE_STRING
+        ? fl_value_get_string(title_val) : nullptr;
+    g_clear_pointer(&g_wayland_webview_title, g_free);
+    if (title != nullptr && title[0] != '\0') {
+      g_wayland_webview_title = g_strdup(title);
+      if (g_active_wayland_popup != nullptr &&
+          GTK_IS_WINDOW(g_active_wayland_popup)) {
+        gtk_window_set_title(g_active_wayland_popup, g_wayland_webview_title);
+      }
+    }
+    g_autoptr(FlMethodResponse) response =
+        FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+    fl_method_call_respond(call, response, nullptr);
+    return;
+  }
+  if (g_strcmp0(method, "configure") != 0) {
     g_autoptr(FlMethodResponse) response =
         FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
     fl_method_call_respond(call, response, nullptr);
@@ -207,6 +231,9 @@ static void wayland_webview_child_destroy_cb(GtkWidget* child,
                                              gpointer user_data) {
   (void)child;
   if (GTK_IS_WIDGET(user_data)) {
+    if (g_active_wayland_popup == GTK_WINDOW(user_data)) {
+      g_active_wayland_popup = nullptr;
+    }
     gtk_widget_destroy(GTK_WIDGET(user_data));
   }
 }
@@ -217,6 +244,11 @@ static gboolean wayland_webview_popup_delete_cb(GtkWidget* popup,
   (void)event;
   (void)user_data;
   gtk_widget_hide(popup);
+  if (g_webview_proxy_channel != nullptr) {
+    fl_method_channel_invoke_method(g_webview_proxy_channel,
+                                    "onWaylandWebViewClosed", nullptr, nullptr,
+                                    nullptr, nullptr);
+  }
   return TRUE;
 }
 
@@ -227,9 +259,14 @@ static gboolean wayland_reparent_overlay_child_idle(gpointer user_data) {
       gtk_widget_get_parent(data->child) == data->overlay) {
     GtkWidget* popup = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_transient_for(GTK_WINDOW(popup), data->main_window);
+    gtk_window_set_modal(GTK_WINDOW(popup), TRUE);
     gtk_window_set_position(GTK_WINDOW(popup), GTK_WIN_POS_CENTER_ON_PARENT);
-    gtk_window_set_title(GTK_WINDOW(popup), WINDOW_TITLE);
+    gtk_window_set_title(
+        GTK_WINDOW(popup),
+        g_wayland_webview_title != nullptr ? g_wayland_webview_title
+                                           : WINDOW_TITLE);
     gtk_window_set_default_size(GTK_WINDOW(popup), 820, 640);
+    g_active_wayland_popup = GTK_WINDOW(popup);
 
     g_object_ref(data->child);
     gtk_container_remove(GTK_CONTAINER(data->overlay), data->child);
@@ -398,6 +435,7 @@ static void my_application_activate(GApplication* application) {
       "s.s.saturn/webview_proxy", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       proxy_channel, webview_proxy_method_call_cb, nullptr, nullptr);
+  g_webview_proxy_channel = proxy_channel;
   g_object_set_data_full(G_OBJECT(view), "saturn-webview-proxy-channel",
                          g_steal_pointer(&proxy_channel),
                          reinterpret_cast<GDestroyNotify>(g_object_unref));

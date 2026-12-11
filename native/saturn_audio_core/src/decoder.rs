@@ -669,7 +669,14 @@ fn decode_hls_playlist(
 
     let mut resampler = LinearStereoResampler::new();
     let mut mp3_decoder: Option<Box<dyn Decoder>> = None;
-    for seg_url in segments {
+    let seek_ms = spec.initial_position_ms;
+    let target_segment = segments.iter().position(|s|
+        s.start_ms.saturating_add(s.duration_ms) > seek_ms
+    ).unwrap_or(segments.len().saturating_sub(1));
+    // Decode the previous segment for MP3 reservoir warmup, but do not emit it.
+    let start_segment = if seek_ms > 0 { target_segment.saturating_sub(1) } else { 0 };
+    for segment in segments.into_iter().skip(start_segment) {
+        let seg_url = segment.url;
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -719,6 +726,7 @@ fn decode_hls_playlist(
         let keep_mp3_state = track.codec_params.codec == CODEC_TYPE_MP3;
 
         let mut sample_buf: Option<SampleBuffer<f32>> = None;
+        let mut segment_output_frames = 0_u64;
         while !cancel.load(Ordering::Acquire) {
             let packet = match format.next_packet() {
                 Ok(p) => p,
@@ -743,6 +751,12 @@ fn decode_hls_playlist(
             buf.copy_interleaved_ref(decoded);
             let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
             let stereo_out = resampler.process(buf.samples(), channels, pkt_sr, out_sr);
+            let output_frames = (stereo_out.len() / 2) as u64;
+            let seek_frames = seek_ms.saturating_sub(segment.start_ms) * out_sr as u64 / 1000;
+            let trim_frames = seek_frames.saturating_sub(segment_output_frames).min(output_frames);
+            segment_output_frames += output_frames;
+            let samples = &stereo_out[(trim_frames * 2) as usize..];
+            if samples.is_empty() { continue; }
 
             let (lock, cvar) = &**buffer;
             let mut guard = lock.lock().unwrap();
@@ -751,8 +765,12 @@ fn decode_hls_playlist(
                 guard = g;
             }
             guard.pcm_sample_rate = out_sr;
-            guard.samples.extend(stereo_out.iter().copied());
-            guard.decoded_frames += (stereo_out.len() / 2) as u64;
+            if !ready_out.load(Ordering::Acquire) {
+                guard.front_frame = seek_ms * out_sr as u64 / 1000;
+                guard.decoded_frames = guard.front_frame;
+            }
+            guard.samples.extend(samples.iter().copied());
+            guard.decoded_frames += (samples.len() / 2) as u64;
             buffered_ms_out.store(
                 (guard.decoded_frames * 1000) / out_sr.max(8000) as u64,
                 Ordering::Relaxed,
@@ -967,12 +985,18 @@ fn fetch_bytes(agent: &ureq::Agent, url: &str, headers: &[(String, String)]) -> 
     Ok(buf)
 }
 
+struct HlsSegment {
+    url: String,
+    start_ms: u64,
+    duration_ms: u64,
+}
+
 fn parse_m3u8_segments(
     agent: &ureq::Agent,
     base_url: &str,
     text: &str,
     headers: &[(String, String)],
-) -> Result<(Vec<String>, Option<String>, u64), String> {
+) -> Result<(Vec<HlsSegment>, Option<String>, u64), String> {
     // Handle master playlist by selecting the first variant stream
     if text.contains("#EXT-X-STREAM-INF") {
         for line in text.lines() {
@@ -988,6 +1012,7 @@ fn parse_m3u8_segments(
     let mut segments = Vec::new();
     let mut init_segment = None;
     let mut total_secs = 0.0_f64;
+    let mut segment_secs = 0.0_f64;
 
     for line in text.lines() {
         let trimmed = line.trim();
@@ -997,7 +1022,7 @@ fn parse_m3u8_segments(
         if let Some(rest) = trimmed.strip_prefix("#EXTINF:") {
             if let Some(num) = rest.split(',').next() {
                 if let Ok(sec) = num.trim().parse::<f64>() {
-                    total_secs += sec;
+                    segment_secs = sec.max(0.0);
                 }
             }
         } else if trimmed.starts_with("#EXT-X-MAP:") {
@@ -1008,7 +1033,13 @@ fn parse_m3u8_segments(
                 }
             }
         } else if !trimmed.starts_with('#') {
-            segments.push(resolve_relative_url(base_url, trimmed));
+            segments.push(HlsSegment {
+                url: resolve_relative_url(base_url, trimmed),
+                start_ms: (total_secs * 1000.0) as u64,
+                duration_ms: (segment_secs * 1000.0) as u64,
+            });
+            total_secs += segment_secs;
+            segment_secs = 0.0;
         }
     }
 
@@ -1688,6 +1719,44 @@ mod tests {
             data.extend_from_slice(&buf[..n]);
         }
         String::from_utf8_lossy(&data).to_string()
+    }
+
+    #[test]
+    fn hls_initial_position_skips_old_segments_and_trims_the_target() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let mut requested = Vec::new();
+            for _ in 0..4 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let headers = read_http_headers(&mut socket);
+                let path = headers.split_whitespace().nth(1).unwrap().to_string();
+                let body = if path == "/playlist.m3u8" {
+                    b"#EXTM3U\n#EXTINF:0.5,\nseg0.mp3\n#EXTINF:0.5,\nseg1.mp3\n#EXTINF:0.5,\nseg2.mp3\n#EXTINF:0.5,\nseg3.mp3\n#EXT-X-ENDLIST\n".as_slice()
+                } else {
+                    include_bytes!("../tests/fixtures/hls_mp3_1.mp3").as_slice()
+                };
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                socket.write_all(body).unwrap();
+                requested.push(path);
+            }
+            requested
+        });
+        let deck = DecodedDeck::spawn(TrackSpec {
+            uri: format!("{base}/playlist.m3u8"), headers: vec![], blowfish_stripe_key: None,
+            loudness_db: None, initial_position_ms: 1250, is_hls: true,
+        }, 44100, false);
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !deck.eof.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < deadline, "HLS seek did not finish decoding");
+            assert!(deck.failed.lock().unwrap().is_none());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(deck.position_ms(), 1250);
+        assert!(deck.ready.load(Ordering::Acquire));
+        let buffered = deck.buffered_ms.load(Ordering::Relaxed);
+        assert!(buffered > 1800 && buffered < 2100, "Unexpected buffered end: {buffered}");
+        assert_eq!(worker.join().unwrap(), ["/playlist.m3u8", "/seg1.mp3", "/seg2.mp3", "/seg3.mp3"]);
     }
 
     #[test]

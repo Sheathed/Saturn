@@ -7,6 +7,7 @@ import 'package:saturn/service/audio_engine/saturn_audio_core_ffi.dart';
 import 'package:saturn/service/audio_engine/saturn_audio_engine.dart';
 import 'package:saturn/service/audio_engine/saturn_playlist_player.dart';
 import 'package:saturn/service/saturn_audio_models.dart';
+import 'package:saturn/platform/stream_provider.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
 import 'package:saturn/utils/rpc_service.dart';
 
@@ -205,6 +206,54 @@ void main() {
   });
 
   group('SaturnPlaylistPlayer', () {
+    test('a transferred position is installed with the source load', () async {
+      final engine = _FakeAudioEngine();
+      final resolving = Completer<SaturnAudioSource?>();
+      final player = SaturnPlaylistPlayer(engine: engine, sourceResolver: (_) => resolving.future);
+      await player.initialize(appTitle: 'test');
+      final source = SaturnAudioSource(uri: Uri.parse('https://example.com/song.mp3'),
+        tag: const MediaItem(id: '1', title: 'One'));
+      final load = player.setAudioSources([source], initialPosition: const Duration(seconds: 65));
+      await player.play();
+      resolving.complete(source);
+      await load;
+      expect(engine.position, const Duration(seconds: 65));
+      expect(engine.lastAutoPlay, isTrue);
+      await player.dispose();
+    });
+
+    test('DRM HLS retains the native player seek path', () async {
+      final engine = _FakeAudioEngine();
+      final player = SaturnPlaylistPlayer(engine: engine);
+      await player.initialize(appTitle: 'test');
+      await player.setAudioSources([SaturnAudioSource(
+        uri: Uri.parse('https://example.com/protected.m3u8'), format: 'HLS',
+        drm: const StreamDrmConfiguration(licenseUrl: 'https://example.com/license'),
+        tag: const MediaItem(id: 'drm', title: 'DRM'),
+      )]);
+      await player.play();
+      await player.seek(const Duration(seconds: 40));
+      expect(engine.loadedTrackIds, ['drm']);
+      expect(engine.position, const Duration(seconds: 40));
+      await player.dispose();
+    });
+
+    test('seeking clear HLS reopens the source at the requested offset', () async {
+      final engine = _FakeAudioEngine();
+      final player = SaturnPlaylistPlayer(engine: engine);
+      await player.initialize(appTitle: 'test');
+      await player.setAudioSources([SaturnAudioSource(
+        uri: Uri.parse('https://example.com/playlist.m3u8'), format: 'HLS',
+        tag: const MediaItem(id: 'hls', title: 'HLS'),
+      )]);
+      await player.play();
+      await player.seek(const Duration(seconds: 40));
+      expect(engine.loadedTrackIds, ['hls', 'hls']);
+      expect(engine.position, const Duration(seconds: 40));
+      expect(engine.lastAutoPlay, isTrue);
+      await player.dispose();
+    });
+
     test('restored placeholders resolve only the selected track and next deck', () async {
       final engine = _FakeAudioEngine();
       final resolved = <String>[];

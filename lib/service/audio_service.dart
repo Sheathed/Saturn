@@ -3670,6 +3670,7 @@ class AudioPlayerHandler {
     int index, {
     int? sourceItemsConsumed,
     bool fromConnect = false,
+    Duration? position,
   }) async {
     if (newQueue.isEmpty || index < 0 || index >= newQueue.length) return;
     final connect = SaturnConnectService.instance;
@@ -3720,13 +3721,13 @@ class AudioPlayerHandler {
         processingState: AudioProcessingState.loading,
       ),
     );
-    var initialPosition = Duration.zero;
+    var initialPosition = position ?? Duration.zero;
     final targetItem = currentQueue[index];
     final isEpisode =
         targetItem.extras?['show'] != null ||
         targetItem.extras?['showUrl'] != null ||
         newQueueSource.source?.startsWith('show') == true;
-    if (isEpisode) {
+    if (position == null && isEpisode) {
       final rawOffset = targetItem.extras?['offset'];
       final offsetSeconds = rawOffset is int
           ? rawOffset
@@ -3752,10 +3753,16 @@ class AudioPlayerHandler {
       _updateShuffleIndices();
       // The selected item is already visible. Start the native load and let
       // the user replace it immediately if they skip again.
-      unawaited(
-        _startSourceLoad(sources, index, requestId, position: initialPosition),
-      );
+      final sourceLoad = _startSourceLoad(sources, index, requestId, position: initialPosition);
       unawaited(_player.play());
+      // A Connect handoff must confirm the installed position, rather than
+      // publishing the previous player's position while its load is pending.
+      if (fromConnect) {
+        await sourceLoad;
+        if (requestId != _playRequestId) return;
+      } else {
+        unawaited(sourceLoad);
+      }
       if (currentQueue.length - index <= 3) unawaited(_loadMoreAtQueueEnd());
     } catch (error, stack) {
       if (requestId == _playRequestId) {
@@ -4894,6 +4901,7 @@ class AudioPlayerHandler {
     String trackId,
     QueueSource trackQueueSource, {
     bool fromConnect = false,
+    Duration? initialPosition,
   }) async {
     Track? liveTrack;
     for (final track in tracks) {
@@ -4978,6 +4986,7 @@ class AudioPlayerHandler {
         trackQueue.indexWhere((m) => m.id == trackId),
         sourceItemsConsumed: tracks.length,
         fromConnect: fromConnect,
+        position: initialPosition,
       );
     }
   }

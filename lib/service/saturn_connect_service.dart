@@ -274,11 +274,12 @@ class SaturnConnectService extends ChangeNotifier {
       _isLocallyActive ||
       (deviceId != null && _remotePlayback.activeDeviceId == deviceId);
 
-  bool get isPlayingOnAnotherDevice =>
+  /// Selected output identity is independent of whether it is playing or paused.
+  bool get isRemoteOutputSelected =>
       isSignedIn &&
       _remotePlayback.activeDeviceId != null &&
       _remotePlayback.activeDeviceId != deviceId &&
-      _remotePlayback.playing;
+      activeDevice?.online == true;
 
   /// True when the remote active device has been paused for longer than
   /// [_pauseGraceWindowSec] (so pressing Play or picking a new queue should
@@ -349,6 +350,7 @@ class SaturnConnectService extends ChangeNotifier {
     _optimisticHoldUntil = DateTime.now().add(const Duration(milliseconds: 550));
     _remotePlayback = _remotePlayback.copyWith(
       playing: playing,
+      pausedAtServerMs: playing == false ? serverNow : null,
       positionMs: positionMs ?? remoteEstimatedPosition.inMilliseconds,
       serverTimestampMs: serverNow,
       shuffle: shuffle,
@@ -1268,6 +1270,10 @@ class SaturnConnectService extends ChangeNotifier {
     if (!_connected || _applyingRemoteTransfer) return;
     final handler = _audioHandler;
     if (handler == null) return;
+    // Remote buffering is mirrored onto the handler, but it is not a local
+    // source load. Publishing it would claim local ownership and briefly drop
+    // remote controls until the next server snapshot restores them.
+    if (!_isLocallyActive && isRemoteOutputSelected && !handler.player.playing) return;
 
     final state = handler.playbackState.value;
     final playing = overridePlaying ?? (state.playing && handler.player.playing);
@@ -1712,10 +1718,8 @@ class SaturnConnectService extends ChangeNotifier {
           targetTrackId,
           transferSource,
           fromConnect: true,
+          initialPosition: Duration(milliseconds: seekMs.clamp(0, 0x7fffffff)),
         );
-        if (seekMs > 500) {
-          await handler.seek(Duration(milliseconds: seekMs));
-        }
       } else {
         await handler.restoreQueueFromTrackList(
           tracks,

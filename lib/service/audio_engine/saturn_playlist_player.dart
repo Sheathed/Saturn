@@ -668,6 +668,12 @@ class SaturnPlaylistPlayer {
       unawaited(_syncNextDeck(expectedGeneration: gen));
       return;
     }
+    if (_deckLoaded && audioSource?.isHls == true &&
+        audioSource?.isDrmProtected != true && _currentIndex != null) {
+      // The HLS reader advances segment-by-segment. Reopen at the requested
+      // segment instead of issuing a progressive-source seek it cannot handle.
+      return seek(targetPos, index: _currentIndex, autoPlay: _desiredPlaying || engine.playing);
+    }
     if (!_deckLoaded && _currentIndex != null) {
       _pendingInitialPosition = targetPos;
       _positionSubject.add(targetPos);

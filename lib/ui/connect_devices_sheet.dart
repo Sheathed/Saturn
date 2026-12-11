@@ -26,12 +26,12 @@ class ConnectDevicesButton extends StatelessWidget {
         if (!connect.isSignedIn) return const SizedBox.shrink();
 
         final cs = Theme.of(context).colorScheme;
-        final isRemoteActive = connect.isPlayingOnAnotherDevice;
+        final isRemoteActive = connect.isRemoteOutputSelected;
         final activeName = connect.activeDevice?.name;
 
         return IconButton(
           tooltip: isRemoteActive && activeName != null
-              ? '${'Playing on'.i18n} $activeName (${'Saturn Connect'.i18n})'
+              ? '${'Output Devices'.i18n}: $activeName (${'Saturn Connect'.i18n})'
               : 'Output Devices'.i18n,
           visualDensity: VisualDensity.compact,
           padding: padding ?? EdgeInsets.zero,

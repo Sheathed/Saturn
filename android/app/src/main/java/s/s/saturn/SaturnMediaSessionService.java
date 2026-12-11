@@ -28,9 +28,11 @@ import androidx.media3.common.Player;
 import androidx.media3.common.SimpleBasePlayer;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.session.DefaultMediaNotificationProvider;
+import androidx.media3.session.LibraryResult;
+import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.MediaSessionService;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
@@ -56,15 +58,17 @@ import java.util.concurrent.Executors;
  * session broadcasts for external equalizers (Poweramp EQ, Wavelet, JamesDSP).
  */
 @OptIn(markerClass = UnstableApi.class)
-public class SaturnMediaSessionService extends MediaSessionService {
+public class SaturnMediaSessionService extends MediaLibraryService {
     public static final String EXTRA_AUTO_RESUME = "saturn_auto_resume";
+    private static final String RECENT_ROOT_ID = "saturn_recent_root";
+    private static final String BROWSE_ROOT_ID = "saturn_browse_root";
 
     private static volatile SaturnMediaSessionService instance;
     private static volatile Context appContext;
     private static volatile int activeAudioSessionId = 0;
     private static volatile boolean ignoreInterruptions = false;
 
-    private MediaSession mediaSession;
+    private MediaLibrarySession mediaSession;
     private SaturnProxyPlayer proxyPlayer;
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
@@ -483,39 +487,74 @@ public class SaturnMediaSessionService extends MediaSessionService {
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        mediaSession = new MediaSession.Builder(this, proxyPlayer)
-                .setSessionActivity(sessionActivity)
-                .setCallback(new MediaSession.Callback() {
+        mediaSession = new MediaLibrarySession.Builder(
+                this,
+                proxyPlayer,
+                new MediaLibrarySession.Callback() {
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @Nullable LibraryParams params
+                    ) {
+                        boolean isRecent = params != null && params.isRecent;
+                        String rootId = isRecent ? RECENT_ROOT_ID : BROWSE_ROOT_ID;
+                        MediaItem root = new MediaItem.Builder()
+                                .setMediaId(rootId)
+                                .setMediaMetadata(
+                                        new MediaMetadata.Builder()
+                                                .setTitle("Saturn")
+                                                .setIsBrowsable(true)
+                                                .setIsPlayable(false)
+                                                .build()
+                                )
+                                .build();
+                        return Futures.immediateFuture(LibraryResult.ofItem(root, params));
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetChildren(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @NonNull String parentId,
+                            int page,
+                            int pageSize,
+                            @Nullable LibraryParams params
+                    ) {
+                        if (RECENT_ROOT_ID.equals(parentId) || BROWSE_ROOT_ID.equals(parentId)) {
+                            MediaItem recent = buildRecentResumptionItem();
+                            if (recent != null) {
+                                return Futures.immediateFuture(
+                                        LibraryResult.ofItemList(ImmutableList.of(recent), params)
+                                );
+                            }
+                        }
+                        return Futures.immediateFuture(
+                                LibraryResult.ofItemList(ImmutableList.of(), params)
+                        );
+                    }
+
                     @NonNull
                     @Override
                     public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onPlaybackResumption(
                             @NonNull MediaSession session,
                             @NonNull MediaSession.ControllerInfo controller
                     ) {
-                        // Return last played track so Android's Media Resumption carousel
-                        // displays Saturn and resumes playback when tapped.
-                        android.content.SharedPreferences prefs =
-                                getSharedPreferences("saturn_media_resumption", MODE_PRIVATE);
-                        String t = prefs.getString("title", "Saturn");
-                        String a = prefs.getString("artist", "");
-                        String al = prefs.getString("album", "");
-                        String art = prefs.getString("artUrl", "");
-                        MediaMetadata.Builder mb = new MediaMetadata.Builder()
-                                .setTitle(t)
-                                .setArtist(a)
-                                .setAlbumTitle(al);
-                        if (art != null && !art.isEmpty()) {
-                            byte[] cached = artCache.get(art);
-                            if (cached != null) {
-                                mb.setArtworkData(cached, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
-                            } else {
-                                mb.setArtworkUri(Uri.parse(art));
-                            }
+                        MediaItem item = buildRecentResumptionItem();
+                        if (item == null) {
+                            item = new MediaItem.Builder()
+                                    .setMediaId("saturn-resume")
+                                    .setMediaMetadata(
+                                            new MediaMetadata.Builder()
+                                                    .setTitle("Saturn")
+                                                    .setIsBrowsable(false)
+                                                    .setIsPlayable(true)
+                                                    .build()
+                                    )
+                                    .build();
                         }
-                        MediaItem item = new MediaItem.Builder()
-                                .setMediaId("saturn-resume")
-                                .setMediaMetadata(mb.build())
-                                .build();
                         if (controlCallback != null) {
                             dispatchControl("play", 0);
                         } else {
@@ -535,7 +574,9 @@ public class SaturnMediaSessionService extends MediaSessionService {
                                 )
                         );
                     }
-                })
+                }
+        )
+                .setSessionActivity(sessionActivity)
                 .build();
         addSession(mediaSession);
 
@@ -566,23 +607,59 @@ public class SaturnMediaSessionService extends MediaSessionService {
     }
 
     @Nullable
+    private MediaItem buildRecentResumptionItem() {
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("saturn_media_resumption", MODE_PRIVATE);
+        String t = prefs.getString("title", null);
+        if (t == null || t.isEmpty()) {
+            return null;
+        }
+        String a = prefs.getString("artist", "");
+        String al = prefs.getString("album", "");
+        String art = prefs.getString("artUrl", "");
+        MediaMetadata.Builder mb = new MediaMetadata.Builder()
+                .setTitle(t)
+                .setArtist(a)
+                .setAlbumTitle(al)
+                .setIsBrowsable(false)
+                .setIsPlayable(true);
+        if (art != null && !art.isEmpty()) {
+            byte[] cached = artCache.get(art);
+            if (cached != null) {
+                mb.setArtworkData(cached, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+            } else {
+                mb.setArtworkUri(Uri.parse(art));
+            }
+        }
+        return new MediaItem.Builder()
+                .setMediaId("saturn-resume")
+                .setMediaMetadata(mb.build())
+                .build();
+    }
+
+    @Nullable
     @Override
-    public MediaSession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
+    public MediaLibrarySession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
     }
 
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
-        // Keep the paused Media3 session/notification alive so SystemUI retains
-        // the Media Resumption card when the user swipes Saturn from recents.
+        // Do NOT call super.onTaskRemoved() — MediaSessionService's default
+        // implementation calls stopSelf() when paused, which destroys the
+        // notification instead of keeping it / handing off to Media Resumption.
         if (proxyPlayer != null && !proxyPlayer.getPlayWhenReady()) {
+            abandonAudioFocus();
+            updateWakeLock(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_DETACH);
+            } else {
+                stopForeground(false);
+            }
             if (mediaSession != null) {
                 onUpdateNotification(mediaSession, false);
             }
-            abandonAudioFocus();
-            updateWakeLock(false);
         }
-        super.onTaskRemoved(rootIntent);
     }
 
     @Override

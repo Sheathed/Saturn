@@ -1,11 +1,14 @@
 package s.s.saturn;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewFeature;
@@ -15,7 +18,10 @@ import java.util.Map;
 
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.embedding.engine.FlutterEngineCache;
+import io.flutter.embedding.engine.dart.DartExecutor;
 import io.flutter.plugin.common.MethodChannel;
+import io.flutter.plugins.GeneratedPluginRegistrant;
 
 public class MainActivity extends FlutterActivity {
     static {
@@ -31,18 +37,21 @@ public class MainActivity extends FlutterActivity {
         }
     }
 
-    private static native void nativeInitAndroidContext(android.content.Context context);
+    private static native void nativeInitAndroidContext(Context context);
 
+    private static final String ENGINE_ID = "saturn_engine";
     private static final String CHANNEL = "s.s.saturn/native";
     private static final String FORM_FACTOR_CHANNEL = "s.s.saturn/form_factor";
     private static final String WEBVIEW_PROXY_CHANNEL = "s.s.saturn/webview_proxy";
     private static final String AUDIO_BRIDGE_CHANNEL = "s.s.saturn/audio_bridge";
     private static final String DISCORD_SOCIAL_CHANNEL = "s.s.saturn/discord_social";
 
-    private String intentPreload;
-    private SaturnDrmPlayer drmPlayer;
-    private SaturnDiscordSocialBridge discordBridge;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static volatile String pendingIntentPreload;
+    private static volatile boolean pendingAutoResume = false;
+    private static volatile MethodChannel sharedAudioBridge;
+    private static volatile SaturnDrmPlayer sharedDrmPlayer;
+    private static volatile SaturnDiscordSocialBridge sharedDiscordBridge;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -58,37 +67,97 @@ public class MainActivity extends FlutterActivity {
         } catch (Throwable t) {
             android.util.Log.e("SaturnAudio", "Failed to init Rust Android context", t);
         }
-        Intent intent = getIntent();
-        intentPreload = intent.getStringExtra("preload");
+        handleIncomingIntent(getIntent());
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    private void handleIncomingIntent(@Nullable Intent intent) {
+        if (intent == null) return;
+        String preload = intent.getStringExtra("preload");
+        if (preload != null) {
+            pendingIntentPreload = preload;
+        }
+        if (intent.getBooleanExtra(SaturnMediaSessionService.EXTRA_AUTO_RESUME, false)) {
+            intent.removeExtra(SaturnMediaSessionService.EXTRA_AUTO_RESUME);
+            MethodChannel bridge = sharedAudioBridge;
+            if (bridge != null && FlutterEngineCache.getInstance().contains(ENGINE_ID)) {
+                mainHandler.post(() -> {
+                    Map<String, Object> payload = new HashMap<>();
+                    payload.put("action", "play");
+                    payload.put("seekMs", 0L);
+                    bridge.invokeMethod("onMediaControl", payload);
+                });
+            } else {
+                pendingAutoResume = true;
+            }
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        ensureMediaSessionServiceStarted();
+        ensureMediaSessionServiceStarted(getApplicationContext());
     }
 
-    private void ensureMediaSessionServiceStarted() {
+    private static void ensureMediaSessionServiceStarted(Context appContext) {
         if (SaturnMediaSessionService.isRunning()) return;
         try {
-            startService(new Intent(this, SaturnMediaSessionService.class));
+            appContext.startService(new Intent(appContext, SaturnMediaSessionService.class));
         } catch (IllegalStateException e) {
             android.util.Log.w("SaturnAudio", "Deferred SaturnMediaSessionService start while in background: " + e.getMessage());
         }
     }
 
+    /**
+     * Keep a single process-wide FlutterEngine in FlutterEngineCache so swiping
+     * Saturn from Android recents destroys only the UI Activity while keeping
+     * Dart's AudioPlayerHandler, queue advancement, audio focus interruptions,
+     * WearOS/Bluetooth controls, and Media3 notification state 100% alive.
+     */
+    @Nullable
+    @Override
+    public FlutterEngine provideFlutterEngine(@NonNull Context context) {
+        FlutterEngineCache cache = FlutterEngineCache.getInstance();
+        FlutterEngine engine = cache.get(ENGINE_ID);
+        if (engine == null) {
+            Context appContext = context.getApplicationContext();
+            engine = new FlutterEngine(appContext);
+            GeneratedPluginRegistrant.registerWith(engine);
+            registerSaturnChannels(appContext, engine);
+            engine.getDartExecutor().executeDartEntrypoint(
+                    DartExecutor.DartEntrypoint.createDefault()
+            );
+            cache.put(ENGINE_ID, engine);
+        }
+        return engine;
+    }
+
+    @Override
+    public boolean shouldDestroyEngineWithHost() {
+        return false;
+    }
+
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
-        super.configureFlutterEngine(flutterEngine);
+        // Plugins and Saturn MethodChannels are registered once on the cached
+        // FlutterEngine in provideFlutterEngine() using applicationContext.
+    }
 
+    private static void registerSaturnChannels(Context appContext, FlutterEngine flutterEngine) {
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), FORM_FACTOR_CHANNEL)
                 .setMethodCallHandler((call, result) -> {
                     if (!call.method.equals("isPhone")) {
                         result.notImplemented();
                         return;
                     }
-                    result.success(getResources().getConfiguration().smallestScreenWidthDp < 600);
+                    result.success(appContext.getResources().getConfiguration().smallestScreenWidthDp < 600);
                 });
 
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), WEBVIEW_PROXY_CHANNEL)
@@ -109,7 +178,7 @@ public class MainActivity extends FlutterActivity {
                     try {
                         if (address == null || address.isEmpty()) {
                             ProxyController.getInstance().clearProxyOverride(
-                                    getMainExecutor(), () -> result.success(null));
+                                    ContextCompat.getMainExecutor(appContext), () -> result.success(null));
                         } else {
                             ProxyConfig config = new ProxyConfig.Builder()
                                     .addProxyRule("http://" + address)
@@ -118,7 +187,7 @@ public class MainActivity extends FlutterActivity {
                                     .addBypassRule("::1")
                                     .build();
                             ProxyController.getInstance().setProxyOverride(
-                                    config, getMainExecutor(), () -> result.success(null));
+                                    config, ContextCompat.getMainExecutor(appContext), () -> result.success(null));
                         }
                     } catch (RuntimeException error) {
                         result.error("PROXY_ERROR", error.getMessage(), null);
@@ -128,8 +197,8 @@ public class MainActivity extends FlutterActivity {
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), CHANNEL)
                 .setMethodCallHandler((call, result) -> {
                     if (call.method.equals("getPreloadInfo")) {
-                        result.success(intentPreload);
-                        intentPreload = null;
+                        result.success(pendingIntentPreload);
+                        pendingIntentPreload = null;
                     } else {
                         result.notImplemented();
                     }
@@ -140,7 +209,9 @@ public class MainActivity extends FlutterActivity {
                 flutterEngine.getDartExecutor().getBinaryMessenger(),
                 AUDIO_BRIDGE_CHANNEL
         );
-        drmPlayer = new SaturnDrmPlayer(this, new SaturnDrmPlayer.Listener() {
+        sharedAudioBridge = audioBridge;
+
+        SaturnDrmPlayer drmPlayer = new SaturnDrmPlayer(appContext, new SaturnDrmPlayer.Listener() {
             @Override
             public void onState(int processingState, boolean playing, long positionMs, long bufferedMs, long durationMs, float speed, float volume) {
                 mainHandler.post(() -> {
@@ -166,6 +237,7 @@ public class MainActivity extends FlutterActivity {
                 mainHandler.post(() -> audioBridge.invokeMethod("onDrmError", message));
             }
         });
+        sharedDrmPlayer = drmPlayer;
 
         SaturnMediaSessionService.setControlCallback((action, seekMs) -> mainHandler.post(() -> {
             Map<String, Object> payload = new HashMap<>();
@@ -177,11 +249,9 @@ public class MainActivity extends FlutterActivity {
         audioBridge.setMethodCallHandler((call, result) -> {
             switch (call.method) {
                 case "initialize": {
-                    ensureMediaSessionServiceStarted();
-                    boolean autoResume = getIntent() != null &&
-                            getIntent().getBooleanExtra(SaturnMediaSessionService.EXTRA_AUTO_RESUME, false);
-                    if (autoResume) {
-                        getIntent().removeExtra(SaturnMediaSessionService.EXTRA_AUTO_RESUME);
+                    ensureMediaSessionServiceStarted(appContext);
+                    if (pendingAutoResume) {
+                        pendingAutoResume = false;
                         mainHandler.postDelayed(() -> {
                             Map<String, Object> payload = new HashMap<>();
                             payload.put("action", "play");
@@ -200,7 +270,7 @@ public class MainActivity extends FlutterActivity {
                 }
                 case "getSystemVolume": {
                     android.media.AudioManager am =
-                            (android.media.AudioManager) getSystemService(android.content.Context.AUDIO_SERVICE);
+                            (android.media.AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
                     if (am != null) {
                         int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
                         int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
@@ -213,7 +283,7 @@ public class MainActivity extends FlutterActivity {
                 case "setSystemVolume": {
                     Number vol = call.argument("volume");
                     android.media.AudioManager am =
-                            (android.media.AudioManager) getSystemService(android.content.Context.AUDIO_SERVICE);
+                            (android.media.AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
                     if (am != null && vol != null) {
                         int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
                         int target = (int) Math.round(Math.max(0.0, Math.min(1.0, vol.doubleValue())) * max);
@@ -223,7 +293,7 @@ public class MainActivity extends FlutterActivity {
                     break;
                 }
                 case "updateMetadata": {
-                    ensureMediaSessionServiceStarted();
+                    ensureMediaSessionServiceStarted(appContext);
                     String title = call.argument("title");
                     String artist = call.argument("artist");
                     String album = call.argument("album");
@@ -236,7 +306,7 @@ public class MainActivity extends FlutterActivity {
                     break;
                 }
                 case "updatePlaybackState": {
-                    ensureMediaSessionServiceStarted();
+                    ensureMediaSessionServiceStarted(appContext);
                     Boolean playing = call.argument("playing");
                     Number pos = call.argument("positionMs");
                     SaturnMediaSessionService.updatePlaybackState(
@@ -247,7 +317,7 @@ public class MainActivity extends FlutterActivity {
                     break;
                 }
                 case "updateQueue": {
-                    ensureMediaSessionServiceStarted();
+                    ensureMediaSessionServiceStarted(appContext);
                     @SuppressWarnings("unchecked")
                     java.util.List<Map<String, Object>> items = call.argument("items");
                     Number curIdx = call.argument("currentIndex");
@@ -263,7 +333,7 @@ public class MainActivity extends FlutterActivity {
                 case "setBitPerfectUsbDac": {
                     Boolean enabled = call.argument("enabled");
                     boolean ok = SaturnBitPerfectAudioSink.configureUsbDacBitPerfect(
-                            this, Boolean.TRUE.equals(enabled)
+                            appContext, Boolean.TRUE.equals(enabled)
                     );
                     result.success(ok);
                     break;
@@ -321,7 +391,7 @@ public class MainActivity extends FlutterActivity {
                     break;
                 }
                 case "dispose":
-                    if (drmPlayer != null) drmPlayer.release();
+                    if (sharedDrmPlayer != null) sharedDrmPlayer.release();
                     result.success(null);
                     break;
                 default:
@@ -331,7 +401,8 @@ public class MainActivity extends FlutterActivity {
         });
 
         // Android Discord Social SDK presence bridge (zero-OAuth)
-        discordBridge = new SaturnDiscordSocialBridge(this);
+        SaturnDiscordSocialBridge discordBridge = new SaturnDiscordSocialBridge(appContext);
+        sharedDiscordBridge = discordBridge;
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), DISCORD_SOCIAL_CHANNEL)
                 .setMethodCallHandler((call, result) -> {
                     switch (call.method) {
@@ -359,19 +430,5 @@ public class MainActivity extends FlutterActivity {
                             break;
                     }
                 });
-    }
-
-    @Override
-    protected void onDestroy() {
-        SaturnMediaSessionService.setControlCallback(null);
-        if (drmPlayer != null) {
-            drmPlayer.release();
-            drmPlayer = null;
-        }
-        if (discordBridge != null) {
-            discordBridge.disconnect();
-            discordBridge = null;
-        }
-        super.onDestroy();
     }
 }

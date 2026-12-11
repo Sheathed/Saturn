@@ -138,7 +138,7 @@ class SaturnConnectService extends ChangeNotifier {
   static final SaturnConnectService instance = SaturnConnectService._();
 
   static final Logger _log = Logger('SaturnConnect');
-  static const _androidAudioChannel = MethodChannel('s.s.saturn/android_audio');
+  static const _androidAudioChannel = MethodChannel('s.s.saturn/audio_bridge');
   static const _iosMediaChannel = MethodChannel('s.s.saturn/ios_media_bridge');
 
   static bool get _isMobilePlatform =>
@@ -990,6 +990,9 @@ class SaturnConnectService extends ChangeNotifier {
         break;
 
       case 'hello':
+        if (_isMobilePlatform) {
+          unawaited(_readMobileSystemVolume());
+        }
         _pauseGraceWindowSec =
             (msg['pauseGraceWindowSec'] as num?)?.toInt() ?? 120;
         if (msg['devices'] is List) {

@@ -292,12 +292,16 @@ public class MainActivity extends FlutterActivity {
                 }
                 case "setSystemVolume": {
                     Number vol = call.argument("volume");
-                    android.media.AudioManager am =
-                            (android.media.AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
-                    if (am != null && vol != null) {
-                        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
-                        int target = (int) Math.round(Math.max(0.0, Math.min(1.0, vol.doubleValue())) * max);
-                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+                    try {
+                        android.media.AudioManager am =
+                                (android.media.AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+                        if (am != null && vol != null) {
+                            int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                            int target = (int) Math.round(Math.max(0.0, Math.min(1.0, vol.doubleValue())) * max);
+                            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+                        }
+                    } catch (Throwable t) {
+                        android.util.Log.w("SaturnAudio", "setSystemVolume failed: " + t.getMessage());
                     }
                     result.success(null);
                     break;

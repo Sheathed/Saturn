@@ -2587,9 +2587,14 @@ class _LyricsScreenState extends State<LyricsScreen>
           Container(decoration: BoxDecoration(gradient: _bgGradient)),
 
         // Ambient Audio Visualizer (standalone lyrics view; embedded desktop
-        // lyrics already sit over PlayerScreen's full-bleed background visualizer)
+        // lyrics already sit over PlayerScreen's full-bleed background visualizer).
+        // Anchor its bottom edge above the mini-player so it isn't occluded.
         if (!widget.embedded)
-          Positioned.fill(
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: _miniPlayerHeight ?? (MediaQuery.paddingOf(context).bottom + 84),
             child: IgnorePointer(
               child: ValueListenableBuilder<int>(
                 valueListenable: visualizerConfigNotifier,

@@ -206,19 +206,31 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
           : SizedBox(height: widget.height ?? 48);
     }
 
-    final primary = widget.color ?? settings.effectivePrimaryColor;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final rawPrimary = widget.color ?? theme.colorScheme.primary;
+    final rawHsl = HSLColor.fromColor(rawPrimary);
+    final primary =
+        rawHsl
+            .withSaturation(rawHsl.saturation.clamp(0.35, 0.92))
+            .withLightness(
+              isDark
+                  ? rawHsl.lightness.clamp(0.62, 0.82)
+                  : rawHsl.lightness.clamp(0.32, 0.54),
+            )
+            .toColor();
     final hsl = HSLColor.fromColor(primary);
     final secondary =
         hsl
             .withHue((hsl.hue + 24.0) % 360.0)
-            .withSaturation((hsl.saturation * 0.95).clamp(0.25, 1.0))
-            .withLightness((hsl.lightness + 0.06).clamp(0.25, 0.85))
+            .withSaturation((hsl.saturation * 0.95).clamp(0.30, 1.0))
+            .withLightness((hsl.lightness + (isDark ? 0.06 : -0.06)).clamp(0.28, 0.88))
             .toColor();
     final tertiary =
         hsl
             .withHue((hsl.hue - 26.0 + 360.0) % 360.0)
-            .withSaturation((hsl.saturation * 0.90).clamp(0.25, 1.0))
-            .withLightness((hsl.lightness + 0.10).clamp(0.25, 0.88))
+            .withSaturation((hsl.saturation * 0.90).clamp(0.30, 1.0))
+            .withLightness((hsl.lightness + (isDark ? 0.10 : -0.10)).clamp(0.28, 0.90))
             .toColor();
     final style = widget.style ?? VisualizerStyle.fromId(settings.visualizerStyle);
 
@@ -330,7 +342,7 @@ class _VisualizerPainter extends CustomPainter {
     final radius = Radius.circular(
       backgroundMode ? (barWidth * 0.35).clamp(3.0, 10.0) : borderRadius,
     );
-    final alphaScale = backgroundMode ? 0.30 : 1.0;
+    final alphaScale = backgroundMode ? 0.48 : 1.0;
 
     final paint = Paint()..style = PaintingStyle.fill;
     for (int i = 0; i < count; i++) {
@@ -361,7 +373,7 @@ class _VisualizerPainter extends CustomPainter {
   void _paintWave(Canvas canvas, Size size, double presence) {
     final baseY = size.height;
     final amp = backgroundMode ? size.height * 0.40 : size.height * 0.90;
-    final alphaScale = (backgroundMode ? 0.45 : 0.90) * presence;
+    final alphaScale = (backgroundMode ? 0.65 : 0.92) * presence;
 
     // Single clean, silky-smooth wave ribbon with vertical gradient fade
     final count = bands.length;
@@ -442,7 +454,7 @@ class _VisualizerPainter extends CustomPainter {
     final startX = (size.width - (barWidth * count + totalSpacing)) * 0.5;
     final midY = size.height * 0.5;
     final maxHalf = backgroundMode ? size.height * 0.22 : size.height * 0.46;
-    final alphaScale = backgroundMode ? 0.30 : 1.0;
+    final alphaScale = backgroundMode ? 0.44 : 1.0;
 
     final paint = Paint()..style = PaintingStyle.fill;
     final radius = Radius.circular(barWidth * 0.5);

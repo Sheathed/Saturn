@@ -66,6 +66,14 @@ final GlobalKey<NavigatorState> _shellNavigatorKey = GlobalKey<NavigatorState>(
 bool isShellRouteContext(BuildContext context) =>
     identical(Navigator.maybeOf(context), _shellNavigatorKey.currentState);
 
+/// Clear both imperative pages and routed pages when leaving an account.
+void resetNavigationToHome() {
+  for (final key in [bodyOverlayNavigatorKey, _shellNavigatorKey, rootNavigatorKey]) {
+    key.currentState?.popUntil((route) => route.isFirst);
+  }
+  appRouter.go(AppRoutes.home);
+}
+
 class _PlatformScopedPage extends StatelessWidget {
   final WidgetBuilder builder;
 

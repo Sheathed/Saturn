@@ -36,15 +36,26 @@ class PlatformManager extends ChangeNotifier {
   int _loggedInCount = 0;
   int get loggedInCount => _loggedInCount;
   bool get hasMultipleLoggedInPlatforms => _loggedInCount > 1;
+  int _authenticationRevision = 0;
+  int get authenticationRevision => _authenticationRevision;
+  int _authenticationRequest = 0;
 
-  Future<void> refreshLoggedInStatus() async {
+  Future<void> refreshLoggedInStatus({bool forceNotify = false}) async {
+    final request = ++_authenticationRequest;
+    var changed = forceNotify;
     try {
       final list = await PlatformRegistry.instance.loggedInPlatforms;
+      if (request != _authenticationRequest) return;
       if (_loggedInCount != list.length) {
         _loggedInCount = list.length;
-        notifyListeners();
+        changed = true;
       }
     } catch (_) {}
+    if (request != _authenticationRequest) return;
+    if (changed) {
+      _authenticationRevision++;
+      notifyListeners();
+    }
   }
 
   /// Switch to [platformId] as the active platform.

@@ -270,12 +270,14 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
   Future<List<MusicPlatform>>? _loggedInPlatformsFuture;
   List<MusicPlatform> _knownLoggedInPlatforms = const [];
+  int _knownAuthenticationRevision = 0;
 
   @override
   void initState() {
     super.initState();
     _screenFocusNode.requestFocus();
     _loggedInPlatformsFuture = PlatformRegistry.instance.loggedInPlatforms;
+    _knownAuthenticationRevision = PlatformManager.instance.authenticationRevision;
     PlatformManager.instance.addListener(_onPlatformChanged);
 
     // Listen to search focus changes
@@ -308,7 +310,14 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     // A normal active-platform switch does not change the logged-in list.
     // Refresh only when authentication state changed, so the switcher keeps
     // its stable items through the platform-scoped page rebuild.
-    if (PlatformManager.instance.loggedInCount !=
+    final authenticationChanged = _knownAuthenticationRevision !=
+        PlatformManager.instance.authenticationRevision;
+    _knownAuthenticationRevision = PlatformManager.instance.authenticationRevision;
+    if (authenticationChanged) {
+      _lastKnownLoggedInPlatforms = null;
+      _knownLoggedInPlatforms = const [];
+    }
+    if (authenticationChanged || PlatformManager.instance.loggedInCount !=
         _knownLoggedInPlatforms.length) {
       final refreshedPlatforms = PlatformRegistry.instance.loggedInPlatforms;
       _loggedInPlatformsFuture = refreshedPlatforms;
@@ -346,12 +355,16 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       }
     }
     if (mounted) setState(() {});
-    if (PlatformManager.instance.active.capabilities.supportsLibrarySync) {
-      cache.activeLibraryTracks =
-          (await PlatformManager.instance.active.getFavoriteTrackIds()) ?? [];
-      cache.activeLibraryPlaylists =
-          (await PlatformManager.instance.active.getFavoritePlaylistIds()) ??
-          [];
+    if (PlatformManager.instance.loggedInCount > 0 &&
+        PlatformManager.instance.active.capabilities.supportsLibrarySync) {
+      final platform = PlatformManager.instance.active;
+      final revision = _knownAuthenticationRevision;
+      final tracks = (await platform.getFavoriteTrackIds()) ?? <String>[];
+      final playlists = (await platform.getFavoritePlaylistIds()) ?? <String>[];
+      if (!mounted || revision != PlatformManager.instance.authenticationRevision ||
+          platform.platformId != PlatformManager.instance.activePlatformId) return;
+      cache.activeLibraryTracks = tracks;
+      cache.activeLibraryPlaylists = playlists;
       await cache.save();
     }
   }
@@ -466,6 +479,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
     // Check if user is logged in via any connected platform
     return FutureBuilder<List<MusicPlatform>>(
+      key: ValueKey(_knownAuthenticationRevision),
       future: _loggedInPlatformsFuture ??=
           PlatformRegistry.instance.loggedInPlatforms,
       initialData: _lastKnownLoggedInPlatforms,

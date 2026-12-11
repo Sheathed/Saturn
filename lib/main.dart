@@ -35,7 +35,6 @@ import 'service/saturn_connect_service.dart';
 import 'service/service_locator.dart';
 import 'settings.dart';
 import 'translations.i18n.dart';
-import 'ui/restartable.dart';
 import 'ui/music_link_navigation.dart';
 import 'ui/toast.dart';
 import 'utils/app_config.dart';
@@ -170,7 +169,7 @@ Future<void> _runSaturnMain() async {
 
   await _configureDesktopWindow();
 
-  runApp(const Restartable(child: SaturnApp()));
+  runApp(const SaturnApp());
 
   // Permission UI belongs to an attached app window. A cold Android media
   // resumption starts this same Dart entry point without an Activity, and must
@@ -898,7 +897,11 @@ class _AppInitializerState extends State<AppInitializer> {
         st,
       );
     }
-    await downloadManager.stop();
+    try {
+      await downloadManager.stop();
+    } catch (error, stackTrace) {
+      Logger.root.warning('Could not stop downloads during logout', error, stackTrace);
+    }
     // Avoid calling setState if this State has been disposed. If we're no
     // longer mounted apply the assignments directly.
     if (mounted) {
@@ -923,7 +926,8 @@ class _AppInitializerState extends State<AppInitializer> {
     }
     await settings.save();
     await Cache.wipe();
-    Restartable.restart();
+    await PlatformManager.instance.refreshLoggedInStatus(forceNotify: true);
+    resetNavigationToHome();
     if (logoutError != null) {
       throw StateError('One or more platforms could not be logged out.');
     }

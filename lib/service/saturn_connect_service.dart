@@ -1807,6 +1807,95 @@ class SaturnConnectService extends ChangeNotifier {
     );
   }
 
+  /// Sends a tiny `PATCH` delta when tracks are added to a local playlist
+  /// (falling back to a full playlist `PUT` if the playlist isn't on the server yet).
+  void notifyLocalPlaylistTracksAdded(
+    String playlistId,
+    List<String> storedTrackIds,
+  ) {
+    if (!isSignedIn ||
+        !settings.connectSyncPlaylists ||
+        _applyingRemotePlaylists ||
+        storedTrackIds.isEmpty) {
+      return;
+    }
+    final cleanId = playlistId.startsWith('local_')
+        ? playlistId.substring(6)
+        : playlistId;
+    final tracks = [
+      for (final storedId in storedTrackIds)
+        () {
+          final ref = LocalPlaylistTrackReference.parse(storedId);
+          return {
+            'id': ref.trackId,
+            'platformId': ref.platformId,
+            'title': ref.trackId,
+            'artist': '',
+          };
+        }(),
+    ];
+    unawaited(
+      _patchPlaylist(
+        cleanId,
+        {
+          'op': 'add_tracks',
+          'tracks': tracks,
+          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+        },
+      ),
+    );
+  }
+
+  /// Sends a tiny `PATCH` delta when a track is removed from a local playlist.
+  void notifyLocalPlaylistTrackRemoved(
+    String playlistId,
+    String storedTrackId,
+  ) {
+    if (!isSignedIn ||
+        !settings.connectSyncPlaylists ||
+        _applyingRemotePlaylists) {
+      return;
+    }
+    final cleanId = playlistId.startsWith('local_')
+        ? playlistId.substring(6)
+        : playlistId;
+    final ref = LocalPlaylistTrackReference.parse(storedTrackId);
+    unawaited(
+      _patchPlaylist(
+        cleanId,
+        {
+          'op': 'remove_track',
+          'trackId': ref.trackId,
+          'platformId': ref.platformId,
+          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+        },
+      ),
+    );
+  }
+
+  Future<void> _patchPlaylist(
+    String cleanId,
+    Map<String, dynamic> body,
+  ) async {
+    if (kIsWeb || !isSignedIn) return;
+    try {
+      final base = _normalizeBaseUrl(settings.connectServerUrl!);
+      final res = await http.patch(
+        Uri.parse(
+          '$base/api/connect/sync/playlists/${Uri.encodeComponent('local:$cleanId')}',
+        ),
+        headers: _authHeaders(),
+        body: jsonEncode(body),
+      );
+      if (res.statusCode == 404) {
+        // Playlist not on server yet—push it once via PUT.
+        notifyLocalPlaylistsChanged(playlistId: cleanId);
+      }
+    } catch (e) {
+      _log.fine('Failed to patch playlist $cleanId: $e');
+    }
+  }
+
   // ==========================================================================
   // Portable Sync (Settings, History — strictly excluding credentials)
   // ==========================================================================
@@ -1824,6 +1913,8 @@ class SaturnConnectService extends ChangeNotifier {
       }
       portable[entry.key] = entry.value;
     }
+    portable['cacheSorts'] = cache.sorts.map((s) => s.toJson()).toList();
+    portable['podcastPlaybackSpeed'] = cache.podcastPlaybackSpeed;
     return portable;
   }
 
@@ -1968,7 +2059,49 @@ class SaturnConnectService extends ChangeNotifier {
           }
         }
       }
+      var cachePrefsChanged = false;
+      if (data['podcastPlaybackSpeed'] is num) {
+        final spd = (data['podcastPlaybackSpeed'] as num).toDouble();
+        if (spd > 0 && cache.podcastPlaybackSpeed != spd) {
+          cache.podcastPlaybackSpeed = spd;
+          cachePrefsChanged = true;
+        }
+      }
+      if (data['cacheSorts'] is List) {
+        final incomingSorts = <Sorting>[];
+        for (final raw in data['cacheSorts'] as List) {
+          if (raw is Map) {
+            try {
+              incomingSorts.add(
+                Sorting.fromJson(Map<String, dynamic>.from(raw)),
+              );
+            } catch (_) {}
+          }
+        }
+        if (incomingSorts.isNotEmpty) {
+          for (final incoming in incomingSorts) {
+            final idx = cache.sorts.indexWhere(
+              (s) => s.id == incoming.id && s.sourceType == incoming.sourceType,
+            );
+            if (idx >= 0) {
+              cache.sorts[idx] = incoming;
+            } else {
+              cache.sorts.add(incoming);
+            }
+          }
+          cachePrefsChanged = true;
+        }
+      }
       await settings.save();
+      if (cachePrefsChanged) {
+        _applyingRemoteHistory = true;
+        try {
+          await cache.save();
+        } finally {
+          _applyingRemoteHistory = false;
+        }
+      }
+      _lastPushedSettingsJson = jsonEncode(_extractPortableSettings());
       notifyVisualizerConfigChanged();
       unawaited(_audioHandler?.applyAudioEngineSettings());
     } finally {

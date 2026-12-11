@@ -208,7 +208,10 @@ class LocalPlaylistManager {
     return LocalPlaylist.fromSQL(maps.first);
   }
 
-  Future<void> updatePlaylist(LocalPlaylist playlist) async {
+  Future<void> updatePlaylist(
+    LocalPlaylist playlist, {
+    bool notifyConnect = true,
+  }) async {
     if (db == null) throw Exception('Database not initialized');
 
     final cleanId = playlist.id.startsWith('local_')
@@ -224,9 +227,11 @@ class LocalPlaylistManager {
       whereArgs: [cleanId],
     );
     _invalidatePlaylistsCache();
-    SaturnConnectService.instance.notifyLocalPlaylistsChanged(
-      playlistId: cleanId,
-    );
+    if (notifyConnect) {
+      SaturnConnectService.instance.notifyLocalPlaylistsChanged(
+        playlistId: cleanId,
+      );
+    }
   }
 
   Future<void> deletePlaylist(String id) async {
@@ -281,7 +286,11 @@ class LocalPlaylistManager {
       trackIds: [...playlist.trackIds, ...newTrackIds],
       updatedAt: DateTime.now(),
     );
-    await updatePlaylist(updated);
+    await updatePlaylist(updated, notifyConnect: false);
+    SaturnConnectService.instance.notifyLocalPlaylistTracksAdded(
+      playlist.id,
+      newTrackIds,
+    );
   }
 
   Future<void> removeTrackFromPlaylist(
@@ -297,7 +306,11 @@ class LocalPlaylistManager {
       trackIds: playlist.trackIds.where((id) => id != trackId).toList(),
       updatedAt: DateTime.now(),
     );
-    await updatePlaylist(updated);
+    await updatePlaylist(updated, notifyConnect: false);
+    SaturnConnectService.instance.notifyLocalPlaylistTrackRemoved(
+      playlist.id,
+      trackId,
+    );
   }
 
   Future<void> exportPlaylist(LocalPlaylist playlist, String filePath) async {

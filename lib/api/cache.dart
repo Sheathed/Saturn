@@ -323,6 +323,7 @@ class Cache {
             await tmp.rename(path);
           }
           SaturnConnectService.instance.notifyLocalHistoryChanged();
+          SaturnConnectService.instance.notifyLocalSettingsChanged();
         } catch (e, stack) {
           // A failed save must not wedge future saves.
           // ignore: avoid_print

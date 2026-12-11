@@ -741,6 +741,7 @@ const language_en_US = {
     'System Default': 'System Default',
     'Target': 'Target',
     'Test': 'Test',
+    'Test connection': 'Test connection',
     'This cannot be undone.': 'This cannot be undone.',
     'This device': 'This device',
     'To download files to the external storage, please grant access to the SD card or USB root directory in the following screen.': 'To download files to the external storage, please grant access to the SD card or USB root directory in the following screen.',

@@ -249,6 +249,8 @@ class _TunnelSocket implements Socket {
   @override
   Future<void> flush() async {}
   @override
+  Future get done => ws.done;
+  @override
   Future<void> close() async {await ws.close();client.close(force:true);}
   @override
   void destroy() {unawaited(close());}

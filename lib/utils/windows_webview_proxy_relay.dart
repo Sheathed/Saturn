@@ -73,6 +73,7 @@ class WindowsWebViewProxyRelay {
   }
 
   Future<void> _handleClient(Socket client) async {
+    unawaited(client.done.catchError((_) {}));
     try {
       client.setOption(SocketOption.tcpNoDelay, true);
     } catch (_) {}
@@ -220,6 +221,7 @@ class WindowsWebViewProxyRelay {
       }
 
       final remote = upstream;
+      unawaited(remote.done.catchError((_) {}));
       try {
         remote.setOption(SocketOption.tcpNoDelay, true);
       } catch (_) {}

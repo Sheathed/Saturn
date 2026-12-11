@@ -772,6 +772,7 @@ class WebAudioEngine implements SaturnAudioEngine {
   Future<void> updateOsPlaybackState({
     required bool playing,
     required Duration position,
+    bool isRemote = false,
   }) async {
     try {
       final ms = web.window.navigator.mediaSession;

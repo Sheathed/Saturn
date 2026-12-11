@@ -319,9 +319,11 @@ public class MainActivity extends FlutterActivity {
                     ensureMediaSessionServiceStarted(appContext);
                     Boolean playing = call.argument("playing");
                     Number pos = call.argument("positionMs");
+                    Boolean isRemote = call.argument("isRemote");
                     SaturnMediaSessionService.updatePlaybackState(
                             Boolean.TRUE.equals(playing),
-                            pos != null ? pos.longValue() : 0L
+                            pos != null ? pos.longValue() : 0L,
+                            Boolean.TRUE.equals(isRemote)
                     );
                     result.success(null);
                     break;

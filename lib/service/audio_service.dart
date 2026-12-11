@@ -1625,6 +1625,7 @@ class AudioPlayerHandler {
         _player.engine.updateOsPlaybackState(
           playing: playing,
           position: position,
+          isRemote: true,
         ),
       );
     }

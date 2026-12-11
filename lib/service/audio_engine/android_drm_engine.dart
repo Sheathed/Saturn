@@ -153,12 +153,14 @@ class AndroidMediaBridge {
   Future<void> updateSessionPlayback({
     required bool playing,
     required Duration position,
+    bool isRemote = false,
   }) async {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('updatePlaybackState', {
         'playing': playing,
         'positionMs': position.inMilliseconds,
+        'isRemote': isRemote,
       });
     } catch (_) {}
   }

@@ -152,6 +152,7 @@ abstract class SaturnAudioEngine {
   Future<void> updateOsPlaybackState({
     required bool playing,
     required Duration position,
+    bool isRemote = false,
   });
 
   Future<void> updateOsModes({

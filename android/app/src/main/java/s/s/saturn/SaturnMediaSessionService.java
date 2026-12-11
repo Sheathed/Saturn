@@ -336,23 +336,37 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     }
 
     public static void updatePlaybackState(boolean playing, long positionMs) {
+        updatePlaybackState(playing, positionMs, false);
+    }
+
+    public static void updatePlaybackState(boolean playing, long positionMs, boolean isRemote) {
         pendingPlaying = playing;
         pendingPositionMs = positionMs;
         SaturnMediaSessionService svc = instance;
         if (svc != null && svc.proxyPlayer != null) {
-            boolean wasPlaying = svc.proxyPlayer.playing;
-            if (!playing) {
-                svc.awaitingTransientPause = false;
-            } else if (!wasPlaying && !svc.awaitingTransientPause) {
-                // Only clear resumeOnFocusGain and request audio focus on a genuine
-                // paused -> playing transition, never on periodic position ticks (which
-                // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
+            if (isRemote) {
+                // Mirroring another Saturn Connect device: do not hijack local
+                // Android AudioFocus or hold a local playback WakeLock, so phone
+                // notifications/videos never send phantom pauses to the remote PC.
                 svc.resumeOnFocusGain = false;
-                svc.requestAudioFocus();
-            } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
-                svc.requestAudioFocus();
+                svc.awaitingTransientPause = false;
+                svc.abandonAudioFocus();
+                svc.updateWakeLock(false);
+            } else {
+                boolean wasPlaying = svc.proxyPlayer.playing;
+                if (!playing) {
+                    svc.awaitingTransientPause = false;
+                } else if (!wasPlaying && !svc.awaitingTransientPause) {
+                    // Only clear resumeOnFocusGain and request audio focus on a genuine
+                    // paused -> playing transition, never on periodic position ticks (which
+                    // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
+                    svc.resumeOnFocusGain = false;
+                    svc.requestAudioFocus();
+                } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
+                    svc.requestAudioFocus();
+                }
+                svc.updateWakeLock(playing);
             }
-            svc.updateWakeLock(playing);
             svc.proxyPlayer.updatePlayback(playing, positionMs);
             if (svc.mediaSession != null) {
                 svc.onUpdateNotification(svc.mediaSession, playing);

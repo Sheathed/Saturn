@@ -346,11 +346,13 @@ class HybridAudioEngine implements SaturnAudioEngine {
   Future<void> updateOsPlaybackState({
     required bool playing,
     required Duration position,
+    bool isRemote = false,
   }) async {
     if (Platform.isAndroid) {
       await _android.updateSessionPlayback(
         playing: playing,
         position: position,
+        isRemote: isRemote,
       );
     } else if (Platform.isIOS) {
       await _ios.updateSessionPlayback(

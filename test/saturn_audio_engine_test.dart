@@ -154,6 +154,7 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   Future<void> updateOsPlaybackState({
     required bool playing,
     required Duration position,
+    bool isRemote = false,
   }) async {}
   @override
   Future<void> updateOsModes({

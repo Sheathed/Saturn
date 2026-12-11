@@ -13,6 +13,7 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/local_playlist_manager.dart';
 import '../settings.dart';
+import '../utils/desktop_window_state.dart';
 import 'audio_service.dart';
 import 'connect/connect_ws.dart';
 
@@ -198,6 +199,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _playbackPublishDebounce;
   Timer? _settingsPushDebounce;
   Timer? _remoteVolumeDebounce;
+  Timer? _livenessWatchdog;
   StreamSubscription? _playbackSub;
   StreamSubscription? _playingSub;
   StreamSubscription? _durationSub;
@@ -218,6 +220,11 @@ class SaturnConnectService extends ChangeNotifier {
   int _settingsRev = 0;
   int _pauseGraceWindowSec = 120;
   DateTime? _lastSyncAt;
+  DateTime? _lastServerMessageAt;
+  DateTime? _disconnectedAt;
+  DateTime? _optimisticHoldUntil;
+  final List<({Map<String, dynamic> payload, DateTime queuedAt})>
+      _pendingRemoteCommands = [];
   String? _lastError;
 
   List<ConnectDeviceInfo> _devices = const [];
@@ -274,12 +281,23 @@ class SaturnConnectService extends ChangeNotifier {
     return (serverNow - pausedAt) >= (_pauseGraceWindowSec * 1000);
   }
 
+  bool get _withinReconnectGrace {
+    final disconnectedAt = _disconnectedAt;
+    if (disconnectedAt == null) return false;
+    return DateTime.now().difference(disconnectedAt) <
+        const Duration(seconds: 30);
+  }
+
   /// True when another online Saturn Connect device is the active output device
   /// (playing or recently paused within the grace window) and this device's
   /// player UI should mirror & control it (Spotify Connect style).
+  ///
+  /// Keeps returning `true` during a brief transient WebSocket reconnect so
+  /// tapping Play/Pause on a mobile media notification while waking from
+  /// background queues & reconnects instead of hijacking local playback.
   bool get isControllingRemoteDevice =>
       isSignedIn &&
-      _connected &&
+      (_connected || _withinReconnectGrace) &&
       !_isLocallyActive &&
       _remotePlayback.activeDeviceId != null &&
       _remotePlayback.activeDeviceId != deviceId &&
@@ -318,6 +336,7 @@ class SaturnConnectService extends ChangeNotifier {
   }) {
     if (!isControllingRemoteDevice) return;
     final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+    _optimisticHoldUntil = DateTime.now().add(const Duration(milliseconds: 550));
     _remotePlayback = _remotePlayback.copyWith(
       playing: playing,
       positionMs: positionMs ?? remoteEstimatedPosition.inMilliseconds,
@@ -384,10 +403,51 @@ class SaturnConnectService extends ChangeNotifier {
   void initialize() {
     if (_initialized) return;
     _initialized = true;
+    DesktopWindowState.instance.renderingActive.addListener(
+      _onAppVisibilityChanged,
+    );
     if (isSignedIn) {
       _attachAudioListeners();
       _connectWebSocket();
       unawaited(syncNow());
+    }
+  }
+
+  void _onAppVisibilityChanged() {
+    if (!isSignedIn || !DesktopWindowState.instance.isRenderingActive) return;
+    if (!_connected) {
+      _connectWebSocket();
+      return;
+    }
+    // Probe the existing socket on resume; if Android/iOS left a half-open
+    // TCP socket in the background, force-reconnect within 4s.
+    final probeSentAt = DateTime.now();
+    sendClockSync();
+    _livenessWatchdog?.cancel();
+    _livenessWatchdog = Timer(const Duration(seconds: 4), () {
+      if (!isSignedIn || !_connected) return;
+      final lastMsg = _lastServerMessageAt;
+      if (lastMsg == null || lastMsg.isBefore(probeSentAt)) {
+        _log.info('Saturn Connect socket stale after resume; reconnecting');
+        _forceReconnect();
+      }
+    });
+  }
+
+  void _forceReconnect() {
+    _livenessWatchdog?.cancel();
+    _livenessWatchdog = null;
+    final old = _ws;
+    _ws = null;
+    _connected = false;
+    _disconnectedAt = DateTime.now();
+    _clockSyncTimer?.cancel();
+    if (old != null) {
+      unawaited(old.close());
+    }
+    notifyListeners();
+    if (isSignedIn) {
+      _connectWebSocket();
     }
   }
 
@@ -593,6 +653,12 @@ class SaturnConnectService extends ChangeNotifier {
     _settingsPushDebounce = null;
     _remoteVolumeDebounce?.cancel();
     _remoteVolumeDebounce = null;
+    _livenessWatchdog?.cancel();
+    _livenessWatchdog = null;
+    _pendingRemoteCommands.clear();
+    _disconnectedAt = null;
+    _lastServerMessageAt = null;
+    _optimisticHoldUntil = null;
     _detachAudioListeners();
     await _ws?.close();
     _ws = null;
@@ -646,14 +712,28 @@ class SaturnConnectService extends ChangeNotifier {
       }
       _ws = client;
       _connected = true;
+      _disconnectedAt = null;
+      _lastServerMessageAt = DateTime.now();
       _lastError = null;
       notifyListeners();
 
       sendClockSync();
       _clockSyncTimer?.cancel();
       _clockSyncTimer = Timer.periodic(
-        const Duration(seconds: 30),
-        (_) => sendClockSync(),
+        const Duration(seconds: 25),
+        (_) {
+          if (!_connected) return;
+          final probeAt = DateTime.now();
+          sendClockSync();
+          _livenessWatchdog?.cancel();
+          _livenessWatchdog = Timer(const Duration(seconds: 6), () {
+            if (!isSignedIn || !_connected) return;
+            final last = _lastServerMessageAt;
+            if (last == null || last.isBefore(probeAt)) {
+              _forceReconnect();
+            }
+          });
+        },
       );
 
       client.messages.listen(_handleServerMessage);
@@ -662,12 +742,14 @@ class SaturnConnectService extends ChangeNotifier {
           if (_ws == client) {
             _ws = null;
             _connected = false;
+            _disconnectedAt = DateTime.now();
             _clockSyncTimer?.cancel();
+            _livenessWatchdog?.cancel();
             notifyListeners();
             if (isSignedIn) {
               _reconnectTimer?.cancel();
               _reconnectTimer = Timer(
-                const Duration(seconds: 3),
+                const Duration(seconds: 2),
                 _connectWebSocket,
               );
             }
@@ -688,8 +770,17 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
-  void _sendWs(Map<String, dynamic> payload) {
-    _ws?.send(jsonEncode(payload));
+  bool _sendWs(Map<String, dynamic> payload) {
+    final ws = _ws;
+    if (ws == null) return false;
+    try {
+      ws.send(jsonEncode(payload));
+      return true;
+    } catch (e) {
+      _log.warning('Saturn Connect WebSocket send failed: $e');
+      _forceReconnect();
+      return false;
+    }
   }
 
   void sendClockSync() {
@@ -813,12 +904,52 @@ class SaturnConnectService extends ChangeNotifier {
     Map<String, dynamic> command, {
     String? targetDeviceId,
   }) {
-    if (!_connected) return;
-    _sendWs({
+    final payload = <String, dynamic>{
       'type': 'command',
       'targetDeviceId': ?targetDeviceId,
       'command': command,
-    });
+    };
+    final now = DateTime.now();
+    final isStale = _lastServerMessageAt != null &&
+        now.difference(_lastServerMessageAt!) > const Duration(seconds: 35);
+    if (!_connected || _ws == null || isStale) {
+      // Queue the command and reconnect immediately so a notification tap while
+      // waking from mobile background still reaches the remote device.
+      _pendingRemoteCommands.removeWhere(
+        (e) => now.difference(e.queuedAt) > const Duration(seconds: 15),
+      );
+      final kind = command['kind']?.toString();
+      if (kind == 'play' || kind == 'pause' || kind == 'set_volume' || kind == 'seek') {
+        _pendingRemoteCommands.removeWhere(
+          (e) => (e.payload['command'] as Map?)?['kind'] == kind,
+        );
+      }
+      if (_pendingRemoteCommands.length >= 8) {
+        _pendingRemoteCommands.removeAt(0);
+      }
+      _pendingRemoteCommands.add((payload: payload, queuedAt: now));
+      if (isStale && _connected) {
+        _forceReconnect();
+      } else if (isSignedIn) {
+        _connectWebSocket();
+      }
+      return;
+    }
+    if (!_sendWs(payload)) {
+      _pendingRemoteCommands.add((payload: payload, queuedAt: now));
+    }
+  }
+
+  void _flushPendingRemoteCommands() {
+    if (!_connected || _pendingRemoteCommands.isEmpty) return;
+    final now = DateTime.now();
+    final toSend = List.of(_pendingRemoteCommands);
+    _pendingRemoteCommands.clear();
+    for (final entry in toSend) {
+      if (now.difference(entry.queuedAt) <= const Duration(seconds: 15)) {
+        _sendWs(entry.payload);
+      }
+    }
   }
 
   void _handleServerMessage(String raw) {
@@ -828,6 +959,8 @@ class SaturnConnectService extends ChangeNotifier {
     } catch (_) {
       return;
     }
+    _lastServerMessageAt = DateTime.now();
+    _livenessWatchdog?.cancel();
 
     final t3 = DateTime.now().millisecondsSinceEpoch;
     switch (msg['type']?.toString()) {
@@ -838,6 +971,7 @@ class SaturnConnectService extends ChangeNotifier {
         final rtt = (t3 - t0) - (t2 - t1);
         _clockRttMs = rtt < 0 ? 0 : rtt;
         _clockOffsetMs = (((t1 - t0) + (t2 - t3)) / 2).round();
+        _flushPendingRemoteCommands();
         notifyListeners();
         break;
 
@@ -878,6 +1012,7 @@ class SaturnConnectService extends ChangeNotifier {
             }),
           );
         }
+        _flushPendingRemoteCommands();
         notifyListeners();
         break;
 
@@ -900,9 +1035,21 @@ class SaturnConnectService extends ChangeNotifier {
 
       case 'playback_state':
         if (msg['playback'] is Map) {
-          _remotePlayback = ConnectPlaybackState.fromJson(
+          final incoming = ConnectPlaybackState.fromJson(
             Map<String, dynamic>.from(msg['playback'] as Map),
           );
+          final holdUntil = _optimisticHoldUntil;
+          if (holdUntil != null &&
+              DateTime.now().isBefore(holdUntil) &&
+              incoming.activeDeviceId == _remotePlayback.activeDeviceId &&
+              incoming.queueRev == _remotePlayback.queueRev &&
+              incoming.playing != _remotePlayback.playing) {
+            // Ignore stale in-flight echo sent before the remote device
+            // processed our optimistic play/pause command.
+            break;
+          }
+          _optimisticHoldUntil = null;
+          _remotePlayback = incoming;
           if (_remotePlayback.activeDeviceId != deviceId) {
             _isLocallyActive = false;
             if (isControllingRemoteDevice) {
@@ -1301,7 +1448,9 @@ class SaturnConnectService extends ChangeNotifier {
           _publishQueueSnapshot();
           return;
       }
-      _schedulePublishPlayback();
+      // Publish confirmation immediately so controlling devices don't wait on
+      // the debounce timer or background poll interval.
+      _publishPlaybackSnapshot(forcePublish: true);
     } catch (e) {
       _log.warning('Failed to execute Connect command $kind: $e');
     }

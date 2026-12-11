@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../api/definitions.dart';
 import '../platform/platform_manager.dart';
+import '../service/saturn_connect_service.dart';
 
 part 'cache.g.dart';
 
@@ -321,6 +322,7 @@ class Cache {
             await tmp.writeAsString(encoded);
             await tmp.rename(path);
           }
+          SaturnConnectService.instance.notifyLocalHistoryChanged();
         } catch (e, stack) {
           // A failed save must not wedge future saves.
           // ignore: avoid_print

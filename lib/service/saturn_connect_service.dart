@@ -13,6 +13,7 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/local_playlist_manager.dart';
 import '../settings.dart';
+import '../ui/audio_visualizer.dart';
 import '../utils/desktop_window_state.dart';
 import 'audio_service.dart';
 import 'connect/connect_ws.dart';
@@ -198,6 +199,8 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _clockSyncTimer;
   Timer? _playbackPublishDebounce;
   Timer? _settingsPushDebounce;
+  Timer? _historyPushDebounce;
+  Timer? _playlistsPushDebounce;
   Timer? _remoteVolumeDebounce;
   Timer? _livenessWatchdog;
   StreamSubscription? _playbackSub;
@@ -213,6 +216,8 @@ class SaturnConnectService extends ChangeNotifier {
   bool _syncing = false;
   bool _applyingRemoteTransfer = false;
   bool _applyingRemoteSettings = false;
+  bool _applyingRemoteHistory = false;
+  bool _applyingRemotePlaylists = false;
   bool _isLocallyActive = false;
   int _clockOffsetMs = 0;
   int _clockRttMs = 0;
@@ -651,6 +656,10 @@ class SaturnConnectService extends ChangeNotifier {
     _playbackPublishDebounce = null;
     _settingsPushDebounce?.cancel();
     _settingsPushDebounce = null;
+    _historyPushDebounce?.cancel();
+    _historyPushDebounce = null;
+    _playlistsPushDebounce?.cancel();
+    _playlistsPushDebounce = null;
     _remoteVolumeDebounce?.cancel();
     _remoteVolumeDebounce = null;
     _livenessWatchdog?.cancel();
@@ -1736,8 +1745,38 @@ class SaturnConnectService extends ChangeNotifier {
     }
     _settingsPushDebounce?.cancel();
     _settingsPushDebounce = Timer(
-      const Duration(seconds: 2),
+      const Duration(milliseconds: 1200),
       () => unawaited(_pushSettings()),
+    );
+  }
+
+  /// Called when local listening history changes so Saturn Connect pushes
+  /// history updates live across devices.
+  void notifyLocalHistoryChanged() {
+    if (!isSignedIn ||
+        !settings.connectSyncHistory ||
+        _applyingRemoteHistory) {
+      return;
+    }
+    _historyPushDebounce?.cancel();
+    _historyPushDebounce = Timer(
+      const Duration(milliseconds: 1500),
+      () => unawaited(_pushHistory()),
+    );
+  }
+
+  /// Called when local/offline playlists are created, edited, or deleted so
+  /// Saturn Connect pushes playlist changes live across devices.
+  void notifyLocalPlaylistsChanged() {
+    if (!isSignedIn ||
+        !settings.connectSyncPlaylists ||
+        _applyingRemotePlaylists) {
+      return;
+    }
+    _playlistsPushDebounce?.cancel();
+    _playlistsPushDebounce = Timer(
+      const Duration(milliseconds: 1500),
+      () => unawaited(_pushPlaylists()),
     );
   }
 
@@ -1836,8 +1875,39 @@ class SaturnConnectService extends ChangeNotifier {
       if (data['visualizerStyle'] is String) {
         settings.visualizerStyle = data['visualizerStyle'] as String;
       }
+      if (data['enableEqualizer'] is bool) {
+        settings.enableEqualizer = data['enableEqualizer'] as bool;
+      }
+      if (data['equalizerBands'] is List) {
+        final bands = (data['equalizerBands'] as List)
+            .whereType<num>()
+            .map((e) => e.toDouble())
+            .toList();
+        if (bands.length == 10) {
+          settings.equalizerBands = bands;
+        }
+      }
       if (data['darkMode'] is bool) {
         settings.darkMode = data['darkMode'] as bool;
+      }
+      if (data['blurPlayerBackground'] is bool) {
+        settings.blurPlayerBackground = data['blurPlayerBackground'] as bool;
+      }
+      if (data['colorGradientBackground'] is bool) {
+        settings.colorGradientBackground =
+            data['colorGradientBackground'] as bool;
+      }
+      if (data['useArtColor'] is bool) {
+        settings.useArtColor = data['useArtColor'] as bool;
+      }
+      if (data['themeAdditonalItems'] is bool) {
+        settings.themeAdditonalItems = data['themeAdditonalItems'] as bool;
+      }
+      if (data['selectablePlayerText'] is bool) {
+        settings.selectablePlayerText = data['selectablePlayerText'] as bool;
+      }
+      if (data['cropMediaArtwork'] is bool) {
+        settings.cropMediaArtwork = data['cropMediaArtwork'] as bool;
       }
       if (data['lyricsChoices'] is Map) {
         final incoming = Map<String, dynamic>.from(data['lyricsChoices'] as Map);
@@ -1868,6 +1938,8 @@ class SaturnConnectService extends ChangeNotifier {
         }
       }
       await settings.save();
+      notifyVisualizerConfigChanged();
+      unawaited(_audioHandler?.applyAudioEngineSettings());
     } finally {
       _applyingRemoteSettings = false;
     }
@@ -1944,7 +2016,12 @@ class SaturnConnectService extends ChangeNotifier {
       changed = true;
     }
     if (changed) {
-      await cache.save();
+      _applyingRemoteHistory = true;
+      try {
+        await cache.save();
+      } finally {
+        _applyingRemoteHistory = false;
+      }
     }
   }
 
@@ -2037,6 +2114,8 @@ class SaturnConnectService extends ChangeNotifier {
     if (res.statusCode != 200) return;
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     final rawList = (body['playlists'] as List? ?? const []).whereType<Map>();
+    _applyingRemotePlaylists = true;
+    try {
     for (final raw in rawList) {
       final id = raw['id']?.toString() ?? '';
       if (!id.startsWith('local:')) continue;
@@ -2082,6 +2161,9 @@ class SaturnConnectService extends ChangeNotifier {
       } catch (e) {
         _log.fine('Failed to upsert synced playlist $cleanId: $e');
       }
+    }
+    } finally {
+      _applyingRemotePlaylists = false;
     }
   }
 }

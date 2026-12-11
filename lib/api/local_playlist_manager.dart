@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:logging/logging.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../service/saturn_connect_service.dart';
 import 'definitions.dart';
 
 /// Platform-qualified reference stored in a local playlist. Plain IDs are
@@ -157,6 +158,7 @@ class LocalPlaylistManager {
 
     await db!.insert('LocalPlaylists', sqlData);
     _invalidatePlaylistsCache();
+    SaturnConnectService.instance.notifyLocalPlaylistsChanged();
     Logger.root.info('Playlist inserted successfully');
     return playlist;
   }
@@ -222,6 +224,7 @@ class LocalPlaylistManager {
       whereArgs: [cleanId],
     );
     _invalidatePlaylistsCache();
+    SaturnConnectService.instance.notifyLocalPlaylistsChanged();
   }
 
   Future<void> deletePlaylist(String id) async {
@@ -230,6 +233,7 @@ class LocalPlaylistManager {
     final cleanId = id.startsWith('local_') ? id.substring(6) : id;
     await db!.delete('LocalPlaylists', where: 'id = ?', whereArgs: [cleanId]);
     _invalidatePlaylistsCache();
+    SaturnConnectService.instance.notifyLocalPlaylistsChanged();
   }
 
   /// Inserts or updates a synced local playlist if the incoming timestamp is

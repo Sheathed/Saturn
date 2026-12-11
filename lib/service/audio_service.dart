@@ -4395,6 +4395,26 @@ class AudioPlayerHandler {
     return Future<void>.value();
   }
 
+  static Future<void> _writeQueueInBackground(
+    String path,
+    String rest,
+    List<String> itemStrings,
+    bool shouldFlush,
+  ) => runInBackground(() {
+    final encoded =
+        '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
+    final tmpFile = File('$path.tmp');
+    tmpFile.writeAsStringSync(encoded, flush: shouldFlush);
+    try {
+      tmpFile.renameSync(path);
+    } catch (_) {
+      File(path).writeAsStringSync(encoded, flush: shouldFlush);
+      if (tmpFile.existsSync()) {
+        tmpFile.deleteSync();
+      }
+    }
+  });
+
   Future<void> _runQueueSaveLoop() async {
     try {
       while (_queueSaveDirty) {
@@ -4428,20 +4448,7 @@ class AudioPlayerHandler {
             await WebBackend.writeState('playback', encoded);
           } else {
             final path = await _getQueueFilePath();
-            await runInBackground(() {
-              final encoded =
-                  '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
-              final tmpFile = File('$path.tmp');
-              tmpFile.writeAsStringSync(encoded, flush: shouldFlush);
-              try {
-                tmpFile.renameSync(path);
-              } catch (_) {
-                File(path).writeAsStringSync(encoded, flush: shouldFlush);
-                if (tmpFile.existsSync()) {
-                  tmpFile.deleteSync();
-                }
-              }
-            });
+            await _writeQueueInBackground(path, rest, itemStrings, shouldFlush);
           }
         } catch (error, stack) {
           Logger.root.warning('Could not save queue: $error', error, stack);
@@ -4483,6 +4490,10 @@ class AudioPlayerHandler {
     }
   }
 
+  static Future<Map<String, dynamic>> _decodeQueueJsonInBackground(
+    String raw,
+  ) => runInBackground(() => Map<String, dynamic>.from(jsonDecode(raw) as Map));
+
   //Restore queue & playback info from path. Keep one in-flight restore so
   //startup and Android media-resumption callbacks cannot race to replace it.
   Future<void> loadQueueFromFile() =>
@@ -4502,8 +4513,9 @@ class AudioPlayerHandler {
       }
       if (content != null && content.isNotEmpty) {
         Logger.root.info('saved queue file found, loading...');
-        final queueJson = content;
-        final Map<String, dynamic> json = await runInBackground(() => jsonDecode(queueJson));
+        final Map<String, dynamic> json = await _decodeQueueJsonInBackground(
+          content,
+        );
         List<MediaItem> savedQueue = (json['queue'] ?? []).map<MediaItem>((mi) {
           var item = MediaItemConverter.mediaItemFromMap(mi);
           final restoredPlatformId =

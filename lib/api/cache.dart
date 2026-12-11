@@ -298,6 +298,16 @@ class Cache {
     });
   }
 
+  static Future<void> _writeCacheInBackground(
+    String path,
+    Map<String, dynamic> snapshot,
+  ) => runInBackground(() {
+    final encoded = jsonEncode(snapshot, toEncodable: Cache._encodeJsonModel);
+    final tmp = File('$path.tmp');
+    tmp.writeAsStringSync(encoded);
+    tmp.renameSync(path);
+  });
+
   /// Persists the cache. Concurrent calls are coalesced into one follow-up
   /// write so writes never overlap, and the file is replaced atomically.
   Future save() async {
@@ -320,15 +330,7 @@ class Cache {
           } else {
             final path = await Cache.getPath();
             final snapshot = toJson();
-            await runInBackground(() {
-              final encoded = jsonEncode(
-                snapshot,
-                toEncodable: Cache._encodeJsonModel,
-              );
-              final tmp = File('$path.tmp');
-              tmp.writeAsStringSync(encoded);
-              tmp.renameSync(path);
-            });
+            await _writeCacheInBackground(path, snapshot);
           }
           SaturnConnectService.instance.notifyLocalHistoryChanged();
           SaturnConnectService.instance.notifyLocalSettingsChanged();

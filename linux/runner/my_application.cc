@@ -258,13 +258,16 @@ static gboolean wayland_reparent_overlay_child_idle(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-static void wayland_overlay_add_cb(GtkContainer* overlay,
-                                   GtkWidget* child,
-                                   gpointer user_data) {
+static gboolean wayland_overlay_get_child_position_cb(
+    GtkOverlay* overlay,
+    GtkWidget* child,
+    GtkAllocation* allocation,
+    gpointer user_data) {
+  (void)allocation;
   GtkWindow* main_window = GTK_WINDOW(user_data);
   if (FL_IS_VIEW(child) ||
       g_object_get_data(G_OBJECT(child), "saturn-wayland-hosted") != nullptr) {
-    return;
+    return FALSE;
   }
   g_object_set_data(G_OBJECT(child), "saturn-wayland-hosted",
                     GINT_TO_POINTER(1));
@@ -274,6 +277,7 @@ static void wayland_overlay_add_cb(GtkContainer* overlay,
       GTK_WINDOW(g_object_ref(main_window)),
   };
   g_idle_add(wayland_reparent_overlay_child_idle, data);
+  return FALSE;
 }
 #endif
 
@@ -374,8 +378,8 @@ static void my_application_activate(GApplication* application) {
   // as webview_all_linux's WebKitWebView. Host overlay WebViews in a transient
   // GtkWindow so the Wayland compositor renders them cleanly above Flutter.
   if (GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(GTK_WIDGET(window)))) {
-    g_signal_connect(overlay, "add", G_CALLBACK(wayland_overlay_add_cb),
-                     window);
+    g_signal_connect(overlay, "get-child-position",
+                     G_CALLBACK(wayland_overlay_get_child_position_cb), window);
   }
 #endif
 

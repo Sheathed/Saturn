@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
+import '../utils/background_run.dart';
 import '../utils/web_backend.dart';
 import 'package:json_annotation/json_annotation.dart';
 import 'package:path/path.dart' as p;
@@ -313,14 +314,21 @@ class Cache {
           if (history.isNotEmpty) {
             history = history.map(trimHistoryTrack).toList();
           }
-          final encoded = jsonEncode(toJson(), toEncodable: _encodeJsonModel);
           if (kIsWeb) {
+            final encoded = jsonEncode(toJson(), toEncodable: _encodeJsonModel);
             await WebBackend.writeState('metacache', encoded);
           } else {
             final path = await Cache.getPath();
-            final tmp = File('$path.tmp');
-            await tmp.writeAsString(encoded);
-            await tmp.rename(path);
+            final snapshot = toJson();
+            await runInBackground(() {
+              final encoded = jsonEncode(
+                snapshot,
+                toEncodable: Cache._encodeJsonModel,
+              );
+              final tmp = File('$path.tmp');
+              tmp.writeAsStringSync(encoded);
+              tmp.renameSync(path);
+            });
           }
           SaturnConnectService.instance.notifyLocalHistoryChanged();
           SaturnConnectService.instance.notifyLocalSettingsChanged();

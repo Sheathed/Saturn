@@ -2619,20 +2619,21 @@ class _LyricsScreenState extends State<LyricsScreen>
             children: [
               _buildProviderSwitcher(),
               Expanded(
-                child: ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (bounds) => const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black,
-                      Colors.black,
-                      Colors.transparent,
-                    ],
-                    stops: [0.0, 0.09, 0.91, 1.0],
-                  ).createShader(bounds),
-                  child: SizedBox.expand(
+                child: RepaintBoundary(
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black,
+                        Colors.black,
+                        Colors.transparent,
+                      ],
+                      stops: [0.0, 0.09, 0.91, 1.0],
+                    ).createShader(bounds),
+                    child: SizedBox.expand(
                     child: _error
                         ? Transform.translate(
                             offset: const Offset(
@@ -3025,6 +3026,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                               );
                             },
                           ),
+                    ),
                   ),
                 ),
               ),

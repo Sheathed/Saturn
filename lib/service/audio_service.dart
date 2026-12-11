@@ -2462,6 +2462,10 @@ class AudioPlayerHandler {
     Logger.root.info('Saturn audio engine initialized!');
   }
 
+  bool? _lastOsShuffle;
+  AudioServiceRepeatMode? _lastOsRepeatMode;
+  double? _lastOsVolume;
+
   /// Broadcasts the current state to all clients.
   Future<void> _broadcastState(SaturnPlayerEvent event) async {
     // While mirroring another active Saturn Connect output device, do not let
@@ -2573,13 +2577,22 @@ class AudioPlayerHandler {
             position: nextState.updatePosition,
           ),
         );
-        unawaited(
-          _player.engine.updateOsModes(
-            shuffle: nextState.shuffleMode != AudioServiceShuffleMode.none,
-            repeatMode: nextState.repeatMode,
-            volume: _player.volume,
-          ),
-        );
+        final nextShuffle = nextState.shuffleMode != AudioServiceShuffleMode.none;
+        final nextVolume = _player.volume;
+        if (_lastOsShuffle != nextShuffle ||
+            _lastOsRepeatMode != nextState.repeatMode ||
+            _lastOsVolume != nextVolume) {
+          _lastOsShuffle = nextShuffle;
+          _lastOsRepeatMode = nextState.repeatMode;
+          _lastOsVolume = nextVolume;
+          unawaited(
+            _player.engine.updateOsModes(
+              shuffle: nextShuffle,
+              repeatMode: nextState.repeatMode,
+              volume: nextVolume,
+            ),
+          );
+        }
       }
     }
 

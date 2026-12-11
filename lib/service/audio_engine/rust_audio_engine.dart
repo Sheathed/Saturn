@@ -192,13 +192,16 @@ class RustAudioEngine implements SaturnAudioEngine {
     final statePtr = _stateBuf!;
     final osPtr = _osEventBuf!;
 
-    // Drain any OS media control events (MPRIS / SMTC / NowPlaying)
-    while (ffi.osControlsPollEvent(_handle, osPtr) != 0) {
-      final code = osPtr.ref.code;
-      final seekMs = osPtr.ref.seekMs;
-      final event = _mapOsEvent(code, seekMs);
-      if (event != null) {
-        _osControlController.add(event);
+    // Drain any OS media control events (desktop MPRIS / SMTC / macOS NowPlaying).
+    // On Android & iOS, OS media controls arrive via push MethodChannel instead.
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      while (ffi.osControlsPollEvent(_handle, osPtr) != 0) {
+        final code = osPtr.ref.code;
+        final seekMs = osPtr.ref.seekMs;
+        final event = _mapOsEvent(code, seekMs);
+        if (event != null) {
+          _osControlController.add(event);
+        }
       }
     }
 

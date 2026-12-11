@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
@@ -70,23 +71,25 @@ class SaturnAudioVisualizer extends StatefulWidget {
   State<SaturnAudioVisualizer> createState() => _SaturnAudioVisualizerState();
 }
 
-class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
-  Timer? _timer;
-  int _timerIntervalMs = 0;
+class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
+    with SingleTickerProviderStateMixin {
+  Ticker? _ticker;
+  Duration _lastTickElapsed = Duration.zero;
   StreamSubscription<bool>? _playingSub;
   late List<double> _smoothed;
   late List<double> _peaks;
-  double _phase = 0.0;
+  final _VisualizerFrameState _frameState = _VisualizerFrameState();
   bool _isPlaying = false;
-  int _frameTick = 0;
+  bool _tickerModeEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _smoothed = List<double>.filled(widget.bandCount, 0.0);
     _peaks = List<double>.filled(widget.bandCount, 0.0);
-    DesktopWindowState.instance.renderingActive.addListener(_syncTimer);
-    DesktopWindowState.instance.animationsActive.addListener(_syncTimer);
+    _ticker = createTicker(_onTick);
+    DesktopWindowState.instance.renderingActive.addListener(_syncTicker);
+    DesktopWindowState.instance.animationsActive.addListener(_syncTicker);
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       final handler = GetIt.I<AudioPlayerHandler>();
       _isPlaying = handler.playbackState.value.playing;
@@ -95,48 +98,66 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
           .distinct()
           .listen((playing) {
             _isPlaying = playing;
-            _syncTimer();
+            _syncTicker();
           });
     }
-    _syncTimer();
+    _syncTicker();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled != _tickerModeEnabled) {
+      _tickerModeEnabled = enabled;
+      _syncTicker();
+    }
   }
 
   bool get _hasEnergy => _smoothed.any((b) => b > 0.004);
 
-  void _syncTimer() {
+  void _syncTicker() {
     if (!mounted) return;
-    final visible = DesktopWindowState.instance.isRenderingActive;
-    final focused = DesktopWindowState.instance.isAnimationsActive;
+    final visible =
+        _tickerModeEnabled && DesktopWindowState.instance.isRenderingActive;
     final shouldRun =
         visible &&
         (_isPlaying || _hasEnergy) &&
         GetIt.I.isRegistered<AudioPlayerHandler>();
 
     if (!shouldRun) {
-      _timer?.cancel();
-      _timer = null;
-      _timerIntervalMs = 0;
+      if (_ticker?.isActive == true) {
+        _ticker!.stop();
+      }
+      _lastTickElapsed = Duration.zero;
       if (!_isPlaying && _hasEnergy) {
-        setState(() {
-          _smoothed = List<double>.filled(widget.bandCount, 0.0);
-          _peaks = List<double>.filled(widget.bandCount, 0.0);
-          _frameTick++;
-        });
+        for (int i = 0; i < _smoothed.length; i++) {
+          _smoothed[i] = 0.0;
+          _peaks[i] = 0.0;
+        }
+        _frameState.notify();
       }
       return;
     }
 
-    // 60fps when focused, 30fps when visible-unfocused (smooth, low overhead).
-    final desiredIntervalMs = focused ? 16 : 33;
-    if (_timer != null && _timerIntervalMs == desiredIntervalMs) return;
-
-    _timer?.cancel();
-    _timerIntervalMs = desiredIntervalMs;
-    _timer = Timer.periodic(Duration(milliseconds: desiredIntervalMs), _onTick);
+    if (_ticker != null && !_ticker!.isActive) {
+      _lastTickElapsed = Duration.zero;
+      _ticker!.start();
+    }
   }
 
-  void _onTick(Timer _) {
+  void _onTick(Duration elapsed) {
     if (!mounted || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    final focused = DesktopWindowState.instance.isAnimationsActive;
+    // Cap unfocused desktop windows to ~30fps; run at full vsync when focused.
+    final minIntervalUs = focused ? 0 : 33000;
+    final dtUs =
+        _lastTickElapsed == Duration.zero
+            ? 16667
+            : (elapsed - _lastTickElapsed).inMicroseconds;
+    if (minIntervalUs > 0 && dtUs < minIntervalUs) return;
+    _lastTickElapsed = elapsed;
+
     final handler = GetIt.I<AudioPlayerHandler>();
     final playingNow = handler.playbackState.value.playing;
     if (playingNow != _isPlaying) {
@@ -147,7 +168,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
         _isPlaying
             ? handler.getVisualizerBands(bandCount: widget.bandCount)
             : null;
-    final dtScale = _timerIntervalMs / 16.0;
+    final dtScale = (dtUs / 16667.0).clamp(0.25, 3.0);
     final attack = (0.55 * dtScale).clamp(0.1, 0.95);
     final decay = (0.18 * dtScale).clamp(0.05, 0.5);
     final peakFall = 0.012 * dtScale;
@@ -170,13 +191,11 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
         _peaks[i] = math.max(0.0, _peaks[i] - peakFall);
       }
     }
-    _phase += 0.014 * dtScale;
-    setState(() {
-      _frameTick++;
-    });
+    _frameState.phase += 0.014 * dtScale;
+    _frameState.notify();
 
     if (!_isPlaying && !anyActive) {
-      _syncTimer();
+      _syncTicker();
     }
   }
 
@@ -191,10 +210,11 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _ticker?.dispose();
+    _frameState.dispose();
     _playingSub?.cancel();
-    DesktopWindowState.instance.renderingActive.removeListener(_syncTimer);
-    DesktopWindowState.instance.animationsActive.removeListener(_syncTimer);
+    DesktopWindowState.instance.renderingActive.removeListener(_syncTicker);
+    DesktopWindowState.instance.animationsActive.removeListener(_syncTicker);
     super.dispose();
   }
 
@@ -240,8 +260,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
         painter: _VisualizerPainter(
           bands: _smoothed,
           peaks: _peaks,
-          frameTick: _frameTick,
-          phase: _phase,
+          frameState: _frameState,
           style: style,
           primary: primary,
           secondary: secondary,
@@ -265,11 +284,15 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer> {
   }
 }
 
+class _VisualizerFrameState extends ChangeNotifier {
+  double phase = 0.0;
+  void notify() => notifyListeners();
+}
+
 class _VisualizerPainter extends CustomPainter {
   final List<double> bands;
   final List<double> peaks;
-  final int frameTick;
-  final double phase;
+  final _VisualizerFrameState frameState;
   final VisualizerStyle style;
   final Color primary;
   final Color secondary;
@@ -278,11 +301,12 @@ class _VisualizerPainter extends CustomPainter {
   final double borderRadius;
   final bool backgroundMode;
 
-  const _VisualizerPainter({
+  double get phase => frameState.phase;
+
+  _VisualizerPainter({
     required this.bands,
     required this.peaks,
-    required this.frameTick,
-    required this.phase,
+    required this.frameState,
     required this.style,
     required this.primary,
     required this.secondary,
@@ -290,7 +314,7 @@ class _VisualizerPainter extends CustomPainter {
     required this.barSpacing,
     required this.borderRadius,
     required this.backgroundMode,
-  });
+  }) : super(repaint: frameState);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -654,7 +678,7 @@ class _VisualizerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _VisualizerPainter oldDelegate) =>
-      oldDelegate.frameTick != frameTick ||
+      oldDelegate.frameState != frameState ||
       oldDelegate.style != style ||
       oldDelegate.primary != primary ||
       oldDelegate.secondary != secondary ||

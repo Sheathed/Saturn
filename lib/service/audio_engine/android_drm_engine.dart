@@ -150,16 +150,40 @@ class AndroidMediaBridge {
     } catch (_) {}
   }
 
+  bool? _lastSentPlaying;
+  bool? _lastSentRemote;
+  int _lastSentPositionMs = 0;
+  DateTime? _lastSentAt;
+
   Future<void> updateSessionPlayback({
     required bool playing,
     required Duration position,
     bool isRemote = false,
   }) async {
     if (!Platform.isAndroid) return;
+    final posMs = position.inMilliseconds;
+    final now = DateTime.now();
+    // Media3 extrapolates playback position natively via PositionSupplier.
+    // Skip redundant MethodChannel + NotificationManager updates when only
+    // bufferedPosition ticked (every ~2s), and only push when playing/remote
+    // changes or position jumps by >= 1.5s from the extrapolated clock.
+    if (_lastSentPlaying == playing &&
+        _lastSentRemote == isRemote &&
+        _lastSentAt != null) {
+      final elapsedMs = playing ? now.difference(_lastSentAt!).inMilliseconds : 0;
+      final expectedMs = _lastSentPositionMs + elapsedMs;
+      if ((posMs - expectedMs).abs() < 1500) {
+        return;
+      }
+    }
+    _lastSentPlaying = playing;
+    _lastSentRemote = isRemote;
+    _lastSentPositionMs = posMs;
+    _lastSentAt = now;
     try {
       await _channel.invokeMethod('updatePlaybackState', {
         'playing': playing,
-        'positionMs': position.inMilliseconds,
+        'positionMs': posMs,
         'isRemote': isRemote,
       });
     } catch (_) {}

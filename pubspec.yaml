@@ -110,7 +110,8 @@ dependency_overrides:
   dbus: ^0.8.0
   # webview_all 1.4.7 still permits its Linux backend to resolve to 1.5.x,
   # which uses GLib 2.74-only default enum values absent on our CI runner.
-  webview_all_linux: 1.4.7
+  webview_all_linux:
+    path: ../webview_all_linux_fork/webview_all_linux
   permission_handler_windows:
     git:
       url: https://github.com/localsend/permission_handler_windows_noop.git

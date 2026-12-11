@@ -328,6 +328,13 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         svc.proxyPlayer.updateQueue(items, currentIndex, baseOffset);
     }
 
+    public static void updateQueueIndex(int currentIndex) {
+        pendingQueueIndex = currentIndex;
+        SaturnMediaSessionService svc = instance;
+        if (svc == null || svc.proxyPlayer == null) return;
+        svc.proxyPlayer.updateQueueIndex(currentIndex);
+    }
+
     public static void updatePlaybackState(boolean playing, long positionMs) {
         pendingPlaying = playing;
         pendingPositionMs = positionMs;
@@ -779,11 +786,37 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         private byte[] artBytes = null;
 
         private List<QueueEntry> queueEntries = new ArrayList<>();
+        private List<MediaItemData> cachedPlaylist = new ArrayList<>();
         private int currentWindowIndex = 0;
         private int queueBaseOffset = 0;
 
         SaturnProxyPlayer(Looper looper) {
             super(looper);
+        }
+
+        private MediaItemData buildItemData(int index, boolean isCurrent) {
+            QueueEntry q = queueEntries.get(index);
+            String t = isCurrent && !title.isEmpty() ? title : q.title;
+            String a = isCurrent && !artist.isEmpty() ? artist : q.artist;
+            String al = isCurrent && !album.isEmpty() ? album : q.album;
+            String u = isCurrent && !artUrl.isEmpty() ? artUrl : q.artUrl;
+            // Only embed artworkData bytes on the active item to keep the
+            // Media3 Binder parcel tiny (< 25 KB) for WearOS & system UI.
+            byte[] bytes = isCurrent ? artBytes : null;
+            long dur = isCurrent && durationMs > 0 ? durationMs : q.durationMs;
+            MediaMetadata md = buildMetadata(t, a, al, u, bytes);
+            String uid = q.id + "#" + (queueBaseOffset + index);
+            return new MediaItemData.Builder(uid)
+                    .setMediaItem(new MediaItem.Builder().setMediaId(q.id).setMediaMetadata(md).build())
+                    .setDurationUs(dur > 0 ? dur * 1000L : C.TIME_UNSET)
+                    .build();
+        }
+
+        private void refreshActiveCachedItem() {
+            if (!queueEntries.isEmpty() && cachedPlaylist.size() == queueEntries.size()) {
+                int activeIdx = Math.max(0, Math.min(currentWindowIndex, queueEntries.size() - 1));
+                cachedPlaylist.set(activeIdx, buildItemData(activeIdx, true));
+            }
         }
 
         void updateMetadata(
@@ -805,12 +838,14 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 this.artBytes = cachedArt;
             }
             this.durationMs = Math.max(0, durationMs);
+            refreshActiveCachedItem();
             invalidateState();
         }
 
         void applyLoadedArtwork(String loadedUrl, byte[] bytes) {
             if (loadedUrl.equals(this.artUrl)) {
                 this.artBytes = bytes;
+                refreshActiveCachedItem();
                 invalidateState();
             }
         }
@@ -838,6 +873,26 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             } else {
                 this.currentWindowIndex = 0;
             }
+            List<MediaItemData> built = new ArrayList<>(parsed.size());
+            for (int i = 0; i < parsed.size(); i++) {
+                built.add(buildItemData(i, i == this.currentWindowIndex));
+            }
+            this.cachedPlaylist = built;
+            invalidateState();
+        }
+
+        void updateQueueIndex(int currentIndex) {
+            if (queueEntries.isEmpty() || cachedPlaylist.size() != queueEntries.size()) {
+                return;
+            }
+            int prevIdx = Math.max(0, Math.min(this.currentWindowIndex, queueEntries.size() - 1));
+            int nextIdx = Math.max(0, Math.min(currentIndex, queueEntries.size() - 1));
+            if (prevIdx == nextIdx) {
+                return;
+            }
+            this.currentWindowIndex = nextIdx;
+            cachedPlaylist.set(prevIdx, buildItemData(prevIdx, false));
+            cachedPlaylist.set(nextIdx, buildItemData(nextIdx, true));
             invalidateState();
         }
 
@@ -869,30 +924,12 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         @NonNull
         @Override
         protected State getState() {
-            List<MediaItemData> playlist = new ArrayList<>();
+            List<MediaItemData> playlist;
             int activeIdx = 0;
 
-            if (!queueEntries.isEmpty()) {
-                activeIdx = Math.max(0, Math.min(currentWindowIndex, queueEntries.size() - 1));
-                for (int i = 0; i < queueEntries.size(); i++) {
-                    QueueEntry q = queueEntries.get(i);
-                    boolean isCurrent = (i == activeIdx);
-                    String t = isCurrent && !title.isEmpty() ? title : q.title;
-                    String a = isCurrent && !artist.isEmpty() ? artist : q.artist;
-                    String al = isCurrent && !album.isEmpty() ? album : q.album;
-                    String u = isCurrent && !artUrl.isEmpty() ? artUrl : q.artUrl;
-                    // Only embed artworkData bytes on the active item to keep the
-                    // Media3 Binder parcel tiny (< 25 KB) for WearOS & system UI.
-                    byte[] bytes = isCurrent ? artBytes : null;
-                    long dur = isCurrent && durationMs > 0 ? durationMs : q.durationMs;
-
-                    MediaMetadata md = buildMetadata(t, a, al, u, bytes);
-                    String uid = q.id + "#" + (queueBaseOffset + i);
-                    playlist.add(new MediaItemData.Builder(uid)
-                            .setMediaItem(new MediaItem.Builder().setMediaId(q.id).setMediaMetadata(md).build())
-                            .setDurationUs(dur > 0 ? dur * 1000L : C.TIME_UNSET)
-                            .build());
-                }
+            if (!cachedPlaylist.isEmpty()) {
+                activeIdx = Math.max(0, Math.min(currentWindowIndex, cachedPlaylist.size() - 1));
+                playlist = cachedPlaylist;
             } else {
                 MediaMetadata md = buildMetadata(title, artist, album, artUrl, artBytes);
                 playlist = Collections.singletonList(

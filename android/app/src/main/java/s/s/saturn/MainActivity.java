@@ -340,6 +340,15 @@ public class MainActivity extends FlutterActivity {
                     result.success(null);
                     break;
                 }
+                case "updateQueueIndex": {
+                    ensureMediaSessionServiceStarted(appContext);
+                    Number curIdx = call.argument("currentIndex");
+                    SaturnMediaSessionService.updateQueueIndex(
+                            curIdx != null ? curIdx.intValue() : 0
+                    );
+                    result.success(null);
+                    break;
+                }
                 case "setBitPerfectUsbDac": {
                     Boolean enabled = call.argument("enabled");
                     boolean ok = SaturnBitPerfectAudioSink.configureUsbDacBitPerfect(

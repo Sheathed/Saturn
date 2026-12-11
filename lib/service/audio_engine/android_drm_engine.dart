@@ -163,12 +163,39 @@ class AndroidMediaBridge {
     } catch (_) {}
   }
 
+  int _lastSentQueueLength = -1;
+  int _lastSentQueueHash = 0;
+
+  int _computeQueueSignature(List<MediaItem> queue) {
+    // Fast O(N) hash of item IDs + titles so we only re-serialize the full
+    // queue over MethodChannel when the queue actually changes—skip/rewind
+    // sends a single integer (`updateQueueIndex`) in <0.1ms.
+    int h = queue.length;
+    for (int i = 0; i < queue.length; i++) {
+      final item = queue[i];
+      h = (h * 31 + item.id.hashCode) & 0x3fffffff;
+      h = (h * 31 + item.title.hashCode) & 0x3fffffff;
+    }
+    return h;
+  }
+
   Future<void> updateSessionQueue({
     required List<MediaItem> queue,
     required int currentIndex,
   }) async {
     if (!Platform.isAndroid || queue.isEmpty) return;
     final clampedIndex = currentIndex.clamp(0, queue.length - 1);
+    final sig = _computeQueueSignature(queue);
+    if (queue.length == _lastSentQueueLength && sig == _lastSentQueueHash) {
+      try {
+        await _channel.invokeMethod('updateQueueIndex', {
+          'currentIndex': clampedIndex,
+        });
+      } catch (_) {}
+      return;
+    }
+    _lastSentQueueLength = queue.length;
+    _lastSentQueueHash = sig;
     final items = <Map<String, dynamic>>[
       for (final item in queue)
         {

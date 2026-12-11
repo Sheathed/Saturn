@@ -19,7 +19,7 @@ on:
       - 'README.md'
 
 env:
-  FLUTTER_VERSION: "3.47.0"
+  FLUTTER_CHANNEL: "master"
   FASTFORGE_VERSION: "0.6.12"
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   BUILD_FLAVOR: ${{ inputs.dev && 'dev' || inputs.canary && 'canary' || 'stable' }}
@@ -148,7 +148,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Install Flutter dependencies
@@ -232,10 +232,16 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Create Android signing files
@@ -330,7 +336,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Install appdmg
@@ -398,7 +404,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Setup Rust toolchain for iOS
@@ -480,7 +486,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Install Flutter dependencies

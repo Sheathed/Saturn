@@ -1787,6 +1787,11 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                               IconButton(
                                 tooltip: 'Edit lyrics search terms'.i18n,
                                 visualDensity: VisualDensity.compact,
+                                style: IconButton.styleFrom(
+                                  foregroundColor: state.isSearchTermsSupported
+                                      ? null
+                                      : Theme.of(context).disabledColor,
+                                ),
                                 onPressed: _lyricsController.editSearchTerms,
                                 icon: const Icon(Icons.manage_search),
                               ),

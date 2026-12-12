@@ -19,6 +19,7 @@ import '../platform/music_platform.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
 import 'audio_visualizer.dart';
+import 'toast.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/cached_image.dart';
@@ -34,6 +35,7 @@ late Color scaffoldBackgroundColor;
 class LyricsToolbarState {
   final bool canChooseLyrics;
   final bool canEditSearchTerms;
+  final bool isSearchTermsSupported;
   final bool hasTranslation;
   final bool showTranslation;
   final bool hasRomanization;
@@ -42,6 +44,7 @@ class LyricsToolbarState {
   const LyricsToolbarState({
     this.canChooseLyrics = false,
     this.canEditSearchTerms = false,
+    this.isSearchTermsSupported = true,
     this.hasTranslation = false,
     this.showTranslation = false,
     this.hasRomanization = false,
@@ -293,6 +296,7 @@ class _LyricsScreenState extends State<LyricsScreen>
       state: LyricsToolbarState(
         canChooseLyrics: hasChoices,
         canEditSearchTerms: _currentTrackForSearchTerms() != null,
+        isSearchTermsSupported: !_isPlatformLyrics,
         hasTranslation: _hasTranslation,
         showTranslation: _showTranslation,
         hasRomanization: _hasRomanization,
@@ -337,6 +341,10 @@ class _LyricsScreenState extends State<LyricsScreen>
     _syncLyricsChoicesButton();
   }
 
+  bool get _isPlatformLyrics =>
+      _lyricsDisplayProviderId.startsWith('platform:') ||
+      _lyricsDisplayProviderId == 'offline';
+
   Track? _currentTrackForSearchTerms() {
     final item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
     return item == null ? null : Track.fromMediaItem(item);
@@ -354,6 +362,12 @@ class _LyricsScreenState extends State<LyricsScreen>
   Future<void> _editLyricsSearchTerms() async {
     final track = _currentTrackForSearchTerms();
     if (track == null) return;
+    if (_isPlatformLyrics) {
+      Fluttertoast.showToast(
+        msg: 'Search terms are not supported for platform lyrics'.i18n,
+      );
+      return;
+    }
     final defaultQuery =
         '${track.title ?? ''} ${track.artistString ?? ''}'.trim();
     final textController = TextEditingController(
@@ -3221,6 +3235,11 @@ class _LyricsScreenState extends State<LyricsScreen>
         actions: [
           IconButton(
             tooltip: 'Edit lyrics search terms'.i18n,
+            style: IconButton.styleFrom(
+              foregroundColor: !_isPlatformLyrics
+                  ? null
+                  : Theme.of(context).disabledColor,
+            ),
             onPressed: _editLyricsSearchTerms,
             icon: const Icon(Icons.manage_search),
           ),

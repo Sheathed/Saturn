@@ -8,6 +8,8 @@ const language_en_US = {
     'Lyrics search terms': 'Lyrics search terms',
     'Edit lyrics search terms': 'Edit lyrics search terms',
     'Reset to default': 'Reset to default',
+    'Search terms are not supported for platform lyrics':
+        'Search terms are not supported for platform lyrics',
     'Search terms': 'Search terms',
     'Library': 'Library',
     "Offline mode, can't play flow or smart track lists.":

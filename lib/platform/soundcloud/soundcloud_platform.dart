@@ -1553,8 +1553,9 @@ class SoundCloudPlatform extends MusicPlatform {
     ),
     ActionPlatformSetting(
       id: 'soundcloud_copy_access_token',
-      title: 'Copy access token',
-      description: 'Copy userToken/ARL Cookie for use in other apps.',
+      title: 'Copy access token'.i18n,
+      description:
+          'Copy the SoundCloud access token for use on another device.'.i18n,
       icon: Icons.copy,
       currentValueDisplay: '',
       onAction: (context) async {
@@ -1565,7 +1566,9 @@ class SoundCloudPlatform extends MusicPlatform {
             config is! Map ||
             (config['auth_type'] != 'mobile' &&
                 config['refresh_token'] is! String)) {
-          await Fluttertoast.showToast(msg: 'No SoundCloud access token saved');
+          await Fluttertoast.showToast(
+            msg: 'No SoundCloud access token saved'.i18n,
+          );
           return;
         }
         final expiresAt = DateTime.tryParse(
@@ -1580,12 +1583,37 @@ class SoundCloudPlatform extends MusicPlatform {
         }
         if (token == null || token.isEmpty) {
           await Fluttertoast.showToast(
-            msg: 'Could not refresh SoundCloud access token',
+            msg: 'Could not refresh SoundCloud access token'.i18n,
           );
           return;
         }
         await Clipboard.setData(ClipboardData(text: token));
-        await Fluttertoast.showToast(msg: 'SoundCloud access token copied');
+        await Fluttertoast.showToast(
+          msg: 'SoundCloud access token copied'.i18n,
+        );
+      },
+    ),
+    ActionPlatformSetting(
+      id: 'soundcloud_copy_refresh_token',
+      title: 'Copy refresh token'.i18n,
+      description:
+          'Copy the SoundCloud mobile refresh token for use on another device.'
+              .i18n,
+      icon: Icons.copy,
+      currentValueDisplay: '',
+      onAction: (context) async {
+        final config = app_settings.settings.platformConfigs['soundcloud'];
+        final token = config is Map ? config['refresh_token'] as String? : null;
+        if (token == null || token.isEmpty) {
+          await Fluttertoast.showToast(
+            msg: 'No SoundCloud refresh token saved'.i18n,
+          );
+          return;
+        }
+        await Clipboard.setData(ClipboardData(text: token));
+        await Fluttertoast.showToast(
+          msg: 'SoundCloud refresh token copied'.i18n,
+        );
       },
     ),
   ];

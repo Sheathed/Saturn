@@ -302,7 +302,6 @@ class DeezerStreamProvider extends StreamProvider {
         resolved.quality == 1
             ? 128
             : (resolved.quality == 3 ? 320 : null);
-      loudnessDb: track.loudnessDb,
 
     return DirectStreamResult(
       url: resolved.url,

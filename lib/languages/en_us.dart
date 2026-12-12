@@ -491,6 +491,18 @@ const language_en_US = {
     'Manage your streaming platform connections.':
         'Manage your streaming platform connections.',
     'Copy Token': 'Copy Token',
+    'Copy access token': 'Copy access token',
+    'Copy the SoundCloud access token for use on another device.':
+        'Copy the SoundCloud access token for use on another device.',
+    'No SoundCloud access token saved': 'No SoundCloud access token saved',
+    'Could not refresh SoundCloud access token':
+        'Could not refresh SoundCloud access token',
+    'SoundCloud access token copied': 'SoundCloud access token copied',
+    'Copy refresh token': 'Copy refresh token',
+    'Copy the SoundCloud mobile refresh token for use on another device.':
+        'Copy the SoundCloud mobile refresh token for use on another device.',
+    'No SoundCloud refresh token saved': 'No SoundCloud refresh token saved',
+    'SoundCloud refresh token copied': 'SoundCloud refresh token copied',
     'Podcasts': 'Podcasts',
     'Create local playlist': 'Create local playlist',
     'Import playlist': 'Import playlist',

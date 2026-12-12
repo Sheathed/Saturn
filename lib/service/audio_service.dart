@@ -3077,16 +3077,21 @@ class AudioPlayerHandler {
     if (kIsWeb) {
       return settings.getQualityInt(settings.wifiQuality);
     }
-    var quality = settings.mobileQuality;
+    // Prefer mobile quality only when the connection is positively identified
+    // as mobile. Unknown or unavailable connectivity should not block playback
+    // or silently downgrade desktop/unknown networks.
+    var quality = settings.wifiQuality;
     try {
       final connectivity = await Connectivity().checkConnectivity();
-      if (connectivity.contains(ConnectivityResult.wifi) ||
-          connectivity.contains(ConnectivityResult.ethernet)) {
-        quality = settings.wifiQuality;
+      if (!connectivity.contains(ConnectivityResult.wifi) &&
+          !connectivity.contains(ConnectivityResult.ethernet) &&
+          connectivity.contains(ConnectivityResult.mobile)) {
+        quality = settings.mobileQuality;
       }
     } catch (error) {
+      quality = settings.wifiQuality;
       Logger.root.fine(
-        'Could not detect network type; using mobile playback quality: $error',
+        'Could not detect network type; using Wi-Fi playback quality: $error',
       );
     }
     return settings.getQualityInt(quality);

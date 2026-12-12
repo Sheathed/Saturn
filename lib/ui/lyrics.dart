@@ -148,6 +148,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   Duration? _seekPreview;
 
   Timer? _syncTimer;
+  Duration? _activeSyncInterval;
   final ScrollController _scrollController = ScrollController();
   final ScrollController _providerScrollController = ScrollController();
   final GlobalKey _miniPlayerKey = GlobalKey();
@@ -220,6 +221,9 @@ class _LyricsScreenState extends State<LyricsScreen>
     });
 
     DesktopWindowState.instance.renderingActive.addListener(_onRenderingChanged);
+    DesktopWindowState.instance.animationsActive.addListener(
+      _onAnimationsChanged,
+    );
     _playbackSub = handler.playbackState.listen((state) {
       if (!mounted) return;
       _syncLyricsTick();
@@ -229,6 +233,14 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   void _onRenderingChanged() {
+    if (!mounted) return;
+    if (DesktopWindowState.instance.isRenderingActive) {
+      _syncLyricsTick();
+    }
+    _startSyncTimer();
+  }
+
+  void _onAnimationsChanged() {
     if (!mounted) return;
     if (DesktopWindowState.instance.isRenderingActive) {
       _syncLyricsTick();
@@ -248,6 +260,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
     _lyricsLoadGeneration++;
     _syncTimer?.cancel();
+    _activeSyncInterval = null;
     _seekPreview = null;
     if (mounted) {
       setState(() {
@@ -440,6 +453,7 @@ class _LyricsScreenState extends State<LyricsScreen>
       // doesn't wake up 30 times/sec with the screen off.
       _syncTimer?.cancel();
       _syncTimer = null;
+      _activeSyncInterval = null;
       return;
     }
     if (state != AppLifecycleState.resumed) return;
@@ -449,6 +463,7 @@ class _LyricsScreenState extends State<LyricsScreen>
         : handler.player.position;
     final index = _lyricIndexAt(position);
     _syncTimer?.cancel();
+    _activeSyncInterval = null;
     if (_scrollController.hasClients) {
       // jumpTo cancels any stale drag/ballistic activity left suspended by
       // the platform while the app was backgrounded.
@@ -478,7 +493,11 @@ class _LyricsScreenState extends State<LyricsScreen>
     DesktopWindowState.instance.renderingActive.removeListener(
       _onRenderingChanged,
     );
+    DesktopWindowState.instance.animationsActive.removeListener(
+      _onAnimationsChanged,
+    );
     _syncTimer?.cancel();
+    _activeSyncInterval = null;
     _mediaItemSub?.cancel();
     _radioStateSub?.cancel();
     _playbackSub?.cancel();
@@ -828,6 +847,7 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   void _showLyricsUnavailable() {
     _syncTimer?.cancel();
+    _activeSyncInterval = null;
     if (!mounted) return;
     setState(() {
       appBarTitle = 'Lyrics'.i18n;
@@ -1036,6 +1056,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     _lyricEdgePadding = EdgeInsets.zero;
 
     _syncTimer?.cancel();
+    _activeSyncInterval = null;
 
     if (newLyrics.syncedLyrics?.isNotEmpty == true) {
       _startSyncTimer();
@@ -1439,6 +1460,23 @@ class _LyricsScreenState extends State<LyricsScreen>
     });
   }
 
+  bool get _hasWordSyncedLyrics {
+    final lines = lyrics?.syncedLyrics;
+    if (lines == null || lines.isEmpty) return false;
+    return lines.any((line) => line.words?.isNotEmpty == true);
+  }
+
+  Duration get _effectiveSyncInterval {
+    // Word-synced lyrics require high-precision ticks (~33ms / 30fps)
+    // even when the window is unfocused so word highlights do not skip words.
+    // Line-synced lyrics can safely relax to 1s when unfocused to conserve power.
+    if (_hasWordSyncedLyrics ||
+        DesktopWindowState.instance.isAnimationsActive) {
+      return const Duration(milliseconds: 33);
+    }
+    return const Duration(seconds: 1);
+  }
+
   void _startSyncTimer() {
     final handler = GetIt.I<AudioPlayerHandler>();
     final shouldRun =
@@ -1450,12 +1488,15 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (!shouldRun) {
       _syncTimer?.cancel();
       _syncTimer = null;
+      _activeSyncInterval = null;
       return;
     }
-    if (_syncTimer != null) return;
-    // Update word timing at 30fps only while visible and actively playing.
+    final desiredInterval = _effectiveSyncInterval;
+    if (_syncTimer != null && _activeSyncInterval == desiredInterval) return;
+    _syncTimer?.cancel();
+    _activeSyncInterval = desiredInterval;
     _syncTimer = Timer.periodic(
-      const Duration(milliseconds: 33),
+      desiredInterval,
       (_) => _syncLyricsTick(),
     );
   }

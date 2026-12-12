@@ -1088,7 +1088,16 @@ fn open_media_source(
     let ext = guess_ext_from_uri(&spec.uri);
     if let Some(path) = spec.uri.strip_prefix("file://") {
         let decoded_path = percent_decode(path);
-        let file = File::open(&decoded_path)
+        // Dart's Uri.file emits `file:///C:/...` on Windows. Stripping the
+        // scheme leaves `/C:/...`, which is not a valid Windows drive path.
+        let decoded_path = if cfg!(windows)
+            && is_windows_drive_uri_path(&decoded_path)
+        {
+            &decoded_path[1..]
+        } else {
+            decoded_path.as_str()
+        };
+        let file = File::open(decoded_path)
             .map_err(|e| format!("Cannot open local file {decoded_path}: {e}"))?;
         return Ok((Box::new(file), ext));
     }
@@ -1107,6 +1116,14 @@ fn open_media_source(
         Arc::clone(active_seek_gen),
     )?;
     Ok((Box::new(http_src), ext))
+}
+
+fn is_windows_drive_uri_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
 }
 
 fn guess_ext_from_uri(uri: &str) -> Option<String> {

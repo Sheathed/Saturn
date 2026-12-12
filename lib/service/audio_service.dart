@@ -2714,8 +2714,8 @@ class AudioPlayerHandler {
   /// Resolves a direct CDN [SaturnAudioSource] (with inline Rust Blowfish key
   /// for Deezer, or direct CDN URL + headers for YTM/SoundCloud/NeuroKaraoke)
   /// right at play time so audio bytes bypass Dart's local `StreamProxyServer`
-  /// completely. Falls back to [_getTrackAudioSource] for Android Widevine DRM
-  /// or any unsupported case.
+  /// when possible. Uses the registered stream proxy if direct resolution
+  /// fails, and keeps [_getTrackAudioSource] for local and DRM-backed sources.
   Future<SaturnAudioSource?> _resolveDirectAudioSource(
     MediaItem mediaItem,
   ) async {
@@ -2793,11 +2793,44 @@ class AudioPlayerHandler {
                 ).loudnessDb,
         );
       }
-      return baseSource;
+      // A provider can fail direct CDN resolution (for example a temporary
+      // Deezer license/API error). The placeholder `/lazy/` URL is not a
+      // listening route; bind the stream proxy and return its registered
+      // `/stream/` URL so callers get a real upstream response/error instead
+      // of a connection-refused error from an unbound localhost port.
+      return _getProxyAudioSource(mediaItem, qualityCode);
     } catch (e) {
       Logger.root.fine('Direct CDN resolution fell back to proxy: $e');
-      return _getTrackAudioSource(mediaItem);
+      try {
+        return await _getProxyAudioSource(mediaItem);
+      } catch (proxyError, stackTrace) {
+        Logger.root.warning(
+          'Could not prepare stream proxy fallback: $proxyError',
+          proxyError,
+          stackTrace,
+        );
+        return _getTrackAudioSource(mediaItem);
+      }
     }
+  }
+
+  Future<SaturnAudioSource?> _getProxyAudioSource(
+    MediaItem mediaItem, [
+    int? requestedQualityCode,
+  ]) async {
+    if (kIsWeb) return _getTrackAudioSource(mediaItem);
+    await StreamProxyServer.instance.start();
+    final qualityCode = requestedQualityCode ?? await _preferredQualityCode();
+    final streamUri = StreamProxyServer.instance.streamUriFor(
+      mediaItem,
+      qualityCode,
+    );
+    final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+    extras['streamUrl'] = streamUri.toString();
+    return PlatformAudioSourceFactory.forUri(
+      streamUri,
+      mediaItem.copyWith(extras: extras),
+    );
   }
 
   Future<SaturnAudioSource?> _getTrackAudioSource(

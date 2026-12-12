@@ -197,12 +197,32 @@ class DeezerStreamProvider extends StreamProvider {
     Track track,
     String streamTrackId,
   ) async {
-    if (_hasTrackToken(track.playbackDetailsFallback)) {
-      return track.playbackDetailsFallback;
+    final isFallbackTrack =
+        track.fallback?.id == streamTrackId && streamTrackId != track.id;
+
+    if (isFallbackTrack) {
+      if (_hasTrackToken(track.playbackDetailsFallback)) {
+        return track.playbackDetailsFallback;
+      }
+    } else {
+      if (_hasTrackToken(track.playbackDetails)) return track.playbackDetails;
+      if (_hasTrackToken(track.playbackDetailsFallback)) {
+        return track.playbackDetailsFallback;
+      }
     }
-    if (_hasTrackToken(track.playbackDetails)) return track.playbackDetails;
+
+    // A track token is bound to its track ID. If the track is being played
+    // through Deezer's supplied FALLBACK ID, never pair that ID with the
+    // original track's token; fetch the fallback's own playback details.
     try {
       final fullTrack = await api.track(streamTrackId);
+      if (fullTrack.id != null && fullTrack.id != streamTrackId) {
+        Logger.root.warning(
+          'Deezer returned track ${fullTrack.id} while resolving '
+          'playback details for $streamTrackId',
+        );
+        return null;
+      }
       if (_hasTrackToken(fullTrack.playbackDetailsFallback)) {
         return fullTrack.playbackDetailsFallback;
       }

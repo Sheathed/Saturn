@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    as sdk_localizations;
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get_it/get_it.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -471,9 +473,11 @@ class _SaturnAppState extends State<SaturnApp> {
           theme: settings.themeData,
           localizationsDelegates: <LocalizationsDelegate<dynamic>>[
             ...GlobalMaterialLocalizations.delegates,
-            // CountryPickerDialog still uses Flutter's SDK Material widgets.
-            // Register that parallel localization type alongside material_ui's.
-            GlobalMaterialLocalizations.delegate,
+            // Third-party dialogs like CountryPickerDialog use Flutter SDK
+            // Material widgets, which need the SDK's distinct localization
+            // type in addition to material_ui's delegates above.
+            // ignore: deprecated_member_use
+            sdk_localizations.GlobalMaterialLocalizations.delegate,
           ],
           supportedLocales: supportedLocales,
           routerConfig: appRouter,

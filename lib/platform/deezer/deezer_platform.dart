@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' as flutter_material;
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:logging/logging.dart';
 import 'package:saturn/platform/deezer/deezer_widgets.dart';
 import 'package:saturn/platform/platform_registry.dart';
@@ -293,9 +292,13 @@ class DeezerPlatform extends MusicPlatform {
         final currentArl = arl ?? '';
         if (currentArl.isNotEmpty) {
           await Clipboard.setData(ClipboardData(text: currentArl));
-          await Fluttertoast.showToast(msg: 'Copied'.i18n);
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('Copied'.i18n)));
         } else {
-          await Fluttertoast.showToast(msg: 'No ARL saved'.i18n);
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('No ARL saved'.i18n)));
         }
       },
     ),

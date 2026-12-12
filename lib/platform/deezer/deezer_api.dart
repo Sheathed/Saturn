@@ -28,6 +28,30 @@ class DeezerAPI {
 
   Future? _authorizing;
 
+  /// Describes the JSON structure without logging account data or secrets.
+  Object? _jsonShape(Object? value, {int depth = 0}) {
+    if (value is Map) {
+      if (depth >= 8) return '<map>';
+      return value.map<String, Object?>((key, nestedValue) {
+        return MapEntry(
+          key.toString(),
+          _jsonShape(nestedValue, depth: depth + 1),
+        );
+      });
+    }
+    if (value is List) {
+      return {
+        'type': 'List',
+        'length': value.length,
+        if (value.isNotEmpty)
+          'firstItem': _jsonShape(value.first, depth: depth + 1),
+      };
+    }
+    if (value is String) return {'type': 'String', 'length': value.length};
+    if (value == null) return 'null';
+    return value.runtimeType.toString();
+  }
+
   // Helper to get settings value, fallback to global settings if settingsMap not provided
   String get _deezerLanguage =>
       settingsMap?['deezerLanguage'] ?? settings.deezerLanguage;
@@ -61,6 +85,7 @@ class DeezerAPI {
     String? gatewayInput,
     bool useGet = false,
     bool useWebHeaders = false,
+    bool csrfRetried = false,
   }) async {
     //Generate URL
     Uri uri = Uri.https('www.deezer.com', '/ajax/gw-light.php', {
@@ -94,6 +119,24 @@ class DeezerAPI {
             body: jsonEncode(params),
           );
     dynamic body = await decodeJsonAsync(res.body);
+    if (body is! Map) {
+      Logger.root.warning(
+        'Deezer GW request $method returned an unexpected response '
+        '(status=${res.statusCode}, type=${body.runtimeType})',
+      );
+      return {
+        'error': {'INVALID_RESPONSE': 'Unexpected Deezer response'},
+        'results': <String, dynamic>{},
+        'payload': null,
+      };
+    }
+    final response = Map<String, dynamic>.from(body);
+    if (method == 'deezer.getUserData') {
+      Logger.root.info(
+        'Deezer getUserData response shape (values redacted): '
+        '${_jsonShape(response)}',
+      );
+    }
     //Grab SID
     if (method == 'deezer.getUserData' && res.headers['set-cookie'] != null) {
       for (String cookieHeader in res.headers['set-cookie']!.split(';')) {
@@ -104,18 +147,22 @@ class DeezerAPI {
     }
     // In case of error "Invalid CSRF token" retrieve new one and retry the same call
     // Except for "deezer.getUserData" method, which would cause infinite loop
-    if (body['error'].isNotEmpty &&
-        body['error'].containsKey('VALID_TOKEN_REQUIRED') &&
-        (method != 'deezer.getUserData' && await rawAuthorize())) {
+    final errors = response['error'];
+    if (!csrfRetried &&
+        method != 'deezer.getUserData' &&
+        errors is Map &&
+        errors.containsKey('VALID_TOKEN_REQUIRED') &&
+        await rawAuthorize()) {
       return callGwApi(
         method,
         params: params,
         gatewayInput: gatewayInput,
         useGet: useGet,
         useWebHeaders: useWebHeaders,
+        csrfRetried: true,
       );
     }
-    return body;
+    return response;
   }
 
   Future<Map<dynamic, dynamic>> callPublicApi(String path) async {
@@ -135,9 +182,14 @@ class DeezerAPI {
     http.Response res = await http.post(uri, headers: headers);
     dynamic body = await decodeJsonAsync(res.body);
     //Grab jwt token
-    if (body['jwt']?.isNotEmpty == true) {
-      return body['jwt'];
+    if (res.statusCode == 200 && body is Map) {
+      final jwt = body['jwt'];
+      if (jwt is String && jwt.isNotEmpty) return jwt;
     }
+    Logger.root.warning(
+      'Deezer JWT request returned an unexpected response '
+      '(status=${res.statusCode}, type=${body.runtimeType})',
+    );
     return '';
   }
 
@@ -249,7 +301,12 @@ class DeezerAPI {
         'sng_ids': [id],
       },
     );
-    final rawTrack = data['results']['data'][0] as Map;
+    final results = data['results'];
+    final tracks = results is Map ? results['data'] : null;
+    if (tracks is! List || tracks.isEmpty || tracks.first is! Map) {
+      throw StateError('Deezer returned no track data for $id');
+    }
+    final rawTrack = tracks.first as Map;
     final track = Track.fromPrivateJson(rawTrack);
     return track;
   }
@@ -724,7 +781,18 @@ query TrackFull($trackId: String!) {
         'start': start,
       },
     );
-    return data['results']['SONGS']['data']
+    final results = data['results'];
+    final songs = results is Map ? results['SONGS'] : null;
+    final tracks = songs is Map ? songs['data'] : null;
+    if (tracks is! List) {
+      Logger.root.warning(
+        'Deezer playlist page returned no track list for playlist $id '
+        '(offset=$start)',
+      );
+      return [];
+    }
+    return tracks
+        .whereType<Map>()
         .map<Track>((json) => Track.fromPrivateJson(json))
         .toList();
   }
@@ -863,7 +931,12 @@ query TrackFull($trackId: String!) {
     final songsData = data['results']?['FAVORITES']?['SONGS']?['data'];
 
     if (songsData is List) {
-      return songsData.map<String>((song) => song['SNG_ID'] as String).toList();
+      return songsData
+          .whereType<Map>()
+          .map((song) => song['SNG_ID']?.toString())
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toList();
     }
     return null;
   }
@@ -1242,11 +1315,29 @@ query TrackFull($trackId: String!) {
         ((userMap?['SETTING'] as Map?)?['global']
                 as Map?)?['recommendation_country']
             ?.toString();
-    final isBlockedFree = offerId == 0 && recCountry != 'FM';
+    const exceptionFavoriteTrackId = '2596435502';
+    var hasExceptionFavoriteTrack = false;
+    if (offerId == 0 && recCountry != 'FM') {
+      try {
+        final favoriteTrackIds = await getFavoriteTrackIds();
+        hasExceptionFavoriteTrack =
+            favoriteTrackIds?.contains(exceptionFavoriteTrackId) ?? false;
+      } catch (error) {
+        Logger.root.warning(
+          'Could not check Deezer favorites for the account exception: $error',
+        );
+      }
+    }
+    final isBlockedFree =
+        offerId == 0 &&
+        recCountry != 'FM' &&
+        !hasExceptionFavoriteTrack;
 
     Logger.root.info(
       'Deezer premium check: offerId=$offerId, offerName=$offerName, '
-      'recCountry=$recCountry, webHq=${userOptions?['web_hq']}, '
+      'recCountry=$recCountry, '
+      'exceptionFavoriteTrack=$hasExceptionFavoriteTrack, '
+      'webHq=${userOptions?['web_hq']}, '
       'webLossless=${userOptions?['web_lossless']}, '
       'mobileHq=${userOptions?['mobile_hq']}, '
       'mobileLossless=${userOptions?['mobile_lossless']}, '
@@ -1256,13 +1347,17 @@ query TrackFull($trackId: String!) {
     if (isBlockedFree) {
       Logger.root.warning(
         'Deezer account flagged as non-premium (offerId=$offerId, '
-        'offerName=$offerName, recCountry=$recCountry); logging out.',
+        'offerName=$offerName, recCountry=$recCountry, '
+        'exceptionFavoriteTrack=$hasExceptionFavoriteTrack); logging out.',
       );
       settings.noPremium = true;
       settings.tier = offerName ?? '';
-      settings.save();
-      logOut();
+      await settings.save();
+      await logOut();
       updateTheme();
+      // Logout clears credentials and resets navigation. Do not keep issuing
+      // authenticated homepage requests with the now-cleared Deezer session.
+      return HomePage();
     }
 
     List grid = [
@@ -1663,7 +1758,16 @@ query TrackFull($trackId: String!) {
       'smart.getSmartRadio',
       params: {'art_id': int.parse(artistId)},
     );
-    return data['results']['data']
+    final results = data['results'];
+    final tracks = results is Map ? results['data'] : null;
+    if (tracks is! List) {
+      Logger.root.warning(
+        'Deezer smart radio returned no track list for artist $artistId',
+      );
+      return [];
+    }
+    return tracks
+        .whereType<Map>()
         .map<Track>((t) => Track.fromPrivateJson(t))
         .toList();
   }

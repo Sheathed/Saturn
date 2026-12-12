@@ -1960,9 +1960,10 @@ class DownloadManager {
 
       //Remove file
       try {
-        await File(p.join(offlinePath!, t.platformId, t.id)).delete();
+        final file = File(p.join(offlinePath!, t.platformId, t.id));
+        if (await file.exists()) await file.delete();
       } catch (e) {
-        Logger.root.severe('Error deleting offline track: ${t.id}', e);
+        Logger.root.warning('Could not delete offline track ${t.id}: $e');
       }
       _offlineTracksRemoved.add(t);
     }

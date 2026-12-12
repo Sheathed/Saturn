@@ -439,130 +439,143 @@ class PlayerBarState extends State<PlayerBar> {
                       ? Colors.transparent
                       : Theme.of(context).bottomAppBarTheme.color,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      // Left: artwork + title/artist (flex 1 so center stays truly centered)
-                      Expanded(
-                        flex: 1,
-                        child: Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: CachedImage(
-                                width: 48,
-                                height: 48,
-                                url:
-                                    item.extras?['saturnOriginalArtUri'] ??
-                                    item.artUri?.toString() ??
-                                    item.extras?['thumb'] ??
-                                    '',
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.displayTitle ?? '',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 15),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    item.displaySubtitle ?? '',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: foreground.withValues(alpha: 0.82),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                        ),
-                      ),
-                      // Center: transport controls dead-centered (40px left spacer balances 4px gap + 36px favorite button)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // Keep transport controls centered on wide bars. On
+                      // narrower bars nudge them left slightly to make room
+                      // for duration, quality, Connect, and volume.
+                      final compact = constraints.maxWidth < 1200;
+                      return Row(
                         children: [
-                          const SizedBox(width: 40),
-                          if (!transport) PrevNextButton(iconSize, prev: true),
-                          PlayPauseButton(iconSize),
-                          if (!transport) PrevNextButton(iconSize),
-                          const SizedBox(width: 4),
-                          _DesktopPlayerFavoriteButton(
-                            key: ValueKey(
-                              '${item.id}:${item.extras?['radioTrackId']}',
-                            ),
-                            item: item,
-                          ),
-                        ],
-                      ),
-                      // Right: inset duration + quality centered between controls & volume, volume pinned to right edge
-                      Expanded(
-                        flex: 1,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Center(
-                                child: SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                          // Left: artwork + title/artist.
+                          Expanded(
+                            flex: compact ? 10 : 1,
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: CachedImage(
+                                    width: 48,
+                                    height: 48,
+                                    url:
+                                        item.extras?['saturnOriginalArtUri'] ??
+                                        item.artUri?.toString() ??
+                                        item.extras?['thumb'] ??
+                                        '',
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      if (!transport) ...[
-                                        PlaybackTickBuilder(
-                                          audioHandler: audioHandler,
-                                          interval: const Duration(
-                                            milliseconds: 500,
+                                      Text(
+                                        item.displayTitle ?? '',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 15),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        item.displaySubtitle ?? '',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: foreground.withValues(
+                                            alpha: 0.82,
                                           ),
-                                          builder: (context) {
-                                            final pos = _formatPosition(
-                                              audioHandler.syncedPosition,
-                                            );
-                                            final dur =
-                                                audioHandler.effectiveDuration;
-                                            final label =
-                                                dur != null &&
-                                                    dur > Duration.zero
-                                                ? '$pos / ${_formatPosition(dur)}'
-                                                : pos;
-                                            return Text(
-                                              label,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                color: foreground.withValues(
-                                                  alpha: 0.88,
-                                                ),
-                                                fontFeatures: const [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            );
-                                          },
                                         ),
-                                        const SizedBox(width: 16),
-                                      ],
-                                      const QualityInfoWidget(),
+                                      ),
                                     ],
                                   ),
                                 ),
-                              ),
+                                const SizedBox(width: 8),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            const ConnectDevicesButton(),
-                            const DesktopVolumeControl(),
-                          ],
-                        ),
-                      ),
-                    ],
+                          ),
+                          // Center on wide bars; flow left on compact bars.
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(width: compact ? 0 : 40),
+                              if (!transport)
+                                PrevNextButton(iconSize, prev: true),
+                              PlayPauseButton(iconSize),
+                              if (!transport) PrevNextButton(iconSize),
+                              const SizedBox(width: 4),
+                              _DesktopPlayerFavoriteButton(
+                                key: ValueKey(
+                                  '${item.id}:${item.extras?['radioTrackId']}',
+                                ),
+                                item: item,
+                              ),
+                            ],
+                          ),
+                          // Right: inset duration + quality centered between controls & volume, volume pinned to right edge
+                          Expanded(
+                            flex: compact ? 15 : 1,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Center(
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (!transport) ...[
+                                            PlaybackTickBuilder(
+                                              audioHandler: audioHandler,
+                                              interval: const Duration(
+                                                milliseconds: 500,
+                                              ),
+                                              builder: (context) {
+                                                final pos = _formatPosition(
+                                                  audioHandler.syncedPosition,
+                                                );
+                                                final dur = audioHandler
+                                                    .effectiveDuration;
+                                                final label =
+                                                    dur != null &&
+                                                        dur > Duration.zero
+                                                    ? '$pos / ${_formatPosition(dur)}'
+                                                    : pos;
+                                                return Text(
+                                                  label,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    color: foreground
+                                                        .withValues(
+                                                          alpha: 0.88,
+                                                        ),
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures(),
+                                                    ],
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                            const SizedBox(width: 16),
+                                          ],
+                                          const QualityInfoWidget(),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const ConnectDevicesButton(),
+                                const DesktopVolumeControl(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -908,6 +921,16 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
       final phase = (math.sin(timeSeconds * 5.2 + phaseOffset) + 1) / 2;
       final glowStrength = 0.12 + 0.88 * phase * phase;
       final color = colors[i % colors.length];
+      final socket = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(x, y + 1.5), width: 5.5, height: 4.5),
+        const Radius.circular(1.5),
+      );
+      canvas.drawRRect(
+        socket,
+        Paint()
+          ..isAntiAlias = true
+          ..color = const Color(0xFF9A9A78),
+      );
       final bulb = Path()
         ..moveTo(x - 3.2, y + 2)
         ..quadraticBezierTo(x - 4.8, y + 6, x, y + 12)
@@ -1140,10 +1163,11 @@ class DesktopVolumeControl extends StatelessWidget {
           stream: player.volumeStream,
           initialData: player.volume,
           builder: (context, snapshot) {
-            final volume = (isRemote
-                    ? connect.remotePlayback.volume
-                    : (snapshot.data ?? 1.0))
-                .clamp(0.0, 1.0);
+            final volume =
+                (isRemote
+                        ? connect.remotePlayback.volume
+                        : (snapshot.data ?? 1.0))
+                    .clamp(0.0, 1.0);
             void setVol(double v) {
               if (isRemote) {
                 connect.sendRemoteVolume(v);
@@ -1182,10 +1206,7 @@ class DesktopVolumeControl extends StatelessWidget {
                           overlayRadius: 10,
                         ),
                       ),
-                      child: Slider(
-                        value: volume,
-                        onChanged: setVol,
-                      ),
+                      child: Slider(value: volume, onChanged: setVol),
                     ),
                   ),
                   SizedBox(
@@ -1243,10 +1264,7 @@ class PrevNextButton extends StatelessWidget {
           return const SizedBox(height: 0, width: 0);
         }
         return IconButton(
-          icon: Icon(
-            Icons.skip_previous,
-            semanticLabel: 'Play previous'.i18n,
-          ),
+          icon: Icon(Icons.skip_previous, semanticLabel: 'Play previous'.i18n),
           iconSize: size,
           onPressed: enabled ? () => handler.skipToPrevious() : null,
         );

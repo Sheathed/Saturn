@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'windows_webview_proxy_relay.dart';
 
 import '../service/saturn_audio_models.dart';
+import 'logging.dart';
 
 /// Private HTTPS fetch gateway. Credentials never appear in media URLs.
 class SoundCloudRelay {
@@ -88,10 +89,16 @@ class _Client implements HttpClient {
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     if (SoundCloudRelay.isRelayUri(url) && url.path.endsWith('/fetch')) {
+      appLogger.info(
+        '[SoundCloudRelay] $method ${url.host} request is using the relay',
+      );
       return _Request(await inner.openUrl(method,url),url,SoundCloudRelay._token!);
     }
     if (!SoundCloudRelay.shouldRelay(url)) return inner.openUrl(method,url);
     final token = SoundCloudRelay._token!;
+    appLogger.info(
+      '[SoundCloudRelay] Routing $method ${url.host} through ${SoundCloudRelay._endpoint!.host}',
+    );
     return _Request(await inner.openUrl(method,SoundCloudRelay.relayUri(url)),url,token);
   }
   @override
@@ -224,7 +231,14 @@ class _Request implements HttpClientRequest {
   @override
   Future<void> flush() { prepare(); return inner.flush(); }
   @override
-  Future<HttpClientResponse> close() { prepare(); return inner.close(); }
+  Future<HttpClientResponse> close() async {
+    prepare();
+    final response = await inner.close();
+    appLogger.info(
+      '[SoundCloudRelay] ${inner.method} ${uri.host} response ${response.statusCode}',
+    );
+    return response;
+  }
   @override
   Future<HttpClientResponse> get done => inner.done;
   @override

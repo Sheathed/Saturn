@@ -619,7 +619,6 @@ const language_en_US = {
     'Relay rejected the connection': 'Relay rejected the connection',
     'Could not connect to relay': 'Could not connect to relay',
     'Could not apply relay settings': 'Could not apply relay settings',
-    'Access phrase': 'Access phrase',
     'Audio Visualizer': 'Audio Visualizer',
     'Aurora': 'Aurora',
     'Bars': 'Bars',

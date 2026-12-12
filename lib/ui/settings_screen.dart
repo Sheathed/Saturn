@@ -48,7 +48,6 @@ import '../utils/rpc_service.dart';
 import '../utils/app_http_proxy.dart';
 import '../utils/app_config.dart';
 import 'private_soundcloud_relay_screen.dart';
-import '../utils/soundcloud_relay.dart';
 import '../utils/app_webview_proxy.dart';
 import '../utils/update_service.dart';
 
@@ -2802,31 +2801,11 @@ class CreditsScreen extends StatefulWidget {
 
 class _CreditsScreenState extends State<CreditsScreen> {
   String _version = '';
-  int _relayTaps = 0;
-  DateTime? _relayTapStarted;
-
-  void _tapVersion() {
-    final now=DateTime.now();
-    if(_relayTapStarted==null || now.difference(_relayTapStarted!)>const Duration(seconds:10)) {
-      _relayTaps=0; _relayTapStarted=now;
-    }
-    _relayTaps++;
-  }
 
   Future<void> _openPrivateRelay() async {
-    if(!SoundCloudRelay.supported || _relayTaps<7 || _relayTapStarted==null ||
-      DateTime.now().difference(_relayTapStarted!)>const Duration(seconds:20)) return;
-    _relayTaps=0;
-    var phrase='';
-    final accepted=await showDialog<bool>(context:context,builder:(dialogContext)=>AlertDialog(
-      title:Text('Access phrase'.i18n),
-      content:TextField(onChanged:(value)=>phrase=value,autocorrect:false,enableSuggestions:false,obscureText:true),
-      actions:[TextButton(onPressed:()=>Navigator.of(dialogContext).pop(false),child:Text('Cancel'.i18n)),
-        TextButton(onPressed:()=>Navigator.of(dialogContext).pop(phrase.trim()=='let the sound through'),child:Text('Continue'.i18n))],
-    ));
-    if(accepted==true && mounted) {
-      await Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const PrivateSoundCloudRelayScreen()));
-    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const PrivateSoundCloudRelayScreen()),
+    );
   }
 
 
@@ -2872,7 +2851,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
         children: [
           const FreezerTitle(),
           GestureDetector(
-            onTap:_tapVersion, onLongPress:_openPrivateRelay,
+            onLongPress: _openPrivateRelay,
             child:Text(_version,textAlign:TextAlign.center,
               style:const TextStyle(fontStyle:FontStyle.italic)),
           ),

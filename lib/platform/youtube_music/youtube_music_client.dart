@@ -48,6 +48,8 @@ class YouTubeMusicClient {
   String? cookie;
   void Function()? onSessionExpired;
   Future<bool> Function()? refreshAuthentication;
+  Future<void> Function(String cookie, Map<String, String?> changes)?
+  onCookiesUpdated;
 
   bool get isAuthenticated => hasMusicSessionCookie(cookie);
 
@@ -172,6 +174,10 @@ class YouTubeMusicClient {
             : jsonEncode(requestBody),
       );
 
+      if (!anonymous && cookie != null) {
+        await _applyResponseCookies(response, requestCookie);
+      }
+
       // Capture visitor data from headers if present
       final responseVisitorId = response.headers['x-goog-visitor-id'];
       if (!anonymous &&
@@ -193,7 +199,7 @@ class YouTubeMusicClient {
         if (!anonymous && cookie != null && isAuthenticationFailure) {
           // Another request may already have replaced this session cookie.
           // Never let a late response from the old cookie clear the new one.
-          if (requestCookie != cookie && isAuthenticated) {
+          if (requestCookie != cookie && hasFullMusicSessionCookies(cookie)) {
             return await post(
               endpoint,
               body: body,
@@ -278,6 +284,62 @@ class YouTubeMusicClient {
       }
       rethrow;
     }
+  }
+
+  Future<void> _applyResponseCookies(
+    http.Response response,
+    String? requestCookie,
+  ) async {
+    // A WebView refresh or another response may already have replaced this
+    // request's cookie. Don't let a late response roll that newer state back.
+    if (requestCookie == null || cookie != requestCookie) return;
+    final setCookieValues = http.HeadersWithSplitValues(
+      response,
+    ).headersSplitValues['set-cookie'];
+    if (setCookieValues == null || setCookieValues.isEmpty) return;
+
+    final current = <String, String>{};
+    for (final pair in cookie!.split(';')) {
+      final separator = pair.indexOf('=');
+      if (separator <= 0) continue;
+      final name = pair.substring(0, separator).trim();
+      final value = pair.substring(separator + 1).trim();
+      if (name.isNotEmpty && value.isNotEmpty) current[name] = value;
+    }
+
+    final changes = <String, String?>{};
+    for (final raw in setCookieValues) {
+      try {
+        final setCookie = io.Cookie.fromSetCookieValue(raw);
+        final domain = setCookie.domain?.replaceFirst(RegExp(r'^\.'), '');
+        if (domain != null &&
+            domain != 'youtube.com' &&
+            !domain.endsWith('.youtube.com')) {
+          continue;
+        }
+        final expired =
+            (setCookie.maxAge != null && setCookie.maxAge! <= 0) ||
+            (setCookie.expires != null &&
+                !setCookie.expires!.isAfter(DateTime.now()));
+        changes[setCookie.name] = expired ? null : setCookie.value;
+        if (expired) {
+          current.remove(setCookie.name);
+        } else {
+          current[setCookie.name] = setCookie.value;
+        }
+      } catch (error) {
+        _log.fine('Could not parse a YouTube Set-Cookie header: $error');
+      }
+    }
+    if (changes.isEmpty) return;
+
+    final updatedCookie = current.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('; ');
+    if (updatedCookie.isEmpty || updatedCookie == cookie) return;
+
+    cookie = updatedCookie;
+    await onCookiesUpdated?.call(updatedCookie, changes);
   }
 
   bool _isAuthError(String body) {

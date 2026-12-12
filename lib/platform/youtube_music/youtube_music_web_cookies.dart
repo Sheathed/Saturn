@@ -230,6 +230,28 @@ class YouTubeMusicWebCookies {
     }
   });
 
+  /// Mirrors cookies rotated by native HTTP responses into the WebView jar so
+  /// a later WebView refresh cannot put an older value back into the API client.
+  static Future<void> installUpdates(Map<String, String?> updates) =>
+      _serialize(() async {
+        if (WebViewPlatform.instance == null) return;
+        final manager = WebViewCookieManager();
+        for (final entry in updates.entries) {
+          // The plugin has no per-cookie removal API, so replace an expired
+          // value with an empty one rather than letting a stale value return
+          // from the WebView on the next refresh.
+          final value = entry.value ?? '';
+          final domain = entry.key.startsWith('__Host-')
+              ? 'music.youtube.com'
+              : '.youtube.com';
+          try {
+            await manager.setCookie(
+              WebViewCookie(name: entry.key, value: value, domain: domain),
+            );
+          } catch (_) {}
+        }
+      });
+
   /// Seeds [seedCookie] (if provided) into the WebView cookie store and loads
   /// `https://music.youtube.com/` in an offscreen WebView so Google's session
   /// scripts can renew/rotate short-lived cookies (`__Secure-1PSIDTS`, etc.).

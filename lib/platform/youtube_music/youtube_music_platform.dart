@@ -87,6 +87,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     _applySavedLocale();
     _loadStoredCredentials();
     _api.client.onSessionExpired = _handleSessionExpired;
+    _api.client.onCookiesUpdated = _persistRotatedCookies;
     _api.client.refreshAuthentication = refreshSessionFromWebView
         ? _refreshCookieFromWebView
         : null;
@@ -208,6 +209,34 @@ class YouTubeMusicPlatform extends MusicPlatform {
     await app_settings.settings.save();
     _log.info('Updated YouTube Music session cookies from WebView storage.');
     return true;
+  }
+
+  Future<void> _persistRotatedCookies(
+    String cookie,
+    Map<String, String?> changes,
+  ) async {
+    _isGuest = false;
+    _sessionExpired = false;
+
+    // Keep the still-authenticated WebView and HTTP cookie jars in sync. This
+    // prevents the next WebView refresh from replacing freshly rotated HTTP
+    // cookies with the older values that were copied at login.
+    await YouTubeMusicWebCookies.installUpdates(changes);
+
+    final config = _storedConfig()
+      ..['cookie'] = cookie
+      ..['isGuest'] = false
+      ..remove('sessionExpired');
+    app_settings.settings.platformConfigs['youtube_music'] = config;
+    try {
+      await app_settings.settings.save();
+    } catch (error, stack) {
+      _log.warning(
+        'Could not persist rotated YouTube Music cookies.',
+        error,
+        stack,
+      );
+    }
   }
 
   /// Reads the WebView session used by the login screen.

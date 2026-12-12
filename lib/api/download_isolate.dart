@@ -1747,6 +1747,24 @@ class _DownloadWorker {
         CommonTags.lyrics,
         formatDownloadUnsyncedLyrics(lyrics, translationMode: translationMode),
       );
+      if (enabled.contains('replayGain')) {
+        final reportedLoudness = metadata.track.loudnessDb;
+        if (reportedLoudness != null && reportedLoudness.isFinite) {
+          // Saturn stores absolute LUFS when available. YouTube Music's value
+          // is an offset from -14 LUFS, matching the normalizer's convention.
+          final trackLufs = reportedLoudness <= -5.0
+              ? reportedLoudness
+              : -14.0 + reportedLoudness;
+          final gainDb = -18.0 - trackLufs;
+          final signedGain = gainDb >= 0
+              ? '+${gainDb.toStringAsFixed(2)}'
+              : gainDb.toStringAsFixed(2);
+          tags.add(MetadataTag.text('REPLAYGAIN_TRACK_GAIN', '$signedGain dB'));
+          tags.add(
+            MetadataTag.text('REPLAYGAIN_REFERENCE_LOUDNESS', '89.0 dB'),
+          );
+        }
+      }
 
       if (enabled.contains('contributors')) {
         final contributors = metadata.contributors;

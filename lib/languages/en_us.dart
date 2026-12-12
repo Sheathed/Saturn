@@ -321,6 +321,7 @@ const language_en_US = {
     'UPC': 'UPC',
     'Track total': 'Track total',
     'BPM': 'BPM',
+    'ReplayGain track gain': 'ReplayGain track gain',
     'Genre': 'Genre',
     'Contributors': 'Contributors',
     'Album art': 'Album art',

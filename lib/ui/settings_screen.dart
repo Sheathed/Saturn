@@ -1668,6 +1668,7 @@ class _TagSelectionScreenState extends State<TagSelectionScreen> {
     TagOption('Unsynchronized lyrics'.i18n, 'lyrics'),
     TagOption('Genre'.i18n, 'genre'),
     TagOption('Contributors'.i18n, 'contributors'),
+    TagOption('ReplayGain track gain'.i18n, 'replayGain'),
     TagOption('Album art'.i18n, 'art'),
   ];
 

@@ -634,16 +634,21 @@ class _AppInitializerState extends State<AppInitializer> {
   Future<void> _setupServiceLocator() async {
     await setupServiceLocator();
     // Wait for the player to be initialized
-    await GetIt.I<AudioPlayerHandler>().waitForPlayerInitialization();
-    SaturnConnectService.instance.initialize();
-    if (!GetIt.I<AudioPlayerHandler>().isQueueReady) {
-      // Restoring builds every audio source; let the first frames paint first.
-      // Anything needing the queue earlier calls loadQueueFromFile itself.
+    final handler = GetIt.I<AudioPlayerHandler>();
+    await handler.waitForPlayerInitialization();
+    if (handler.isQueueReady) {
+      SaturnConnectService.instance.initialize();
+    } else {
+      // Restore local playback before Connect can receive a remote snapshot.
+      // Once connected, Connect's queue intentionally takes precedence over
+      // the local one; without a Connect session the local queue must remain
+      // the startup queue as it was before Connect was added.
       unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 600), () {
-          if (!GetIt.I<AudioPlayerHandler>().isQueueReady) {
-            return GetIt.I<AudioPlayerHandler>().loadQueueFromFile();
+        Future<void>.delayed(const Duration(milliseconds: 600), () async {
+          if (!handler.isQueueReady) {
+            await handler.loadQueueFromFile();
           }
+          SaturnConnectService.instance.initialize();
         }),
       );
     }

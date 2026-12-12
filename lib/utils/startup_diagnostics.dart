@@ -12,10 +12,15 @@ class StartupDiagnostics {
   final _clock = Stopwatch();
   final _buckets = <int, List<int>>{};
   Timer? _timer;
+  bool _hasStarted = false;
+  bool _timingsCallbackRegistered = false;
 
   void start() {
+    if (_hasStarted) return;
+    _hasStarted = true;
     _clock.start();
     WidgetsBinding.instance.addTimingsCallback(_onFrames);
+    _timingsCallbackRegistered = true;
     _timer = Timer(const Duration(seconds: 20), stop);
   }
 
@@ -44,7 +49,10 @@ class StartupDiagnostics {
   void stop() {
     _timer?.cancel();
     _timer = null;
-    WidgetsBinding.instance.removeTimingsCallback(_onFrames);
+    if (_timingsCallbackRegistered) {
+      WidgetsBinding.instance.removeTimingsCallback(_onFrames);
+      _timingsCallbackRegistered = false;
+    }
     if (!_clock.isRunning) return;
     _clock.stop();
     for (final entry in _buckets.entries) {

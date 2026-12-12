@@ -354,27 +354,36 @@ class _LyricsScreenState extends State<LyricsScreen>
   Future<void> _editLyricsSearchTerms() async {
     final track = _currentTrackForSearchTerms();
     if (track == null) return;
+    final defaultQuery =
+        '${track.title ?? ''} ${track.artistString ?? ''}'.trim();
     final textController = TextEditingController(
-      text: _searchTermsForTrack(track) ?? '',
+      text: _searchTermsForTrack(track) ?? defaultQuery,
     );
+
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Lyrics search terms'.i18n),
-        content: TextField(
-          controller: textController,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => Navigator.pop(context, textController.text),
-          decoration: InputDecoration(
-            labelText: 'Search terms'.i18n,
-            hintText: '${track.title ?? ''} ${track.artistString ?? ''}'.trim(),
+        content: SizedBox(
+          width: 380,
+          child: TextField(
+            controller: textController,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => Navigator.pop(context, textController.text),
+            decoration: InputDecoration(
+              labelText: 'Search terms'.i18n,
+              hintText: defaultQuery,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, ''),
-            child: Text('Reset'.i18n),
+            child: Text('Reset to default'.i18n),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -391,7 +400,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (!mounted || result == null) return;
     final key = _lyricsSearchTermsKey(track);
     final terms = result.trim();
-    if (terms.isEmpty) {
+    if (terms.isEmpty || terms == defaultQuery) {
       settings.lyricsSearchTerms.remove(key);
     } else {
       settings.lyricsSearchTerms[key] = terms;

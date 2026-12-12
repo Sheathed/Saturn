@@ -7,6 +7,7 @@ const language_en_US = {
     'Search': 'Search',
     'Lyrics search terms': 'Lyrics search terms',
     'Edit lyrics search terms': 'Edit lyrics search terms',
+    'Reset to default': 'Reset to default',
     'Search terms': 'Search terms',
     'Library': 'Library',
     "Offline mode, can't play flow or smart track lists.":

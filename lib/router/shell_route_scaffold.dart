@@ -479,7 +479,6 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
     // Check if user is logged in via any connected platform
     return FutureBuilder<List<MusicPlatform>>(
-      key: ValueKey(_knownAuthenticationRevision),
       future: _loggedInPlatformsFuture ??=
           PlatformRegistry.instance.loggedInPlatforms,
       initialData: _lastKnownLoggedInPlatforms,

@@ -300,9 +300,17 @@ class _PlatformLoginScreenState extends State<PlatformLoginScreen> {
                     icon: const Icon(Icons.logout, size: 16),
                     label: Text('Log out'.i18n),
                     onPressed: () async {
+                      final wasActive =
+                          PlatformManager.instance.activePlatformId ==
+                          p.platformId;
                       await p.logout();
+                      final remaining =
+                          await PlatformRegistry.instance.loggedInPlatforms;
+                      if (wasActive && remaining.isNotEmpty) {
+                        await selectPlatform(remaining.first.platformId);
+                      }
                       await PlatformManager.instance.refreshLoggedInStatus();
-                      setState(() {});
+                      if (mounted) setState(() {});
                     },
                   ),
                 ],

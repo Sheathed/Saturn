@@ -343,6 +343,21 @@ impl FftVisualizer {
         fft_radix2(&mut re, &mut im);
 
         let half = FFT_SIZE / 2;
+        let mut energy = [0.0_f32; FFT_SIZE / 2];
+        for k in 1..half {
+            energy[k] = re[k] * re[k] + im[k] * im[k];
+        }
+
+        let sample_energy = |f: f32| -> f32 {
+            let k = f as usize;
+            if k >= half - 1 {
+                energy[half - 1]
+            } else {
+                let t = f - k as f32;
+                (1.0 - t) * energy[k] + t * energy[k + 1]
+            }
+        };
+
         let min_bin = 1.0_f32;
         let max_bin = (half - 1) as f32;
         let ratio = (max_bin / min_bin).powf(1.0 / band_count as f32);
@@ -350,13 +365,30 @@ impl FftVisualizer {
         let mut bin_start = min_bin;
         for b in 0..band_count {
             let bin_end = (bin_start * ratio).min(max_bin);
-            let lo = (bin_start.floor() as usize).clamp(1, half - 1);
-            let hi = (bin_end.ceil() as usize).clamp(lo + 1, half);
-            let mut sum_sq = 0.0_f32;
-            for k in lo..hi {
-                sum_sq += re[k] * re[k] + im[k] * im[k];
-            }
-            let rms = (sum_sq / (hi - lo) as f32).sqrt() / (FFT_SIZE as f32 * 0.25);
+            let ka = bin_start as usize;
+            let kb = bin_end as usize;
+
+            let avg_sq = if ka == kb {
+                0.5 * (sample_energy(bin_start) + sample_energy(bin_end))
+            } else {
+                let wa = (ka + 1) as f32 - bin_start;
+                let val_a = sample_energy(bin_start);
+                let val_ka1 = energy[(ka + 1).min(half - 1)];
+                let mut total = wa * 0.5 * (val_a + val_ka1);
+
+                for k in (ka + 1)..kb {
+                    total += 0.5 * (energy[k] + energy[(k + 1).min(half - 1)]);
+                }
+
+                let wb = bin_end - kb as f32;
+                let val_kb = energy[kb.min(half - 1)];
+                let val_b = sample_energy(bin_end);
+                total += wb * 0.5 * (val_kb + val_b);
+
+                total / (bin_end - bin_start).max(1e-5)
+            };
+
+            let rms = avg_sq.max(0.0).sqrt() / (FFT_SIZE as f32 * 0.25);
             let db = 20.0 * rms.max(1e-5).log10();
             // Map -60 dB .. 0 dB -> 0.0 .. 1.0
             let norm = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
@@ -530,5 +562,30 @@ mod tests {
         viz.compute_bands(&mut bands);
         let max_val = bands.iter().copied().fold(0.0_f32, f32::max);
         assert!(max_val > 0.35, "Expected strong FFT peak, got {max_val}");
+    }
+
+    #[test]
+    fn sub_bass_bars_are_distinct_with_fractional_binning() {
+        let mut viz = FftVisualizer::new();
+        let sr = 48000.0_f32;
+        for i in 0..FFT_SIZE {
+            let s = (2.0 * PI * 43.0 * i as f32 / sr).sin();
+            viz.push_mono(s);
+        }
+        let mut bands = [0.0_f32; 48];
+        viz.compute_bands(&mut bands);
+
+        let b0 = bands[0];
+        let b1 = bands[1];
+        let b2 = bands[2];
+        let b3 = bands[3];
+        assert!(
+            b0 > 0.0 && b1 > 0.0 && b2 > 0.0,
+            "Expected sub-bass energy to register in low bands: b0={b0}, b1={b1}, b2={b2}"
+        );
+        assert!(
+            (b0 - b1).abs() > 0.001 && (b1 - b2).abs() > 0.001,
+            "Low bands must be distinct rather than identical: b0={b0}, b1={b1}, b2={b2}, b3={b3}"
+        );
     }
 }

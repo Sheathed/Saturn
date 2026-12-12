@@ -540,18 +540,42 @@ class WebAudioEngine implements SaturnAudioEngine {
     if (binCount == 0) return List<double>.filled(bandCount, 0.0);
 
     final out = List<double>.filled(bandCount, 0.0);
+    double sampleAt(double f) {
+      final k = f.floor().clamp(0, binCount - 1);
+      if (k >= binCount - 1) return bytes[binCount - 1].toDouble();
+      final t = f - k;
+      return (1.0 - t) * bytes[k] + t * bytes[k + 1];
+    }
+
     for (int b = 0; b < bandCount; b++) {
-      final start = (math.pow(binCount, b / bandCount) - 1)
-          .floor()
-          .clamp(0, binCount - 1);
-      final end = (math.pow(binCount, (b + 1) / bandCount) - 1)
-          .ceil()
-          .clamp(start + 1, binCount);
-      double sum = 0.0;
-      for (int i = start; i < end; i++) {
-        sum += bytes[i];
+      final start = (math.pow(binCount, b / bandCount) - 1.0)
+          .clamp(0.0, (binCount - 1).toDouble());
+      final end = (math.pow(binCount, (b + 1) / bandCount) - 1.0)
+          .clamp(0.0, (binCount - 1).toDouble());
+      final ka = start.floor();
+      final kb = end.floor();
+      final double avg;
+      if (ka == kb) {
+        avg = 0.5 * (sampleAt(start) + sampleAt(end));
+      } else {
+        final wa = (ka + 1).toDouble() - start;
+        final valA = sampleAt(start);
+        final valKa1 = bytes[(ka + 1).clamp(0, binCount - 1)].toDouble();
+        var total = wa * 0.5 * (valA + valKa1);
+
+        for (int k = ka + 1; k < kb; k++) {
+          total += 0.5 * (bytes[k] + bytes[(k + 1).clamp(0, binCount - 1)]);
+        }
+
+        final wb = end - kb.toDouble();
+        final valKb = bytes[kb.clamp(0, binCount - 1)].toDouble();
+        final valB = sampleAt(end);
+        total += wb * 0.5 * (valKb + valB);
+
+        final span = end - start;
+        avg = span > 1e-5 ? total / span : total;
       }
-      out[b] = ((sum / (end - start)) / 255.0).clamp(0.0, 1.0);
+      out[b] = (avg / 255.0).clamp(0.0, 1.0);
     }
     return out;
   }

@@ -526,7 +526,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             }
             int w = decoded.getWidth();
             int h = decoded.getHeight();
-            final int maxDim = 192;
+            final int maxDim = 256;
             Bitmap scaled = decoded;
             if (w > maxDim || h > maxDim) {
                 float scale = Math.min((float) maxDim / w, (float) maxDim / h);

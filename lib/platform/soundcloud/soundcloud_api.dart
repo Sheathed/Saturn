@@ -47,7 +47,11 @@ class SoundCloudApi {
 
   static String? upscaleArtworkUrl(String? url) {
     if (url == null) return null;
-    return url.replaceFirst('-large.', '-t500x500.');
+    // SoundCloud's legacy `large` artwork is only 100px, and some responses
+    // already carry a smaller explicit rendition such as t300x300. Use its
+    // 500px rendition for media surfaces that display artwork larger than UI
+    // thumbnails (system media controls and Discord Rich Presence).
+    return url.replaceFirst(RegExp(r'-(?:large|t\d+x\d+)\.'), '-t500x500.');
   }
 
   ImageDetails? _image(String? url) {

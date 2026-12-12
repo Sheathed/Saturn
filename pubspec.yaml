@@ -21,7 +21,11 @@ dependencies:
   async: ^2.13.1
   cached_network_image: ^4.0.4
   collection: ^1.19.1
-  connectivity_plus: ^7.3.2
+  connectivity_plus:
+    git:
+      url: https://github.com/bw8686/plus_plugins.git
+      ref: fix/connectivity-plus-linux-networkmanager-optional
+      path: packages/connectivity_plus/connectivity_plus
   country_currency_pickers: ^3.0.0
   envied: ^1.3.10
 

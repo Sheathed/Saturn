@@ -3077,12 +3077,6 @@ class AudioPlayerHandler {
     if (kIsWeb) {
       return settings.getQualityInt(settings.wifiQuality);
     }
-    // connectivity_plus uses NetworkManager over D-Bus on Linux. Systems
-    // running systemd-networkd (or another network stack) may not have that
-    // service installed, which must not prevent playback source creation.
-    if (Platform.isLinux) {
-      return settings.getQualityInt(settings.wifiQuality);
-    }
     var quality = settings.mobileQuality;
     try {
       final connectivity = await Connectivity().checkConnectivity();

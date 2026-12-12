@@ -234,6 +234,7 @@ class SaturnConnectService extends ChangeNotifier {
   final List<({Map<String, dynamic> payload, DateTime queuedAt})>
       _pendingRemoteCommands = [];
   String? _lastPushedSettingsJson;
+  Map<String, dynamic>? _lastSyncedSettings;
   String? _lastPushedHistoryHeadKey;
   int _lastPushedHistoryLen = 0;
   final Set<String> _dirtyPlaylistIds = {};
@@ -678,6 +679,8 @@ class SaturnConnectService extends ChangeNotifier {
     _disconnectedAt = null;
     _lastServerMessageAt = null;
     _optimisticHoldUntil = null;
+    _lastPushedSettingsJson = null;
+    _lastSyncedSettings = null;
     _detachAudioListeners();
     await _ws?.close();
     _ws = null;
@@ -1765,7 +1768,7 @@ class SaturnConnectService extends ChangeNotifier {
     _settingsPushDebounce?.cancel();
     _settingsPushDebounce = Timer(
       const Duration(milliseconds: 1200),
-      () => unawaited(_pushSettings()),
+      () => unawaited(_pushSettings(deltaOnly: true)),
     );
   }
 
@@ -1958,11 +1961,95 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
-  Future<void> _pushSettings() async {
+  Map<String, dynamic> _computeSettingsDelta(
+    Map<String, dynamic> current,
+    Map<String, dynamic> last,
+  ) {
+    final delta = <String, dynamic>{};
+    for (final entry in current.entries) {
+      final key = entry.key;
+      final currVal = entry.value;
+      final lastVal = last[key];
+
+      if (currVal is Map) {
+        final subDelta = <String, dynamic>{};
+        final currMap = currVal;
+        final lastMap = lastVal is Map ? lastVal : const {};
+
+        for (final subEntry in currMap.entries) {
+          if (!lastMap.containsKey(subEntry.key) ||
+              lastMap[subEntry.key] != subEntry.value) {
+            subDelta[subEntry.key.toString()] = subEntry.value;
+          }
+        }
+        for (final subKey in lastMap.keys) {
+          if (!currMap.containsKey(subKey)) {
+            subDelta[subKey.toString()] = null;
+          }
+        }
+        if (subDelta.isNotEmpty) {
+          delta[key] = subDelta;
+        }
+      } else if (currVal is List) {
+        if (jsonEncode(currVal) != jsonEncode(lastVal)) {
+          delta[key] = currVal;
+        }
+      } else {
+        if (currVal != lastVal) {
+          delta[key] = currVal;
+        }
+      }
+    }
+
+    for (final key in last.keys) {
+      if (!current.containsKey(key)) {
+        delta[key] = null;
+      }
+    }
+
+    return delta;
+  }
+
+  Future<void> _pushSettings({bool deltaOnly = false}) async {
     final portable = _extractPortableSettings();
     final encodedData = jsonEncode(portable);
     if (encodedData == _lastPushedSettingsJson) return;
+
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
+
+    if (deltaOnly && _lastSyncedSettings != null) {
+      final delta = _computeSettingsDelta(portable, _lastSyncedSettings!);
+      if (delta.isEmpty) {
+        _lastPushedSettingsJson = encodedData;
+        return;
+      }
+      try {
+        final res = await http.patch(
+          Uri.parse('$base/api/connect/sync/settings'),
+          headers: _authHeaders(),
+          body: jsonEncode({
+            'rev': _settingsRev,
+            'data': delta,
+          }),
+        );
+        if (res.statusCode == 200) {
+          _lastPushedSettingsJson = encodedData;
+          _lastSyncedSettings =
+              jsonDecode(encodedData) as Map<String, dynamic>;
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
+          return;
+        }
+        if (res.statusCode != 404 && res.statusCode != 405) {
+          _log.fine('Settings PATCH failed with status ${res.statusCode}');
+          return;
+        }
+      } catch (e) {
+        _log.fine('Settings PATCH error: $e');
+        return;
+      }
+    }
+
     final res = await http.put(
       Uri.parse('$base/api/connect/sync/settings'),
       headers: _authHeaders(),
@@ -1973,6 +2060,7 @@ class SaturnConnectService extends ChangeNotifier {
     );
     if (res.statusCode == 200) {
       _lastPushedSettingsJson = encodedData;
+      _lastSyncedSettings = jsonDecode(encodedData) as Map<String, dynamic>;
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
     }
@@ -2047,31 +2135,49 @@ class SaturnConnectService extends ChangeNotifier {
       }
       if (data['lyricsChoices'] is Map) {
         final incoming = Map<String, dynamic>.from(data['lyricsChoices'] as Map);
-        for (final e in incoming.entries) {
-          if (e.value is String) {
-            settings.lyricsChoices[e.key] = e.value as String;
-          }
-        }
+        settings.lyricsChoices
+          ..clear()
+          ..addEntries(
+            incoming.entries
+                .where((e) => e.value is String)
+                .map((e) => MapEntry(e.key, e.value as String)),
+          );
+      }
+      if (data['lyricsSearchTerms'] is Map) {
+        final incoming = Map<String, dynamic>.from(
+          data['lyricsSearchTerms'] as Map,
+        );
+        settings.lyricsSearchTerms
+          ..clear()
+          ..addEntries(
+            incoming.entries
+                .where((e) => e.value is String)
+                .map((e) => MapEntry(e.key, e.value as String)),
+          );
       }
       if (data['lyricsTranslationVisibility'] is Map) {
         final incoming = Map<String, dynamic>.from(
           data['lyricsTranslationVisibility'] as Map,
         );
-        for (final e in incoming.entries) {
-          if (e.value is bool) {
-            settings.lyricsTranslationVisibility[e.key] = e.value as bool;
-          }
-        }
+        settings.lyricsTranslationVisibility
+          ..clear()
+          ..addEntries(
+            incoming.entries
+                .where((e) => e.value is bool)
+                .map((e) => MapEntry(e.key, e.value as bool)),
+          );
       }
       if (data['lyricsRomanizationVisibility'] is Map) {
         final incoming = Map<String, dynamic>.from(
           data['lyricsRomanizationVisibility'] as Map,
         );
-        for (final e in incoming.entries) {
-          if (e.value is bool) {
-            settings.lyricsRomanizationVisibility[e.key] = e.value as bool;
-          }
-        }
+        settings.lyricsRomanizationVisibility
+          ..clear()
+          ..addEntries(
+            incoming.entries
+                .where((e) => e.value is bool)
+                .map((e) => MapEntry(e.key, e.value as bool)),
+          );
       }
       var cachePrefsChanged = false;
       if (data['podcastPlaybackSpeed'] is num) {
@@ -2115,7 +2221,10 @@ class SaturnConnectService extends ChangeNotifier {
           _applyingRemoteHistory = false;
         }
       }
-      _lastPushedSettingsJson = jsonEncode(_extractPortableSettings());
+      final currentJson = jsonEncode(_extractPortableSettings());
+      _lastPushedSettingsJson = currentJson;
+      _lastSyncedSettings =
+          jsonDecode(currentJson) as Map<String, dynamic>;
       notifyVisualizerConfigChanged();
       unawaited(_audioHandler?.applyAudioEngineSettings());
     } finally {

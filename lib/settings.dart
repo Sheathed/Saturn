@@ -272,6 +272,11 @@ class Settings {
   @JsonKey(defaultValue: {})
   Map<String, String> lyricsChoices = {};
 
+  /// Optional per-track query overrides for external lyrics providers.
+  /// Keys are `<platformId>|<trackId>` so edits sync across devices.
+  @JsonKey(defaultValue: {})
+  Map<String, String> lyricsSearchTerms = {};
+
   /// Translation and romanization display preferences keyed by lyrics provider.
   @JsonKey(defaultValue: {})
   Map<String, bool> lyricsTranslationVisibility = {};

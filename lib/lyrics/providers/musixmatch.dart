@@ -53,7 +53,7 @@ class MusixmatchLyricsProvider extends LyricsProvider {
   }
 
   @override
-  Future<Lyrics> getLyrics(Track track) async {
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
     await _fetchTokenIfNeeded();
     if (_usertoken == null) {
       return Lyrics(errorMessage: 'Failed to generate Musixmatch token');
@@ -69,9 +69,11 @@ class MusixmatchLyricsProvider extends LyricsProvider {
       'subtitle_format': 'mxm',
       'app_id': 'mac-ios-v2.0',
       'q_album': track.album?.title ?? '',
-      'q_artist': artistStr,
-      'q_artists': artistStr,
-      'q_track': title,
+      'q_artist': searchTerms?.trim().isNotEmpty == true ? '' : artistStr,
+      'q_artists': searchTerms?.trim().isNotEmpty == true ? '' : artistStr,
+      'q_track': searchTerms?.trim().isNotEmpty == true
+          ? searchTerms!.trim()
+          : title,
       'q_duration': duration,
       'f_subtitle_length': duration,
       'usertoken': _usertoken!,

@@ -1783,6 +1783,13 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                         builder: (context, state, child) => Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (state.canEditSearchTerms)
+                              IconButton(
+                                tooltip: 'Edit lyrics search terms'.i18n,
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _lyricsController.editSearchTerms,
+                                icon: const Icon(Icons.manage_search),
+                              ),
                             if (state.canChooseLyrics)
                               IconButton(
                                 tooltip: 'Choose lyrics'.i18n,

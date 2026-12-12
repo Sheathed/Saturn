@@ -33,6 +33,7 @@ late Color scaffoldBackgroundColor;
 
 class LyricsToolbarState {
   final bool canChooseLyrics;
+  final bool canEditSearchTerms;
   final bool hasTranslation;
   final bool showTranslation;
   final bool hasRomanization;
@@ -40,6 +41,7 @@ class LyricsToolbarState {
 
   const LyricsToolbarState({
     this.canChooseLyrics = false,
+    this.canEditSearchTerms = false,
     this.hasTranslation = false,
     this.showTranslation = false,
     this.hasRomanization = false,
@@ -52,6 +54,7 @@ class LyricsScreenController {
     const LyricsToolbarState(),
   );
   VoidCallback? _showLyricsChoices;
+  VoidCallback? _editSearchTerms;
   VoidCallback? _toggleTranslation;
   VoidCallback? _toggleRomanization;
   VoidCallback? _scrollToCurrentLyric;
@@ -60,6 +63,7 @@ class LyricsScreenController {
   void _updateToolbar({
     required LyricsToolbarState state,
     required VoidCallback? showLyricsChoices,
+    required VoidCallback? editSearchTerms,
     required VoidCallback? toggleTranslation,
     required VoidCallback? toggleRomanization,
     required VoidCallback? scrollToCurrentLyric,
@@ -67,12 +71,14 @@ class LyricsScreenController {
     if (_disposed) return;
     toolbarState.value = state;
     _showLyricsChoices = showLyricsChoices;
+    _editSearchTerms = editSearchTerms;
     _toggleTranslation = toggleTranslation;
     _toggleRomanization = toggleRomanization;
     _scrollToCurrentLyric = scrollToCurrentLyric;
   }
 
   void showLyricsChoices() => _showLyricsChoices?.call();
+  void editSearchTerms() => _editSearchTerms?.call();
   void toggleTranslation() => _toggleTranslation?.call();
   void toggleRomanization() => _toggleRomanization?.call();
   void scrollToCurrentLyric() => _scrollToCurrentLyric?.call();
@@ -80,6 +86,7 @@ class LyricsScreenController {
   void dispose() {
     _disposed = true;
     _showLyricsChoices = null;
+    _editSearchTerms = null;
     _toggleTranslation = null;
     _toggleRomanization = null;
     _scrollToCurrentLyric = null;
@@ -158,6 +165,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   List<GlobalKey> _instrumentalBreakKeys = [];
   EdgeInsets _lyricEdgePadding = EdgeInsets.zero;
   bool _edgePaddingMeasurementScheduled = false;
+  bool _forceLyricsReload = false;
   @override
   void initState() {
     super.initState();
@@ -284,6 +292,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     widget.controller?._updateToolbar(
       state: LyricsToolbarState(
         canChooseLyrics: hasChoices,
+        canEditSearchTerms: _currentTrackForSearchTerms() != null,
         hasTranslation: _hasTranslation,
         showTranslation: _showTranslation,
         hasRomanization: _hasRomanization,
@@ -292,6 +301,9 @@ class _LyricsScreenState extends State<LyricsScreen>
       showLyricsChoices: hasChoices
           ? () => unawaited(_showLyricsCandidateSheet())
           : null,
+      editSearchTerms: _currentTrackForSearchTerms() == null
+          ? null
+          : () => unawaited(_editLyricsSearchTerms()),
       toggleTranslation: _hasTranslation
           ? () => _setTranslationVisibility(!_showTranslation)
           : null,
@@ -323,6 +335,76 @@ class _LyricsScreenState extends State<LyricsScreen>
     settings.lyricsRomanizationVisibility[_lyricsDisplayProviderId] = value;
     unawaited(settings.save());
     _syncLyricsChoicesButton();
+  }
+
+  Track? _currentTrackForSearchTerms() {
+    final item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
+    return item == null ? null : Track.fromMediaItem(item);
+  }
+
+  String _lyricsSearchTermsKey(Track track) =>
+      '${track.platformId}|${track.id ?? ''}';
+
+  String? _searchTermsForTrack(Track track) {
+    final value = settings.lyricsSearchTerms[_lyricsSearchTermsKey(track)]
+        ?.trim();
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  Future<void> _editLyricsSearchTerms() async {
+    final track = _currentTrackForSearchTerms();
+    if (track == null) return;
+    final textController = TextEditingController(
+      text: _searchTermsForTrack(track) ?? '',
+    );
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Lyrics search terms'.i18n),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => Navigator.pop(context, textController.text),
+          decoration: InputDecoration(
+            labelText: 'Search terms'.i18n,
+            hintText: '${track.title ?? ''} ${track.artistString ?? ''}'.trim(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: Text('Reset'.i18n),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel'.i18n),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, textController.text),
+            child: Text('Save'.i18n),
+          ),
+        ],
+      ),
+    );
+    textController.dispose();
+    if (!mounted || result == null) return;
+    final key = _lyricsSearchTermsKey(track);
+    final terms = result.trim();
+    if (terms.isEmpty) {
+      settings.lyricsSearchTerms.remove(key);
+    } else {
+      settings.lyricsSearchTerms[key] = terms;
+    }
+    await settings.save();
+    if (mounted) {
+      _forceLyricsReload = true;
+      setState(() {
+        _loading = true;
+        lyrics = null;
+      });
+      await _load();
+    }
   }
 
   @override
@@ -364,6 +446,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     widget.controller?._updateToolbar(
       state: const LyricsToolbarState(),
       showLyricsChoices: null,
+      editSearchTerms: null,
       toggleTranslation: null,
       toggleRomanization: null,
       scrollToCurrentLyric: null,
@@ -391,6 +474,8 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   Future<void> _load() async {
     final requestId = ++_lyricsLoadGeneration;
+    final forceReload = _forceLyricsReload;
+    _forceLyricsReload = false;
     final trackId = _activeTrackId;
     final currentItem = GetIt.I<AudioPlayerHandler>().mediaItem.value;
     var currentTrack = currentItem == null
@@ -420,7 +505,8 @@ class _LyricsScreenState extends State<LyricsScreen>
         return;
       }
     }
-    if (savedChoice == null &&
+    if (!forceReload &&
+        savedChoice == null &&
         trackId == widget.trackId &&
         widget.lyrics?.isLoaded() == true) {
       final platformId = currentTrack?.platformId;
@@ -482,6 +568,7 @@ class _LyricsScreenState extends State<LyricsScreen>
             try {
               final candidates = await lyricsProvider.getLyricsCandidates(
                 track,
+                searchTerms: _searchTermsForTrack(track),
               );
               if (!mounted || requestId != _lyricsLoadGeneration) return;
 
@@ -502,7 +589,10 @@ class _LyricsScreenState extends State<LyricsScreen>
                 return;
               }
 
-              final l = await lyricsProvider.getLyrics(track);
+              final l = await lyricsProvider.getLyrics(
+                track,
+                searchTerms: _searchTermsForTrack(track),
+              );
               if (!mounted || requestId != _lyricsLoadGeneration) return;
               if (_hasAnyLyrics(l)) {
                 _lyricsCandidates = const [];
@@ -593,7 +683,10 @@ class _LyricsScreenState extends State<LyricsScreen>
   ) async {
     _setLyricsDisplayProvider('provider:${provider.id}');
     try {
-      final candidates = await provider.getLyricsCandidates(track);
+      final candidates = await provider.getLyricsCandidates(
+        track,
+        searchTerms: _searchTermsForTrack(track),
+      );
       if (!mounted || requestId != _lyricsLoadGeneration) return;
       final usableCandidates = _distinctUsableCandidates(candidates);
       if (usableCandidates.isNotEmpty) {
@@ -2006,7 +2099,10 @@ class _LyricsScreenState extends State<LyricsScreen>
 
                                 try {
                                   final candidates = await lyricsProvider
-                                      .getLyricsCandidates(track);
+                                      .getLyricsCandidates(
+                                        track,
+                                        searchTerms: _searchTermsForTrack(track),
+                                      );
                                   if (!mounted ||
                                       requestId != _lyricsLoadGeneration) {
                                     return;
@@ -2022,6 +2118,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                                   } else {
                                     final l = await lyricsProvider.getLyrics(
                                       track,
+                                      searchTerms: _searchTermsForTrack(track),
                                     );
                                     if (!mounted ||
                                         requestId != _lyricsLoadGeneration) {
@@ -3112,6 +3209,13 @@ class _LyricsScreenState extends State<LyricsScreen>
       extendBodyBehindAppBar: true,
       appBar: FreezerAppBar(
         appBarTitle,
+        actions: [
+          IconButton(
+            tooltip: 'Edit lyrics search terms'.i18n,
+            onPressed: _editLyricsSearchTerms,
+            icon: const Icon(Icons.manage_search),
+          ),
+        ],
         enableBlur: true,
         opacity: 0,
         blurStrength: 15.0,

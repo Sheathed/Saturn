@@ -14,26 +14,37 @@ class LrclibLyricsProvider extends LyricsProvider {
   String get name => 'LRCLIB';
 
   @override
-  Future<Lyrics> getLyrics(Track track) async {
-    final candidates = await getLyricsCandidates(track);
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
+    final candidates = await getLyricsCandidates(
+      track,
+      searchTerms: searchTerms,
+    );
     return candidates.isEmpty
         ? Lyrics(errorMessage: 'No lyrics found')
         : candidates.first.lyrics;
   }
 
   @override
-  Future<List<LyricsCandidate>> getLyricsCandidates(Track track) async {
+  Future<List<LyricsCandidate>> getLyricsCandidates(
+    Track track, {
+    String? searchTerms,
+  }) async {
     final title = track.title ?? '';
     final artistStr = track.artistString ?? '';
-    if (title.trim().isEmpty || artistStr.trim().isEmpty) {
+    final customSearch = searchTerms?.trim().isNotEmpty == true;
+    if (!customSearch &&
+        (title.trim().isEmpty || artistStr.trim().isEmpty)) {
       return const [];
     }
 
     try {
-      final searchUri = Uri.https('lrclib.net', '/api/search', {
-        'track_name': title,
-        'artist_name': artistStr,
-      });
+      final searchUri = Uri.https(
+        'lrclib.net',
+        '/api/search',
+        customSearch
+            ? {'q': searchTerms!.trim()}
+            : {'track_name': title, 'artist_name': artistStr},
+      );
       final response = await http.get(searchUri, headers: _headers);
       if (response.statusCode == 200) {
         final results = jsonDecode(response.body);
@@ -41,7 +52,7 @@ class LrclibLyricsProvider extends LyricsProvider {
           final matched = results
               .whereType<Map>()
               .map((record) => Map<String, dynamic>.from(record))
-              .where((record) => _matchesTrack(record, track))
+              .where((record) => customSearch || _matchesTrack(record, track))
               .toList();
           matched.sort((a, b) => _compareRecords(a, b, track));
           final candidates = matched
@@ -54,7 +65,7 @@ class LrclibLyricsProvider extends LyricsProvider {
 
       // Preserve LRCLIB's exact-signature lookup as a fallback when search
       // doesn't return a sufficiently close metadata and duration match.
-      final exact = await _getExactRecord(track);
+      final exact = customSearch ? null : await _getExactRecord(track);
       final candidate = exact == null
           ? null
           : _candidateFromRecord(exact, track);

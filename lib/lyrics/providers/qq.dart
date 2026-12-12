@@ -19,18 +19,24 @@ class QQLyricsProvider extends LyricsProvider {
   };
 
   @override
-  Future<Lyrics> getLyrics(Track track) async {
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
     final title = track.title ?? '';
     final artistStr = track.artistString ?? '';
 
-    final keyword = '$artistStr $title'.trim();
+    final keyword = searchTerms?.trim().isNotEmpty == true
+        ? searchTerms!.trim()
+        : '$artistStr $title'.trim();
     if (keyword.isEmpty) {
       return Lyrics(errorMessage: 'Empty query');
     }
 
     try {
       // Step 1: Search song ID
-      final songId = await _searchSongId(title, artistStr);
+      final songId = await _searchSongId(
+        searchTerms?.trim().isNotEmpty == true ? keyword : title,
+        searchTerms?.trim().isNotEmpty == true ? '' : artistStr,
+        fallbackKeyword: keyword,
+      );
       if (songId == null) {
         return Lyrics(errorMessage: 'No results found on QQ Music');
       }
@@ -48,7 +54,11 @@ class QQLyricsProvider extends LyricsProvider {
     }
   }
 
-  Future<String?> _searchSongId(String title, String artist) async {
+  Future<String?> _searchSongId(
+    String title,
+    String artist, {
+    required String fallbackKeyword,
+  }) async {
     // Attempt 1: PC LRC Search API
     try {
       final queryParams = {
@@ -82,11 +92,10 @@ class QQLyricsProvider extends LyricsProvider {
 
     // Attempt 2: Client search API fallback
     try {
-      final keyword = '$artist $title'.trim();
       final clientSearchUri = Uri.https(
         'c.y.qq.com',
         '/soso/fcgi-bin/client_search_cp',
-        {'w': keyword, 'n': '5', 'format': 'json'},
+        {'w': fallbackKeyword, 'n': '5', 'format': 'json'},
       );
       final response = await http.get(clientSearchUri, headers: _headers);
       debugPrint('[QQProvider] Client Search URI: $clientSearchUri');

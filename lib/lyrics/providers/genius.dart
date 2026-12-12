@@ -52,11 +52,13 @@ class GeniusLyricsProvider extends LyricsProvider {
   String get name => 'Genius';
 
   @override
-  Future<Lyrics> getLyrics(Track track) async {
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
     final title = track.title ?? '';
     final artistStr = track.artistString ?? '';
 
-    final query = '$title $artistStr'.trim();
+    final query = searchTerms?.trim().isNotEmpty == true
+        ? searchTerms!.trim()
+        : '$title $artistStr'.trim();
     if (query.isEmpty) {
       return Lyrics(errorMessage: 'Empty query');
     }

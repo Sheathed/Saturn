@@ -151,6 +151,11 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
             (k, e) => MapEntry(k, e as String),
           ) ??
           {}
+      ..lyricsSearchTerms =
+          (json['lyricsSearchTerms'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(k, e as String),
+          ) ??
+          {}
       ..lyricsTranslationVisibility =
           (json['lyricsTranslationVisibility'] as Map<String, dynamic>?)?.map(
             (k, e) => MapEntry(k, e as bool),
@@ -248,6 +253,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'activePlatformId': instance.activePlatformId,
   'platformConfigs': instance.platformConfigs,
   'lyricsChoices': instance.lyricsChoices,
+  'lyricsSearchTerms': instance.lyricsSearchTerms,
   'lyricsTranslationVisibility': instance.lyricsTranslationVisibility,
   'lyricsRomanizationVisibility': instance.lyricsRomanizationVisibility,
   'connectServerUrl': instance.connectServerUrl,

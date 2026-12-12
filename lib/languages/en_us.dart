@@ -5,6 +5,9 @@ const language_en_US = {
     'Home': 'Home',
     'Ascending': 'Ascending',
     'Search': 'Search',
+    'Lyrics search terms': 'Lyrics search terms',
+    'Edit lyrics search terms': 'Edit lyrics search terms',
+    'Search terms': 'Search terms',
     'Library': 'Library',
     "Offline mode, can't play flow or smart track lists.":
         "Offline mode, can't play flow or smart track lists.",

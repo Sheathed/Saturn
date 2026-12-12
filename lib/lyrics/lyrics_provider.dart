@@ -5,12 +5,15 @@ abstract class LyricsProvider {
   String get name;
 
   /// Fetches lyrics for the given track.
-  Future<Lyrics> getLyrics(Track track);
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms});
 
   /// Returns alternate lyric records when a provider exposes multiple matches.
   /// Providers with one best match inherit this default implementation.
-  Future<List<LyricsCandidate>> getLyricsCandidates(Track track) async {
-    final lyrics = await getLyrics(track);
+  Future<List<LyricsCandidate>> getLyricsCandidates(
+    Track track, {
+    String? searchTerms,
+  }) async {
+    final lyrics = await getLyrics(track, searchTerms: searchTerms);
     if (!lyrics.isLoaded()) {
       return const [];
     }

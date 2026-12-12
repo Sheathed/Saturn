@@ -33,11 +33,13 @@ class KugouLyricsProvider extends LyricsProvider {
   ];
 
   @override
-  Future<Lyrics> getLyrics(Track track) async {
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
     final title = track.title ?? '';
     final artistStr = track.artistString ?? '';
 
-    final keyword = '$artistStr $title'.trim();
+    final keyword = searchTerms?.trim().isNotEmpty == true
+        ? searchTerms!.trim()
+        : '$artistStr $title'.trim();
     if (keyword.isEmpty) {
       return Lyrics(errorMessage: 'Empty query');
     }

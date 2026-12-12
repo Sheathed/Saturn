@@ -20,11 +20,13 @@ class NeteaseLyricsProvider extends LyricsProvider {
   };
 
   @override
-  Future<Lyrics> getLyrics(Track track) async {
+  Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
     final title = track.title ?? '';
     final artistStr = track.artistString ?? '';
 
-    final keyword = '$artistStr $title'.trim();
+    final keyword = searchTerms?.trim().isNotEmpty == true
+        ? searchTerms!.trim()
+        : '$artistStr $title'.trim();
     if (keyword.isEmpty) {
       return Lyrics(errorMessage: 'Empty query');
     }
@@ -34,11 +36,15 @@ class NeteaseLyricsProvider extends LyricsProvider {
       var songId = await _searchSongId(keyword);
 
       // If initial search returned no results and title had a hyphen or separator, try searching title directly
-      if (songId == null && title.contains(' - ')) {
+      if (searchTerms?.trim().isNotEmpty != true &&
+          songId == null &&
+          title.contains(' - ')) {
         final cleanedTitle = title.split(' - ').last.trim();
         songId = await _searchSongId('$artistStr $cleanedTitle'.trim());
       }
-      if (songId == null && artistStr.isNotEmpty) {
+      if (searchTerms?.trim().isNotEmpty != true &&
+          songId == null &&
+          artistStr.isNotEmpty) {
         songId = await _searchSongId(title.trim());
       }
 

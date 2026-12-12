@@ -85,9 +85,6 @@ dependencies:
       ref: master
   material_ui: any
   yaml: ^3.1.4
-  # 1.5.x currently needs newer GLib and C++ support than our Linux
-  # packaging runners provide. Keep the known-compatible native backend
-  # until the Linux runner baseline is upgraded.
   webview_all: ^1.5.2
   webview_all_windows: ^1.4.4
   palette_generator_master: ^1.1.0
@@ -107,11 +104,6 @@ dev_dependencies:
   launcher_icons: ^0.16.0
 
 dependency_overrides:
-  dbus: ^0.8.0
-  # webview_all 1.4.7 still permits its Linux backend to resolve to 1.5.x,
-  # which uses GLib 2.74-only default enum values absent on our CI runner.
-  webview_all_linux:
-    path: ../webview_all_linux_fork/webview_all_linux
   permission_handler_windows:
     git:
       url: https://github.com/localsend/permission_handler_windows_noop.git

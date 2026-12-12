@@ -1097,7 +1097,8 @@ class AudioPlayerHandler {
       });
       unawaited(
         _player.engine.updateOsModes(
-          shuffle: playbackState.value.shuffleMode != AudioServiceShuffleMode.none,
+          shuffle:
+              playbackState.value.shuffleMode != AudioServiceShuffleMode.none,
           repeatMode: playbackState.value.repeatMode,
           volume: normalizedVolume,
         ),
@@ -1210,34 +1211,42 @@ class AudioPlayerHandler {
       if (item != null && _playerInitializedCompleter.isCompleted) {
         // Keep UI metadata immediate. Coalesce notification artwork requests,
         // native queue hashing and desktop OS calls during a burst of skips.
-        _osMetadataDebounce = Timer(const Duration(milliseconds: 120), () async {
-          var artUrl = item.artUri?.toString();
-          if (item.artUri != null && SoundCloudRelay.shouldRelay(item.artUri!)) {
-            try {
-              final local = await _croppedArtworkUris.putIfAbsent(artUrl!,
-                () => _createSquareArtwork(item.artUri!, item.artHeaders));
-              artUrl = local.scheme == 'file' ? local.toString() : null;
-            } catch (_) { artUrl = null; }
-            if (mediaItem.value?.id != item.id) return;
-          }
-          unawaited(
-            _player.engine.updateOsMediaMetadata(
-              title: item.title,
-              artist: item.artist,
-              album: item.album,
-              artUrl: artUrl,
-              duration: item.duration,
-            ),
-          );
-          if (currentQueue.isNotEmpty) {
+        _osMetadataDebounce = Timer(
+          const Duration(milliseconds: 120),
+          () async {
+            var artUrl = item.artUri?.toString();
+            if (item.artUri != null &&
+                SoundCloudRelay.shouldRelay(item.artUri!)) {
+              try {
+                final local = await _croppedArtworkUris.putIfAbsent(
+                  artUrl!,
+                  () => _createSquareArtwork(item.artUri!, item.artHeaders),
+                );
+                artUrl = local.scheme == 'file' ? local.toString() : null;
+              } catch (_) {
+                artUrl = null;
+              }
+              if (mediaItem.value?.id != item.id) return;
+            }
             unawaited(
-              _player.engine.updateOsQueue(
-                queue: currentQueue,
-                currentIndex: currentIndex,
+              _player.engine.updateOsMediaMetadata(
+                title: item.title,
+                artist: item.artist,
+                album: item.album,
+                artUrl: artUrl,
+                duration: item.duration,
               ),
             );
-          }
-        });
+            if (currentQueue.isNotEmpty) {
+              unawaited(
+                _player.engine.updateOsQueue(
+                  queue: currentQueue,
+                  currentIndex: currentIndex,
+                ),
+              );
+            }
+          },
+        );
       }
       if (_radioStateSubject.value != null &&
           (item == null || !isRadioItem(item))) {
@@ -2271,7 +2280,8 @@ class AudioPlayerHandler {
     // wrapping from the last track back to track 0.
     final loopMode = switch (repeatMode) {
       AudioServiceRepeatMode.one => LoopMode.one,
-      AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => LoopMode.all,
+      AudioServiceRepeatMode.all ||
+      AudioServiceRepeatMode.group => LoopMode.all,
       AudioServiceRepeatMode.none => LoopMode.off,
     };
     await _player.setLoopMode(loopMode);
@@ -2547,7 +2557,8 @@ class AudioPlayerHandler {
       queueIndex: currentIndex,
     );
 
-    final waitingForAudio = nextState.processingState == AudioProcessingState.buffering;
+    final waitingForAudio =
+        nextState.processingState == AudioProcessingState.buffering;
     if (waitingForAudio && _bufferingStartedAt == null) {
       _bufferingStartedAt = DateTime.now();
       _bufferingItemId = mediaItem.value?.id;
@@ -2594,7 +2605,8 @@ class AudioPlayerHandler {
             position: nextState.updatePosition,
           ),
         );
-        final nextShuffle = nextState.shuffleMode != AudioServiceShuffleMode.none;
+        final nextShuffle =
+            nextState.shuffleMode != AudioServiceShuffleMode.none;
         final nextVolume = _player.volume;
         if (_lastOsShuffle != nextShuffle ||
             _lastOsRepeatMode != nextState.repeatMode ||
@@ -2661,8 +2673,8 @@ class AudioPlayerHandler {
     final storageDirectory = kIsWeb
         ? Future<Directory?>.value(null)
         : (Platform.isAndroid || Platform.isIOS
-            ? getExternalStorageDirectory()
-            : getFlavorSupportDirectory());
+              ? getExternalStorageDirectory()
+              : getFlavorSupportDirectory());
     Future<int>? cachedQualityCode;
     Future<int> qualityCode() => cachedQualityCode ??= _preferredQualityCode();
     // Resolve in chunks and yield between them. Firing hundreds of file
@@ -2717,8 +2729,7 @@ class AudioPlayerHandler {
         return baseSource;
       }
 
-      final platformId =
-          mediaItem.extras?['platformId'] as String? ?? 'deezer';
+      final platformId = mediaItem.extras?['platformId'] as String? ?? 'deezer';
       final platform = PlatformRegistry.instance.get(platformId);
       if (platform == null) return baseSource;
 
@@ -2774,13 +2785,12 @@ class AudioPlayerHandler {
           tag: updated,
           headers: resp.requestHeaders,
           format: resp.format,
-          loudnessDb:
-              (lufs is num && lufs.isFinite)
-                  ? lufs.toDouble()
-                  : PlatformAudioSourceFactory.forUri(
-                    parsedUri,
-                    updated,
-                  ).loudnessDb,
+          loudnessDb: (lufs is num && lufs.isFinite)
+              ? lufs.toDouble()
+              : PlatformAudioSourceFactory.forUri(
+                  parsedUri,
+                  updated,
+                ).loudnessDb,
         );
       }
       return baseSource;
@@ -3067,11 +3077,23 @@ class AudioPlayerHandler {
     if (kIsWeb) {
       return settings.getQualityInt(settings.wifiQuality);
     }
+    // connectivity_plus uses NetworkManager over D-Bus on Linux. Systems
+    // running systemd-networkd (or another network stack) may not have that
+    // service installed, which must not prevent playback source creation.
+    if (Platform.isLinux) {
+      return settings.getQualityInt(settings.wifiQuality);
+    }
     var quality = settings.mobileQuality;
-    final connectivity = await Connectivity().checkConnectivity();
-    if (connectivity.contains(ConnectivityResult.wifi) ||
-        connectivity.contains(ConnectivityResult.ethernet)) {
-      quality = settings.wifiQuality;
+    try {
+      final connectivity = await Connectivity().checkConnectivity();
+      if (connectivity.contains(ConnectivityResult.wifi) ||
+          connectivity.contains(ConnectivityResult.ethernet)) {
+        quality = settings.wifiQuality;
+      }
+    } catch (error) {
+      Logger.root.fine(
+        'Could not detect network type; using mobile playback quality: $error',
+      );
     }
     return settings.getQualityInt(quality);
   }
@@ -3304,7 +3326,7 @@ class AudioPlayerHandler {
         item.extras?['streamUrl'] as String? ?? '',
       );
       if (kIsWeb) return;
-    if (sourceUri?.scheme == 'https' || sourceUri?.scheme == 'file') return;
+      if (sourceUri?.scheme == 'https' || sourceUri?.scheme == 'file') return;
       final quality =
           int.tryParse(sourceUri?.queryParameters['quality'] ?? '') ??
           await _preferredQualityCode();
@@ -3643,9 +3665,13 @@ class AudioPlayerHandler {
     _rearranging = true;
     try {
       final sources = deferSourceResolution
-          ? [for (final item in currentQueue) SaturnAudioSource(
-              uri: Uri(scheme: 'saturn-unresolved', path: item.id), tag: item,
-            )]
+          ? [
+              for (final item in currentQueue)
+                SaturnAudioSource(
+                  uri: Uri(scheme: 'saturn-unresolved', path: item.id),
+                  tag: item,
+                ),
+            ]
           : await _itemsToSources(currentQueue);
       queue.add(List.unmodifiable(currentQueue));
       _publishMediaItem(currentQueue[target]);
@@ -3763,7 +3789,12 @@ class AudioPlayerHandler {
       _updateShuffleIndices();
       // The selected item is already visible. Start the native load and let
       // the user replace it immediately if they skip again.
-      final sourceLoad = _startSourceLoad(sources, index, requestId, position: initialPosition);
+      final sourceLoad = _startSourceLoad(
+        sources,
+        index,
+        requestId,
+        position: initialPosition,
+      );
       unawaited(_player.play());
       // A Connect handoff must confirm the installed position, rather than
       // publishing the previous player's position while its load is pending.
@@ -4550,9 +4581,15 @@ class AudioPlayerHandler {
             : AudioServiceRepeatMode.none;
         await setRepeatMode(repeatMode);
         //Restore queue & Broadcast
-        await StartupDiagnostics.measure('queueRestore', () => _loadQueueAtIndex(
-          savedQueue, lastIndex, position: lastPos, deferSourceResolution: true,
-        ));
+        await StartupDiagnostics.measure(
+          'queueRestore',
+          () => _loadQueueAtIndex(
+            savedQueue,
+            lastIndex,
+            position: lastPos,
+            deferSourceResolution: true,
+          ),
+        );
         _queueSourceOffset =
             (json['sourceOffset'] as int?) ?? consumedQueueLength;
         if (savedQueue.isNotEmpty &&
@@ -5381,7 +5418,9 @@ class QueueState {
 
   int queueIndexAt(int displayIndex) {
     final shuffled = shuffleIndices;
-    if (shuffled != null && displayIndex >= 0 && displayIndex < shuffled.length) {
+    if (shuffled != null &&
+        displayIndex >= 0 &&
+        displayIndex < shuffled.length) {
       return shuffled[displayIndex];
     }
     return displayIndex;

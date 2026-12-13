@@ -339,6 +339,10 @@ class AppearanceSettings extends StatefulWidget {
 class _AppearanceSettingsState extends State<AppearanceSettings> {
   @override
   Widget build(BuildContext context) {
+    final isOrientationLockedPhone =
+        !kIsWeb &&
+        (Platform.isAndroid || Platform.isIOS) &&
+        MediaQuery.sizeOf(context).shortestSide < 600;
     return Scaffold(
       appBar: FreezerAppBar('Appearance'.i18n),
       body: SilkyListView(
@@ -614,24 +618,26 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
               onChanged: (v) => setState(() => settings.updateUseArtColor(v)),
             ),
           ),
-          ListTile(
-            title: Text('Keep Sidebar Open'.i18n),
-            leading: const Icon(Icons.view_sidebar),
-            trailing: Switch(
-              value: settings.keepSidebarOpen,
-              onChanged: (v) =>
-                  setState(() => settings.updateKeepSidebar(v, true)),
+          if (!isOrientationLockedPhone) ...[
+            ListTile(
+              title: Text('Keep Sidebar Open'.i18n),
+              leading: const Icon(Icons.view_sidebar),
+              trailing: Switch(
+                value: settings.keepSidebarOpen,
+                onChanged: (v) =>
+                    setState(() => settings.updateKeepSidebar(v, true)),
+              ),
             ),
-          ),
-          ListTile(
-            title: Text('Keep Sidebar Closed'.i18n),
-            leading: const Icon(Icons.view_sidebar),
-            trailing: Switch(
-              value: settings.keepSidebarClosed,
-              onChanged: (v) =>
-                  setState(() => settings.updateKeepSidebar(v, false)),
+            ListTile(
+              title: Text('Keep Sidebar Closed'.i18n),
+              leading: const Icon(Icons.view_sidebar),
+              trailing: Switch(
+                value: settings.keepSidebarClosed,
+                onChanged: (v) =>
+                    setState(() => settings.updateKeepSidebar(v, false)),
+              ),
             ),
-          ),
+          ],
           //Display mode
           if (Platform.isAndroid)
             ListTile(

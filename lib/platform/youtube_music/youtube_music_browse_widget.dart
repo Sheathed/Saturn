@@ -25,7 +25,6 @@ import 'youtube_music_platform.dart';
 import 'youtube_music_speed_dial.dart';
 import 'youtube_music_tiles.dart';
 
-
 bool _playHomeShelfTracks(List items, String title) {
   final tracks = <Track>[];
   for (final item in items) {
@@ -274,6 +273,22 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
 
       Map<dynamic, dynamic>? listenAgainSection;
       for (final section in contents) {
+        final speedDial = section['musicGridCarouselShelfViewModel'];
+        if (speedDial is Map) {
+          final headline =
+              speedDial['header']?['sectionHeaderViewModel']?['headline']?['content'];
+          final speedDialItems = speedDial['contents'] as List? ?? [];
+          if (headline?.toString().toLowerCase() == 'speed dial' ||
+              speedDialItems.any(
+                (item) =>
+                    item is Map &&
+                    item['lockupViewModel']?['contentType'] ==
+                        'LOCKUP_CONTENT_TYPE_SPEED_DIAL',
+              )) {
+            listenAgainSection = section as Map<dynamic, dynamic>;
+            break;
+          }
+        }
         final carousel = section['musicCarouselShelfRenderer'];
         if (carousel == null) continue;
         final sectionTitle = YouTubeMusicParsers.parseRuns(
@@ -305,6 +320,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
         }
       }
       final listenAgainRawItems =
+          listenAgainSection?['musicGridCarouselShelfViewModel']?['contents']
+              as List? ??
           listenAgainSection?['musicCarouselShelfRenderer']?['contents']
               as List? ??
           [];
@@ -313,16 +330,21 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           _selectedChipIndex == null) {
         if (listenAgainSection != null) {
           final headerRenderer =
-              listenAgainSection['musicCarouselShelfRenderer']?['header']
-                  ?['musicCarouselShelfBasicHeaderRenderer'];
+              listenAgainSection['musicCarouselShelfRenderer']?['header']?['musicCarouselShelfBasicHeaderRenderer'];
           final moreBtn =
               headerRenderer?['moreContentButton']?['buttonRenderer'];
+          final speedDialHeader =
+              listenAgainSection['musicGridCarouselShelfViewModel']?['header'];
+          final historyButton =
+              speedDialHeader?['headerTrailingButton']?['buttonViewModel'];
           // Only expose the mobile "more" affordance when Innertube
           // actually returned that button. The title can have its own link
           // even when the section has no more-content endpoint.
-          final nav = moreBtn?['navigationEndpoint'];
-          if (moreBtn != null && nav is Map && nav['browseEndpoint'] is Map) {
-            final browseEndpoint = nav['browseEndpoint'] as Map;
+          final nav =
+              moreBtn?['navigationEndpoint'] ??
+              historyButton?['onTap']?['innertubeCommand'];
+          final browseEndpoint = nav is Map ? nav['browseEndpoint'] : null;
+          if (browseEndpoint is Map) {
             _listenAgainBrowseId = browseEndpoint['browseId'] as String?;
             _listenAgainParams = browseEndpoint['params'] as String?;
           }
@@ -372,7 +394,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           if (child is Map &&
               (key == 'musicTwoRowItemRenderer' ||
                   key == 'musicResponsiveListItemRenderer' ||
-                  key == 'musicMultiRowListItemRenderer')) {
+                  key == 'musicMultiRowListItemRenderer' ||
+                  key == 'lockupViewModel')) {
             if (++processed % 6 == 0) {
               await Future<void>.delayed(Duration.zero);
               if (!mounted) return;
@@ -531,10 +554,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
     }
 
     if (widget.title != null) {
-      return Scaffold(
-        appBar: FreezerAppBar(widget.title!),
-        body: content,
-      );
+      return Scaffold(appBar: FreezerAppBar(widget.title!), body: content);
     }
 
     return content;
@@ -587,7 +607,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                         builder: (_) => PlaylistDetails(
                           Playlist(
                             id: browseId,
-                            title: 'Listen again'.i18n,
+                            title: 'Speed dial'.i18n,
                             platformId: 'youtube_music',
                           ),
                         ),
@@ -600,7 +620,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                         builder: (_) => YouTubeMusicBrowseWidget(
                           browseId: browseId,
                           params: _listenAgainParams,
-                          title: 'Listen again'.i18n,
+                          title: 'Speed dial'.i18n,
                           api: _api,
                         ),
                       ),
@@ -649,7 +669,9 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           final isSelected = _selectedChipIndex == i;
 
           return Padding(
-            key: ValueKey('chip_pad_${i}_${title}_${primaryColorId}_$isSelected'),
+            key: ValueKey(
+              'chip_pad_${i}_${title}_${primaryColorId}_$isSelected',
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0),
             child: FilterChip(
               key: ValueKey('chip_${i}_${title}_${primaryColorId}_$isSelected'),
@@ -756,14 +778,16 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           !_responsiveItemHasPodcastShow(it['musicResponsiveListItemRenderer']),
     );
 
-    final isMultiRow = !isSongList && items.any(
-      (it) =>
-          it['musicMultiRowListItemRenderer'] != null ||
-          (it['musicResponsiveListItemRenderer'] != null &&
-              _responsiveItemHasPodcastShow(
-                it['musicResponsiveListItemRenderer'],
-              )),
-    );
+    final isMultiRow =
+        !isSongList &&
+        items.any(
+          (it) =>
+              it['musicMultiRowListItemRenderer'] != null ||
+              (it['musicResponsiveListItemRenderer'] != null &&
+                  _responsiveItemHasPodcastShow(
+                    it['musicResponsiveListItemRenderer'],
+                  )),
+        );
 
     final isNavButtons = items.any(
       (it) => it['musicNavigationButtonRenderer'] != null,
@@ -897,7 +921,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                         ),
                         onPressed: () {
-                          final isMixPath = path.startsWith('play:') ||
+                          final isMixPath =
+                              path.startsWith('play:') ||
                               path.startsWith('mix:') ||
                               path.startsWith('VLRD') ||
                               path.startsWith('RD');
@@ -921,8 +946,11 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                               title,
                               platformId: 'youtube_music',
                             );
-                          } else if (path.startsWith('VLRD') || path.startsWith('RD')) {
-                            final cleanId = path.startsWith('VL') ? path.substring(2) : path;
+                          } else if (path.startsWith('VLRD') ||
+                              path.startsWith('RD')) {
+                            final cleanId = path.startsWith('VL')
+                                ? path.substring(2)
+                                : path;
                             GetIt.I<AudioPlayerHandler>().playMix(
                               cleanId,
                               title,
@@ -934,7 +962,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                               Playlist(id: id, platformId: 'youtube_music'),
                               '',
                             );
-                          } else if (path.startsWith('VL') || path.startsWith('PL')) {
+                          } else if (path.startsWith('VL') ||
+                              path.startsWith('PL')) {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
@@ -1262,7 +1291,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                 showIcon: showIcons,
                 onTap: () {
                   if (browseId != null) {
-                    if (browseId.startsWith('VL') || browseId.startsWith('PL')) {
+                    if (browseId.startsWith('VL') ||
+                        browseId.startsWith('PL')) {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -1411,7 +1441,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                       showIcon: showIcons,
                       onTap: () {
                         if (browseId != null) {
-                          if (browseId.startsWith('VL') || browseId.startsWith('PL')) {
+                          if (browseId.startsWith('VL') ||
+                              browseId.startsWith('PL')) {
                             Navigator.push(
                               context,
                               MaterialPageRoute(
@@ -1449,7 +1480,9 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       );
     }
 
-    final parsed = YouTubeMusicParsers.parseBrowseSection({'gridRenderer': grid});
+    final parsed = YouTubeMusicParsers.parseBrowseSection({
+      'gridRenderer': grid,
+    });
     if (parsed != null) {
       return HomePageGridSection(parsed);
     }
@@ -1631,9 +1664,9 @@ class YouTubeMusicArtistChart extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
               child: Text(
                 title,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
               ),
             ),
             YTMHorizontalScrollWrapper(

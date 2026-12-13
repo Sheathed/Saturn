@@ -196,6 +196,7 @@ class YouTubeMusicSpeedDialItem {
           (item['musicTwoRowItemRenderer'] as Map<String, dynamic>?) ??
           (item['musicMultiRowListItemRenderer'] as Map<String, dynamic>?) ??
           (item['musicResponsiveListItemRenderer'] as Map<String, dynamic>?) ??
+          (item['lockupViewModel'] as Map<String, dynamic>?) ??
           (item.containsKey('menu') ? item : null);
 
       final listenAgainData = YouTubeMusicParsers.parseListenAgainMenuData(
@@ -203,8 +204,58 @@ class YouTubeMusicSpeedDialItem {
       );
 
       YouTubeMusicSpeedDialItem? parsed;
-      // Check if it's a raw Innertube renderer
-      if (item['musicTwoRowItemRenderer'] != null) {
+      // Current YouTube Music home responses use lockup view models for Speed
+      // dial entries, while older responses use the renderer types below.
+      if (item['lockupViewModel'] is Map<String, dynamic>) {
+        final lockup = item['lockupViewModel'] as Map<String, dynamic>;
+        final title =
+            lockup['metadata']?['lockupMetadataViewModel']?['title']?['content']
+                as String?;
+        final command =
+            lockup['rendererContext']?['commandContext']?['onTap']?['innertubeCommand'];
+        final browse = command is Map ? command['browseEndpoint'] : null;
+        final watch = command is Map ? command['watchEndpoint'] : null;
+        final browseId = browse is Map ? browse['browseId'] as String? : null;
+        final videoId = watch is Map ? watch['videoId'] as String? : null;
+        final pageType = browse is Map
+            ? (browse['browseEndpointContextSupportedConfigs']?['browseEndpointContextMusicConfig']?['pageType']
+                  as String?)
+            : null;
+        final imageSources =
+            lockup['contentImage']?['thumbnailViewModel']?['image']?['sources'];
+        final thumbnails = imageSources is List
+            ? imageSources
+                  .whereType<Map>()
+                  .map((source) => Map<String, dynamic>.from(source))
+                  .toList()
+            : const <Map<String, dynamic>>[];
+        final image = YouTubeMusicParsers.parseImageDetails({
+          'thumbnails': thumbnails,
+        });
+        if (title != null && title.isNotEmpty) {
+          if (browseId != null && browseId.isNotEmpty) {
+            final isPlaylist =
+                pageType == 'MUSIC_PAGE_TYPE_PLAYLIST' ||
+                browseId.startsWith('VL');
+            parsed = YouTubeMusicSpeedDialItem(
+              id: browseId,
+              title: title,
+              thumbnailUrl: image?.full ?? image?.thumb,
+              type: isPlaylist
+                  ? SpeedDialItemType.playlist
+                  : SpeedDialItemType.album,
+            );
+          } else if (videoId != null && videoId.isNotEmpty) {
+            parsed = YouTubeMusicSpeedDialItem(
+              id: videoId,
+              title: title,
+              thumbnailUrl: image?.full ?? image?.thumb,
+              type: SpeedDialItemType.song,
+            );
+          }
+        }
+        // Check if it's a raw Innertube renderer
+      } else if (item['musicTwoRowItemRenderer'] != null) {
         final twoRow = item['musicTwoRowItemRenderer'] as Map<String, dynamic>;
         final titleRuns = twoRow['title']?['runs'];
         final titleRun = titleRuns is List && titleRuns.isNotEmpty
@@ -854,7 +905,7 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
         builder: (_) => YouTubeMusicBrowseWidget(
           browseId: baseId,
           params: widget.params,
-          title: 'Listen again'.i18n,
+          title: 'Speed dial'.i18n,
           api: YouTubeMusicPlatform.instance.api,
         ),
       ),
@@ -901,8 +952,9 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
         final pl = item.toPlaylist();
         if (pl.id != null &&
             (pl.id!.startsWith('VLRD') || pl.id!.startsWith('RD'))) {
-          final cleanId =
-              pl.id!.startsWith('VL') ? pl.id!.substring(2) : pl.id!;
+          final cleanId = pl.id!.startsWith('VL')
+              ? pl.id!.substring(2)
+              : pl.id!;
           GetIt.I<AudioPlayerHandler>().playMix(
             cleanId,
             pl.title ?? 'Mix',
@@ -1013,10 +1065,8 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
                           borderRadius: BorderRadius.circular(8),
                           onTap: () => _openListenAgain(context),
                           child: Text(
-                            'Listen again'.i18n,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
+                            'Speed dial'.i18n,
+                            style: Theme.of(context).textTheme.titleLarge
                                 ?.copyWith(
                                   fontWeight: FontWeight.bold,
                                   letterSpacing: -0.3,
@@ -1028,15 +1078,13 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
                           icon: const Icon(Icons.arrow_forward),
                           iconSize: 20,
                           visualDensity: VisualDensity.compact,
-                          tooltip: 'Listen again'.i18n,
+                          tooltip: 'Speed dial'.i18n,
                           onPressed: () => _openListenAgain(context),
                         ),
                       ] else ...[
                         Text(
-                          'Listen again'.i18n,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
+                          'Speed dial'.i18n,
+                          style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: -0.3,

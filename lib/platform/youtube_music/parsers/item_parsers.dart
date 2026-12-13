@@ -1006,6 +1006,64 @@ class YouTubeMusicParsers {
   static HomePageItem? parseBrowseItem(dynamic rawItem) {
     if (rawItem is! Map) return null;
 
+    final lockupValue = rawItem['lockupViewModel'];
+    if (lockupValue is Map) {
+      final lockup = Map<String, dynamic>.from(lockupValue);
+      final title =
+          lockup['metadata']?['lockupMetadataViewModel']?['title']?['content']
+              as String?;
+      final command =
+          lockup['rendererContext']?['commandContext']?['onTap']?['innertubeCommand'];
+      final browse = command is Map ? command['browseEndpoint'] : null;
+      final watch = command is Map ? command['watchEndpoint'] : null;
+      final browseId = browse is Map ? browse['browseId'] as String? : null;
+      final videoId = watch is Map ? watch['videoId'] as String? : null;
+      final pageType = browse is Map
+          ? (browse['browseEndpointContextSupportedConfigs']?['browseEndpointContextMusicConfig']?['pageType']
+                as String?)
+          : null;
+      final sources =
+          lockup['contentImage']?['thumbnailViewModel']?['image']?['sources'];
+      final image = parseImageDetails({
+        'thumbnails': sources is List
+            ? sources.whereType<Map>().toList()
+            : const <Map>[],
+      });
+      if (title == null || title.isEmpty) return null;
+      if (browseId != null && browseId.isNotEmpty) {
+        if (pageType == 'MUSIC_PAGE_TYPE_PLAYLIST' ||
+            browseId.startsWith('VL')) {
+          final playlist = Playlist(
+            id: browseId,
+            title: title,
+            image: image,
+            platformId: 'youtube_music',
+          );
+          return HomePageItem(type: HomePageItemType.PLAYLIST, value: playlist);
+        }
+        final album = Album(
+          id: browseId,
+          title: title,
+          art: image,
+          platformId: 'youtube_music',
+        );
+        return HomePageItem(type: HomePageItemType.ALBUM, value: album);
+      }
+      if (videoId != null && videoId.isNotEmpty) {
+        return HomePageItem(
+          type: HomePageItemType.TRACK,
+          value: Track(
+            id: videoId,
+            title: title,
+            albumArt: image,
+            platformId: 'youtube_music',
+          ),
+          platformId: 'youtube_music',
+        );
+      }
+      return null;
+    }
+
     if (rawItem['musicTwoRowItemRenderer'] != null) {
       final twoRow = Map<String, dynamic>.from(
         rawItem['musicTwoRowItemRenderer'] as Map,
@@ -1257,6 +1315,23 @@ class YouTubeMusicParsers {
   }
 
   static HomePageSection? parseBrowseSection(Map section) {
+    if (section['musicGridCarouselShelfViewModel'] != null) {
+      final shelf = section['musicGridCarouselShelfViewModel'] as Map;
+      final title =
+          shelf['header']?['sectionHeaderViewModel']?['headline']?['content']
+              as String?;
+      final items = (shelf['contents'] as List? ?? [])
+          .map(parseBrowseItem)
+          .whereType<HomePageItem>()
+          .toList();
+      if (items.isEmpty) return null;
+      return HomePageSection(
+        title: title,
+        items: items,
+        layout: HomePageSectionLayout.GRID_ROW,
+      );
+    }
+
     if (section['musicCarouselShelfRenderer'] != null) {
       final carousel = section['musicCarouselShelfRenderer'] as Map;
       final header =
@@ -1508,8 +1583,36 @@ class YouTubeMusicParsers {
         _asMap(data['musicTwoRowItemRenderer']) ??
         _asMap(data['musicResponsiveListItemRenderer']) ??
         _asMap(data['musicMultiRowListItemRenderer']) ??
+        _asMap(data['lockupViewModel']) ??
         data;
-    final parsed = ytmusicapi_songs.parseSongMenuData(renderer);
+    final lockupMenuItems =
+        renderer['metadata']?['lockupMetadataViewModel']?['menuButton']?['buttonViewModel']?['onTap']?['innertubeCommand']?['openPopupAction']?['popup']?['menuPopupRenderer']?['items'];
+    final menuRenderer = lockupMenuItems is List
+        ? {
+            'menu': {
+              'items': lockupMenuItems.map((entry) {
+                final item = _asMap(entry);
+                if (item == null) return entry;
+                final toggle = _asMap(item['toggleMenuServiceItemRenderer']);
+                if (toggle != null) return item;
+                Map? content;
+                for (final value in item.values) {
+                  if (value is Map) {
+                    content = value;
+                    break;
+                  }
+                }
+                if (content != null &&
+                    (content.containsKey('defaultServiceEndpoint') ||
+                        content.containsKey('serviceEndpoint'))) {
+                  return {'toggleMenuServiceItemRenderer': content};
+                }
+                return item;
+              }).toList(),
+            },
+          }
+        : renderer;
+    final parsed = ytmusicapi_songs.parseSongMenuData(menuRenderer);
     final tokens = _asMap(parsed['listenAgainFeedbackTokens']);
     final libraryTokens = _asMap(parsed['feedbackTokens']);
     var isPinned = parsed['pinnedToListenAgain'] == true;

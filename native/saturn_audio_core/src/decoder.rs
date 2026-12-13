@@ -1360,7 +1360,7 @@ fn fetch_range_block_bytes(
             }
         }
         let raw: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
-        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref k) = key {
+        let reader: Box<dyn Read + Send + Sync> = if let Some(ref k) = key {
             Box::new(BlowfishStripeDecryptingReader::new(raw, k.clone(), start))
         } else {
             raw
@@ -1543,7 +1543,7 @@ impl HttpMediaSource {
         }
 
         let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
-        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key
+        let reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key
         {
             Box::new(BlowfishStripeDecryptingReader::new(raw_reader, key.clone(), 0))
         } else {
@@ -1662,7 +1662,7 @@ impl HttpMediaSource {
             }
 
             let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
-            let mut reader: Box<dyn Read + Send + Sync> =
+            let reader: Box<dyn Read + Send + Sync> =
                 if let Some(ref key) = self.blowfish_stripe_key {
                     Box::new(BlowfishStripeDecryptingReader::new(
                         raw_reader,
@@ -1737,7 +1737,7 @@ impl HttpMediaSource {
         }
 
         let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
-        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key {
+        let reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key {
             Box::new(BlowfishStripeDecryptingReader::new(
                 raw_reader,
                 key.clone(),

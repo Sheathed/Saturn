@@ -751,6 +751,8 @@ class SaturnConnectService extends ChangeNotifier {
     _settingsRev = 0;
     _lastPushedSettingsJson = null;
     _lastSyncedSettings = null;
+    _lastSyncAt = null;
+    _disconnectedAt = null;
   }
 
   // ==========================================================================
@@ -787,6 +789,7 @@ class SaturnConnectService extends ChangeNotifier {
         await client.close();
         return;
       }
+      final isReconnect = _disconnectedAt != null;
       _ws = client;
       _connected = true;
       _disconnectedAt = null;
@@ -811,10 +814,12 @@ class SaturnConnectService extends ChangeNotifier {
       });
 
       client.messages.listen(_handleServerMessage);
-      // A device may have been offline while another device changed its
-      // portable settings. Fetch the current snapshot whenever the socket
-      // comes back, including after a network or app-resume reconnect.
-      unawaited(syncNow());
+      // The app already starts an initial sync alongside its first socket
+      // connection. Avoid queuing a second full sync when that is still in
+      // progress; do retry after a real reconnect or a failed initial sync.
+      if (isReconnect || (!_syncing && _lastSyncAt == null)) {
+        unawaited(syncNow());
+      }
       unawaited(
         client.done.then((_) {
           if (_ws == client) {

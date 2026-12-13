@@ -911,7 +911,6 @@ class SpeedDialSection extends StatefulWidget {
   final List<YouTubeMusicSpeedDialItem> items;
   final VoidCallback onRefreshNeeded;
   final Future<void> Function(String token)? onSendFeedback;
-  final VoidCallback? onSeeMore;
   final String? browseId;
   final String? params;
 
@@ -920,7 +919,6 @@ class SpeedDialSection extends StatefulWidget {
     required this.items,
     required this.onRefreshNeeded,
     this.onSendFeedback,
-    this.onSeeMore,
     this.browseId,
     this.params,
   });
@@ -934,10 +932,6 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
   int _currentPage = 0;
 
   void _openListenAgain(BuildContext context) {
-    if (widget.onSeeMore != null) {
-      widget.onSeeMore!();
-      return;
-    }
     if (widget.browseId == null || widget.browseId!.isEmpty) return;
     final baseId = widget.browseId!;
     Navigator.push(
@@ -946,7 +940,9 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
         builder: (_) => YouTubeMusicBrowseWidget(
           browseId: baseId,
           params: widget.params,
-          title: 'Speed dial'.i18n,
+          title: baseId == 'FEmusic_history'
+              ? 'History'.i18n
+              : 'Speed dial'.i18n,
           api: YouTubeMusicPlatform.instance.api,
         ),
       ),
@@ -1097,9 +1093,8 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (widget.onSeeMore != null ||
-                          (widget.browseId != null &&
-                              widget.browseId!.isNotEmpty)) ...[
+                      if (widget.browseId != null &&
+                          widget.browseId!.isNotEmpty) ...[
                         InkWell(
                           borderRadius: BorderRadius.circular(8),
                           onTap: () => _openListenAgain(context),

@@ -3376,7 +3376,13 @@ class _DiscordCustomTemplateEditor extends StatefulWidget {
 class _DiscordCustomTemplateEditorState
     extends State<_DiscordCustomTemplateEditor> {
   late final TextEditingController _controller;
+  final ScrollController _placeholderScrollController = ScrollController();
   Timer? _debounce;
+
+  bool get _isDesktop =>
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux ||
+      defaultTargetPlatform == TargetPlatform.macOS;
 
   @override
   void initState() {
@@ -3390,6 +3396,7 @@ class _DiscordCustomTemplateEditorState
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
+    _placeholderScrollController.dispose();
     super.dispose();
   }
 
@@ -3459,9 +3466,29 @@ class _DiscordCustomTemplateEditorState
             controller: _controller,
             decoration: InputDecoration(
               labelText: 'Custom "Listening to" template'.i18n,
-              hintText: '{title} — {artist}',
+              hintText: '%title% — %artist%',
               isDense: true,
               border: const OutlineInputBorder(),
+              counter: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${'Preview: Listening to'.i18n} ${_previewText()}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    '${_controller.text.length}/128',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
             maxLength: 128,
             onChanged: _onChanged,
@@ -3470,30 +3497,40 @@ class _DiscordCustomTemplateEditorState
               _saveAndRefresh(v);
             },
           ),
-          const SizedBox(height: 4),
-          Text(
-            '${'Preview: Listening to'.i18n} ${_previewText()}',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final p in DiscordRPCService.customPlaceholders)
-                ActionChip(
-                  label: Text('${p.token}  ${p.label}'),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _insertPlaceholder(p.token),
-                ),
-            ],
-          ),
+          _isDesktop
+              ? Scrollbar(
+                  controller: _placeholderScrollController,
+                  thumbVisibility: true,
+                  interactive: true,
+                  child: _buildPlaceholderList(),
+                )
+              : _buildPlaceholderList(),
         ],
       ),
     );
   }
+
+  Widget _buildPlaceholderList() => SilkySingleChildScrollView(
+    silkyConfig: silkyHorizontalScrollConfig.copyWith(
+      mouseWheelVerticalDeltaBehavior: MouseWheelVerticalDeltaBehavior.always,
+    ),
+    controller: _placeholderScrollController,
+    scrollDirection: Axis.horizontal,
+    padding: EdgeInsets.only(bottom: _isDesktop ? 12 : 0),
+    physics: const AlwaysScrollableScrollPhysics(),
+    child: Row(
+      children: [
+        for (final p in DiscordRPCService.customPlaceholders)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ActionChip(
+              label: Text('${p.token}  ${p.label.i18n}'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _insertPlaceholder(p.token),
+            ),
+          ),
+      ],
+    ),
+  );
 }

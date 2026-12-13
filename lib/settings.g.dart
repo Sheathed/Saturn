@@ -141,7 +141,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..discordRpcDisplayMode =
           json['discordRpcDisplayMode'] as String? ?? 'details'
       ..discordRpcCustomTemplate =
-          json['discordRpcCustomTemplate'] as String? ?? '{title} — {artist}'
+          json['discordRpcCustomTemplate'] as String? ?? '%title% — %artist%'
       ..noPremium = json['noPremium'] as bool? ?? false
       ..tier = json['tier'] as String?
       ..activePlatformId = json['activePlatformId'] as String? ?? 'deezer'

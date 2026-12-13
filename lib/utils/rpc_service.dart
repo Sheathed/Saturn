@@ -34,22 +34,32 @@ class DiscordRPCService {
     return _instance!;
   }
 
-  static const List<({String token, String label})> customPlaceholders = [
-    (token: '{title}', label: 'Song title'),
-    (token: '{artist}', label: 'Artist'),
-    (token: '{album}', label: 'Album'),
-    (token: '{platform}', label: 'Platform'),
-    (token: '{app}', label: 'App name'),
-    (token: '{version}', label: 'App version'),
-    (token: '{artists}', label: 'All artists'),
-    (token: '{year}', label: 'Release year'),
-    (token: '{date}', label: 'Release date'),
-    (token: '{duration}', label: 'Track length'),
-    (token: '{trackNumber}', label: 'Track number'),
-    (token: '{discNumber}', label: 'Disc number'),
-    (token: '{quality}', label: 'Audio quality'),
-    (token: '{url}', label: 'Track link'),
-  ];
+  static const Map<String, List<({String token, String label})>>
+  customPlaceholderGroups = {
+    'Track': [
+      (token: '%title%', label: 'Song title'),
+      (token: '%artist%', label: 'Artist'),
+      (token: '%artists%', label: 'All artists'),
+      (token: '%album%', label: 'Album'),
+    ],
+    'App': [
+      (token: '%platform%', label: 'Platform'),
+      (token: '%app%', label: 'App name'),
+      (token: '%version%', label: 'App version'),
+    ],
+    'Track details': [
+      (token: '%year%', label: 'Release year'),
+      (token: '%date%', label: 'Release date'),
+      (token: '%duration%', label: 'Track length'),
+      (token: '%trackNumber%', label: 'Track number'),
+      (token: '%discNumber%', label: 'Disc number'),
+      (token: '%quality%', label: 'Audio quality'),
+    ],
+    'Links': [(token: '%url%', label: 'Track link')],
+  };
+
+  static List<({String token, String label})> get customPlaceholders =>
+      customPlaceholderGroups.values.expand((group) => group).toList();
 
   static DiscordStatusDisplayType statusDisplayTypeFromSetting(String mode) {
     switch (mode) {
@@ -64,7 +74,7 @@ class DiscordRPCService {
     }
   }
 
-  /// Expands custom template placeholders and clamps to Discord's 128-char limit.
+  /// Expands percent tokens, then clamps to Discord's 128-character limit.
   static String formatCustomTemplate(
     String template, {
     required String songName,
@@ -79,20 +89,21 @@ class DiscordRPCService {
         (platformName != null && platformName.trim().isNotEmpty)
             ? platformName.trim()
             : appName;
-    var base = template;
-    // Longer tokens first so e.g. {artists} isn't clobbered by {artist}.
-    base = base.replaceAll('{artists}', extraValues['artists'] ?? artist);
-    for (final e in extraValues.entries) {
-      if (e.key == 'artists') continue;
-      base = base.replaceAll('{${e.key}}', e.value);
-    }
-    final expanded = base
-        .replaceAll('{title}', songName)
-        .replaceAll('{artist}', artist)
-        .replaceAll('{album}', album)
-        .replaceAll('{platform}', platform)
-        .replaceAll('{app}', appName)
-        .replaceAll('{version}', appVersion ?? '')
+    final values = <String, String>{
+      'title': songName,
+      'artist': artist,
+      'artists': extraValues['artists'] ?? artist,
+      'album': album,
+      'platform': platform,
+      'app': appName,
+      'version': appVersion ?? '',
+      ...extraValues,
+    };
+    final expanded = template
+        .replaceAllMapped(
+          RegExp(r'%([A-Za-z][A-Za-z0-9]*)%'),
+          (match) => values[match[1]] ?? match[0]!,
+        )
         .replaceAll(RegExp(r'\s{2,}'), ' ')
         .trim();
     if (expanded.isEmpty) return appName;

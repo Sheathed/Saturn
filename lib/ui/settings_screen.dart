@@ -1902,102 +1902,108 @@ class _GeneralSettingsState extends State<GeneralSettings> {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: testing ? null : runProxyTest,
-              child: Text('Test'.i18n),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text('Cancel'.i18n),
-            ),
-            TextButton(
-              onPressed: () async {
-                settings.proxyAddress = null;
-                settings.proxyUsername = null;
-                settings.proxyPassword = null;
-                AppHttpProxy.configure(null);
-                try {
-                  await AppWebViewProxy.configure(null);
-                } on PlatformException catch (error) {
-                  Logger.root.warning(
-                    'WebView proxy reset failed: ${error.code}',
-                  );
-                } on MissingPluginException {
-                  Logger.root.warning('WebView proxy reset is unavailable');
-                }
-                await settings.save();
-                if (mounted) setState(() {});
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-              },
-              child: Text('Reset'.i18n),
-            ),
-            TextButton(
-              onPressed: () async {
-                final address = AppHttpProxy.normalize(controller.text);
-                if (address == null) {
-                  setDialogState(() => error = 'Enter a valid host:port');
-                  return;
-                }
-                if (usernameController.text.trim().isEmpty &&
-                    passwordController.text.isNotEmpty) {
-                  setDialogState(
-                    () => authError = 'Username required with a password',
-                  );
-                  return;
-                }
-                settings.proxyAddress = address;
-                settings.proxyUsername = usernameController.text.trim().isEmpty
-                    ? null
-                    : usernameController.text.trim();
-                settings.proxyPassword = settings.proxyUsername == null
-                    ? null
-                    : passwordController.text;
-                AppHttpProxy.configure(
-                  address,
-                  username: settings.proxyUsername,
-                  password: settings.proxyPassword,
-                );
-                var webViewProxyAvailable = true;
-                try {
-                  await AppWebViewProxy.configure(
-                    address,
-                    username: settings.proxyUsername,
-                    password: settings.proxyPassword,
-                  );
-                } on PlatformException catch (error) {
-                  Logger.root.warning(
-                    'WebView proxy setup failed: ${error.code}',
-                  );
-                  webViewProxyAvailable = false;
-                } on MissingPluginException {
-                  webViewProxyAvailable = false;
-                }
-                await settings.save();
-                // Verify connectivity in the background so General Settings
-                // shows a live Connected / Error status right on the tile.
-                if (mounted) setState(() => _checkingProxy = true);
-                unawaited(
-                  AppHttpProxy.testConnection(
-                    address,
-                    username: settings.proxyUsername,
-                    password: settings.proxyPassword,
-                  ).whenComplete(() {
-                    if (mounted) setState(() => _checkingProxy = false);
-                  }),
-                );
-                if (mounted) setState(() {});
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                if (Platform.isWindows) {
-                  Fluttertoast.showToast(
-                    msg: 'Restart Saturn to apply the proxy to WebViews.',
-                  );
-                } else if (!webViewProxyAvailable) {
-                  Fluttertoast.showToast(
-                    msg: 'Proxy saved, but this WebView cannot use it.',
-                  );
-                }
-              },
-              child: Text('Save'.i18n),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: testing ? null : runProxyTest,
+                  child: Text('Test'.i18n),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text('Cancel'.i18n),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    settings.proxyAddress = null;
+                    settings.proxyUsername = null;
+                    settings.proxyPassword = null;
+                    AppHttpProxy.configure(null);
+                    try {
+                      await AppWebViewProxy.configure(null);
+                    } on PlatformException catch (error) {
+                      Logger.root.warning(
+                        'WebView proxy reset failed: ${error.code}',
+                      );
+                    } on MissingPluginException {
+                      Logger.root.warning('WebView proxy reset is unavailable');
+                    }
+                    await settings.save();
+                    if (mounted) setState(() {});
+                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                  },
+                  child: Text('Reset'.i18n),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final address = AppHttpProxy.normalize(controller.text);
+                    if (address == null) {
+                      setDialogState(() => error = 'Enter a valid host:port');
+                      return;
+                    }
+                    if (usernameController.text.trim().isEmpty &&
+                        passwordController.text.isNotEmpty) {
+                      setDialogState(
+                        () => authError = 'Username required with a password',
+                      );
+                      return;
+                    }
+                    settings.proxyAddress = address;
+                    settings.proxyUsername = usernameController.text.trim().isEmpty
+                        ? null
+                        : usernameController.text.trim();
+                    settings.proxyPassword = settings.proxyUsername == null
+                        ? null
+                        : passwordController.text;
+                    AppHttpProxy.configure(
+                      address,
+                      username: settings.proxyUsername,
+                      password: settings.proxyPassword,
+                    );
+                    var webViewProxyAvailable = true;
+                    try {
+                      await AppWebViewProxy.configure(
+                        address,
+                        username: settings.proxyUsername,
+                        password: settings.proxyPassword,
+                      );
+                    } on PlatformException catch (error) {
+                      Logger.root.warning(
+                        'WebView proxy setup failed: ${error.code}',
+                      );
+                      webViewProxyAvailable = false;
+                    } on MissingPluginException {
+                      webViewProxyAvailable = false;
+                    }
+                    await settings.save();
+                    // Verify connectivity in the background so General Settings
+                    // shows a live Connected / Error status right on the tile.
+                    if (mounted) setState(() => _checkingProxy = true);
+                    unawaited(
+                      AppHttpProxy.testConnection(
+                        address,
+                        username: settings.proxyUsername,
+                        password: settings.proxyPassword,
+                      ).whenComplete(() {
+                        if (mounted) setState(() => _checkingProxy = false);
+                      }),
+                    );
+                    if (mounted) setState(() {});
+                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                    if (Platform.isWindows) {
+                      Fluttertoast.showToast(
+                        msg: 'Restart Saturn to apply the proxy to WebViews.',
+                      );
+                    } else if (!webViewProxyAvailable) {
+                      Fluttertoast.showToast(
+                        msg: 'Proxy saved, but this WebView cannot use it.',
+                      );
+                    }
+                  },
+                  child: Text('Save'.i18n),
+                ),
+              ],
             ),
           ],
         );

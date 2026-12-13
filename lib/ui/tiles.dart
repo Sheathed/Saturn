@@ -21,7 +21,7 @@ import 'cached_image.dart';
 export 'responsive_media_grid.dart';
 
 Widget _pinnedBadge() => Tooltip(
-  message: 'Pinned to Listen again',
+  message: 'Pinned to Speed dial'.i18n,
   child: Container(
     padding: const EdgeInsets.all(2),
     decoration: BoxDecoration(

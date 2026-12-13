@@ -1029,33 +1029,113 @@ class YouTubeMusicParsers {
             ? sources.whereType<Map>().toList()
             : const <Map>[],
       });
+      final bestImageUrl = image?.fullUrl ?? image?.thumbUrl;
+      final cardImage = bestImageUrl == null
+          ? null
+          : ImageDetails(fullUrl: bestImageUrl, thumbUrl: bestImageUrl);
+      final menuPinState = parseListenAgainMenuData(lockup).isPinned;
+      bool isPinnedFor(String? itemId) =>
+          listenAgainDataFor(itemId)?.isPinned ?? menuPinState;
       if (title == null || title.isEmpty) return null;
       if (browseId != null && browseId.isNotEmpty) {
+        final pinned = isPinnedFor(browseId);
+        if (browseId.startsWith('VLRD') || browseId.startsWith('RD')) {
+          final cleanId = browseId.startsWith('VL')
+              ? browseId.substring(2)
+              : browseId;
+          return HomePageItem(
+            type: HomePageItemType.RADIO,
+            value: LiveRadio(
+              id: cleanId,
+              title: title,
+              customImageUrl: image?.fullUrl,
+              pinned: pinned,
+              platformId: 'youtube_music',
+              isMix: true,
+            ),
+            platformId: 'youtube_music',
+            playMix: true,
+          );
+        }
         if (pageType == 'MUSIC_PAGE_TYPE_PLAYLIST' ||
             browseId.startsWith('VL')) {
           final playlist = Playlist(
             id: browseId,
             title: title,
-            image: image,
+            image: cardImage,
+            pinned: pinned,
             platformId: 'youtube_music',
           );
-          return HomePageItem(type: HomePageItemType.PLAYLIST, value: playlist);
+          return HomePageItem(
+            type: HomePageItemType.PLAYLIST,
+            value: playlist,
+            platformId: 'youtube_music',
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_ARTIST' ||
+            browseId.startsWith('UC') ||
+            browseId.startsWith('MPLA')) {
+          return HomePageItem(
+            type: HomePageItemType.ARTIST,
+            value: Artist(
+              id: browseId,
+              name: title,
+              picture: cardImage,
+              pinned: pinned,
+              platformId: 'youtube_music',
+            ),
+            platformId: 'youtube_music',
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE' ||
+            browseId.startsWith('MPSP')) {
+          return HomePageItem(
+            type: HomePageItemType.SHOW,
+            value: Show(
+              id: browseId,
+              name: title,
+              art: cardImage,
+              pinned: pinned,
+              platformId: 'youtube_music',
+            ),
+            platformId: 'youtube_music',
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE' ||
+            browseId.startsWith('MPED')) {
+          return HomePageItem(
+            type: HomePageItemType.EPISODE,
+            value: ShowEpisode(
+              id: browseId,
+              title: title,
+              art: cardImage,
+              pinned: pinned,
+            ),
+            platformId: 'youtube_music',
+          );
         }
         final album = Album(
           id: browseId,
           title: title,
-          art: image,
+          art: cardImage,
+          pinned: pinned,
           platformId: 'youtube_music',
         );
-        return HomePageItem(type: HomePageItemType.ALBUM, value: album);
+        return HomePageItem(
+          type: HomePageItemType.ALBUM,
+          value: album,
+          platformId: 'youtube_music',
+        );
       }
       if (videoId != null && videoId.isNotEmpty) {
+        final pinned = isPinnedFor(videoId);
         return HomePageItem(
           type: HomePageItemType.TRACK,
           value: Track(
             id: videoId,
             title: title,
-            albumArt: image,
+            albumArt: cardImage,
+            pinned: pinned,
             platformId: 'youtube_music',
           ),
           platformId: 'youtube_music',
@@ -1590,25 +1670,27 @@ class YouTubeMusicParsers {
     final menuRenderer = lockupMenuItems is List
         ? {
             'menu': {
-              'items': lockupMenuItems.map((entry) {
-                final item = _asMap(entry);
-                if (item == null) return entry;
-                final toggle = _asMap(item['toggleMenuServiceItemRenderer']);
-                if (toggle != null) return item;
-                Map? content;
-                for (final value in item.values) {
-                  if (value is Map) {
-                    content = value;
-                    break;
+              'menuRenderer': {
+                'items': lockupMenuItems.map((entry) {
+                  final item = _asMap(entry);
+                  if (item == null) return entry;
+                  final toggle = _asMap(item['toggleMenuServiceItemRenderer']);
+                  if (toggle != null) return item;
+                  Map? content;
+                  for (final value in item.values) {
+                    if (value is Map) {
+                      content = value;
+                      break;
+                    }
                   }
-                }
-                if (content != null &&
-                    (content.containsKey('defaultServiceEndpoint') ||
-                        content.containsKey('serviceEndpoint'))) {
-                  return {'toggleMenuServiceItemRenderer': content};
-                }
-                return item;
-              }).toList(),
+                  if (content != null &&
+                      (content.containsKey('defaultServiceEndpoint') ||
+                          content.containsKey('serviceEndpoint'))) {
+                    return {'toggleMenuServiceItemRenderer': content};
+                  }
+                  return item;
+                }).toList(),
+              },
             },
           }
         : renderer;

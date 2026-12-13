@@ -29,6 +29,8 @@ import '../router/app_router.dart';
 import 'local_playlists.dart';
 
 class MenuSheet {
+  static int _activeMenuSheetCount = 0;
+
   Function navigateCallback;
   final bool closeOnAction;
 
@@ -80,6 +82,7 @@ class MenuSheet {
         : null;
     final sheetContext = bodyContext ?? context;
     if (bodyContext != null) bodyOverlayActive.value = true;
+    _activeMenuSheetCount++;
     showModalBottomSheet<void>(
       isScrollControlled: true,
       context: sheetContext,
@@ -98,6 +101,7 @@ class MenuSheet {
         );
       },
     ).whenComplete(() {
+      if (_activeMenuSheetCount > 0) _activeMenuSheetCount--;
       if (bodyContext != null) bodyOverlayActive.value = false;
     });
   }
@@ -153,6 +157,7 @@ class MenuSheet {
         : null;
     final sheetContext = bodyContext ?? context;
     if (bodyContext != null) bodyOverlayActive.value = true;
+    _activeMenuSheetCount++;
     showModalBottomSheet<void>(
       isScrollControlled: true,
       context: sheetContext,
@@ -244,6 +249,7 @@ class MenuSheet {
         );
       },
     ).whenComplete(() {
+      if (_activeMenuSheetCount > 0) _activeMenuSheetCount--;
       if (bodyContext != null) bodyOverlayActive.value = false;
     });
   }
@@ -1650,6 +1656,20 @@ class MenuSheet {
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
+  }
+
+  /// Closes a menu bottom sheet when a platform-specific menu action runs.
+  /// Popup menus dismiss themselves before their deferred action runs, so this
+  /// deliberately does nothing unless [show] or [showWithTrack] is active.
+  static void closeActiveSheet(BuildContext context) {
+    if (_activeMenuSheetCount == 0) return;
+    final overlayNavigator = bodyOverlayNavigatorKey.currentState;
+    if (bodyOverlayActive.value && overlayNavigator?.canPop() == true) {
+      overlayNavigator!.pop();
+      return;
+    }
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
   }
 }
 

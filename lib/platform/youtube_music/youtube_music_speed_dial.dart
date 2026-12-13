@@ -237,20 +237,61 @@ class YouTubeMusicSpeedDialItem {
             final isPlaylist =
                 pageType == 'MUSIC_PAGE_TYPE_PLAYLIST' ||
                 browseId.startsWith('VL');
-            parsed = YouTubeMusicSpeedDialItem(
-              id: browseId,
-              title: title,
-              thumbnailUrl: image?.full ?? image?.thumb,
-              type: isPlaylist
-                  ? SpeedDialItemType.playlist
-                  : SpeedDialItemType.album,
-            );
+            if (browseId.startsWith('VLRD') || browseId.startsWith('RD')) {
+              parsed = YouTubeMusicSpeedDialItem(
+                id: browseId,
+                title: title,
+                thumbnailUrl: image?.full ?? image?.thumb,
+                type: SpeedDialItemType.playlist,
+                isPinnedInYouTubeMusic: listenAgainData.isPinned,
+              );
+            } else if (pageType == 'MUSIC_PAGE_TYPE_ARTIST' ||
+                browseId.startsWith('UC') ||
+                browseId.startsWith('MPLA')) {
+              parsed = YouTubeMusicSpeedDialItem(
+                id: browseId,
+                title: title,
+                thumbnailUrl: image?.full ?? image?.thumb,
+                type: SpeedDialItemType.artist,
+                isPinnedInYouTubeMusic: listenAgainData.isPinned,
+              );
+            } else if (pageType == 'MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE' ||
+                browseId.startsWith('MPSP')) {
+              parsed = YouTubeMusicSpeedDialItem(
+                id: browseId,
+                title: title,
+                thumbnailUrl: image?.full ?? image?.thumb,
+                type: SpeedDialItemType.show,
+                isPinnedInYouTubeMusic: listenAgainData.isPinned,
+              );
+            } else if (pageType ==
+                    'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE' ||
+                browseId.startsWith('MPED')) {
+              parsed = YouTubeMusicSpeedDialItem(
+                id: browseId,
+                title: title,
+                thumbnailUrl: image?.full ?? image?.thumb,
+                type: SpeedDialItemType.episode,
+                isPinnedInYouTubeMusic: listenAgainData.isPinned,
+              );
+            } else {
+              parsed = YouTubeMusicSpeedDialItem(
+                id: browseId,
+                title: title,
+                thumbnailUrl: image?.full ?? image?.thumb,
+                type: isPlaylist
+                    ? SpeedDialItemType.playlist
+                    : SpeedDialItemType.album,
+                isPinnedInYouTubeMusic: listenAgainData.isPinned,
+              );
+            }
           } else if (videoId != null && videoId.isNotEmpty) {
             parsed = YouTubeMusicSpeedDialItem(
               id: videoId,
               title: title,
               thumbnailUrl: image?.full ?? image?.thumb,
               type: SpeedDialItemType.song,
+              isPinnedInYouTubeMusic: listenAgainData.isPinned,
             );
           }
         }
@@ -544,8 +585,8 @@ class YouTubeMusicSpeedDialManager extends ChangeNotifier {
     notifyListeners();
     Fluttertoast.showToast(
       msg: currentlyPinned
-          ? 'Unpinned from Listen again'
-          : 'Pinned to Listen again',
+          ? 'Unpinned from Speed dial'.i18n
+          : 'Pinned to Speed dial'.i18n,
     );
   }
 
@@ -1035,9 +1076,7 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
         final itemsPerPage = columns * rows;
 
         final displayItems = List<YouTubeMusicSpeedDialItem>.from(widget.items);
-        final pageCount = ((displayItems.length + 1) / itemsPerPage)
-            .ceil()
-            .clamp(1, 4);
+        final pageCount = ((displayItems.length + 1) / itemsPerPage).ceil();
 
         // Approximate height calculation:
         // Available width per item: (screenWidth - padding - gaps) / columns

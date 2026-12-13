@@ -335,7 +335,8 @@ class _HomePageScreenState extends State<HomePageScreen> {
 
 class HomepageRowSection extends StatefulWidget {
   final HomePageSection section;
-  const HomepageRowSection(this.section, {super.key});
+  final Widget? trailingAction;
+  const HomepageRowSection(this.section, {super.key, this.trailingAction});
 
   @override
   State<HomepageRowSection> createState() => _HomepageRowSectionState();
@@ -463,7 +464,9 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                 ],
               ),
             ),
-            if (widget.section.hasMore == true &&
+            if (widget.trailingAction != null)
+              widget.trailingAction!
+            else if (widget.section.hasMore == true &&
                 widget.section.pagePath != null)
               OutlinedButton(
                 style: OutlinedButton.styleFrom(

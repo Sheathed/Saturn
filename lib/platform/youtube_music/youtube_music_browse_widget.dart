@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -325,9 +326,21 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           listenAgainSection?['musicCarouselShelfRenderer']?['contents']
               as List? ??
           [];
-      if (!_isDesktop &&
-          widget.browseId == 'FEmusic_home' &&
-          _selectedChipIndex == null) {
+      if (widget.browseId == 'FEmusic_home' && _selectedChipIndex == null) {
+        if (kDebugMode) {
+          if (listenAgainSection != null) {
+            final rawSpeedDial =
+                listenAgainSection['musicGridCarouselShelfViewModel'] ??
+                listenAgainSection['musicCarouselShelfRenderer'];
+            debugPrintSynchronously(
+              '[YouTube Music Speed dial] Raw renderer:\n${const JsonEncoder.withIndent('  ').convert(rawSpeedDial)}',
+            );
+          } else {
+            debugPrintSynchronously(
+              '[YouTube Music Speed dial] No Speed dial renderer found. Raw browse contents:\n${const JsonEncoder.withIndent('  ').convert(contentsMap ?? res['contents'])}',
+            );
+          }
+        }
         if (listenAgainSection != null) {
           final headerRenderer =
               listenAgainSection['musicCarouselShelfRenderer']?['header']?['musicCarouselShelfBasicHeaderRenderer'];
@@ -348,9 +361,14 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
             _listenAgainBrowseId = browseEndpoint['browseId'] as String?;
             _listenAgainParams = browseEndpoint['params'] as String?;
           }
-          displaySections.remove(listenAgainSection);
+          if (!_isDesktop) displaySections.remove(listenAgainSection);
         }
         _buildSpeedDialFromContents(keepListening: listenAgainRawItems);
+        if (kDebugMode) {
+          debugPrintSynchronously(
+            '[YouTube Music Speed dial] Parsed ${_speedDialItems.length} of ${listenAgainRawItems.length} entries: ${_speedDialItems.map((item) => '${item.type.name}:${item.id}:${item.title}').join(' | ')}',
+          );
+        }
       } else {
         _speedDialItems = [];
       }
@@ -365,7 +383,12 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           _scheduleViewportFillCheck();
         }
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
+      if (kDebugMode) {
+        debugPrintSynchronously(
+          '[YouTube Music Speed dial] Browse parsing failed: $e\n$stackTrace',
+        );
+      }
       if (mounted) {
         setState(() {
           _error = e.toString();
@@ -715,7 +738,37 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
   }
 
   Widget _buildSectionUncached(Map section) {
-    if (section['musicCarouselShelfRenderer'] != null) {
+    if (section['musicGridCarouselShelfViewModel'] != null) {
+      final parsed = YouTubeMusicParsers.parseBrowseSection(section);
+      if (parsed == null || parsed.items.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      return HomepageRowSection(
+        parsed,
+        trailingAction: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+          ),
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => YouTubeMusicBrowseWidget(
+                  browseId: _listenAgainBrowseId ?? 'FEmusic_history',
+                  params: _listenAgainParams,
+                  title: 'History'.i18n,
+                  api: _api,
+                ),
+              ),
+            );
+          },
+          child: Text('History'.i18n),
+        ),
+      );
+    } else if (section['musicCarouselShelfRenderer'] != null) {
       return _buildCarouselShelf(section['musicCarouselShelfRenderer']);
     } else if (section['gridRenderer'] != null) {
       return _buildGridRenderer(section['gridRenderer']);

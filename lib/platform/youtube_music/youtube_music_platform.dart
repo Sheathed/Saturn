@@ -18,6 +18,7 @@ import '../../ui/details_screens.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
+import '../../ui/toast.dart';
 import '../../ui/tiles.dart';
 import '../deezer/deezer_widgets.dart';
 import '../../settings.dart' show AudioQuality;
@@ -1584,14 +1585,25 @@ class YouTubeMusicPlatform extends MusicPlatform {
         ListTile(
           leading: Icon(isPinned ? Icons.push_pin_outlined : Icons.push_pin),
           title: Text(
-            isPinned ? 'Unpin from Listen again' : 'Pin to Listen again',
+            isPinned ? 'Unpin from Speed dial'.i18n : 'Pin to Speed dial'.i18n,
           ),
-          onTap: () {
-            Navigator.pop(context);
-            YouTubeMusicSpeedDialManager.instance.togglePin(
-              speedDialItem,
-              onSendFeedback: _api.sendFeedbackToken,
-            );
+          onTap: () async {
+            MenuSheet.closeActiveSheet(context);
+            try {
+              await YouTubeMusicSpeedDialManager.instance.togglePin(
+                speedDialItem,
+                onSendFeedback: _api.sendFeedbackToken,
+              );
+            } catch (error, stackTrace) {
+              _log.warning(
+                'Could not update YouTube Music Speed dial',
+                error,
+                stackTrace,
+              );
+              await Fluttertoast.showToast(
+                msg: 'Could not update Speed dial: $error',
+              );
+            }
           },
         ),
       ];

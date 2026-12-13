@@ -219,6 +219,8 @@ class SaturnConnectService extends ChangeNotifier {
   bool _initialized = false;
   bool _connected = false;
   bool _syncing = false;
+  bool _syncRequestedWhileSyncing = false;
+  bool _forceSettingsPullRequestedWhileSyncing = false;
   bool _applyingRemoteTransfer = false;
   bool _applyingRemoteSettings = false;
   bool _applyingRemoteHistory = false;
@@ -515,6 +517,7 @@ class SaturnConnectService extends ChangeNotifier {
   }) async {
     final base = _normalizeBaseUrl(serverUrl);
     if (base.isEmpty) throw ArgumentError('Server URL is required');
+    _resetSettingsSyncBaseline();
     final name = (deviceName?.trim().isNotEmpty == true)
         ? deviceName!.trim()
         : defaultDeviceName;
@@ -548,9 +551,9 @@ class SaturnConnectService extends ChangeNotifier {
 
     _lastError = null;
     _attachAudioListeners();
+    await syncNow(forceSettingsPull: true);
     _connectWebSocket();
     notifyListeners();
-    unawaited(syncNow());
   }
 
   /// Step 1 of 6-character pairing: requests a short pairing code from the server.
@@ -602,6 +605,7 @@ class SaturnConnectService extends ChangeNotifier {
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     final status = body['status']?.toString() ?? 'pending';
     if (status == 'approved' && body['token'] != null) {
+      _resetSettingsSyncBaseline();
       final token = body['token'].toString();
       final devId = body['deviceId']?.toString();
       final name = (deviceName?.trim().isNotEmpty == true)
@@ -632,9 +636,9 @@ class SaturnConnectService extends ChangeNotifier {
 
       _lastError = null;
       _attachAudioListeners();
+      await syncNow(forceSettingsPull: true);
       _connectWebSocket();
       notifyListeners();
-      unawaited(syncNow());
       return 'approved';
     }
     return status;
@@ -725,6 +729,7 @@ class SaturnConnectService extends ChangeNotifier {
     _optimisticHoldUntil = null;
     _lastPushedSettingsJson = null;
     _lastSyncedSettings = null;
+    _settingsRev = 0;
     _detachAudioListeners();
     await _ws?.close();
     _ws = null;
@@ -740,6 +745,12 @@ class SaturnConnectService extends ChangeNotifier {
     _remotePlayback = const ConnectPlaybackState();
     _lastError = null;
     notifyListeners();
+  }
+
+  void _resetSettingsSyncBaseline() {
+    _settingsRev = 0;
+    _lastPushedSettingsJson = null;
+    _lastSyncedSettings = null;
   }
 
   // ==========================================================================
@@ -800,6 +811,10 @@ class SaturnConnectService extends ChangeNotifier {
       });
 
       client.messages.listen(_handleServerMessage);
+      // A device may have been offline while another device changed its
+      // portable settings. Fetch the current snapshot whenever the socket
+      // comes back, including after a network or app-resume reconnect.
+      unawaited(syncNow());
       unawaited(
         client.done.then((_) {
           if (_ws == client) {
@@ -1162,7 +1177,18 @@ class SaturnConnectService extends ChangeNotifier {
       case 'sync_changed':
         final scope = msg['scope']?.toString();
         if (scope == 'settings' && settings.connectSyncSettings) {
-          unawaited(_pullSettings());
+          final data = msg['data'];
+          final rev = msg['rev'];
+          if (data is Map && rev is num) {
+            unawaited(
+              _pullSettings(
+                snapshot: Map<String, dynamic>.from(data),
+                snapshotRev: rev.toInt(),
+              ),
+            );
+          } else {
+            unawaited(_pullSettings());
+          }
         } else if (scope == 'history' && settings.connectSyncHistory) {
           unawaited(_pullHistory());
         } else if (scope == 'playlists' && settings.connectSyncPlaylists) {
@@ -2007,13 +2033,18 @@ class SaturnConnectService extends ChangeNotifier {
     return portable;
   }
 
-  Future<void> syncNow() async {
-    if (!isSignedIn || _syncing) return;
+  Future<void> syncNow({bool forceSettingsPull = false}) async {
+    if (!isSignedIn) return;
+    if (_syncing) {
+      _syncRequestedWhileSyncing = true;
+      _forceSettingsPullRequestedWhileSyncing |= forceSettingsPull;
+      return;
+    }
     _syncing = true;
     notifyListeners();
     try {
       if (settings.connectSyncSettings) {
-        await _pullSettings();
+        await _pullSettings(force: forceSettingsPull);
         await _pushSettings();
       }
       if (settings.connectSyncHistory) {
@@ -2030,6 +2061,12 @@ class SaturnConnectService extends ChangeNotifier {
     } finally {
       _syncing = false;
       notifyListeners();
+      if (_syncRequestedWhileSyncing) {
+        _syncRequestedWhileSyncing = false;
+        final forcePull = _forceSettingsPullRequestedWhileSyncing;
+        _forceSettingsPullRequestedWhileSyncing = false;
+        unawaited(syncNow(forceSettingsPull: forcePull));
+      }
     }
   }
 
@@ -2131,122 +2168,60 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
-  Future<void> _pullSettings() async {
-    final base = _normalizeBaseUrl(settings.connectServerUrl!);
-    final res = await http.get(
-      Uri.parse('$base/api/connect/sync/settings'),
-      headers: _authHeaders(),
-    );
-    if (res.statusCode != 200) return;
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
+  Future<void> _pullSettings({
+    Map<String, dynamic>? snapshot,
+    int? snapshotRev,
+    bool force = false,
+  }) async {
+    late final Map<String, dynamic> body;
+    if (snapshot != null) {
+      body = {'rev': snapshotRev ?? _settingsRev, 'data': snapshot};
+    } else {
+      final base = _normalizeBaseUrl(settings.connectServerUrl!);
+      final res = await http.get(
+        Uri.parse('$base/api/connect/sync/settings'),
+        headers: _authHeaders(),
+      );
+      if (res.statusCode != 200) return;
+      body = jsonDecode(res.body) as Map<String, dynamic>;
+    }
     final remoteRev = (body['rev'] as num?)?.toInt() ?? 0;
-    if (remoteRev <= _settingsRev) return;
+    if (!force && remoteRev <= _settingsRev) return;
     _settingsRev = remoteRev;
     final data = body['data'];
     if (data is! Map) return;
 
-    // Apply only safe portable preferences (including per-song lyric choices)
+    // Apply the complete portable snapshot. Credentials, platform configs,
+    // device-specific paths, and Connect account state remain local.
     _applyingRemoteSettings = true;
     try {
-      if (data['crossfadeSeconds'] is num) {
-        settings.crossfadeSeconds = (data['crossfadeSeconds'] as num)
-            .toDouble();
-      }
-      if (data['enableNormalization'] is bool) {
-        settings.enableNormalization = data['enableNormalization'] as bool;
-      }
-      if (data['normalizationTargetLufs'] is num) {
-        settings.normalizationTargetLufs =
-            (data['normalizationTargetLufs'] as num).toDouble();
-      }
-      if (data['enableVisualizer'] is bool) {
-        settings.enableVisualizer = data['enableVisualizer'] as bool;
-      }
-      if (data['visualizerStyle'] is String) {
-        settings.visualizerStyle = data['visualizerStyle'] as String;
-      }
-      if (data['enableEqualizer'] is bool) {
-        settings.enableEqualizer = data['enableEqualizer'] as bool;
-      }
-      if (data['equalizerBands'] is List) {
-        final bands = (data['equalizerBands'] as List)
-            .whereType<num>()
-            .map((e) => e.toDouble())
-            .toList();
-        if (bands.length == 10) {
-          settings.equalizerBands = bands;
+      final currentSettings = settings;
+      final mergedSettings = Map<String, dynamic>.from(
+        currentSettings.toJson(),
+      );
+      for (final entry in Map<String, dynamic>.from(data).entries) {
+        final key = entry.key;
+        if (_forbiddenSettingsKeys.contains(key) ||
+            key.toLowerCase().contains('secret') ||
+            key.toLowerCase().contains('password') ||
+            key.toLowerCase().contains('token') ||
+            key.toLowerCase().contains('apikey') ||
+            key == 'cacheSorts' ||
+            key == 'podcastPlaybackSpeed') {
+          continue;
         }
+        mergedSettings[key] = entry.value;
       }
-      if (data['darkMode'] is bool) {
-        settings.darkMode = data['darkMode'] as bool;
-      }
-      if (data['blurPlayerBackground'] is bool) {
-        settings.blurPlayerBackground = data['blurPlayerBackground'] as bool;
-      }
-      if (data['colorGradientBackground'] is bool) {
-        settings.colorGradientBackground =
-            data['colorGradientBackground'] as bool;
-      }
-      if (data['useArtColor'] is bool) {
-        settings.useArtColor = data['useArtColor'] as bool;
-      }
-      if (data['themeAdditonalItems'] is bool) {
-        settings.themeAdditonalItems = data['themeAdditonalItems'] as bool;
-      }
-      if (data['selectablePlayerText'] is bool) {
-        settings.selectablePlayerText = data['selectablePlayerText'] as bool;
-      }
-      if (data['cropMediaArtwork'] is bool) {
-        settings.cropMediaArtwork = data['cropMediaArtwork'] as bool;
-      }
-      if (data['lyricsChoices'] is Map) {
-        final incoming = Map<String, dynamic>.from(
-          data['lyricsChoices'] as Map,
-        );
-        settings.lyricsChoices
-          ..clear()
-          ..addEntries(
-            incoming.entries
-                .where((e) => e.value is String)
-                .map((e) => MapEntry(e.key, e.value as String)),
-          );
-      }
-      if (data['lyricsSearchTerms'] is Map) {
-        final incoming = Map<String, dynamic>.from(
-          data['lyricsSearchTerms'] as Map,
-        );
-        settings.lyricsSearchTerms
-          ..clear()
-          ..addEntries(
-            incoming.entries
-                .where((e) => e.value is String)
-                .map((e) => MapEntry(e.key, e.value as String)),
-          );
-      }
-      if (data['lyricsTranslationVisibility'] is Map) {
-        final incoming = Map<String, dynamic>.from(
-          data['lyricsTranslationVisibility'] as Map,
-        );
-        settings.lyricsTranslationVisibility
-          ..clear()
-          ..addEntries(
-            incoming.entries
-                .where((e) => e.value is bool)
-                .map((e) => MapEntry(e.key, e.value as bool)),
-          );
-      }
-      if (data['lyricsRomanizationVisibility'] is Map) {
-        final incoming = Map<String, dynamic>.from(
-          data['lyricsRomanizationVisibility'] as Map,
-        );
-        settings.lyricsRomanizationVisibility
-          ..clear()
-          ..addEntries(
-            incoming.entries
-                .where((e) => e.value is bool)
-                .map((e) => MapEntry(e.key, e.value as bool)),
-          );
-      }
+      final updatedSettings = Settings.fromJson(mergedSettings);
+      updatedSettings
+        ..offlineMode = currentSettings.offlineMode
+        ..preventSave = currentSettings.preventSave
+        ..dynamicLightScheme = currentSettings.dynamicLightScheme
+        ..dynamicDarkScheme = currentSettings.dynamicDarkScheme;
+      currentSettings.disposeArtColorListener();
+      settings = updatedSettings;
+      if (settings.useArtColor) settings.initArtColorListener();
+
       var cachePrefsChanged = false;
       if (data['podcastPlaybackSpeed'] is num) {
         final spd = (data['podcastPlaybackSpeed'] as num).toDouble();
@@ -2266,17 +2241,12 @@ class SaturnConnectService extends ChangeNotifier {
             } catch (_) {}
           }
         }
-        if (incomingSorts.isNotEmpty) {
-          for (final incoming in incomingSorts) {
-            final idx = cache.sorts.indexWhere(
-              (s) => s.id == incoming.id && s.sourceType == incoming.sourceType,
-            );
-            if (idx >= 0) {
-              cache.sorts[idx] = incoming;
-            } else {
-              cache.sorts.add(incoming);
-            }
-          }
+        final currentSorts = cache.sorts;
+        if (jsonEncode(currentSorts.map((s) => s.toJson()).toList()) !=
+            jsonEncode(incomingSorts.map((s) => s.toJson()).toList())) {
+          cache.sorts
+            ..clear()
+            ..addAll(incomingSorts);
           cachePrefsChanged = true;
         }
       }

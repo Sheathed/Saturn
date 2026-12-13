@@ -412,6 +412,13 @@ class Settings {
     });
   }
 
+  void disposeArtColorListener() {
+    _useArtColorSub?.cancel();
+    _useArtColorSub = null;
+    _playbackStateSub?.cancel();
+    _playbackStateSub = null;
+  }
+
   void updateUseArtColor(bool v) {
     useArtColor = v;
     save();

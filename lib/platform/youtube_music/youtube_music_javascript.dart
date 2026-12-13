@@ -1,22 +1,130 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'package:universal_io/io.dart';
 import 'package:youtube_explode_dart/js_challenge.dart';
 
 import '../../utils/web_backend.dart';
 import 'js_runtime_bridge.dart';
 
+Future<String> _buildJavaScriptCallOffThread(
+  String playerScript,
+  Map<JSChallengeType, List<String>> requests,
+  bool isPreprocessed,
+) async {
+  if (kIsWeb) {
+    return EJSBuilder.buildJSCall(
+      playerScript,
+      requests,
+      isPreprocessed: isPreprocessed,
+    );
+  }
+  // Avoid isolate startup/transfer overhead for the small cached solver.
+  // The cold YouTube player script is several MB and is the expensive case.
+  if (playerScript.length < 64 * 1024) {
+    return EJSBuilder.buildJSCall(
+      playerScript,
+      requests,
+      isPreprocessed: isPreprocessed,
+    );
+  }
+  final sendableRequests = <String, List<String>>{
+    for (final entry in requests.entries) entry.key.name: entry.value,
+  };
+  try {
+    return await Isolate.run(() {
+      final workerRequests = <JSChallengeType, List<String>>{
+        for (final entry in sendableRequests.entries)
+          JSChallengeType.values.byName(entry.key): entry.value,
+      };
+      return EJSBuilder.buildJSCall(
+        playerScript,
+        workerRequests,
+        isPreprocessed: isPreprocessed,
+      );
+    });
+  } catch (_) {
+    // Preserve stream resolution if the worker isolate cannot be started.
+    return EJSBuilder.buildJSCall(
+      playerScript,
+      requests,
+      isPreprocessed: isPreprocessed,
+    );
+  }
+}
+
+Future<Map<String, dynamic>> _decodeJavaScriptResultOffThread(
+  String resultJson,
+) async {
+  if (kIsWeb) return jsonDecode(resultJson) as Map<String, dynamic>;
+  if (resultJson.length < 64 * 1024) {
+    return jsonDecode(resultJson) as Map<String, dynamic>;
+  }
+  try {
+    return await Isolate.run(
+      () => jsonDecode(resultJson) as Map<String, dynamic>,
+    );
+  } catch (_) {
+    // Result parsing is an optimization; keep the original solve path usable.
+    return jsonDecode(resultJson) as Map<String, dynamic>;
+  }
+}
+
+Future<String> _jsonEncodeOffThread(String source) async {
+  if (kIsWeb || source.length < 64 * 1024) return jsonEncode(source);
+  try {
+    return await Isolate.run(() => jsonEncode(source));
+  } catch (_) {
+    // Keep the original Rust QuickJS execution path available on failure.
+    return jsonEncode(source);
+  }
+}
+
+Future<String> _decodePlayerScriptOffThread(Uint8List bytes) async {
+  if (kIsWeb || bytes.length < 256 * 1024) return utf8.decode(bytes);
+  try {
+    return await Isolate.run(() => utf8.decode(bytes));
+  } catch (_) {
+    return utf8.decode(bytes);
+  }
+}
+
+bool _hasCompleteChallengeResults(
+  Map<String, dynamic> data,
+  Map<JSChallengeType, List<String>> requests,
+) {
+  if (data['type'] != 'result') return false;
+  final responses = data['responses'];
+  if (responses is! List) return false;
+  final expected = requests.values.fold<int>(
+    0,
+    (n, values) => n + values.length,
+  );
+  var solved = 0;
+  for (final response in responses) {
+    if (response is! Map || response['type'] != 'result') return false;
+    final responseData = response['data'];
+    if (responseData is! Map) return false;
+    for (final value in responseData.values) {
+      if (value is! String || value.isEmpty) return false;
+      solved++;
+    }
+  }
+  return solved == expected;
+}
+
 /// Solves YouTube signature and `n`-parameter challenges using Saturn's embedded
 /// QuickJS-NG runtime (via `saturn_audio_core` FFI on native platforms) or the
 /// browser's JS engine on Web.
 ///
-/// To avoid keeping a ~200 MB offscreen WebView alive while still staying fast
-/// on YouTube's ~3 MB `base.js`, the extracted `preprocessed_player` is cached
-/// on disk per `playerUrl`. The one-time AST preprocessing pass uses a fast
-/// one-shot JIT engine (closed immediately afterwards), and every subsequent
-/// challenge solve runs in-process inside QuickJS-NG (~5 ms, ~3 MB RAM).
+/// The large `base.js` preprocessing pass runs in native QuickJS-NG first on
+/// mobile, with the one-shot WebView JIT retained as a compatibility fallback.
+/// Its extracted `preprocessed_player` is cached per `playerUrl`, so later
+/// challenge solves stay in the fast QuickJS-NG path.
 class YouTubeMusicSignatureSolver extends BaseEJSSolver {
   YouTubeMusicSignatureSolver({this.executeOnRootIsolate});
 
@@ -46,7 +154,7 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
     final modules = await EJSBuilder.getJSModules().timeout(
       const Duration(seconds: 20),
     );
-    final encodedModules = jsonEncode(modules);
+    final encodedModules = await _jsonEncodeOffThread(modules);
     final initialized = await _runtime.eval('''
 (function(source) {
   // Isolate player globals so generated code never mutates host globals
@@ -127,12 +235,15 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
     }
 
     late String resultJson;
+    String? coldStartJsCall;
+    String? coldStartModules;
+    var quickJsFirst = false;
     if (preprocessed != null) {
       // Fast path: run tiny preprocessed solver directly in QuickJS-NG (~5 ms).
-      final jsCall = EJSBuilder.buildJSCall(
+      final jsCall = await _buildJavaScriptCallOffThread(
         preprocessed,
         uncachedRequests,
-        isPreprocessed: true,
+        true,
       );
       resultJson = await executeJavaScript(jsCall);
     } else {
@@ -142,28 +253,54 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
         final targetUri = Uri.parse(playerUrl);
         final fetchUri = kIsWeb ? WebBackend.proxyUri(targetUri) : targetUri;
         final resp = await http.get(fetchUri);
-        if (resp.statusCode != 200 || resp.body.isEmpty) {
+        final playerBytes = resp.bodyBytes;
+        if (resp.statusCode != 200 || playerBytes.isEmpty) {
           throw StateError(
             'Failed to fetch YouTube player script (HTTP ${resp.statusCode})',
           );
         }
-        playerScript = _memPlayer[playerUrl] = resp.body;
+        playerScript = _memPlayer[playerUrl] =
+            await _decodePlayerScriptOffThread(playerBytes);
       }
-      final jsCall = EJSBuilder.buildJSCall(
+      final jsCall = await _buildJavaScriptCallOffThread(
         playerScript,
         uncachedRequests,
-        isPreprocessed: false,
+        false,
       );
       final modules = await EJSBuilder.getJSModules().timeout(
         const Duration(seconds: 20),
       );
-      final jitResult = await _runtime.evalHeavyJit(modules, jsCall);
-      resultJson = (jitResult != null && jitResult.isNotEmpty)
-          ? jitResult
-          : await executeJavaScript(jsCall);
+      coldStartJsCall = jsCall;
+      coldStartModules = modules;
+      quickJsFirst = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      if (quickJsFirst) {
+        try {
+          resultJson = await executeJavaScript(jsCall);
+        } catch (_) {
+          final fallback = await _runtime.evalHeavyJit(modules, jsCall);
+          if (fallback == null || fallback.isEmpty) rethrow;
+          resultJson = fallback;
+        }
+      } else {
+        final jitResult = await _runtime.evalHeavyJit(modules, jsCall);
+        resultJson = (jitResult != null && jitResult.isNotEmpty)
+            ? jitResult
+            : await executeJavaScript(jsCall);
+      }
     }
 
-    final data = jsonDecode(resultJson) as Map<String, dynamic>;
+    var data = await _decodeJavaScriptResultOffThread(resultJson);
+    if (preprocessed == null &&
+        quickJsFirst &&
+        !_hasCompleteChallengeResults(data, uncachedRequests)) {
+      final modules = coldStartModules!;
+      final jsCall = coldStartJsCall!;
+      final fallback = await _runtime.evalHeavyJit(modules, jsCall);
+      if (fallback != null && fallback.isNotEmpty) {
+        resultJson = fallback;
+        data = await _decodeJavaScriptResultOffThread(resultJson);
+      }
+    }
     if (data['type'] != 'result') {
       throw StateError('Unexpected EJS response type: ${data['type']}');
     }
@@ -220,7 +357,7 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
       rethrow;
     }
     try {
-      final encodedCode = jsonEncode(jsCode);
+      final encodedCode = await _jsonEncodeOffThread(jsCode);
       final result = await _runtime.eval(
         '(function(source) { return (function(jsc) { return eval(source); })(globalThis.saturnSolveYouTube); })($encodedCode);',
       );

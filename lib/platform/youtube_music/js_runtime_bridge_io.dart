@@ -11,6 +11,36 @@ import '../../settings.dart';
 import '../../utils/app_config.dart';
 import '../../utils/app_webview_proxy.dart';
 
+String? _cachedPreprocessedPlayer(String json, String playerUrl) {
+  final decoded = jsonDecode(json);
+  if (decoded is Map<String, dynamic>) {
+    final hit = decoded[playerUrl];
+    if (hit is String && hit.isNotEmpty) return hit;
+  }
+  return null;
+}
+
+String _updatedPreprocessedCache(
+  String json,
+  String playerUrl,
+  String preprocessed,
+  int maxCachedPlayers,
+) {
+  final map = <String, dynamic>{};
+  if (json.isNotEmpty) {
+    try {
+      final existing = jsonDecode(json);
+      if (existing is Map<String, dynamic>) map.addAll(existing);
+    } catch (_) {}
+  }
+  map.remove(playerUrl);
+  map[playerUrl] = preprocessed;
+  while (map.length > maxCachedPlayers) {
+    map.remove(map.keys.first);
+  }
+  return jsonEncode(map);
+}
+
 String _evalInWorkerIsolate(int handleAddress, String code) {
   final ffi = SaturnAudioCoreFfi.tryLoad();
   if (ffi == null) {
@@ -30,10 +60,9 @@ Future<String> _runEvalInIsolate(int handleAddress, String code) {
 /// - Executes all preprocessed YouTube challenges in-process via Rust QuickJS-NG
 ///   (~5 ms, ~3 MB RAM, works on any isolate).
 /// - For the rare (~once per 1–2 weeks) 3 MB `base.js` AST preprocessing pass,
-///   runs a one-shot JIT preprocessor (`node` / `deno` on desktop, or a
-///   short-lived offscreen WebView that closes immediately) and persists the
-///   extracted `preprocessed_player` to disk so subsequent runs never spawn a
-///   WebView or subprocess.
+///   the caller tries Rust QuickJS-NG first on mobile. This bridge can use a
+///   one-shot CLI or short-lived WebView JIT as a compatibility fallback, then
+///   persist the extracted `preprocessed_player` for subsequent solves.
 class PlatformJsRuntime {
   Pointer<Void>? _handle;
   Future<void> _tail = Future.value();
@@ -201,10 +230,16 @@ class PlatformJsRuntime {
     try {
       final file = await _cacheFile();
       if (file == null || !await file.exists()) return null;
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is Map<String, dynamic>) {
-        final hit = decoded[playerUrl];
-        if (hit is String && hit.isNotEmpty) return hit;
+      final json = await file.readAsString();
+      if (json.length < 256 * 1024) {
+        return _cachedPreprocessedPlayer(json, playerUrl);
+      }
+      try {
+        return await Isolate.run(
+          () => _cachedPreprocessedPlayer(json, playerUrl),
+        );
+      } catch (_) {
+        return _cachedPreprocessedPlayer(json, playerUrl);
       }
     } catch (_) {}
     return null;
@@ -217,22 +252,36 @@ class PlatformJsRuntime {
     try {
       final file = await _cacheFile();
       if (file == null) return;
-      final map = <String, dynamic>{};
-      if (await file.exists()) {
+      final json = await file.exists() ? await file.readAsString() : '';
+      late String updatedJson;
+      if (json.length + preprocessed.length < 256 * 1024) {
+        updatedJson = _updatedPreprocessedCache(
+          json,
+          playerUrl,
+          preprocessed,
+          _maxCachedPlayers,
+        );
+      } else {
         try {
-          final existing = jsonDecode(await file.readAsString());
-          if (existing is Map<String, dynamic>) {
-            map.addAll(existing);
-          }
-        } catch (_) {}
-      }
-      map.remove(playerUrl);
-      map[playerUrl] = preprocessed;
-      while (map.length > _maxCachedPlayers) {
-        map.remove(map.keys.first);
+          updatedJson = await Isolate.run(
+            () => _updatedPreprocessedCache(
+              json,
+              playerUrl,
+              preprocessed,
+              _maxCachedPlayers,
+            ),
+          );
+        } catch (_) {
+          updatedJson = _updatedPreprocessedCache(
+            json,
+            playerUrl,
+            preprocessed,
+            _maxCachedPlayers,
+          );
+        }
       }
       await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode(map));
+      await file.writeAsString(updatedJson);
     } catch (_) {}
   }
 

@@ -270,9 +270,7 @@ class _LyricsScreenState extends State<LyricsScreen>
         _lyricsUnavailable = false;
         _errorMessage = null;
         _currentIndex = 0;
-        _currentPosition = handler.isRadio
-            ? handler.syncedPosition
-            : handler.player.position;
+        _currentPosition = handler.syncedPosition;
         _isUserScrolling = false;
         _pendingAutoScrollIndex = null;
         _selectedProviderIndex =
@@ -458,9 +456,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
     if (state != AppLifecycleState.resumed) return;
     final handler = GetIt.I<AudioPlayerHandler>();
-    final position = handler.isRadio
-        ? handler.syncedPosition
-        : handler.player.position;
+    final position = handler.syncedPosition;
     final index = _lyricIndexAt(position);
     _syncTimer?.cancel();
     _activeSyncInterval = null;
@@ -1065,9 +1061,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
 
     final playerHandler = GetIt.I<AudioPlayerHandler>();
-    final position = playerHandler.isRadio
-        ? playerHandler.syncedPosition
-        : playerHandler.player.position;
+    final position = playerHandler.syncedPosition;
     final initialIndex = newLyrics.syncedLyrics?.isNotEmpty == true
         ? _lyricIndexAt(position)
         : 0;
@@ -1404,10 +1398,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                           return PlaybackTickBuilder(
                             audioHandler: handler,
                             builder: (context) => buildProgressRow(
-                              _seekPreview ??
-                                  (handler.isRadio
-                                      ? handler.syncedPosition
-                                      : handler.player.position),
+                              _seekPreview ?? handler.syncedPosition,
                               handler.effectiveDuration ??
                                   duration ??
                                   Duration.zero,
@@ -1512,9 +1503,7 @@ class _LyricsScreenState extends State<LyricsScreen>
 
     final playerHandler = GetIt.I<AudioPlayerHandler>();
     // Use real-time audio pipeline position for millisecond-accurate sync
-    final position = playerHandler.isRadio
-        ? playerHandler.syncedPosition
-        : playerHandler.player.position;
+    final position = playerHandler.syncedPosition;
 
     // If paused and position hasn't changed, skip update
     if (_currentPosition == position &&
@@ -1623,9 +1612,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (lines == null || lines.isEmpty) return;
 
     final handler = GetIt.I<AudioPlayerHandler>();
-    final position = handler.isRadio
-        ? handler.syncedPosition
-        : handler.player.position;
+    final position = handler.syncedPosition;
     final index = _lyricIndexAt(position);
     final instrumentalIndex = _instrumentalCardAt(position);
     setState(() {
@@ -1717,9 +1704,7 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   void _scrollToCurrentSyncTarget() {
     final handler = GetIt.I<AudioPlayerHandler>();
-    final position = handler.isRadio
-        ? handler.syncedPosition
-        : handler.player.position;
+    final position = handler.syncedPosition;
     final instrumentalIndex = _instrumentalCardAt(position);
     setState(() {
       _isUserScrolling = false;

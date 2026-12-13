@@ -328,16 +328,24 @@ Future<void> prepareRun() async {
       username: settings.proxyUsername,
       password: settings.proxyPassword,
     );
-    try {
-      await AppWebViewProxy.configure(
-        settings.proxyAddress,
-        username: settings.proxyUsername,
-        password: settings.proxyPassword,
-      );
-    } on MissingPluginException {
-      // A background media-resumption engine has no Activity or WebView.
-    } on PlatformException catch (error) {
-      Logger.root.warning('WebView proxy configuration failed: ${error.code}');
+    final hasWebViewProxy =
+        settings.proxyAddress?.trim().isNotEmpty == true ||
+        (settings.privateSoundCloudRelayEnabled &&
+            settings.privateSoundCloudRelayUrl?.trim().isNotEmpty == true);
+    if (hasWebViewProxy) {
+      try {
+        await AppWebViewProxy.configure(
+          settings.proxyAddress,
+          username: settings.proxyUsername,
+          password: settings.proxyPassword,
+        );
+      } on MissingPluginException {
+        // A background media-resumption engine has no Activity or WebView.
+      } on PlatformException catch (error) {
+        Logger.root.warning(
+          'WebView proxy configuration failed: ${error.code}',
+        );
+      }
     }
   }
   cache = await Cache.load();

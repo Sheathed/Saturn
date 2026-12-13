@@ -404,51 +404,60 @@ class StreamProxyServer {
     StreamResponse resolved,
   ) async {
     if (!Platform.isAndroid && !Platform.isIOS) return;
-    final platformId = item.extras?['platformId'] as String? ?? '';
-    final platform = PlatformRegistry.instance.get(platformId);
-    if (platform == null) return;
-    final provider = _streamProviderFor(platformId, platform);
-    if (await provider.precacheMedia(
-      Track.fromMediaItem(item),
-      _audioQuality(quality),
-      resolved,
-    )) {
-      return;
-    }
-    final format = resolved.format?.toUpperCase();
-    if (format == 'HLS' ||
-        format == 'M3U8' ||
-        format == 'DASH' ||
-        resolved.meta['drmLicenseUrl'] != null) {
-      return;
-    }
-    final hint = provider.playbackHint(
-      Track.fromMediaItem(item),
-      licenseUriFor(item, quality),
-      resolved: resolved,
-    );
-    final hintedFormat = hint?.format.toUpperCase();
-    if (hint?.drm != null || hintedFormat == 'HLS' || hintedFormat == 'DASH') {
-      return;
-    }
-    final key =
-        '${registerTrack(item)}:$quality:${provider.streamCacheRevision}';
-    if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
-    while (_audioPrefetch != null) {
-      _audioPrefetchClient?.close(force: true);
-      await _audioPrefetch;
-      if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
-    }
-    _audioPrefetchKey = key;
-    final request = _downloadAudioLead(item, quality, key);
-    _audioPrefetch = request;
     try {
-      await request;
-    } finally {
-      if (identical(_audioPrefetch, request)) {
-        _audioPrefetch = null;
-        _audioPrefetchKey = null;
+      final platformId = item.extras?['platformId'] as String? ?? '';
+      final platform = PlatformRegistry.instance.get(platformId);
+      if (platform == null) return;
+      final provider = _streamProviderFor(platformId, platform);
+      if (await provider.precacheMedia(
+        Track.fromMediaItem(item),
+        _audioQuality(quality),
+        resolved,
+      )) {
+        return;
       }
+      final format = resolved.format?.toUpperCase();
+      if (format == 'HLS' ||
+          format == 'M3U8' ||
+          format == 'DASH' ||
+          resolved.meta['drmLicenseUrl'] != null) {
+        return;
+      }
+      // Direct playback does not need the loopback proxy, but next-track audio
+      // warmup does. Start it before creating the stream/license URLs below.
+      await start();
+      final hint = provider.playbackHint(
+        Track.fromMediaItem(item),
+        licenseUriFor(item, quality),
+        resolved: resolved,
+      );
+      final hintedFormat = hint?.format.toUpperCase();
+      if (hint?.drm != null ||
+          hintedFormat == 'HLS' ||
+          hintedFormat == 'DASH') {
+        return;
+      }
+      final key =
+          '${registerTrack(item)}:$quality:${provider.streamCacheRevision}';
+      if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
+      while (_audioPrefetch != null) {
+        _audioPrefetchClient?.close(force: true);
+        await _audioPrefetch;
+        if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
+      }
+      _audioPrefetchKey = key;
+      final request = _downloadAudioLead(item, quality, key);
+      _audioPrefetch = request;
+      try {
+        await request;
+      } finally {
+        if (identical(_audioPrefetch, request)) {
+          _audioPrefetch = null;
+          _audioPrefetchKey = null;
+        }
+      }
+    } catch (error, stackTrace) {
+      _logger?.log('Could not pre-cache audio ${item.id}: $error\n$stackTrace');
     }
   }
 

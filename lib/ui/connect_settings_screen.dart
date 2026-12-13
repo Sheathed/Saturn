@@ -139,6 +139,13 @@ class _SaturnConnectSettingsScreenState
               _error = 'Pairing code expired. Generate a new code to try again.';
             });
           }
+        } on SaturnConnectServerException catch (error) {
+          timer.cancel();
+          if (!mounted) return;
+          setState(() {
+            _pendingCode = null;
+            _error = error.message;
+          });
         } catch (_) {}
       });
     } catch (e) {

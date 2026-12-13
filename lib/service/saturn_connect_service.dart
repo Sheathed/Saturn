@@ -50,6 +50,15 @@ class ConnectDeviceInfo {
       );
 }
 
+class SaturnConnectServerException implements Exception {
+  final String message;
+
+  const SaturnConnectServerException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class ConnectPlaybackState {
   final String? activeDeviceId;
   final bool playing;
@@ -416,6 +425,42 @@ class SaturnConnectService extends ChangeNotifier {
     return trimmed.replaceAll(RegExp(r'/+$'), '');
   }
 
+  void _requireSaturnConnectResponse(http.Response response) {
+    if (response.headers['x-saturn-connect']?.toLowerCase() ==
+        'saturn-connect') {
+      return;
+    }
+    String? serverMessage;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map && body['error'] is String) {
+        serverMessage = (body['error'] as String).trim();
+      }
+    } catch (_) {
+      final body = response.body.trim();
+      if (body.isNotEmpty && !body.startsWith('<')) {
+        serverMessage = body.length > 200 ? '${body.substring(0, 200)}…' : body;
+      }
+    }
+    final detail = serverMessage == null || serverMessage.isEmpty
+        ? 'The server returned an unrecognized response (${response.statusCode}).'
+        : 'Server response: $serverMessage';
+    throw SaturnConnectServerException(
+      '$detail\n\nIs this a Saturn Connect server? Check the server URL and confirm that Saturn Connect is running there.',
+    );
+  }
+
+  Future<void> _verifySaturnConnectServer(String base) async {
+    final response = await http.get(Uri.parse('$base/api/config'));
+    _requireSaturnConnectResponse(response);
+    final config = jsonDecode(response.body);
+    if (config is! Map || config['service'] != 'saturn-connect') {
+      throw const SaturnConnectServerException(
+        'This server returned an invalid Saturn Connect configuration. Check the server URL and confirm that Saturn Connect is running there.',
+      );
+    }
+  }
+
   Map<String, String> _authHeaders({String? token}) => {
     'Content-Type': 'application/json',
     if ((token ?? settings.connectDeviceToken)?.isNotEmpty == true)
@@ -517,7 +562,7 @@ class SaturnConnectService extends ChangeNotifier {
   }) async {
     final base = _normalizeBaseUrl(serverUrl);
     if (base.isEmpty) throw ArgumentError('Server URL is required');
-    _resetSettingsSyncBaseline();
+    await _verifySaturnConnectServer(base);
     final name = (deviceName?.trim().isNotEmpty == true)
         ? deviceName!.trim()
         : defaultDeviceName;
@@ -533,6 +578,7 @@ class SaturnConnectService extends ChangeNotifier {
       }),
     );
 
+    _requireSaturnConnectResponse(res);
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception(
@@ -540,6 +586,7 @@ class SaturnConnectService extends ChangeNotifier {
       );
     }
 
+    _resetSettingsSyncBaseline();
     settings.connectServerUrl = base;
     settings.connectDeviceToken = body['token']?.toString();
     settings.connectDeviceId = body['deviceId']?.toString();
@@ -563,6 +610,7 @@ class SaturnConnectService extends ChangeNotifier {
   }) async {
     final base = _normalizeBaseUrl(serverUrl);
     if (base.isEmpty) throw ArgumentError('Server URL is required');
+    await _verifySaturnConnectServer(base);
     final name = (deviceName?.trim().isNotEmpty == true)
         ? deviceName!.trim()
         : defaultDeviceName;
@@ -576,6 +624,7 @@ class SaturnConnectService extends ChangeNotifier {
         'canPlayAudio': true,
       }),
     );
+    _requireSaturnConnectResponse(res);
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception(body['error']?.toString() ?? 'Failed to start pairing');
@@ -599,6 +648,7 @@ class SaturnConnectService extends ChangeNotifier {
         '$base/api/devices/pair/poll?code=${Uri.encodeQueryComponent(code.trim().toUpperCase())}',
       ),
     );
+    _requireSaturnConnectResponse(res);
     if (res.statusCode == 404 || res.statusCode == 410) return 'expired';
     if (res.statusCode < 200 || res.statusCode >= 300) return 'pending';
 

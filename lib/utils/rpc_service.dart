@@ -41,6 +41,14 @@ class DiscordRPCService {
     (token: '{platform}', label: 'Platform'),
     (token: '{app}', label: 'App name'),
     (token: '{version}', label: 'App version'),
+    (token: '{artists}', label: 'All artists'),
+    (token: '{year}', label: 'Release year'),
+    (token: '{date}', label: 'Release date'),
+    (token: '{duration}', label: 'Track length'),
+    (token: '{trackNumber}', label: 'Track number'),
+    (token: '{discNumber}', label: 'Disc number'),
+    (token: '{quality}', label: 'Audio quality'),
+    (token: '{url}', label: 'Track link'),
   ];
 
   static DiscordStatusDisplayType statusDisplayTypeFromSetting(String mode) {
@@ -65,12 +73,20 @@ class DiscordRPCService {
     String? platformName,
     required String appName,
     String? appVersion,
+    Map<String, String> extraValues = const {},
   }) {
     final platform =
         (platformName != null && platformName.trim().isNotEmpty)
             ? platformName.trim()
             : appName;
-    final expanded = template
+    var base = template;
+    // Longer tokens first so e.g. {artists} isn't clobbered by {artist}.
+    base = base.replaceAll('{artists}', extraValues['artists'] ?? artist);
+    for (final e in extraValues.entries) {
+      if (e.key == 'artists') continue;
+      base = base.replaceAll('{${e.key}}', e.value);
+    }
+    final expanded = base
         .replaceAll('{title}', songName)
         .replaceAll('{artist}', artist)
         .replaceAll('{album}', album)
@@ -126,6 +142,7 @@ class DiscordRPCService {
     RPCTimestamps? timestamps,
     String? platformName,
     String? shareUrl,
+    Map<String, String> extraValues = const {},
   }) async {
     if (!settings.enableDiscordRPC) {
       await clearRPC();
@@ -144,6 +161,7 @@ class DiscordRPCService {
             platformName: platformName,
             appName: appTitle,
             appVersion: _cachedAppVersion,
+            extraValues: {...extraValues, 'url': shareUrl ?? ''},
           )
         : null;
     final activity = DiscordPresenceActivity(

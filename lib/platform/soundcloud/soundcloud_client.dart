@@ -4,6 +4,7 @@ import 'package:universal_io/io.dart';
 import 'package:http/http.dart' as http;
 import '../../utils/json_isolate.dart';
 import '../../utils/logging.dart';
+import '../../utils/soundcloud_relay.dart';
 
 class SoundCloudChallengeException implements Exception {
   const SoundCloudChallengeException([
@@ -19,7 +20,7 @@ class SoundCloudChallengeException implements Exception {
 
 class SoundCloudInternalClient {
   SoundCloudInternalClient({http.Client? httpClient})
-    : _http = httpClient ?? http.Client();
+    : _http = httpClient ?? SoundCloudRelay.wrapPackageClient(http.Client());
 
   String? _clientId;
   String? _mobileClientId;

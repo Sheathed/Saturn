@@ -284,6 +284,9 @@ class LocalPlaylistManager {
 
     final updated = playlist.copyWith(
       trackIds: [...playlist.trackIds, ...newTrackIds],
+      // While the playlist has fewer than four tracks, appending changes its
+      // first-four cover mosaic and the cached image list must be rebuilt.
+      mosaicImages: playlist.trackIds.length < 4 ? [] : null,
       updatedAt: DateTime.now(),
     );
     await updatePlaylist(updated, notifyConnect: false);
@@ -304,6 +307,9 @@ class LocalPlaylistManager {
 
     final updated = playlist.copyWith(
       trackIds: playlist.trackIds.where((id) => id != trackId).toList(),
+      // Clear the cached mosaic if the first 4 tracks change; it is rebuilt
+      // on the next load.
+      mosaicImages: playlist.trackIds.take(4).contains(trackId) ? [] : null,
       updatedAt: DateTime.now(),
     );
     await updatePlaylist(updated, notifyConnect: false);
@@ -375,6 +381,7 @@ extension LocalPlaylistCopy on LocalPlaylist {
     List<String>? trackIds,
     DateTime? createdAt,
     DateTime? updatedAt,
+    List<String>? mosaicImages,
   }) {
     return LocalPlaylist(
       id: id ?? this.id,
@@ -383,6 +390,7 @@ extension LocalPlaylistCopy on LocalPlaylist {
       trackIds: trackIds ?? this.trackIds,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      mosaicImages: mosaicImages ?? this.mosaicImages,
     );
   }
 }

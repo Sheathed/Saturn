@@ -53,6 +53,8 @@ pub struct DecodedDeck {
     target_sample_rate: Arc<AtomicU32>,
     bit_perfect: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Last successfully read position so a contended lock doesn't report 0.
+    last_position_ms: AtomicU64,
 }
 
 struct DeckBuffer {
@@ -67,14 +69,16 @@ struct DeckBuffer {
 }
 
 // On mobile (Android/iOS), buffer ~20s of stereo PCM so cellular/Wi-Fi radios
-// can burst-fetch and enter low-power sleep between wakes. On desktop, keep 6s.
+// can burst-fetch and enter low-power sleep between wakes. Desktop keeps 12s
+// to absorb CDN/network jitter around the 256 KB compressed range boundaries.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const MAX_BUFFER_FRAMES: usize = 48_000 * 20;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-const MAX_BUFFER_FRAMES: usize = 48_000 * 6;
+const MAX_BUFFER_FRAMES: usize = 48_000 * 12;
 
 impl DecodedDeck {
     pub fn spawn(spec: TrackSpec, target_sample_rate: u32, bit_perfect: bool) -> Self {
+        let spec_initial_pos_ms = spec.initial_position_ms;
         let buffer = Arc::new((
             Mutex::new(DeckBuffer {
                 samples: VecDeque::with_capacity(48_000 * 4),
@@ -115,21 +119,27 @@ impl DecodedDeck {
         let handle = thread::Builder::new()
             .name("saturn-decoder".into())
             .spawn(move || {
-                let res = decode_loop(
-                    &t_spec,
-                    &t_buf,
-                    &t_cancel,
-                    &t_seek,
-                    &t_seek_gen,
-                    &t_sr,
-                    &t_dur,
-                    &t_buffered,
-                    &t_ready,
-                    &t_eof,
-                    &t_detected_loudness,
-                    &t_target_sr,
-                    &t_bp,
-                );
+                // A panic here (e.g. inside a codec during rapid seeking) used to
+                // kill the thread silently and leave the player buffering
+                // forever. Convert it into a normal decode failure instead.
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    decode_loop(
+                        &t_spec,
+                        &t_buf,
+                        &t_cancel,
+                        &t_seek,
+                        &t_seek_gen,
+                        &t_sr,
+                        &t_dur,
+                        &t_buffered,
+                        &t_ready,
+                        &t_eof,
+                        &t_detected_loudness,
+                        &t_target_sr,
+                        &t_bp,
+                    )
+                }))
+                .unwrap_or_else(|_| Err("Audio decoder crashed".to_string()));
                 if let Err(err) = res {
                     if !t_cancel.load(Ordering::Relaxed) {
                         *t_failed.lock().unwrap() = Some(err);
@@ -155,6 +165,7 @@ impl DecodedDeck {
             target_sample_rate: target_sr,
             bit_perfect: bp,
             thread: handle,
+            last_position_ms: AtomicU64::new(spec_initial_pos_ms),
         }
     }
 
@@ -196,9 +207,11 @@ impl DecodedDeck {
         let (lock, _) = &*self.buffer;
         if let Ok(guard) = lock.try_lock() {
             let sr = guard.pcm_sample_rate.max(8000) as u64;
-            return (guard.front_frame * 1000) / sr;
+            let ms = (guard.front_frame * 1000) / sr;
+            self.last_position_ms.store(ms, Ordering::Relaxed);
+            return ms;
         }
-        0
+        self.last_position_ms.load(Ordering::Relaxed)
     }
 
     pub fn remaining_ms(&self) -> Option<u64> {
@@ -459,6 +472,8 @@ fn decode_loop(
                         // Stream rejected seek (e.g. non-seekable); resume decoding
                         // instead of staying stuck in Buffering forever.
                         ready_out.store(true, Ordering::Release);
+                    } else {
+                        return Err(format!("Seek failed: {e}"));
                     }
                 }
             }
@@ -951,7 +966,9 @@ fn build_http_agent_for(target_url: &str) -> ureq::Agent {
     });
     let mut builder = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)));
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        // A stalled body read used to block the decoder (and playback) forever.
+        .timeout_recv_body(Some(Duration::from_secs(20)));
     if bypass_proxy(target_url) {
         builder = builder.proxy(None);
     } else {
@@ -1187,9 +1204,271 @@ struct HttpMediaSource {
     cancel: Arc<AtomicBool>,
     seek_gen: Arc<AtomicU64>,
     active_seek_gen: Arc<AtomicU64>,
+    /// In-flight background fetch: (block index, seek generation, result).
+    prefetch: Option<(
+        u64,
+        u64,
+        Mutex<std::sync::mpsc::Receiver<(u64, u64, io::Result<Vec<u8>>)>>,
+    )>,
+}
+
+struct RangePrefetchTask {
+    block_idx: u64,
+    generation: u64,
+    agent: ureq::Agent,
+    url: String,
+    headers: Vec<(String, String)>,
+    key: Option<Vec<u8>>,
+    start: u64,
+    end: u64,
+    cancel: Arc<AtomicBool>,
+    seek_gen: Arc<AtomicU64>,
+    result_tx: std::sync::mpsc::Sender<(u64, u64, io::Result<Vec<u8>>)>,
+}
+
+/// Checks cancellation between network chunks so an obsolete decoder can stop
+/// filling a range block as soon as its current socket read returns.
+struct CancellableReader {
+    inner: Box<dyn Read + Send + Sync>,
+    cancel: Arc<AtomicBool>,
+    seek_gen: Arc<AtomicU64>,
+    generation: Option<u64>,
+}
+
+impl CancellableReader {
+    fn new(
+        inner: Box<dyn Read + Send + Sync>,
+        cancel: Arc<AtomicBool>,
+        seek_gen: Arc<AtomicU64>,
+        generation: Option<u64>,
+    ) -> Self {
+        Self {
+            inner,
+            cancel,
+            seek_gen,
+            generation,
+        }
+    }
+}
+
+impl Read for CancellableReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Acquire)
+            || matches!(
+                self.generation,
+                Some(generation) if self.seek_gen.load(Ordering::Acquire) != generation
+            )
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "superseded by newer seek or track",
+            ));
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// Keep a small, fixed number of network workers instead of creating one OS
+/// thread for every 256 KB block. These workers spend most of their time
+/// blocked on network reads, so the steady-state CPU cost is negligible.
+fn range_prefetch_workers() -> &'static std::sync::mpsc::SyncSender<RangePrefetchTask> {
+    static WORKERS: OnceLock<std::sync::mpsc::SyncSender<RangePrefetchTask>> = OnceLock::new();
+    WORKERS.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<RangePrefetchTask>(4);
+        let rx = Arc::new(Mutex::new(rx));
+        for index in 0..2 {
+            let rx = Arc::clone(&rx);
+            thread::Builder::new()
+                .name(format!("saturn-range-prefetch-{index}"))
+                .spawn(move || loop {
+                    let task = rx.lock().unwrap().recv();
+                    let Ok(task) = task else { return };
+                    let result = if task.cancel.load(Ordering::Acquire)
+                        || task.seek_gen.load(Ordering::Acquire) != task.generation
+                    {
+                        Err(io::Error::new(io::ErrorKind::Interrupted, "stale prefetch"))
+                    } else {
+                        fetch_range_block_bytes(
+                            task.agent,
+                            task.url,
+                            task.headers,
+                            task.key,
+                            task.start,
+                            task.end,
+                            &task.cancel,
+                            &task.seek_gen,
+                            task.generation,
+                        )
+                    };
+                    let _ = task.result_tx.send((task.block_idx, task.generation, result));
+                })
+                .expect("failed to start range prefetch worker");
+        }
+        tx
+    })
+}
+
+/// Fetches one Range block over the shared keep-alive pool. Runs on a
+/// background thread so sequential playback never blocks on the network.
+fn fetch_range_block_bytes(
+    agent: ureq::Agent,
+    url: String,
+    headers: Vec<(String, String)>,
+    key: Option<Vec<u8>>,
+    start: u64,
+    end: u64,
+    cancel: &Arc<AtomicBool>,
+    seek_gen: &Arc<AtomicU64>,
+    generation: u64,
+) -> io::Result<Vec<u8>> {
+    let mut last_err = io::Error::new(io::ErrorKind::Other, "prefetch failed");
+    for _ in 0..2 {
+        if cancel.load(Ordering::Acquire) || seek_gen.load(Ordering::Acquire) != generation {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stale prefetch"));
+        }
+        let mut req = agent.get(&url);
+        if let Some(auth) = proxy_basic_auth_header(&url) {
+            req = req.header("Proxy-Authorization", &auth);
+        }
+        for (k, v) in &headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        req = req.header("Range", &format!("bytes={start}-{end}"));
+        let resp = match req.call() {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = io::Error::new(io::ErrorKind::ConnectionAborted, e.to_string());
+                continue;
+            }
+        };
+        if resp.status().as_u16() != 206 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Range prefetch expected HTTP 206, got {}", resp.status()),
+            ));
+        }
+        if let Some(content_range) = resp
+            .headers()
+            .get("Content-Range")
+            .and_then(|value| value.to_str().ok())
+        {
+            if !content_range.starts_with(&format!("bytes {start}-")) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Unexpected Content-Range for prefetch: {content_range}"),
+                ));
+            }
+        }
+        let raw: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
+        let mut reader: Box<dyn Read + Send + Sync> = if let Some(ref k) = key {
+            Box::new(BlowfishStripeDecryptingReader::new(raw, k.clone(), start))
+        } else {
+            raw
+        };
+        let mut reader = CancellableReader::new(
+            reader,
+            Arc::clone(cancel),
+            Arc::clone(seek_gen),
+            Some(generation),
+        );
+        let mut block = Vec::with_capacity((end - start + 1) as usize);
+        match reader.read_to_end(&mut block) {
+            Ok(_) => {
+                if cancel.load(Ordering::Acquire)
+                    || seek_gen.load(Ordering::Acquire) != generation
+                {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "stale prefetch"));
+                }
+                return Ok(block);
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
 }
 
 impl HttpMediaSource {
+    /// Moves a finished prefetch into the block cache (non-blocking).
+    fn poll_prefetch(&mut self) {
+        let done = match &self.prefetch {
+            Some((idx, generation, rx)) => match rx.lock().unwrap().try_recv() {
+                Ok(res) => Some((*idx, *generation, Some(res))),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some((*idx, *generation, None)),
+            },
+            None => None,
+        };
+        if let Some((idx, generation, res)) = done {
+            self.prefetch = None;
+            if generation == self.seek_gen.load(Ordering::Acquire)
+                && !self.is_interrupted()
+            {
+                if let Some((result_idx, result_generation, Ok(data))) = res {
+                    if result_idx == idx
+                        && result_generation == generation
+                        && !self.blocks.contains_key(&idx)
+                    {
+                        self.insert_block(idx, data);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Waits for an in-flight prefetch of `block_idx` (if any) so we don't
+    /// issue a duplicate request for the same bytes.
+    fn wait_prefetch(&mut self, block_idx: u64) {
+        let pending = matches!(&self.prefetch, Some((idx, _, _)) if *idx == block_idx);
+        if !pending {
+            return;
+        }
+        loop {
+            self.poll_prefetch();
+            if self.prefetch.is_none() || self.is_interrupted() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn maybe_prefetch_next(&mut self, block_idx: u64) {
+        if self.prefetch.is_some() || !self.range_supported {
+            return;
+        }
+        let next = block_idx + 1;
+        if self.blocks.contains_key(&next) {
+            return;
+        }
+        let start = next * RANGE_BLOCK_SIZE;
+        if let Some(len) = self.total_len {
+            if start >= len {
+                return;
+            }
+        }
+        let end = match self.total_len {
+            Some(len) => (start + RANGE_BLOCK_SIZE - 1).min(len.saturating_sub(1)),
+            None => start + RANGE_BLOCK_SIZE - 1,
+        };
+        let generation = self.seek_gen.load(Ordering::Acquire);
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let task = RangePrefetchTask {
+            block_idx: next,
+            generation,
+            agent: self.agent.clone(),
+            url: self.url.clone(),
+            headers: self.headers.clone(),
+            key: self.blowfish_stripe_key.clone(),
+            start,
+            end,
+            cancel: Arc::clone(&self.cancel),
+            seek_gen: Arc::clone(&self.seek_gen),
+            result_tx,
+        };
+        if range_prefetch_workers().try_send(task).is_ok() {
+            self.prefetch = Some((next, generation, Mutex::new(result_rx)));
+        }
+    }
+
     #[inline]
     fn is_interrupted(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
@@ -1221,6 +1500,7 @@ impl HttpMediaSource {
             cancel,
             seek_gen,
             active_seek_gen,
+            prefetch: None,
         };
         src.open_initial()?;
         Ok(src)
@@ -1269,6 +1549,12 @@ impl HttpMediaSource {
         } else {
             raw_reader
         };
+        let mut reader = CancellableReader::new(
+            reader,
+            Arc::clone(&self.cancel),
+            Arc::clone(&self.seek_gen),
+            None,
+        );
 
         if status == 206 {
             let mut block = Vec::with_capacity(RANGE_BLOCK_SIZE as usize);
@@ -1289,7 +1575,8 @@ impl HttpMediaSource {
         self.range_supported = false;
         self.pos = 0;
         self.stream_pos = 0;
-        self.reader = Some(reader);
+        reader.generation = Some(self.active_seek_gen.load(Ordering::Acquire));
+        self.reader = Some(Box::new(reader));
         Ok(())
     }
 
@@ -1333,6 +1620,7 @@ impl HttpMediaSource {
             Some(len) => (start + RANGE_BLOCK_SIZE - 1).min(len.saturating_sub(1)),
             None => start + RANGE_BLOCK_SIZE - 1,
         };
+        let generation = self.active_seek_gen.load(Ordering::Acquire);
 
         for attempt in 0..2 {
             if self.is_interrupted() {
@@ -1384,6 +1672,12 @@ impl HttpMediaSource {
                 } else {
                     raw_reader
                 };
+            let mut reader = CancellableReader::new(
+                reader,
+                Arc::clone(&self.cancel),
+                Arc::clone(&self.seek_gen),
+                Some(generation),
+            );
 
             let mut block = Vec::with_capacity((end - start + 1) as usize);
             match reader.read_to_end(&mut block) {
@@ -1411,6 +1705,7 @@ impl HttpMediaSource {
             offset
         };
         let skip_bytes = (offset - aligned_offset) as usize;
+        let generation = self.active_seek_gen.load(Ordering::Acquire);
 
         let mut req = self.agent.get(&self.url);
         if let Some(auth) = proxy_basic_auth_header(&self.url) {
@@ -1451,6 +1746,12 @@ impl HttpMediaSource {
         } else {
             raw_reader
         };
+        let mut reader = CancellableReader::new(
+            reader,
+            Arc::clone(&self.cancel),
+            Arc::clone(&self.seek_gen),
+            Some(generation),
+        );
 
         if skip_bytes > 0 {
             let mut discard = vec![0u8; skip_bytes];
@@ -1461,7 +1762,7 @@ impl HttpMediaSource {
 
         self.pos = offset;
         self.stream_pos = offset;
-        self.reader = Some(reader);
+        self.reader = Some(Box::new(reader));
         Ok(())
     }
 }
@@ -1488,9 +1789,16 @@ impl Read for HttpMediaSource {
         if self.range_supported {
             let block_idx = self.pos / RANGE_BLOCK_SIZE;
             let in_block = (self.pos % RANGE_BLOCK_SIZE) as usize;
+            self.poll_prefetch();
+            if !self.blocks.contains_key(&block_idx) {
+                self.wait_prefetch(block_idx);
+            }
             if !self.blocks.contains_key(&block_idx) {
                 self.fetch_block(block_idx)?;
             }
+            // Keep the next block warm so the decoder never blocks on the
+            // network during playback.
+            self.maybe_prefetch_next(block_idx);
             let Some(block) = self.blocks.get(&block_idx) else {
                 return Ok(0);
             };

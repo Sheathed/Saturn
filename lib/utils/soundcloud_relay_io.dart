@@ -2,17 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:http/http.dart' as http;
+import '../service/saturn_audio_models.dart';
 import 'windows_webview_proxy_relay.dart';
 
-import '../service/saturn_audio_models.dart';
 import 'logging.dart';
 
-/// Private HTTPS fetch gateway. Credentials never appear in media URLs.
+/// Private HTTPS gateway for SoundCloud API, artwork, and media URLs.
 class SoundCloudRelay {
   static Uri? _endpoint;
   static String? _token;
+  static bool _enabled = false;
   static bool get supported => true;
-  static String? get bypassHost => _endpoint?.host;
+  static String? get bypassHost => _enabled ? _endpoint?.host : null;
 
   static final _webViewProxy = WindowsWebViewProxyRelay.withConnector(_connectLogin);
   static const _loginHosts = {'geo.captcha-delivery.com','ct.captcha-delivery.com',
@@ -24,13 +26,13 @@ class SoundCloudRelay {
       (loginDependencies && _loginHosts.contains(host));
 
   static Future<String?> webViewProxyAddress(String? upstream, {String? username, String? password}) async {
-    if (_endpoint == null) return null;
+    if (!_enabled || _endpoint == null) return null;
     _webViewProxy.update(upstream,username:username,password:password);
     return '127.0.0.1:${await _webViewProxy.ensureStarted()}';
   }
 
   static Future<Socket?> _connectLogin(String host, int port) async {
-    if (_endpoint == null || !allowedHost(host.toLowerCase(),loginDependencies:true)) return null;
+    if (!_enabled || _endpoint == null || !allowedHost(host.toLowerCase(),loginDependencies:true)) return null;
     if (port != 443) throw const SocketException('Only HTTPS login connections are allowed');
     final uri=_endpoint!.resolve('tunnel').replace(
       scheme:_endpoint!.scheme=='https' ? 'wss' : 'ws',queryParameters:{'host':host});
@@ -54,33 +56,117 @@ class SoundCloudRelay {
   }
 
   static void configure({required bool enabled, String? endpoint, String? token}) {
-    if (!enabled) { _endpoint = null; _token = null; unawaited(_webViewProxy.close()); return; }
+    if (!enabled) {
+      if (endpoint != null && endpoint.trim().isNotEmpty) {
+        try {
+          _endpoint = validateEndpoint(endpoint);
+        } catch (_) {}
+      }
+      _enabled = false;
+      _token = null;
+      unawaited(_webViewProxy.close());
+      return;
+    }
     if (endpoint == null || token == null || token.trim().length < 32 ||
         RegExp(r'[\r\n]').hasMatch(token)) {
       throw const FormatException('Relay URL and token are required');
     }
     _endpoint = validateEndpoint(endpoint);
     _token = token.trim();
+    _enabled = true;
   }
 
   static bool isRelayUri(Uri uri) => _endpoint != null &&
+      (uri.scheme == 'https' || uri.scheme == 'http') &&
       uri.origin == _endpoint!.origin && uri.path.startsWith(_endpoint!.path);
-  static bool shouldRelay(Uri uri) => _endpoint != null && !isRelayUri(uri) &&
+  static bool shouldRelay(Uri uri) => _enabled && _endpoint != null && !isRelayUri(uri) &&
       (uri.scheme == 'https' || uri.scheme == 'http') && allowedHost(uri.host.toLowerCase());
   static Uri relayUri(Uri uri) => _endpoint!.resolve('fetch').replace(queryParameters: {'url': uri.toString()});
-
-  static HttpClient wrapClient(HttpClient client) => _Client(client);
+  static Uri publicUri(Uri uri) {
+    if (!isRelayUri(uri) || !uri.path.endsWith('/fetch')) return uri;
+    final original = uri.queryParameters['url'];
+    return original == null ? uri : (Uri.tryParse(original) ?? uri);
+  }
+  static Map<String, String> headersForRelayUri(Uri uri) => _enabled && isRelayUri(uri)
+      ? {'Authorization': 'Bearer ${_token ?? ''}'}
+      : const {};
 
   static SaturnAudioSource wrapSource(SaturnAudioSource source) {
-    if (!shouldRelay(source.uri)) return source;
-    final headers = Map<String,String>.from(source.headers);
-    final authKey = headers.keys.where((k) => k.toLowerCase() == 'authorization').firstOrNull;
-    if (authKey != null) headers['X-Saturn-Upstream-Authorization'] = headers.remove(authKey)!;
-    headers['Authorization'] = 'Bearer $_token';
-    return SaturnAudioSource(uri: relayUri(source.uri), tag: source.tag,
-      headers: headers, format: source.isHls ? 'HLS' : source.format,
-      drm: source.drm, blowfishStripeKey: source.blowfishStripeKey, loudnessDb: source.loudnessDb);
+    final prepared = prepareUrl(source.uri, headers: source.headers);
+    return source.copyWith(uri: prepared.uri, headers: prepared.headers);
   }
+
+  /// Rewrite a SoundCloud URL at the provider/model boundary and attach relay
+  /// credentials plus any upstream authorization required by the source.
+  static ({Uri uri, Map<String, String> headers}) prepareUrl(
+    Uri uri, {
+    Map<String, String> headers = const {},
+  }) {
+    if (!shouldRelay(uri)) {
+      return (
+        uri: !_enabled && isRelayUri(uri) ? publicUri(uri) : uri,
+        headers: headers,
+      );
+    }
+    final relayHeaders = Map<String, String>.from(headers);
+    final authorizationKey = relayHeaders.keys
+        .where((key) => key.toLowerCase() == 'authorization')
+        .firstOrNull;
+    if (authorizationKey != null) {
+      relayHeaders['X-Saturn-Upstream-Authorization'] =
+          relayHeaders.remove(authorizationKey)!;
+    }
+    relayHeaders['Authorization'] = 'Bearer $_token';
+    return (uri: relayUri(uri), headers: relayHeaders);
+  }
+
+  static HttpClient wrapClient(HttpClient client) => _Client(client);
+  static http.Client wrapPackageClient(http.Client client) =>
+      _PackageClient(client);
+
+}
+
+/// Scoped package:http adapter for SoundCloud's own API transports. The global
+/// HttpClient override remains as coverage for media and artwork fetches.
+class _PackageClient extends http.BaseClient {
+  final http.Client _inner;
+
+  _PackageClient(this._inner);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final prepared = SoundCloudRelay.prepareUrl(
+      request.url,
+      headers: request.headers,
+    );
+    if (prepared.uri != request.url) {
+      appLogger.info(
+        '[SoundCloudRelay] Routing ${request.method} ${request.url.host} through ${prepared.uri.host}',
+      );
+    }
+    final forwarded = http.StreamedRequest(request.method, prepared.uri)
+      ..headers.addAll(prepared.headers)
+      ..followRedirects = request.followRedirects
+      ..maxRedirects = request.maxRedirects
+      ..persistentConnection = request.persistentConnection
+      ..contentLength = request.contentLength;
+    final body = request.finalize();
+    body.listen(
+      forwarded.sink.add,
+      onError: (Object error, StackTrace stack) =>
+          forwarded.sink.addError(error, stack),
+      onDone: forwarded.sink.close,
+      cancelOnError: false,
+    );
+    final response = await _inner.send(forwarded);
+    appLogger.info(
+      '[SoundCloudRelay] ${request.method} ${request.url.host} response ${response.statusCode}',
+    );
+    return response;
+  }
+
+  @override
+  void close() => _inner.close();
 }
 
 class _Client implements HttpClient {
@@ -88,11 +174,15 @@ class _Client implements HttpClient {
   _Client(this.inner);
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    if (SoundCloudRelay.isRelayUri(url) && url.path.endsWith('/fetch')) {
+    if (SoundCloudRelay.isRelayUri(url) && url.path.endsWith('/fetch') &&
+        SoundCloudRelay._enabled) {
       appLogger.info(
         '[SoundCloudRelay] $method ${url.host} request is using the relay',
       );
       return _Request(await inner.openUrl(method,url),url,SoundCloudRelay._token!);
+    }
+    if (SoundCloudRelay.isRelayUri(url) && !SoundCloudRelay._enabled) {
+      return inner.openUrl(method, SoundCloudRelay.publicUri(url));
     }
     if (!SoundCloudRelay.shouldRelay(url)) return inner.openUrl(method,url);
     final token = SoundCloudRelay._token!;

@@ -1,4 +1,3 @@
-import '../utils/soundcloud_relay.dart';
 import '../utils/startup_diagnostics.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -48,6 +47,7 @@ import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
 import '../utils/mediaitem_converter.dart';
 import '../utils/format_utils.dart';
+import '../utils/soundcloud_relay.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
   return AudioPlayerHandler();
@@ -639,7 +639,12 @@ class AudioPlayerHandler {
     // Publish immediately so skip/rewind updates the UI on the very next frame
     // without waiting for background HTTP artwork download & 512x512 PNG crop.
     mediaItem.add(published);
-    if (!kIsWeb && settings.cropMediaArtwork && published.artUri != null) {
+    final artworkUri = published.artUri;
+    final relayArtwork = artworkUri != null &&
+        SoundCloudRelay.isRelayUri(artworkUri);
+    if (!kIsWeb &&
+        (settings.cropMediaArtwork || relayArtwork) &&
+        artworkUri != null) {
       unawaited(_publishItemWithCroppedArtwork(published, generation));
     }
   }
@@ -657,7 +662,11 @@ class AudioPlayerHandler {
       final cacheKey = sourceUri.toString();
       final cropRequest = _croppedArtworkUris.putIfAbsent(
         cacheKey,
-        () => _createSquareArtwork(sourceUri, item.artHeaders),
+        () => _createSquareArtwork(
+          sourceUri,
+          item.artHeaders ?? SoundCloudRelay.headersForRelayUri(sourceUri),
+          forceLocal: SoundCloudRelay.isRelayUri(sourceUri),
+        ),
       );
       final croppedUri = await cropRequest;
       if (_croppedArtworkUris.length > 64) {
@@ -692,6 +701,7 @@ class AudioPlayerHandler {
   Future<Uri> _createSquareArtwork(
     Uri sourceUri,
     Map<String, String>? headers,
+    {bool forceLocal = false}
   ) async {
     if (kIsWeb) return sourceUri;
     final appDirectory = await getTemporaryDirectory();
@@ -720,7 +730,7 @@ class AudioPlayerHandler {
       final descriptor = await ui.ImageDescriptor.encoded(encodedImage);
       try {
         // Already square (standard album art) — skip GPU readback & PNG encode.
-        if ((descriptor.width - descriptor.height).abs() <= 2) {
+        if (!forceLocal && (descriptor.width - descriptor.height).abs() <= 2) {
           return sourceUri;
         }
         // Decode with the shorter edge at 256px while letting the other edge
@@ -1214,26 +1224,12 @@ class AudioPlayerHandler {
         _osMetadataDebounce = Timer(
           const Duration(milliseconds: 120),
           () async {
-            var artUrl = item.artUri?.toString();
-            if (item.artUri != null &&
-                SoundCloudRelay.shouldRelay(item.artUri!)) {
-              try {
-                final local = await _croppedArtworkUris.putIfAbsent(
-                  artUrl!,
-                  () => _createSquareArtwork(item.artUri!, item.artHeaders),
-                );
-                artUrl = local.scheme == 'file' ? local.toString() : null;
-              } catch (_) {
-                artUrl = null;
-              }
-              if (mediaItem.value?.id != item.id) return;
-            }
             unawaited(
               _player.engine.updateOsMediaMetadata(
                 title: item.title,
                 artist: item.artist,
                 album: item.album,
-                artUrl: artUrl,
+                artUrl: item.artUri?.toString(),
                 duration: item.duration,
               ),
             );
@@ -2798,7 +2794,7 @@ class AudioPlayerHandler {
       // listening route; bind the stream proxy and return its registered
       // `/stream/` URL so callers get a real upstream response/error instead
       // of a connection-refused error from an unbound localhost port.
-      return _getProxyAudioSource(mediaItem, qualityCode);
+      return await _getProxyAudioSource(mediaItem, qualityCode);
     } catch (e) {
       Logger.root.fine('Direct CDN resolution fell back to proxy: $e');
       try {
@@ -4366,6 +4362,40 @@ class AudioPlayerHandler {
     await _updateDiscordRPC(item);
   }
 
+  Map<String, String> _rpcExtraValues(MediaItem item, Duration? duration) {
+    final extras = item.extras ?? const <String, dynamic>{};
+    String artists = item.artist ?? '';
+    try {
+      final raw = extras['artists'];
+      if (raw is String && raw.isNotEmpty && raw != 'null') {
+        final names = (jsonDecode(raw) as List)
+            .map((a) => (a as Map)['name']?.toString() ?? '')
+            .where((n) => n.isNotEmpty)
+            .toList();
+        if (names.isNotEmpty) {
+          artists = names.join(settings.artistSeparator);
+        }
+      }
+    } catch (_) {}
+    final date = (extras['releaseDate'] as String?) ?? '';
+    String fmt(Duration? d) => d == null
+        ? ''
+        : '${d.inMinutes}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}';
+    final format = extras['qualityFormat']?.toString() ?? '';
+    final bitrate = extras['qualityBitrate'];
+    return {
+      'artists': artists,
+      'date': date,
+      'year': date.split('-').first,
+      'duration': fmt(duration),
+      'trackNumber': extras['trackNumber']?.toString() ?? '',
+      'discNumber': extras['discNumber']?.toString() ?? '',
+      'quality': [format, if (bitrate != null) '${bitrate}kbps']
+          .where((e) => e.isNotEmpty)
+          .join(' '),
+    };
+  }
+
   Future<void> _updateDiscordRPC(MediaItem item) async {
     try {
       final rpc = await DiscordRPCService.getInstance();
@@ -4386,15 +4416,19 @@ class AudioPlayerHandler {
         return;
       }
 
-      rpc.updateRPC(
-        item.title,
-        item.artist ?? '',
+      final rpcArtUri = Uri.tryParse(
         (item.extras?['saturnOriginalArtUri'] as String?) ??
             item.artUri?.toString() ??
             '',
+      );
+      rpc.updateRPC(
+        item.title,
+        item.artist ?? '',
+        rpcArtUri == null ? '' : SoundCloudRelay.publicUri(rpcArtUri).toString(),
         item.album ?? '',
         platformName: platformName,
         shareUrl: shareUrl,
+        extraValues: _rpcExtraValues(item, duration),
         timestamps: RPCTimestamps(
           start:
               DateTime.now().millisecondsSinceEpoch -

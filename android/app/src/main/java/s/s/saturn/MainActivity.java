@@ -45,6 +45,11 @@ public class MainActivity extends FlutterActivity {
     private static final String FORM_FACTOR_CHANNEL = "s.s.saturn/form_factor";
     private static final String WEBVIEW_PROXY_CHANNEL = "s.s.saturn/webview_proxy";
     private static final String AUDIO_BRIDGE_CHANNEL = "s.s.saturn/audio_bridge";
+    private static final String VOLUME_KEYS_CHANNEL = "s.s.saturn/volume_keys";
+    private static volatile MethodChannel sharedVolumeKeys;
+    // When true, hardware volume keys are forwarded to Dart (Saturn Connect
+    // host volume) instead of changing this phone's own volume.
+    private static volatile boolean captureVolumeKeys = false;
     private static final String DISCORD_SOCIAL_CHANNEL = "s.s.saturn/discord_social";
 
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -108,6 +113,30 @@ public class MainActivity extends FlutterActivity {
                 pendingAutoResume = true;
             }
         }
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        MethodChannel ch = sharedVolumeKeys;
+        if (captureVolumeKeys && ch != null
+                && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("direction", keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ? "up" : "down");
+            ch.invokeMethod("onVolumeKey", payload);
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
+        if (captureVolumeKeys
+                && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     @Override
@@ -203,6 +232,21 @@ public class MainActivity extends FlutterActivity {
                         result.error("PROXY_ERROR", error.getMessage(), null);
                     }
                 });
+
+        MethodChannel volumeKeys = new MethodChannel(
+                flutterEngine.getDartExecutor().getBinaryMessenger(),
+                VOLUME_KEYS_CHANNEL
+        );
+        sharedVolumeKeys = volumeKeys;
+        volumeKeys.setMethodCallHandler((call, result) -> {
+            if (call.method.equals("setCapture")) {
+                Boolean on = call.argument("enabled");
+                captureVolumeKeys = on != null && on;
+                result.success(null);
+            } else {
+                result.notImplemented();
+            }
+        });
 
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), CHANNEL)
                 .setMethodCallHandler((call, result) -> {

@@ -4,6 +4,7 @@ import 'package:universal_io/io.dart';
 import '../../api/definitions.dart';
 import '../music_platform.dart';
 import '../../utils/logging.dart';
+import '../../utils/soundcloud_relay.dart';
 import 'soundcloud_client.dart';
 import 'soundcloud_mobile_client.dart';
 import 'soundcloud_web_follow.dart';
@@ -60,9 +61,17 @@ class SoundCloudApi {
     if (thumb.contains('/labs-') && thumb.contains('-large.')) {
       thumb = thumb.replaceFirst('-large.', '-t500x500.');
     }
+    final thumbUri = Uri.tryParse(thumb);
+    final fullUri = Uri.tryParse(upscaleArtworkUrl(thumb) ?? thumb);
+    final relayedThumb = thumbUri == null
+        ? thumb
+        : SoundCloudRelay.prepareUrl(thumbUri).uri.toString();
+    final relayedFull = fullUri == null
+        ? (upscaleArtworkUrl(thumb) ?? thumb)
+        : SoundCloudRelay.prepareUrl(fullUri).uri.toString();
     return ImageDetails(
-      thumbUrl: thumb,
-      fullUrl: upscaleArtworkUrl(thumb) ?? thumb,
+      thumbUrl: relayedThumb,
+      fullUrl: relayedFull,
     );
   }
 

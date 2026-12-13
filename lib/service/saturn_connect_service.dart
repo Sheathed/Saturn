@@ -15,6 +15,7 @@ import '../api/local_playlist_manager.dart';
 import '../settings.dart';
 import '../ui/audio_visualizer.dart';
 import '../utils/desktop_window_state.dart';
+import '../utils/soundcloud_relay.dart';
 import 'audio_service.dart';
 import 'connect/connect_ws.dart';
 
@@ -208,6 +209,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _livenessWatchdog;
   StreamSubscription? _playbackSub;
   StreamSubscription? _playingSub;
+  StreamSubscription<double>? _volumeSub;
   StreamSubscription? _durationSub;
   StreamSubscription? _mediaItemSub;
   StreamSubscription? _queueSub;
@@ -232,7 +234,7 @@ class SaturnConnectService extends ChangeNotifier {
   DateTime? _disconnectedAt;
   DateTime? _optimisticHoldUntil;
   final List<({Map<String, dynamic> payload, DateTime queuedAt})>
-      _pendingRemoteCommands = [];
+  _pendingRemoteCommands = [];
   String? _lastPushedSettingsJson;
   Map<String, dynamic>? _lastSyncedSettings;
   String? _lastPushedHistoryHeadKey;
@@ -326,9 +328,10 @@ class SaturnConnectService extends ChangeNotifier {
         !_remotePlayback.buffering &&
         _remotePlayback.serverTimestampMs > 0) {
       final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
-      final elapsed = ((serverNow - _remotePlayback.serverTimestampMs) *
-              _remotePlayback.speed)
-          .round();
+      final elapsed =
+          ((serverNow - _remotePlayback.serverTimestampMs) *
+                  _remotePlayback.speed)
+              .round();
       if (elapsed > 0 && elapsed < 3600000) {
         ms += elapsed;
       }
@@ -351,7 +354,9 @@ class SaturnConnectService extends ChangeNotifier {
   }) {
     if (!isControllingRemoteDevice) return;
     final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
-    _optimisticHoldUntil = DateTime.now().add(const Duration(milliseconds: 550));
+    _optimisticHoldUntil = DateTime.now().add(
+      const Duration(milliseconds: 550),
+    );
     _remotePlayback = _remotePlayback.copyWith(
       playing: playing,
       pausedAtServerMs: playing == false ? serverNow : null,
@@ -415,10 +420,44 @@ class SaturnConnectService extends ChangeNotifier {
       'Authorization': 'Bearer ${token ?? settings.connectDeviceToken}',
   };
 
+  static const _volumeKeysChannel = MethodChannel('s.s.saturn/volume_keys');
+  bool _volumeKeysCaptured = false;
+
+  /// While this phone controls a remote Connect device, hardware volume keys
+  /// adjust the host's volume instead of the phone's.
+  void _syncVolumeKeyCapture() {
+    if (!_isMobilePlatform) return;
+    final want = isControllingRemoteDevice;
+    if (want == _volumeKeysCaptured) return;
+    _volumeKeysCaptured = want;
+    unawaited(
+      _volumeKeysChannel
+          .invokeMethod('setCapture', {'enabled': want})
+          .catchError((_) {}),
+    );
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _syncVolumeKeyCapture();
+  }
+
   /// Called once during app startup. Completely inert if not signed in.
   void initialize() {
     if (_initialized) return;
     _initialized = true;
+    if (_isMobilePlatform) {
+      _volumeKeysChannel.setMethodCallHandler((call) async {
+        if (call.method != 'onVolumeKey' || !isControllingRemoteDevice) return;
+        final up = (call.arguments as Map?)?['direction'] == 'up';
+        final next = (_remotePlayback.volume + (up ? 0.0625 : -0.0625)).clamp(
+          0.0,
+          1.0,
+        );
+        sendRemoteVolume(next);
+      });
+    }
     DesktopWindowState.instance.renderingActive.addListener(
       _onAppVisibilityChanged,
     );
@@ -493,7 +532,9 @@ class SaturnConnectService extends ChangeNotifier {
 
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception(body['error']?.toString() ?? 'Sign in failed (${res.statusCode})');
+      throw Exception(
+        body['error']?.toString() ?? 'Sign in failed (${res.statusCode})',
+      );
     }
 
     settings.connectServerUrl = base;
@@ -501,7 +542,8 @@ class SaturnConnectService extends ChangeNotifier {
     settings.connectDeviceId = body['deviceId']?.toString();
     settings.connectDeviceName = name;
     final userObj = body['user'] as Map<String, dynamic>?;
-    settings.connectUsername = userObj?['username']?.toString() ?? username.trim();
+    settings.connectUsername =
+        userObj?['username']?.toString() ?? username.trim();
     await settings.save();
 
     _lastError = null;
@@ -566,8 +608,8 @@ class SaturnConnectService extends ChangeNotifier {
           ? deviceName!.trim()
           : defaultDeviceName;
 
-      String? resolvedUsername =
-          (body['user'] as Map?)?['username']?.toString();
+      String? resolvedUsername = (body['user'] as Map?)?['username']
+          ?.toString();
       if (resolvedUsername == null || resolvedUsername.isEmpty) {
         try {
           final meRes = await http.get(
@@ -633,7 +675,9 @@ class SaturnConnectService extends ChangeNotifier {
         final raw = body['devices'] as List? ?? const [];
         _devices = raw
             .whereType<Map>()
-            .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
+            .map(
+              (e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)),
+            )
             .toList();
         notifyListeners();
       }
@@ -712,8 +756,8 @@ class SaturnConnectService extends ChangeNotifier {
     final wsBase = base.startsWith('https://')
         ? 'wss://${base.substring(8)}'
         : base.startsWith('http://')
-            ? 'ws://${base.substring(7)}'
-            : 'ws://$base';
+        ? 'ws://${base.substring(7)}'
+        : 'ws://$base';
     final wsUri = Uri.parse(
       '$wsBase/api/connect/ws?token=${Uri.encodeQueryComponent(token)}',
     );
@@ -741,22 +785,19 @@ class SaturnConnectService extends ChangeNotifier {
 
       sendClockSync();
       _clockSyncTimer?.cancel();
-      _clockSyncTimer = Timer.periodic(
-        const Duration(seconds: 25),
-        (_) {
-          if (!_connected) return;
-          final probeAt = DateTime.now();
-          sendClockSync();
-          _livenessWatchdog?.cancel();
-          _livenessWatchdog = Timer(const Duration(seconds: 6), () {
-            if (!isSignedIn || !_connected) return;
-            final last = _lastServerMessageAt;
-            if (last == null || last.isBefore(probeAt)) {
-              _forceReconnect();
-            }
-          });
-        },
-      );
+      _clockSyncTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+        if (!_connected) return;
+        final probeAt = DateTime.now();
+        sendClockSync();
+        _livenessWatchdog?.cancel();
+        _livenessWatchdog = Timer(const Duration(seconds: 6), () {
+          if (!isSignedIn || !_connected) return;
+          final last = _lastServerMessageAt;
+          if (last == null || last.isBefore(probeAt)) {
+            _forceReconnect();
+          }
+        });
+      });
 
       client.messages.listen(_handleServerMessage);
       unawaited(
@@ -784,10 +825,7 @@ class SaturnConnectService extends ChangeNotifier {
       notifyListeners();
       if (isSignedIn) {
         _reconnectTimer?.cancel();
-        _reconnectTimer = Timer(
-          const Duration(seconds: 5),
-          _connectWebSocket,
-        );
+        _reconnectTimer = Timer(const Duration(seconds: 5), _connectWebSocket);
       }
     }
   }
@@ -899,7 +937,7 @@ class SaturnConnectService extends ChangeNotifier {
       'kind': 'play_queue',
       'index': safeIdx,
       'items': wireItems,
-      if (wireSource != null) 'queueSource': wireSource,
+      'queueSource': ?wireSource,
       'startPlaying': true,
     });
   }
@@ -907,10 +945,7 @@ class SaturnConnectService extends ChangeNotifier {
   void claimPlaybackHere({bool startPlaying = true}) {
     if (!_connected) return;
     _isLocallyActive = true;
-    _sendWs({
-      'type': 'claim_active',
-      'startPlaying': startPlaying,
-    });
+    _sendWs({'type': 'claim_active', 'startPlaying': startPlaying});
     // If nothing is active on the server yet, start playing the local queue right away.
     final handler = _audioHandler;
     if (_remotePlayback.activeDeviceId == null &&
@@ -932,7 +967,8 @@ class SaturnConnectService extends ChangeNotifier {
       'command': command,
     };
     final now = DateTime.now();
-    final isStale = _lastServerMessageAt != null &&
+    final isStale =
+        _lastServerMessageAt != null &&
         now.difference(_lastServerMessageAt!) > const Duration(seconds: 35);
     if (!_connected || _ws == null || isStale) {
       // Queue the command and reconnect immediately so a notification tap while
@@ -941,7 +977,10 @@ class SaturnConnectService extends ChangeNotifier {
         (e) => now.difference(e.queuedAt) > const Duration(seconds: 15),
       );
       final kind = command['kind']?.toString();
-      if (kind == 'play' || kind == 'pause' || kind == 'set_volume' || kind == 'seek') {
+      if (kind == 'play' ||
+          kind == 'pause' ||
+          kind == 'set_volume' ||
+          kind == 'seek') {
         _pendingRemoteCommands.removeWhere(
           (e) => (e.payload['command'] as Map?)?['kind'] == kind,
         );
@@ -1006,7 +1045,9 @@ class SaturnConnectService extends ChangeNotifier {
         if (msg['devices'] is List) {
           _devices = (msg['devices'] as List)
               .whereType<Map>()
-              .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
+              .map(
+                (e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)),
+              )
               .toList();
         }
         if (msg['playback'] is Map) {
@@ -1018,12 +1059,12 @@ class SaturnConnectService extends ChangeNotifier {
           }
         }
         // If this device is already playing locally when (re)connecting, publish right away.
-        final isPlayingLocally =
-            _audioHandler?.player.playing == true;
+        final isPlayingLocally = _audioHandler?.player.playing == true;
         if (isPlayingLocally) {
           _publishPlaybackSnapshot(forcePublish: true);
           _publishQueueSnapshot();
-        } else if (msg['queue'] is Map || _remotePlayback.currentTrack != null) {
+        } else if (msg['queue'] is Map ||
+            _remotePlayback.currentTrack != null) {
           // Restore the active/last queue from other Connect devices in paused state,
           // and mirror live playback state if another online device is active.
           final qMap = msg['queue'] is Map
@@ -1046,7 +1087,9 @@ class SaturnConnectService extends ChangeNotifier {
           final wasControllingRemote = isControllingRemoteDevice;
           _devices = (msg['devices'] as List)
               .whereType<Map>()
-              .map((e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)))
+              .map(
+                (e) => ConnectDeviceInfo.fromJson(Map<String, dynamic>.from(e)),
+              )
               .toList();
           if (isControllingRemoteDevice) {
             _syncRemotePlaybackToHandler();
@@ -1135,8 +1178,8 @@ class SaturnConnectService extends ChangeNotifier {
 
   AudioPlayerHandler? get _audioHandler =>
       GetIt.I.isRegistered<AudioPlayerHandler>()
-          ? GetIt.I<AudioPlayerHandler>()
-          : null;
+      ? GetIt.I<AudioPlayerHandler>()
+      : null;
 
   void _attachAudioListeners() {
     _detachAudioListeners();
@@ -1158,6 +1201,12 @@ class SaturnConnectService extends ChangeNotifier {
       if (_lastPublishedPlaying != playing) {
         _publishPlaybackSnapshot(overridePlaying: playing);
       }
+    });
+    // Volume is part of the shared playback snapshot, but it does not cause a
+    // playbackState/playing event. Publish it separately so local host volume
+    // changes (slider, media controls, etc.) reach the other Connect clients.
+    _volumeSub = handler.player.volumeStream.listen((_) {
+      _schedulePublishPlayback();
     });
     _durationSub = handler.player.durationStream.listen((dur) {
       if (dur != null && dur > Duration.zero && isThisDeviceActive) {
@@ -1181,6 +1230,8 @@ class SaturnConnectService extends ChangeNotifier {
     _playbackSub = null;
     _playingSub?.cancel();
     _playingSub = null;
+    _volumeSub?.cancel();
+    _volumeSub = null;
     _durationSub?.cancel();
     _durationSub = null;
     _mediaItemSub?.cancel();
@@ -1224,15 +1275,22 @@ class SaturnConnectService extends ChangeNotifier {
       item.extras?['thumb']?.toString(),
     ];
     for (final c in candidates) {
-      if (_isPublicHttpUrl(c)) return c!.trim();
+      if (_isPublicHttpUrl(c)) {
+        final uri = Uri.parse(c!.trim());
+        return SoundCloudRelay.publicUri(uri).toString();
+      }
     }
     return null;
   }
 
   static String? _resolveTrackCdnArtUrl(ImageDetails? art) {
     if (art == null) return null;
-    if (_isPublicHttpUrl(art.full)) return art.full!.trim();
-    if (_isPublicHttpUrl(art.thumb)) return art.thumb!.trim();
+    if (_isPublicHttpUrl(art.full)) {
+      return SoundCloudRelay.publicUri(Uri.parse(art.full!.trim())).toString();
+    }
+    if (_isPublicHttpUrl(art.thumb)) {
+      return SoundCloudRelay.publicUri(Uri.parse(art.thumb!.trim())).toString();
+    }
     return null;
   }
 
@@ -1248,17 +1306,17 @@ class SaturnConnectService extends ChangeNotifier {
         : int.tryParse(qualityBitrateRaw?.toString() ?? '');
     final resolvedDuration =
         (item.duration != null && item.duration! > Duration.zero)
-            ? item.duration
-            : (fallbackDuration != null && fallbackDuration > Duration.zero
-                ? fallbackDuration
-                : null);
+        ? item.duration
+        : (fallbackDuration != null && fallbackDuration > Duration.zero
+              ? fallbackDuration
+              : null);
     return {
       'id': item.id,
       'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
       'title': item.title,
       'artist': item.artist ?? '',
       if (item.album != null) 'album': item.album,
-      if (cdnArt != null) 'artUrl': cdnArt,
+      'artUrl': ?cdnArt,
       if (resolvedDuration != null)
         'durationMs': resolvedDuration.inMilliseconds,
       if (qualityFormat != null && qualityFormat.isNotEmpty)
@@ -1279,16 +1337,22 @@ class SaturnConnectService extends ChangeNotifier {
     // Remote buffering is mirrored onto the handler, but it is not a local
     // source load. Publishing it would claim local ownership and briefly drop
     // remote controls until the next server snapshot restores them.
-    if (!_isLocallyActive && isRemoteOutputSelected && !handler.player.playing) return;
+    if (!_isLocallyActive &&
+        isRemoteOutputSelected &&
+        !handler.player.playing) {
+      return;
+    }
 
     final state = handler.playbackState.value;
-    final playing = overridePlaying ?? (state.playing && handler.player.playing);
+    final playing =
+        overridePlaying ?? (state.playing && handler.player.playing);
     final buffering =
         state.processingState == AudioProcessingState.loading ||
         state.processingState == AudioProcessingState.buffering;
     final item = handler.mediaItem.value;
     final queue = handler.queue.value;
-    final queueCleared = !playing && !buffering && item == null && queue.isEmpty;
+    final queueCleared =
+        !playing && !buffering && item == null && queue.isEmpty;
 
     var justClaimedActive = false;
     if (playing || buffering) {
@@ -1303,13 +1367,14 @@ class SaturnConnectService extends ChangeNotifier {
     _lastPublishedPlaying = playing;
     _lastPublishedBuffering = buffering;
     final stateQueueIdx = state.queueIndex;
-    final currentIndex = (stateQueueIdx != null &&
+    final currentIndex =
+        (stateQueueIdx != null &&
             stateQueueIdx >= 0 &&
             stateQueueIdx < queue.length)
         ? stateQueueIdx
         : (item != null
-            ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
-            : 0);
+              ? queue.indexWhere((q) => q.id == item.id).clamp(0, queue.length)
+              : 0);
     final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
 
     final repeatStr = switch (state.repeatMode) {
@@ -1343,7 +1408,10 @@ class SaturnConnectService extends ChangeNotifier {
         'currentIndex': queueCleared ? 0 : currentIndex,
         'queueRev': _queueRev,
         'currentTrack': item != null
-            ? _mediaItemToWire(item, fallbackDuration: handler.effectiveDuration)
+            ? _mediaItemToWire(
+                item,
+                fallbackDuration: handler.effectiveDuration,
+              )
             : null,
       },
     });
@@ -1366,7 +1434,8 @@ class SaturnConnectService extends ChangeNotifier {
     final items = handler.queue.value;
     final stateQueueIdx = handler.playbackState.value.queueIndex;
     final activeId = handler.mediaItem.value?.id;
-    final idx = (stateQueueIdx != null &&
+    final idx =
+        (stateQueueIdx != null &&
             stateQueueIdx >= 0 &&
             stateQueueIdx < items.length)
         ? stateQueueIdx
@@ -1379,7 +1448,7 @@ class SaturnConnectService extends ChangeNotifier {
         'queueRev': _queueRev,
         'currentIndex': idx < 0 ? 0 : idx,
         'items': items.map(_mediaItemToWire).toList(),
-        if (wireSource != null) 'queueSource': wireSource,
+        'queueSource': ?wireSource,
       },
     });
   }
@@ -1422,7 +1491,10 @@ class SaturnConnectService extends ChangeNotifier {
           _publishPlaybackSnapshot(overridePositionMs: posMs);
           return;
         case 'set_volume':
-          final vol = ((cmd['volume'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0);
+          final vol = ((cmd['volume'] as num?)?.toDouble() ?? 1.0).clamp(
+            0.0,
+            1.0,
+          );
           if (_isMobilePlatform) {
             await _writeMobileSystemVolume(vol);
             _publishPlaybackSnapshot();
@@ -1434,7 +1506,9 @@ class SaturnConnectService extends ChangeNotifier {
         case 'set_shuffle':
           final enabled = cmd['enabled'] == true;
           await handler.setShuffleMode(
-            enabled ? AudioServiceShuffleMode.all : AudioServiceShuffleMode.none,
+            enabled
+                ? AudioServiceShuffleMode.all
+                : AudioServiceShuffleMode.none,
           );
           break;
         case 'set_repeat':
@@ -1493,24 +1567,29 @@ class SaturnConnectService extends ChangeNotifier {
     Map<String, dynamic> qMap,
     Map<String, dynamic>? fallbackTrack,
   ) {
-    final rawItems =
-        (qMap['items'] as List? ?? const []).whereType<Map>().toList();
+    final rawItems = (qMap['items'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
     final tracks = <Track>[];
     for (final raw in rawItems) {
       final id = raw['id']?.toString();
       if (id == null || id.isEmpty) continue;
       final art = raw['artUrl']?.toString();
+      final platformId = raw['platformId']?.toString() ?? 'deezer';
+      final localArt = art == null || art.isEmpty
+          ? null
+          : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
       tracks.add(
         Track(
           id: id,
-          platformId: raw['platformId']?.toString() ?? 'deezer',
+          platformId: platformId,
           title: raw['title']?.toString() ?? 'Unknown',
           artists: [Artist(name: raw['artist']?.toString() ?? '')],
           album: raw['album'] != null
               ? Album(title: raw['album'].toString())
               : null,
-          albumArt: art != null && art.isNotEmpty
-              ? ImageDetails(fullUrl: art, thumbUrl: art)
+          albumArt: localArt != null
+              ? ImageDetails(fullUrl: localArt, thumbUrl: localArt)
               : null,
           duration: raw['durationMs'] != null
               ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
@@ -1570,14 +1649,20 @@ class SaturnConnectService extends ChangeNotifier {
     final id = raw['id']?.toString();
     if (id == null || id.isEmpty) return null;
     final art = raw['artUrl']?.toString();
+    final platformId = raw['platformId']?.toString() ?? 'deezer';
+    final localArt = art == null || art.isEmpty
+        ? null
+        : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
     return Track(
       id: id,
-      platformId: raw['platformId']?.toString() ?? 'deezer',
+      platformId: platformId,
       title: raw['title']?.toString() ?? 'Unknown',
       artists: [Artist(name: raw['artist']?.toString() ?? '')],
-      album: raw['album'] != null ? Album(title: raw['album'].toString()) : null,
-      albumArt: art != null && art.isNotEmpty
-          ? ImageDetails(fullUrl: art, thumbUrl: art)
+      album: raw['album'] != null
+          ? Album(title: raw['album'].toString())
+          : null,
+      albumArt: localArt != null
+          ? ImageDetails(fullUrl: localArt, thumbUrl: localArt)
           : null,
       duration: raw['durationMs'] != null
           ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
@@ -1707,7 +1792,8 @@ class SaturnConnectService extends ChangeNotifier {
       // Latency-compensated seek using server clock
       int seekMs = pb.positionMs;
       if (pb.playing && pb.serverTimestampMs > 0) {
-        final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+        final serverNow =
+            DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
         final elapsed = ((serverNow - pb.serverTimestampMs) * pb.speed).round();
         if (elapsed > 0 && elapsed < 30_000) {
           seekMs += elapsed;
@@ -1775,9 +1861,7 @@ class SaturnConnectService extends ChangeNotifier {
   /// Called when local listening history changes so Saturn Connect pushes
   /// only newly added history entries live across devices.
   void notifyLocalHistoryChanged() {
-    if (!isSignedIn ||
-        !settings.connectSyncHistory ||
-        _applyingRemoteHistory) {
+    if (!isSignedIn || !settings.connectSyncHistory || _applyingRemoteHistory) {
       return;
     }
     if (cache.history.isEmpty) return;
@@ -1796,10 +1880,7 @@ class SaturnConnectService extends ChangeNotifier {
 
   /// Called when a local/offline playlist is created, edited, or deleted so
   /// Saturn Connect pushes only the changed playlist live across devices.
-  void notifyLocalPlaylistsChanged({
-    String? playlistId,
-    bool deleted = false,
-  }) {
+  void notifyLocalPlaylistsChanged({String? playlistId, bool deleted = false}) {
     if (!isSignedIn ||
         !settings.connectSyncPlaylists ||
         _applyingRemotePlaylists) {
@@ -1852,14 +1933,11 @@ class SaturnConnectService extends ChangeNotifier {
         }(),
     ];
     unawaited(
-      _patchPlaylist(
-        cleanId,
-        {
-          'op': 'add_tracks',
-          'tracks': tracks,
-          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-        },
-      ),
+      _patchPlaylist(cleanId, {
+        'op': 'add_tracks',
+        'tracks': tracks,
+        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+      }),
     );
   }
 
@@ -1878,22 +1956,16 @@ class SaturnConnectService extends ChangeNotifier {
         : playlistId;
     final ref = LocalPlaylistTrackReference.parse(storedTrackId);
     unawaited(
-      _patchPlaylist(
-        cleanId,
-        {
-          'op': 'remove_track',
-          'trackId': ref.trackId,
-          'platformId': ref.platformId,
-          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-        },
-      ),
+      _patchPlaylist(cleanId, {
+        'op': 'remove_track',
+        'trackId': ref.trackId,
+        'platformId': ref.platformId,
+        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+      }),
     );
   }
 
-  Future<void> _patchPlaylist(
-    String cleanId,
-    Map<String, dynamic> body,
-  ) async {
+  Future<void> _patchPlaylist(String cleanId, Map<String, dynamic> body) async {
     if (kIsWeb || !isSignedIn) return;
     try {
       final base = _normalizeBaseUrl(settings.connectServerUrl!);
@@ -2027,15 +2099,11 @@ class SaturnConnectService extends ChangeNotifier {
         final res = await http.patch(
           Uri.parse('$base/api/connect/sync/settings'),
           headers: _authHeaders(),
-          body: jsonEncode({
-            'rev': _settingsRev,
-            'data': delta,
-          }),
+          body: jsonEncode({'rev': _settingsRev, 'data': delta}),
         );
         if (res.statusCode == 200) {
           _lastPushedSettingsJson = encodedData;
-          _lastSyncedSettings =
-              jsonDecode(encodedData) as Map<String, dynamic>;
+          _lastSyncedSettings = jsonDecode(encodedData) as Map<String, dynamic>;
           final body = jsonDecode(res.body) as Map<String, dynamic>;
           _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
           return;
@@ -2053,10 +2121,7 @@ class SaturnConnectService extends ChangeNotifier {
     final res = await http.put(
       Uri.parse('$base/api/connect/sync/settings'),
       headers: _authHeaders(),
-      body: jsonEncode({
-        'rev': _settingsRev,
-        'data': portable,
-      }),
+      body: jsonEncode({'rev': _settingsRev, 'data': portable}),
     );
     if (res.statusCode == 200) {
       _lastPushedSettingsJson = encodedData;
@@ -2084,7 +2149,8 @@ class SaturnConnectService extends ChangeNotifier {
     _applyingRemoteSettings = true;
     try {
       if (data['crossfadeSeconds'] is num) {
-        settings.crossfadeSeconds = (data['crossfadeSeconds'] as num).toDouble();
+        settings.crossfadeSeconds = (data['crossfadeSeconds'] as num)
+            .toDouble();
       }
       if (data['enableNormalization'] is bool) {
         settings.enableNormalization = data['enableNormalization'] as bool;
@@ -2134,7 +2200,9 @@ class SaturnConnectService extends ChangeNotifier {
         settings.cropMediaArtwork = data['cropMediaArtwork'] as bool;
       }
       if (data['lyricsChoices'] is Map) {
-        final incoming = Map<String, dynamic>.from(data['lyricsChoices'] as Map);
+        final incoming = Map<String, dynamic>.from(
+          data['lyricsChoices'] as Map,
+        );
         settings.lyricsChoices
           ..clear()
           ..addEntries(
@@ -2223,8 +2291,7 @@ class SaturnConnectService extends ChangeNotifier {
       }
       final currentJson = jsonEncode(_extractPortableSettings());
       _lastPushedSettingsJson = currentJson;
-      _lastSyncedSettings =
-          jsonDecode(currentJson) as Map<String, dynamic>;
+      _lastSyncedSettings = jsonDecode(currentJson) as Map<String, dynamic>;
       notifyVisualizerConfigChanged();
       unawaited(_audioHandler?.applyAudioEngineSettings());
     } finally {
@@ -2263,7 +2330,7 @@ class SaturnConnectService extends ChangeNotifier {
         'title': t.title ?? 'Unknown',
         'artist': t.artistString ?? '',
         if (t.album?.title != null) 'album': t.album!.title,
-        if (cdnArt != null) 'artUrl': cdnArt,
+        'artUrl': ?cdnArt,
         if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
       });
     }
@@ -2290,7 +2357,9 @@ class SaturnConnectService extends ChangeNotifier {
     if (res.statusCode != 200) return;
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     final entries = (body['entries'] as List? ?? const []).whereType<Map>();
-    final existingIds = cache.history.map((t) => '${t.platformId}:${t.id}').toSet();
+    final existingIds = cache.history
+        .map((t) => '${t.platformId}:${t.id}')
+        .toSet();
     bool changed = false;
     for (final raw in entries) {
       final trackId = raw['trackId']?.toString();
@@ -2340,7 +2409,9 @@ class SaturnConnectService extends ChangeNotifier {
       for (final cleanId in toDelete) {
         try {
           await http.delete(
-            Uri.parse('$base/api/connect/sync/playlists/${Uri.encodeComponent('local:$cleanId')}'),
+            Uri.parse(
+              '$base/api/connect/sync/playlists/${Uri.encodeComponent('local:$cleanId')}',
+            ),
             headers: _authHeaders(),
           );
         } catch (e) {
@@ -2360,8 +2431,8 @@ class SaturnConnectService extends ChangeNotifier {
       if (deltaOnly && dirtyFilter == null) {
         return;
       }
-      final localPlaylists =
-          await downloadManager.localPlaylistManager.getAllPlaylists();
+      final localPlaylists = await downloadManager.localPlaylistManager
+          .getAllPlaylists();
       for (final lp in localPlaylists) {
         if (dirtyFilter != null && !dirtyFilter.contains(lp.id)) continue;
         final tracks = <Map<String, dynamic>>[];
@@ -2404,7 +2475,7 @@ class SaturnConnectService extends ChangeNotifier {
             'title': t.title ?? 'Unknown',
             'artist': t.artistString ?? '',
             if (t.album?.title != null) 'album': t.album!.title,
-            if (trackArt != null) 'artUrl': trackArt,
+            'artUrl': ?trackArt,
             if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
           });
         }
@@ -2413,7 +2484,7 @@ class SaturnConnectService extends ChangeNotifier {
           'id': '${pl.platformId}:${pl.id}',
           'title': pl.title ?? 'Offline Playlist',
           if (pl.description != null) 'description': pl.description,
-          if (coverArt != null) 'coverUrl': coverArt,
+          'coverUrl': ?coverArt,
           'keepOffline': true,
           'deleted': false,
           'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
@@ -2421,7 +2492,9 @@ class SaturnConnectService extends ChangeNotifier {
         });
       }
     } catch (e) {
-      _log.fine('Could not read offline platform playlists for Connect sync: $e');
+      _log.fine(
+        'Could not read offline platform playlists for Connect sync: $e',
+      );
     }
 
     if (payload.isEmpty) return;
@@ -2445,52 +2518,55 @@ class SaturnConnectService extends ChangeNotifier {
     final rawList = (body['playlists'] as List? ?? const []).whereType<Map>();
     _applyingRemotePlaylists = true;
     try {
-    for (final raw in rawList) {
-      final id = raw['id']?.toString() ?? '';
-      if (!id.startsWith('local:')) continue;
-      final cleanId = id.substring(6);
-      final updatedAtMs = (raw['updatedAtMs'] as num?)?.toInt() ??
-          DateTime.now().millisecondsSinceEpoch;
-      if (raw['deleted'] == true) {
-        try {
-          final existing =
-              await downloadManager.localPlaylistManager.getPlaylist(cleanId);
-          if (existing != null &&
-              updatedAtMs >= existing.updatedAt.millisecondsSinceEpoch) {
-            await downloadManager.localPlaylistManager.deletePlaylist(cleanId);
+      for (final raw in rawList) {
+        final id = raw['id']?.toString() ?? '';
+        if (!id.startsWith('local:')) continue;
+        final cleanId = id.substring(6);
+        final updatedAtMs =
+            (raw['updatedAtMs'] as num?)?.toInt() ??
+            DateTime.now().millisecondsSinceEpoch;
+        if (raw['deleted'] == true) {
+          try {
+            final existing = await downloadManager.localPlaylistManager
+                .getPlaylist(cleanId);
+            if (existing != null &&
+                updatedAtMs >= existing.updatedAt.millisecondsSinceEpoch) {
+              await downloadManager.localPlaylistManager.deletePlaylist(
+                cleanId,
+              );
+            }
+          } catch (e) {
+            _log.fine('Failed to delete tombstoned playlist $cleanId: $e');
           }
-        } catch (e) {
-          _log.fine('Failed to delete tombstoned playlist $cleanId: $e');
+          continue;
         }
-        continue;
+        final title = raw['title']?.toString() ?? 'Playlist';
+        final description = raw['description']?.toString();
+        final keepOffline = raw['keepOffline'] == true;
+        final rawTracks = (raw['tracks'] as List? ?? const []).whereType<Map>();
+        final trackIds = <String>[];
+        for (final t in rawTracks) {
+          final tid = t['id']?.toString();
+          final pid = t['platformId']?.toString() ?? 'deezer';
+          if (tid == null || tid.isEmpty) continue;
+          trackIds.add(pid == 'deezer' ? tid : '$pid:$tid');
+        }
+        final updatedAt = DateTime.fromMillisecondsSinceEpoch(updatedAtMs);
+        final lp = LocalPlaylist(
+          id: cleanId,
+          title: title,
+          description: description,
+          trackIds: trackIds,
+          createdAt: updatedAt,
+          updatedAt: updatedAt,
+          offline: keepOffline,
+        );
+        try {
+          await downloadManager.localPlaylistManager.upsertSyncedPlaylist(lp);
+        } catch (e) {
+          _log.fine('Failed to upsert synced playlist $cleanId: $e');
+        }
       }
-      final title = raw['title']?.toString() ?? 'Playlist';
-      final description = raw['description']?.toString();
-      final keepOffline = raw['keepOffline'] == true;
-      final rawTracks = (raw['tracks'] as List? ?? const []).whereType<Map>();
-      final trackIds = <String>[];
-      for (final t in rawTracks) {
-        final tid = t['id']?.toString();
-        final pid = t['platformId']?.toString() ?? 'deezer';
-        if (tid == null || tid.isEmpty) continue;
-        trackIds.add(pid == 'deezer' ? tid : '$pid:$tid');
-      }
-      final updatedAt = DateTime.fromMillisecondsSinceEpoch(updatedAtMs);
-      final lp = LocalPlaylist(
-        id: cleanId,
-        title: title,
-        description: description,
-        trackIds: trackIds,
-        createdAt: updatedAt,
-        updatedAt: updatedAt,
-        offline: keepOffline,
-      );
-      try {
-        await downloadManager.localPlaylistManager.upsertSyncedPlaylist(lp);
-      } catch (e) {
-        _log.fine('Failed to upsert synced playlist $cleanId: $e');
-      }
-    }
     } finally {
       _applyingRemotePlaylists = false;
     }

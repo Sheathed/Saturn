@@ -1347,14 +1347,37 @@ class DownloadManager {
     final localPlaylist = await localPlaylistManager.getPlaylist(cleanId);
     if (localPlaylist == null) return null;
     final tracks = await loadLocalPlaylistTracks(localPlaylist);
+    var mosaic = localPlaylist.mosaicImages;
+    if (mosaic == null || mosaic.isEmpty) {
+      mosaic = tracks
+          .take(4)
+          .map((t) => t.albumArt?.fullUrl ?? '')
+          .where((u) => u.isNotEmpty)
+          .toList();
+      if (mosaic.isNotEmpty) {
+        // Persist the cover links so they only need resolving once.
+        localPlaylist.mosaicImages = mosaic;
+        try {
+          await localPlaylistManager.updatePlaylist(
+            localPlaylist,
+            notifyConnect: false,
+          );
+        } catch (_) {}
+      }
+    }
+    var totalDuration = Duration.zero;
+    for (final t in tracks) {
+      totalDuration += t.duration ?? Duration.zero;
+    }
     return Playlist(
       id: 'local_${localPlaylist.id}',
+      duration: totalDuration,
       title: localPlaylist.title,
       description: localPlaylist.description,
       tracks: tracks,
       trackCount: localPlaylist.trackIds.length,
       platformId: 'local',
-      mosaicImages: localPlaylist.mosaicImages,
+      mosaicImages: mosaic,
     );
   }
 

@@ -2025,19 +2025,15 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
           limit: 25,
         );
 
-        int pageDurationSecs = 0;
+        var pageDuration = Duration.zero;
         for (final t in tracks) {
-          if (t.duration != null) {
-            pageDurationSecs += t.duration!.inSeconds;
-          }
+          pageDuration += t.duration ?? Duration.zero;
         }
 
         if (playlist.duration == null) {
-          playlist.duration = Duration(seconds: pageDurationSecs);
+          playlist.duration = pageDuration;
         } else {
-          playlist.duration = Duration(
-            seconds: playlist.duration!.inSeconds + pageDurationSecs,
-          );
+          playlist.duration = playlist.duration! + pageDuration;
         }
 
         if (pos == 0) {
@@ -2210,6 +2206,29 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
       playlist.tracks = <Track>[];
       _hasMoreTracks = true;
       _loadTracks();
+      // Sorted loads skip the metadata fetch, so total time / covers would be
+      // lost. Fetch them separately and merge only what is missing.
+      if (playlist.id != null &&
+          ((playlist.duration ?? Duration.zero) == Duration.zero ||
+              (playlist.mosaicImages ?? const []).isEmpty)) {
+        PlatformManager.instance
+            .getPlatform(playlist.platformId)
+            .getPlaylist(playlist.id!, limit: 25)
+            .then((Playlist p) {
+              if (!mounted) return;
+              setState(() {
+                if ((playlist.duration ?? Duration.zero) == Duration.zero) {
+                  playlist.duration = p.duration;
+                }
+                if ((playlist.mosaicImages ?? const []).isEmpty) {
+                  playlist.mosaicImages = p.mosaicImages;
+                  playlist.mosaicImageCaptions ??= p.mosaicImageCaptions;
+                }
+                playlist.trackCount ??= p.trackCount;
+              });
+            })
+            .catchError((_) {});
+      }
     }
     // Initial load if no tracks
     if ((playlist.tracks ?? []).isEmpty && !sortedRemotePlaylist) {

@@ -7,6 +7,8 @@ import '../../settings.dart';
 import '../stream_provider.dart';
 import 'soundcloud_api.dart';
 import '../../utils/clear_hls_download.dart';
+import '../../utils/soundcloud_relay.dart';
+import '../../utils/logging.dart';
 
 class SoundCloudStreamProvider extends StreamProvider {
   SoundCloudStreamProvider(this.api, {bool? supportsWidevine, bool? preferHls})
@@ -387,6 +389,12 @@ class SoundCloudStreamProvider extends StreamProvider {
         }
         final resolvedUrl = response['url'] as String?;
         if (resolvedUrl == null) continue;
+        final preparedUrl = SoundCloudRelay.prepareUrl(Uri.parse(resolvedUrl));
+        if (SoundCloudRelay.isRelayUri(preparedUrl.uri)) {
+          appLogger.info(
+            '[SoundCloudRelay] Prepared media stream for track ${track.id} through ${preparedUrl.uri.host}',
+          );
+        }
 
         final formatMap = selected['format'] as Map<String, dynamic>? ?? {};
         final mimeType = formatMap['mime_type'] as String? ?? '';
@@ -413,11 +421,12 @@ class SoundCloudStreamProvider extends StreamProvider {
         final bitrate = qualityStr == 'hq' ? 256 : (isMp3 ? 128 : 64);
 
         final stream = StreamResponse(
-          url: resolvedUrl,
+          url: preparedUrl.uri.toString(),
           format: format,
           bitrate: bitrate,
           requiresDecryption: false,
           requiresFormatProbe: false,
+          requestHeaders: preparedUrl.headers,
           expiresAt: DateTime.now().add(const Duration(minutes: 2)),
           meta: {
             'protocol': protocol,

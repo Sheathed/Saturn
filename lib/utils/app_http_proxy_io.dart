@@ -272,6 +272,8 @@ class _AppHttpOverrides extends HttpOverrides {
       client.addProxyCredentials(host, port, realm ?? '', credentials);
       return true;
     };
+    // Relay routing is limited to SoundCloud's explicit host allowlist, so
+    // artwork and API requests use it while unrelated traffic stays direct.
     return SoundCloudRelay.wrapClient(client);
   }
 

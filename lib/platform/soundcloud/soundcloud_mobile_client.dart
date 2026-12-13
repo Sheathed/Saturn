@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../../utils/json_isolate.dart';
 import '../../utils/logging.dart';
+import '../../utils/soundcloud_relay.dart';
 import 'soundcloud_client.dart';
 import 'soundcloud_mobile_auth.dart';
 import 'soundcloud_mobile_queries.dart';
@@ -17,7 +18,8 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
     http.Client? httpClient,
     http.Client? datadomeHttpClient,
   }) {
-    final transport = httpClient ?? http.Client();
+    final transport =
+        httpClient ?? SoundCloudRelay.wrapPackageClient(http.Client());
     return SoundCloudMobileClient._(
       transport,
       datadomeClient: datadomeHttpClient,
@@ -27,7 +29,8 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
   SoundCloudMobileClient._(
     this._transport, {
     http.Client? datadomeClient,
-  })  : _datadomeTransport = datadomeClient ?? http.Client(),
+  })  : _datadomeTransport = datadomeClient ??
+            SoundCloudRelay.wrapPackageClient(http.Client()),
         super(httpClient: _transport);
 
   final http.Client _transport;

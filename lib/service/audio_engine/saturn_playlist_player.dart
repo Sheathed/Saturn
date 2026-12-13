@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:rxdart/rxdart.dart';
+import 'package:logging/logging.dart';
 
 import '../saturn_audio_models.dart';
 import 'audio_engine_factory.dart';
 import 'saturn_audio_engine.dart';
+import '../../utils/logging.dart';
 
 /// Event emitted when playback state or position changes.
 class SaturnPlayerEvent {
@@ -186,7 +188,7 @@ class SaturnPlaylistPlayer {
             _resolveFreshSource(nextIdx).then((fresh) async {
               if (_disposed || gen != _loadGeneration) return;
               _loadingTrack = false;
-              await engine.setTrack(fresh, autoPlay: _desiredPlaying);
+              await _safeSetTrack(fresh, autoPlay: _desiredPlaying);
               if (_disposed || gen != _loadGeneration) return;
               unawaited(_syncNextDeck(expectedGeneration: gen));
             }),
@@ -223,7 +225,7 @@ class SaturnPlaylistPlayer {
             _resolveFreshSource(idx).then((fresh) async {
               if (_disposed || gen != _loadGeneration) return;
               _loadingTrack = false;
-              await engine.setTrack(
+              await _safeSetTrack(
                 fresh,
                 initialPosition: resumePos,
                 autoPlay: _desiredPlaying,
@@ -297,6 +299,45 @@ class SaturnPlaylistPlayer {
     return null;
   }
 
+  /// Loads a source, surfacing failures (including a source that could not be
+  /// resolved to a real stream) as player errors instead of leaving the UI
+  /// stuck "playing" with nothing loaded.
+  Future<void> _safeSetTrack(
+    SaturnAudioSource source, {
+    Duration initialPosition = Duration.zero,
+    bool autoPlay = false,
+  }) async {
+    if (source.uri.scheme == 'saturn-unresolved') {
+      _deckLoaded = false;
+      _loadingTrack = false;
+      _desiredPlaying = false;
+      appLogger.warning(
+        '[Playback] Refusing unresolved source for track '
+        '${source.tag.id} (${source.tag.extras?['platformId']})',
+      );
+      _errorController.add(
+        SaturnPlayerError('Could not resolve stream', index: _currentIndex),
+      );
+      return;
+    }
+    try {
+      await engine.setTrack(
+        source,
+        initialPosition: initialPosition,
+        autoPlay: autoPlay,
+      );
+    } catch (e) {
+      _deckLoaded = false;
+      _loadingTrack = false;
+      _desiredPlaying = false;
+      Logger.root.warning(
+        '[Playback] Failed to load track ${source.tag.id}: $e',
+        e,
+      );
+      _errorController.add(SaturnPlayerError('$e', index: _currentIndex));
+    }
+  }
+
   Future<SaturnAudioSource> _resolveFreshSource(int index) async {
     final existing = _sources[index];
     final resolver = sourceResolver;
@@ -309,7 +350,17 @@ class SaturnPlaylistPlayer {
           _sources[index] = fresh;
           return fresh;
         }
-      } catch (_) {}
+        appLogger.warning(
+          '[Playback] Source resolver returned no source for '
+          '${existing.tag.id} (${existing.tag.extras?['platformId']})',
+        );
+      } catch (error, stackTrace) {
+        Logger.root.warning(
+          '[Playback] Source resolver failed for ${existing.tag.id}: $error',
+          error,
+          stackTrace,
+        );
+      }
     }
     return existing;
   }
@@ -426,7 +477,7 @@ class SaturnPlaylistPlayer {
       final fresh = await _resolveFreshSource(clampedIdx);
       if (_disposed || gen != _loadGeneration) return;
       _loadingTrack = false;
-      await engine.setTrack(
+      await _safeSetTrack(
         fresh,
         initialPosition: initialPosition,
         autoPlay: _desiredPlaying,
@@ -503,7 +554,7 @@ class SaturnPlaylistPlayer {
           final fresh = await _resolveFreshSource(_currentIndex!);
           if (_disposed || gen != _loadGeneration) return;
           _loadingTrack = false;
-          await engine.setTrack(fresh, autoPlay: _desiredPlaying);
+          await _safeSetTrack(fresh, autoPlay: _desiredPlaying);
           if (_disposed || gen != _loadGeneration) return;
         }
       }
@@ -592,7 +643,7 @@ class SaturnPlaylistPlayer {
       final fresh = await _resolveFreshSource(_currentIndex!);
       if (_disposed || gen != _loadGeneration) return;
       _loadingTrack = false;
-      await engine.setTrack(
+      await _safeSetTrack(
         fresh,
         initialPosition: startPos,
         autoPlay: _desiredPlaying,
@@ -659,7 +710,7 @@ class SaturnPlaylistPlayer {
       final fresh = await _resolveFreshSource(index);
       if (_disposed || gen != _loadGeneration) return;
       _loadingTrack = false;
-      await engine.setTrack(
+      await _safeSetTrack(
         fresh,
         initialPosition: targetPos,
         autoPlay: _desiredPlaying,

@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'saturn_discord_presence_io.dart'
-    if (dart.library.js_interop) 'saturn_discord_presence_web.dart' as backend;
+    if (dart.library.js_interop) 'saturn_discord_presence_web.dart'
+    as backend;
 
 /// Saturn-owned Discord Rich Presence activity model (replaces `flutter_discord_rpc`).
 class RPCTimestamps {
@@ -64,7 +65,9 @@ enum DiscordActivityType { playing, streaming, listening, watching, competing }
 
 /// Controls what Discord shows in the member list after "Listening to ...":
 /// - [name] (`0`): "Listening to Saturn"
+// ignore: unintended_html_in_doc_comment
 /// - [state] (`1`): "Listening to <artist>"
+// ignore: unintended_html_in_doc_comment
 /// - [details] (`2`): "Listening to <song title>"
 enum DiscordStatusDisplayType { name, state, details }
 

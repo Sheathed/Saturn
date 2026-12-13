@@ -11,7 +11,6 @@ import '../saturn_audio_models.dart';
 import '../../utils/desktop_window_state.dart';
 import 'saturn_audio_core_ffi.dart';
 import 'saturn_audio_engine.dart';
-import '../../utils/soundcloud_relay.dart';
 
 /// `SaturnAudioEngine` backed by Saturn's native Rust `saturn_audio_core` library.
 ///
@@ -366,10 +365,13 @@ class RustAudioEngine implements SaturnAudioEngine {
     Duration initialPosition = Duration.zero,
     bool autoPlay = false,
   }) async {
-    source = SoundCloudRelay.wrapSource(source);
     _cancelPendingSeek();
     _duration = source.tag.duration;
     _position = initialPosition;
+    _bufferedPosition = initialPosition;
+    _lastEmittedPosition = initialPosition;
+    _lastEmittedBuffered = initialPosition;
+    _lastEmittedAt = DateTime.now();
     _processingState = AudioProcessingState.loading;
     _playing = autoPlay;
     if (autoPlay) _schedulePollTimer(const Duration(milliseconds: 100));
@@ -418,7 +420,6 @@ class RustAudioEngine implements SaturnAudioEngine {
 
   @override
   Future<bool> setNextTrack(SaturnAudioSource? source) async {
-    if (source != null) source = SoundCloudRelay.wrapSource(source);
     if (!isNativeAvailable) return true;
     if (source == null) {
       final res = _ffi!.setNextTrack(
@@ -497,6 +498,10 @@ class RustAudioEngine implements SaturnAudioEngine {
     _playing = false;
     _processingState = AudioProcessingState.idle;
     _position = Duration.zero;
+    _bufferedPosition = Duration.zero;
+    _lastEmittedPosition = Duration.zero;
+    _lastEmittedBuffered = Duration.zero;
+    _lastEmittedAt = DateTime.now();
     _updatePollCadence();
     if (isNativeAvailable) _ffi!.stop(_handle);
     _setIosAudioSessionActive(false);
@@ -513,7 +518,9 @@ class RustAudioEngine implements SaturnAudioEngine {
   Future<void> seek(Duration position) async {
     final clamped = position < Duration.zero ? Duration.zero : position;
     _position = clamped;
+    _bufferedPosition = clamped;
     _lastEmittedPosition = clamped;
+    _lastEmittedBuffered = clamped;
     _lastEmittedAt = DateTime.now();
     if (isNativeAvailable) {
       final now = DateTime.now();

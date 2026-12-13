@@ -21,6 +21,10 @@ import WebKit
   private var isPlayingState = false
   private var wasPlayingBeforeInterruption = false
   private var hiddenVolumeView: MPVolumeView?
+  private var volumeKeysChannel: FlutterMethodChannel?
+  private var captureVolumeKeys = false
+  private var lastObservedVolume: Float = AVAudioSession.sharedInstance().outputVolume
+  private var volumeObservation: NSKeyValueObservation?
 
   override func application(
     _ application: UIApplication,
@@ -38,6 +42,33 @@ import WebKit
           return
         }
         result(UIDevice.current.userInterfaceIdiom == .phone)
+      }
+
+      volumeKeysChannel = FlutterMethodChannel(
+        name: "s.s.saturn/volume_keys",
+        binaryMessenger: controller.binaryMessenger
+      )
+      volumeKeysChannel?.setMethodCallHandler { [weak self] call, result in
+        guard let self = self, call.method == "setCapture" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        let args = call.arguments as? [String: Any]
+        self.captureVolumeKeys = (args?["enabled"] as? Bool) ?? false
+        if self.captureVolumeKeys && self.volumeObservation == nil {
+          let session = AVAudioSession.sharedInstance()
+          try? session.setActive(true)
+          self.lastObservedVolume = session.outputVolume
+          self.volumeObservation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            guard let self = self, self.captureVolumeKeys, let v = change.newValue else { return }
+            let direction = v > self.lastObservedVolume ? "up" : "down"
+            self.lastObservedVolume = v
+            DispatchQueue.main.async {
+              self.volumeKeysChannel?.invokeMethod("onVolumeKey", arguments: ["direction": direction])
+            }
+          }
+        }
+        result(nil)
       }
 
       proxyChannel = FlutterMethodChannel(

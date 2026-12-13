@@ -316,11 +316,7 @@ class DeezerAPI {
     String trackId,
   ) async {
     const method = 'deezer.pageAlbum';
-    final params = {
-      'alb_id': albumId,
-      'header': true,
-      'lang': _deezerLanguage,
-    };
+    final params = {'alb_id': albumId, 'header': true, 'lang': _deezerLanguage};
     final response = await callGwApi(method, params: params);
     final results = response['results'];
     final album = results is Map ? results['DATA'] : null;
@@ -335,9 +331,7 @@ class DeezerAPI {
         }
       }
     }
-    final albumContributors = album is Map
-        ? album['ALB_CONTRIBUTORS']
-        : null;
+    final albumContributors = album is Map ? album['ALB_CONTRIBUTORS'] : null;
     final trackContributors = matchingSong?['SNG_CONTRIBUTORS'];
     return {
       'albumContributors': albumContributors,
@@ -1329,9 +1323,7 @@ query TrackFull($trackId: String!) {
       }
     }
     final isBlockedFree =
-        offerId == 0 &&
-        recCountry != 'FM' &&
-        !hasExceptionFavoriteTrack;
+        offerId == 0 && recCountry != 'FM' && !hasExceptionFavoriteTrack;
 
     Logger.root.info(
       'Deezer premium check: offerId=$offerId, offerName=$offerName, '

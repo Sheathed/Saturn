@@ -441,15 +441,64 @@ class PlayerBarState extends State<PlayerBar> {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      // Keep transport controls centered on wide bars. On
-                      // narrower bars nudge them left slightly to make room
-                      // for duration, quality, Connect, and volume.
-                      final compact = constraints.maxWidth < 1200;
+                      // At compact widths, keep the title group leading and
+                      // move all playback controls together to the trailing
+                      // edge. Wider bars retain the centered transport row.
+                      final compact = constraints.maxWidth < 1380;
+                      final compactControlsWidth = math.min(
+                        780.0,
+                        math.max(0.0, constraints.maxWidth - 220),
+                      );
+                      final transportButtons = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!transport) PrevNextButton(iconSize, prev: true),
+                          PlayPauseButton(iconSize),
+                          if (!transport) PrevNextButton(iconSize),
+                          _DesktopPlayerFavoriteButton(
+                            key: ValueKey(
+                              '${item.id}:${item.extras?['radioTrackId']}',
+                            ),
+                            item: item,
+                          ),
+                        ],
+                      );
+                      final metadata = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!transport) ...[
+                            PlaybackTickBuilder(
+                              audioHandler: audioHandler,
+                              interval: const Duration(milliseconds: 500),
+                              builder: (context) {
+                                final pos = _formatPosition(
+                                  audioHandler.syncedPosition,
+                                );
+                                final dur = audioHandler.effectiveDuration;
+                                final label = dur != null && dur > Duration.zero
+                                    ? '$pos / ${_formatPosition(dur)}'
+                                    : pos;
+                                return Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: foreground.withValues(alpha: 0.88),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(width: 16),
+                          ],
+                          const QualityInfoWidget(),
+                        ],
+                      );
                       return Row(
                         children: [
                           // Left: artwork + title/artist.
                           Expanded(
-                            flex: compact ? 10 : 1,
                             child: Row(
                               children: [
                                 ClipRRect(
@@ -496,83 +545,65 @@ class PlayerBarState extends State<PlayerBar> {
                               ],
                             ),
                           ),
-                          // Center on wide bars; flow left on compact bars.
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SizedBox(width: compact ? 0 : 40),
-                              if (!transport)
-                                PrevNextButton(iconSize, prev: true),
-                              PlayPauseButton(iconSize),
-                              if (!transport) PrevNextButton(iconSize),
-                              const SizedBox(width: 4),
-                              _DesktopPlayerFavoriteButton(
-                                key: ValueKey(
-                                  '${item.id}:${item.extras?['radioTrackId']}',
+                          if (compact)
+                            SizedBox(
+                              width: compactControlsWidth,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
                                 ),
-                                item: item,
+                                child: Row(
+                                  children: [
+                                    transportButtons,
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Center(
+                                        child: SingleChildScrollView(
+                                          scrollDirection: Axis.horizontal,
+                                          child: metadata,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const ConnectDevicesButton(),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: DesktopVolumeControl(
+                                        compact: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ],
-                          ),
-                          // Right: inset duration + quality centered between controls & volume, volume pinned to right edge
-                          Expanded(
-                            flex: compact ? 15 : 1,
-                            child: Row(
+                            )
+                          else ...[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Expanded(
-                                  child: Center(
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (!transport) ...[
-                                            PlaybackTickBuilder(
-                                              audioHandler: audioHandler,
-                                              interval: const Duration(
-                                                milliseconds: 500,
-                                              ),
-                                              builder: (context) {
-                                                final pos = _formatPosition(
-                                                  audioHandler.syncedPosition,
-                                                );
-                                                final dur = audioHandler
-                                                    .effectiveDuration;
-                                                final label =
-                                                    dur != null &&
-                                                        dur > Duration.zero
-                                                    ? '$pos / ${_formatPosition(dur)}'
-                                                    : pos;
-                                                return Text(
-                                                  label,
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    color: foreground
-                                                        .withValues(
-                                                          alpha: 0.88,
-                                                        ),
-                                                    fontFeatures: const [
-                                                      FontFeature.tabularFigures(),
-                                                    ],
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                            const SizedBox(width: 16),
-                                          ],
-                                          const QualityInfoWidget(),
-                                        ],
+                                const SizedBox(width: 40),
+                                transportButtons,
+                              ],
+                            ),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Center(
+                                      child: SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: metadata,
                                       ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                const ConnectDevicesButton(),
-                                const DesktopVolumeControl(),
-                              ],
+                                  const SizedBox(width: 16),
+                                  const ConnectDevicesButton(),
+                                  const SizedBox(width: 12),
+                                  const DesktopVolumeControl(),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       );
                     },
@@ -1149,7 +1180,9 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
 }
 
 class DesktopVolumeControl extends StatelessWidget {
-  const DesktopVolumeControl({super.key});
+  final bool compact;
+
+  const DesktopVolumeControl({super.key, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1176,51 +1209,59 @@ class DesktopVolumeControl extends StatelessWidget {
               }
             }
 
-            return SizedBox(
-              width: 230,
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: volume == 0 ? 'Unmute' : 'Mute',
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 28,
-                      height: 28,
-                    ),
-                    icon: Icon(
-                      volume == 0 ? Icons.volume_off : Icons.volume_up,
-                      size: 21,
-                    ),
-                    onPressed: () => setVol(volume == 0 ? 1 : 0),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 2,
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 5,
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final width = compact
+                    ? math.min(230.0, constraints.maxWidth)
+                    : 230.0;
+                return SizedBox(
+                  width: width,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: volume == 0 ? 'Unmute' : 'Mute',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 28,
+                          height: 28,
                         ),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 10,
+                        icon: Icon(
+                          volume == 0 ? Icons.volume_off : Icons.volume_up,
+                          size: 21,
+                        ),
+                        onPressed: () => setVol(volume == 0 ? 1 : 0),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 2,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
+                          ),
+                          child: Slider(value: volume, onChanged: setVol),
                         ),
                       ),
-                      child: Slider(value: volume, onChanged: setVol),
-                    ),
+                      if (!compact || width >= 140)
+                        SizedBox(
+                          width: 42,
+                          child: Text(
+                            '${(volume * 100).round()}%',
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  SizedBox(
-                    width: 42,
-                    child: Text(
-                      '${(volume * 100).round()}%',
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             );
           },
         );

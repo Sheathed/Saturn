@@ -277,7 +277,8 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     super.initState();
     _screenFocusNode.requestFocus();
     _loggedInPlatformsFuture = PlatformRegistry.instance.loggedInPlatforms;
-    _knownAuthenticationRevision = PlatformManager.instance.authenticationRevision;
+    _knownAuthenticationRevision =
+        PlatformManager.instance.authenticationRevision;
     PlatformManager.instance.addListener(_onPlatformChanged);
 
     // Listen to search focus changes
@@ -310,48 +311,56 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     // A normal active-platform switch does not change the logged-in list.
     // Refresh only when authentication state changed, so the switcher keeps
     // its stable items through the platform-scoped page rebuild.
-    final authenticationChanged = _knownAuthenticationRevision !=
+    final authenticationChanged =
+        _knownAuthenticationRevision !=
         PlatformManager.instance.authenticationRevision;
-    _knownAuthenticationRevision = PlatformManager.instance.authenticationRevision;
+    _knownAuthenticationRevision =
+        PlatformManager.instance.authenticationRevision;
     if (authenticationChanged) {
       _lastKnownLoggedInPlatforms = null;
       _knownLoggedInPlatforms = const [];
     }
-    if (authenticationChanged || PlatformManager.instance.loggedInCount !=
-        _knownLoggedInPlatforms.length) {
+    if (authenticationChanged ||
+        PlatformManager.instance.loggedInCount !=
+            _knownLoggedInPlatforms.length) {
       final refreshedPlatforms = PlatformRegistry.instance.loggedInPlatforms;
       _loggedInPlatformsFuture = refreshedPlatforms;
-      refreshedPlatforms.then((platforms) {
-        if (!mounted ||
-            !identical(_loggedInPlatformsFuture, refreshedPlatforms)) {
-          return;
-        }
-        _knownLoggedInPlatforms = platforms;
-        setState(() {});
-      }).catchError((Object error) {
-        appLogger.warning('Could not refresh logged-in platforms', error);
-      });
+      refreshedPlatforms
+          .then((platforms) {
+            if (!mounted ||
+                !identical(_loggedInPlatformsFuture, refreshedPlatforms)) {
+              return;
+            }
+            _knownLoggedInPlatforms = platforms;
+            setState(() {});
+          })
+          .catchError((Object error) {
+            appLogger.warning('Could not refresh logged-in platforms', error);
+          });
     } else {
       final activePlatform = PlatformManager.instance.active;
       if (!_knownLoggedInPlatforms.any(
         (platform) => platform.platformId == activePlatform.platformId,
       )) {
-        activePlatform.isLoggedIn().then((isLoggedIn) {
-          if (!mounted || !isLoggedIn) return;
-          if (_knownLoggedInPlatforms.any(
-            (platform) => platform.platformId == activePlatform.platformId,
-          )) {
-            return;
-          }
-          setState(() {
-            _knownLoggedInPlatforms = [
-              ..._knownLoggedInPlatforms,
-              activePlatform,
-            ];
-          });
-        }).catchError((Object error) {
-          appLogger.warning('Could not check active platform login', error);
-        });
+        activePlatform
+            .isLoggedIn()
+            .then((isLoggedIn) {
+              if (!mounted || !isLoggedIn) return;
+              if (_knownLoggedInPlatforms.any(
+                (platform) => platform.platformId == activePlatform.platformId,
+              )) {
+                return;
+              }
+              setState(() {
+                _knownLoggedInPlatforms = [
+                  ..._knownLoggedInPlatforms,
+                  activePlatform,
+                ];
+              });
+            })
+            .catchError((Object error) {
+              appLogger.warning('Could not check active platform login', error);
+            });
       }
     }
     if (mounted) setState(() {});
@@ -361,8 +370,11 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       final revision = _knownAuthenticationRevision;
       final tracks = (await platform.getFavoriteTrackIds()) ?? <String>[];
       final playlists = (await platform.getFavoritePlaylistIds()) ?? <String>[];
-      if (!mounted || revision != PlatformManager.instance.authenticationRevision ||
-          platform.platformId != PlatformManager.instance.activePlatformId) return;
+      if (!mounted ||
+          revision != PlatformManager.instance.authenticationRevision ||
+          platform.platformId != PlatformManager.instance.activePlatformId) {
+        return;
+      }
       cache.activeLibraryTracks = tracks;
       cache.activeLibraryPlaylists = playlists;
       await cache.save();

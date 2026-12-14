@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,14 +11,11 @@ import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../utils/app_webview_proxy.dart';
 
-/// Uses Genius' browser cookie jar to solve Cloudflare checks and supplies its
-/// clearance cookies to Genius HTTP requests. The WebView owns cookie expiry.
+/// Loads Genius' public pages in a WebView and handles Cloudflare checks there.
 class GeniusCloudflare {
   GeniusCloudflare._();
 
   static Future<void> _pending = Future<void>.value();
-  static Future<bool>? _solveInFlight;
-  static String? _userAgent;
 
   static Future<T> _serialize<T>(Future<T> Function() action) {
     final result = _pending.then((_) => action());
@@ -25,53 +23,42 @@ class GeniusCloudflare {
     return result;
   }
 
-  static Future<Map<String, String>> requestHeaders(Uri uri) async {
-    if (uri.host != 'genius.com' && !uri.host.endsWith('.genius.com')) {
-      return const {};
-    }
-    final cookies = await _readCloudflareCookies();
-    if (!cookies.containsKey('cf_clearance')) return const {};
-    final headers = <String, String>{
-      'Cookie': cookies.entries
-          .map((entry) => '${entry.key}=${entry.value}')
-          .join('; '),
-    };
-    final userAgent = _userAgent;
-    if (userAgent != null && userAgent.isNotEmpty) {
-      headers['User-Agent'] = userAgent;
-    }
-    return headers;
+  /// Returns markup after Genius' public page has rendered in a WebView.
+  /// This intentionally uses website pages rather than Genius' private API.
+  static Future<String?> renderedPage(Uri uri) async {
+    if (!_isGeniusUri(uri) || kIsWeb) return null;
+    return _serialize(() => _renderedPage(uri));
   }
 
-  /// Tries a background browser challenge first, then asks the user to finish
-  /// it in the app if the offscreen WebView cannot obtain clearance.
-  static Future<bool> solve(Uri challengeUri) {
-    final existing = _solveInFlight;
-    if (existing != null) return existing;
-    final solving = _serialize(() async {
-      if (!_isGeniusUri(challengeUri) || kIsWeb) return false;
-      try {
-        if (await _solveOffscreen(challengeUri)) return true;
-      } catch (_) {
-        // Some Cloudflare checks require a visible browser interaction.
-      }
-      return _solveVisible(challengeUri);
-    });
-    _solveInFlight = solving;
-    return solving.whenComplete(() {
-      if (identical(_solveInFlight, solving)) _solveInFlight = null;
-    });
-  }
-
-  static Future<bool> _solveOffscreen(Uri uri) async {
+  static Future<String?> _renderedPage(Uri uri) async {
     OffscreenWebViewSession? session;
     try {
       session = await OffscreenWebViewSession.create();
       final controller = session.controller;
       await _configure(controller);
-      _userAgent = await controller.getUserAgent();
       await controller.loadRequest(uri);
-      return await _waitForClearance(controller);
+
+      String? markup;
+      for (var attempt = 0; attempt < 15; attempt++) {
+        final challenge = await _pageShowsChallenge(controller);
+        if (!challenge) {
+          markup = await _renderedMarkup(controller);
+          if (await _hasPageContent(controller, uri) ||
+              (attempt == 14 && markup != null)) {
+            break;
+          }
+        } else if (attempt == 5) {
+          await session!.close();
+          session = null;
+          if (!await _solveVisible(uri)) return null;
+          return await _renderedPage(uri);
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      return markup;
+    } catch (error) {
+      debugPrint('[GeniusCloudflare] Browser page load failed: $error');
+      return null;
     } finally {
       try {
         await session?.close().timeout(const Duration(seconds: 5));
@@ -79,12 +66,47 @@ class GeniusCloudflare {
     }
   }
 
-  static Future<bool> _waitForClearance(WebViewController controller) async {
-    for (var attempt = 0; attempt < 25; attempt++) {
-      if (await _pageIsClear(controller)) return true;
-      await Future<void>.delayed(const Duration(seconds: 1));
+  static Future<String?> _renderedMarkup(WebViewController controller) async {
+    try {
+      final value = await controller.runJavaScriptReturningResult(
+        'document.documentElement ? document.documentElement.outerHTML : ""',
+      );
+      return value is String ? value : value.toString();
+    } catch (_) {
+      return null;
     }
-    return false;
+  }
+
+  static Future<bool> _hasPageContent(
+    WebViewController controller,
+    Uri uri,
+  ) async {
+    final selector = uri.path == '/search'
+        ? 'a[href*="-lyrics"]'
+        : '[data-lyrics-container="true"]';
+    try {
+      final result = await controller.runJavaScriptReturningResult(
+        'document.querySelector(${jsonEncode(selector)}) !== null',
+      );
+      return result == true || result.toString().trim() == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> _pageShowsChallenge(WebViewController controller) async {
+    try {
+      final result = await controller.runJavaScriptReturningResult(
+        'Boolean(document.body && '
+        '(/just a moment|checking your browser|verify you are human|'
+        'cloudflare ray id|challenge-platform/i.test(document.body.innerText) || '
+        'document.querySelector("#challenge-form, .cf-challenge") !== null))',
+      );
+      return result == true ||
+          result.toString().trim().replaceAll('"', '') == 'true';
+    } catch (_) {
+      return true;
+    }
   }
 
   static Future<bool> _solveVisible(Uri uri) async {
@@ -94,7 +116,6 @@ class GeniusCloudflare {
     final controller = WebViewController();
     try {
       await _configure(controller);
-      _userAgent ??= await controller.getUserAgent();
       await controller.loadRequest(uri);
     } catch (_) {
       return false;
@@ -178,18 +199,7 @@ class GeniusCloudflare {
   static Future<bool> _pageIsClear(WebViewController controller) async {
     final cookies = await _readCloudflareCookies();
     if (!cookies.containsKey('cf_clearance')) return false;
-    try {
-      final challengeVisible = await controller.runJavaScriptReturningResult(
-        'Boolean(document.body && '
-        '(/just a moment|checking your browser|verify you are human|'
-        'cloudflare ray id|challenge-platform/i.test(document.body.innerText) || '
-        'document.querySelector("#challenge-form, .cf-challenge") !== null))',
-      );
-      final result = challengeVisible.toString().trim().replaceAll('"', '');
-      return challengeVisible != true && result != 'true';
-    } catch (_) {
-      return false;
-    }
+    return !await _pageShowsChallenge(controller);
   }
 
   static Future<Map<String, String>> _readCloudflareCookies() async {

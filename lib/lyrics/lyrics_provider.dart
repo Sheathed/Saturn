@@ -29,6 +29,13 @@ abstract class LyricsProvider {
       ),
     ];
   }
+
+  /// Loads the lyrics for a selected search result when the provider defers
+  /// fetching until the user chooses a candidate.
+  Future<Lyrics> loadLyricsCandidate(
+    Track track,
+    LyricsCandidate candidate,
+  ) async => candidate.lyrics;
 }
 
 class LyricsCandidate {

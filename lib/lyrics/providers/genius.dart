@@ -1,10 +1,8 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:http/http.dart' as http;
+
 import '../../api/definitions.dart';
-import '../../translations.i18n.dart';
 import '../lyrics_provider.dart';
 import 'genius_cloudflare.dart';
 
@@ -34,7 +32,6 @@ String _normalizeLyrics(String lyrics) {
       .split('\n')
       .map((line) => line.replaceAll(RegExp(r'[\t ]+'), ' ').trim())
       .toList();
-
   final normalized = <String>[];
   var previousWasBlank = false;
   for (final line in lines) {
@@ -55,143 +52,182 @@ class GeniusLyricsProvider extends LyricsProvider {
 
   @override
   Future<Lyrics> getLyrics(Track track, {String? searchTerms}) async {
-    final title = track.title ?? '';
-    final artistStr = track.artistString ?? '';
+    final candidates = await getLyricsCandidates(
+      track,
+      searchTerms: searchTerms,
+    );
+    if (candidates.isEmpty) {
+      return Lyrics(errorMessage: 'No Genius matches found');
+    }
+    return loadLyricsCandidate(track, candidates.first);
+  }
 
+  @override
+  Future<List<LyricsCandidate>> getLyricsCandidates(
+    Track track, {
+    String? searchTerms,
+  }) async {
+    final title = (track.title ?? '').trim();
+    final artist = (track.artistString ?? '').trim();
     final query = searchTerms?.trim().isNotEmpty == true
         ? searchTerms!.trim()
-        : '$title $artistStr'.trim();
-    if (query.isEmpty) {
-      return Lyrics(errorMessage: 'Empty query');
-    }
+        : '$title $artist'.trim();
+    if (query.isEmpty) return const [];
 
-    final searchUri = Uri.parse(
-      'https://genius.com/api/search/multi?per_page=5&q=${Uri.encodeComponent(query)}',
-    );
     try {
-      final searchResponse = await _getWithChallengeRecovery(searchUri);
+      final searchUri = Uri.https('genius.com', '/search', {'q': query});
+      final markup = await GeniusCloudflare.renderedPage(searchUri);
+      if (markup == null || markup.isEmpty) return const [];
+      return _parseSearchResults(markup, track).take(8).toList();
+    } catch (error) {
+      debugPrint('[GeniusProvider] Search failed: $error');
+      return const [];
+    }
+  }
 
-      if (searchResponse.statusCode != 200) {
-        if (_isCloudflareChallenge(searchResponse)) {
-          return Lyrics(
-            errorMessage:
-                'Genius Cloudflare verification could not be completed.'.i18n,
-          );
-        }
-        return Lyrics(
-          errorMessage: 'Genius search failed: ${searchResponse.statusCode}',
-        );
+  @override
+  Future<Lyrics> loadLyricsCandidate(
+    Track track,
+    LyricsCandidate candidate,
+  ) async {
+    final uri = Uri.tryParse(candidate.id);
+    if (uri == null || !_isGeniusUri(uri)) {
+      return Lyrics(errorMessage: 'Genius returned an invalid song link');
+    }
+    try {
+      final markup = await GeniusCloudflare.renderedPage(uri);
+      if (markup == null || markup.isEmpty) {
+        return Lyrics(errorMessage: 'Could not load the Genius song page');
+      }
+      return _parseLyrics(markup);
+    } catch (error) {
+      debugPrint('[GeniusProvider] Lyrics load failed: $error');
+      return Lyrics(errorMessage: 'Error fetching Genius lyrics: $error');
+    }
+  }
+
+  List<LyricsCandidate> _parseSearchResults(String markup, Track track) {
+    final document = html_parser.parse(markup);
+    final expectedTitle = _normalizeMatchText(track.title ?? '');
+    final expectedTitleWords = expectedTitle
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .toSet();
+    final results = <LyricsCandidate>[];
+    final seen = <String>{};
+
+    for (final anchor in document.querySelectorAll('a[href]')) {
+      final href = anchor.attributes['href'];
+      if (href == null) continue;
+      final parsed = Uri.tryParse(href);
+      if (parsed == null) continue;
+      final uri = parsed.hasScheme
+          ? parsed
+          : Uri.https('genius.com', parsed.path);
+      if (!_isGeniusUri(uri) ||
+          !uri.path.toLowerCase().endsWith('-lyrics') ||
+          !seen.add(uri.toString())) {
+        continue;
       }
 
-      final data = jsonDecode(searchResponse.body);
-      final sections = data['response']['sections'] as List<dynamic>?;
-      if (sections == null) return Lyrics(errorMessage: 'No results');
-
-      final songSection = sections.firstWhere(
-        (s) => s['type'] == 'song',
-        orElse: () => null,
-      );
-
-      if (songSection == null || songSection['hits'].isEmpty) {
-        return Lyrics(errorMessage: 'No song match found');
-      }
-
-      final hit = songSection['hits'][0]['result'];
-      final String url = hit['url'];
-
-      final lyricsUri = Uri.parse(url);
-      if (!_isGeniusUri(lyricsUri)) {
-        return Lyrics(
-          errorMessage: 'Genius returned an invalid lyrics URL'.i18n,
-        );
-      }
-      final lyricsResponse = await _getWithChallengeRecovery(lyricsUri);
-
-      if (lyricsResponse.statusCode != 200) {
-        if (_isCloudflareChallenge(lyricsResponse)) {
-          return Lyrics(
-            errorMessage:
-                'Genius Cloudflare verification could not be completed.'.i18n,
-          );
-        }
-        return Lyrics(errorMessage: 'Failed to fetch lyrics page');
-      }
-
-      final document = html_parser.parse(lyricsResponse.body);
-      final containers = document.querySelectorAll(
-        '[data-lyrics-container="true"]',
-      );
-      if (containers.isEmpty) {
-        return Lyrics(errorMessage: 'Could not parse lyrics from page');
-      }
-
-      // Genius nests block elements inside each lyrics container. Regex that
-      // stops at the first closing div truncates the rest of the song. Parse
-      // the DOM so nested verse/line wrappers are traversed in full.
-      var finalLyrics = _normalizeLyrics(
-        containers.map(_lyricsNodeText).join('\n\n'),
-      );
-
-      // Clean up common Genius fluff at the top (e.g. "71 ContributorsTranslations...")
-      finalLyrics = finalLyrics.replaceFirst(
-        RegExp(r'^\d*\s*Contributors?[^\n]*\n*'),
-        '',
-      );
-
-      // Some Genius pages start with "Song Name Lyrics"
-      finalLyrics = finalLyrics.replaceFirst(RegExp(r'^[^\n]*?Lyrics\n+'), '');
-
-      // Clean up "Embed" at the very end
-      finalLyrics = finalLyrics
-          .replaceFirst(RegExp(r'\d*\s*Embed$'), '')
+      final slug = uri.pathSegments.isEmpty
+          ? ''
+          : uri.pathSegments.last.replaceFirst(
+              RegExp(r'-lyrics$', caseSensitive: false),
+              '',
+            );
+      final title = anchor.text
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .replaceFirst(RegExp(r'\s+Lyrics$', caseSensitive: false), '')
           .trim();
+      final contextText = _resultContext(anchor);
+      final searchable = _normalizeMatchText('$slug $title $contextText');
 
-      if (finalLyrics.isEmpty) {
-        return Lyrics(errorMessage: 'Parsed lyrics were empty');
+      // Genius may include unrelated recommendations beside the query results.
+      // Keep results related to the requested song so a trending link cannot
+      // silently become the lyrics for the current track.
+      if (expectedTitleWords.isNotEmpty &&
+          !expectedTitleWords.any(searchable.split(' ').contains)) {
+        continue;
       }
 
-      return Lyrics(
-        syncedLyrics: null, // Genius rarely has synced lyrics via web scraper
-        unsyncedLyrics: finalLyrics,
+      final displayTitle = title.isEmpty ? _humanizeSlug(slug) : title;
+      final displayArtist = _artistFromContext(contextText, displayTitle);
+      results.add(
+        LyricsCandidate(
+          id: uri.toString(),
+          providerId: id,
+          title: displayTitle,
+          artist: displayArtist.isEmpty
+              ? (track.artistString ?? '')
+              : displayArtist,
+          album: null,
+          duration: null,
+          lyrics: Lyrics(id: uri.toString()),
+        ),
       );
-    } catch (e) {
-      debugPrint('[GeniusProvider] Error: $e');
-      return Lyrics(errorMessage: 'Error fetching Genius lyrics: $e');
     }
+    return results;
   }
 
-  Future<http.Response> _getWithChallengeRecovery(Uri uri) async {
-    Future<http.Response> request() async {
-      final headers = await GeniusCloudflare.requestHeaders(uri);
-      return http
-          .get(uri, headers: headers)
-          .timeout(const Duration(seconds: 20));
+  Lyrics _parseLyrics(String markup) {
+    final document = html_parser.parse(markup);
+    final containers = document.querySelectorAll(
+      '[data-lyrics-container="true"]',
+    );
+    if (containers.isEmpty) {
+      return Lyrics(errorMessage: 'Could not parse lyrics from Genius');
     }
 
-    var response = await request();
-    if (!_isCloudflareChallenge(response)) return response;
-    if (!await GeniusCloudflare.solve(uri)) return response;
-    response = await request();
-    return response;
+    var text = _normalizeLyrics(containers.map(_lyricsNodeText).join('\n\n'));
+    text = text
+        .replaceFirst(RegExp(r'^\d*\s*Contributors?[^\n]*\n*'), '')
+        .replaceFirst(RegExp(r'^[^\n]*?Lyrics\n+'), '')
+        .replaceFirst(RegExp(r'\d*\s*Embed$'), '')
+        .trim();
+    if (text.isEmpty) {
+      return Lyrics(errorMessage: 'Parsed Genius lyrics were empty');
+    }
+    return Lyrics(syncedLyrics: null, unsyncedLyrics: text);
   }
 
-  bool _isCloudflareChallenge(http.Response response) {
-    final headers = {
-      for (final entry in response.headers.entries)
-        entry.key.toLowerCase(): entry.value.toLowerCase(),
-    };
-    final body = response.body.toLowerCase();
-    final explicitChallenge =
-        headers['cf-mitigated'] == 'challenge' ||
-        body.contains('challenge-platform') ||
-        body.contains('cf-chl-') ||
-        body.contains('just a moment...') ||
-        body.contains('checking your browser') ||
-        body.contains('verify you are human');
-    return explicitChallenge ||
-        ((response.statusCode == 403 || response.statusCode == 503) &&
-            headers.containsKey('cf-ray'));
+  String _artistFromContext(String context, String title) {
+    var artist = context;
+    if (title.isNotEmpty) {
+      artist = artist.replaceFirst(title, '');
+    }
+    artist = artist
+        .replaceAll(RegExp(r'\bLyrics\b', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'^[-–—|• ]+'), '')
+        .trim();
+    return artist;
   }
+
+  String _resultContext(dom.Element anchor) {
+    dom.Node? node = anchor.parent;
+    var best = '';
+    for (var depth = 0; depth < 4 && node != null; depth++) {
+      final text = (node is dom.Element ? node.text : '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (text.isNotEmpty && text.length <= 240 && text.length > best.length) {
+        best = text;
+      }
+      if (text.length > 240) break;
+      node = node.parent;
+    }
+    return best;
+  }
+
+  String _humanizeSlug(String slug) =>
+      slug.replaceAll('-', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  String _normalizeMatchText(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'\([^)]*\)|\[[^]]*\]'), ' ')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ');
 
   bool _isGeniusUri(Uri uri) =>
       uri.scheme == 'https' &&

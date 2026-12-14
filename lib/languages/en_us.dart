@@ -688,6 +688,7 @@ const language_en_US = {
     'Local & offline playlists': 'Local & offline playlists',
     'Log cleared': 'Log cleared',
     'Loudness Normalization': 'Loudness Normalization',
+    'Volume adjustment': 'Volume adjustment',
     'Lyrics translations': 'Lyrics translations',
     'Lyrics versions': 'Lyrics versions',
     'Made for You': 'Made for You',

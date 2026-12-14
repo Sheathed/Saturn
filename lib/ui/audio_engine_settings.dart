@@ -168,7 +168,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
               secondary: const Icon(Icons.graphic_eq),
               title: Text('Loudness Normalization'.i18n),
               subtitle: Text(
-                '${'Target'.i18n} ${_targetLufs.toStringAsFixed(0)} LUFS ${'across platforms'.i18n}',
+                '${'Volume adjustment'.i18n} ${_normalizationAdjustmentLabel}',
               ),
               value: _normEnabled,
               onChanged: (v) {
@@ -178,13 +178,13 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             ),
             if (_normEnabled)
               Slider(
-                min: -18,
-                max: -11,
-                divisions: 7,
-                label: '${_targetLufs.toStringAsFixed(0)} LUFS',
-                value: _targetLufs.clamp(-18.0, -11.0),
+                min: -6,
+                max: 6,
+                divisions: 12,
+                label: _normalizationAdjustmentLabel,
+                value: (_targetLufs + 14.0).clamp(-6.0, 6.0),
                 onChanged: (v) {
-                  setState(() => _targetLufs = v);
+                  setState(() => _targetLufs = v - 14.0);
                   _applyAndSave();
                 },
               ),
@@ -392,5 +392,11 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
       );
     }
     return SafeArea(child: body);
+  }
+
+  String get _normalizationAdjustmentLabel {
+    final adjustment = _targetLufs + 14.0;
+    final sign = adjustment > 0 ? '+' : '';
+    return '$sign${adjustment.toStringAsFixed(0)} dB';
   }
 }

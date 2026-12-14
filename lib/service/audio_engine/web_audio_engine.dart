@@ -284,8 +284,9 @@ class WebAudioEngine implements SaturnAudioEngine {
 
   void _applyMasterGain() {
     double normLinear = 1.0;
-    if (_normEnabled && _activeLoudnessDb != null) {
-      final deltaDb = (_normTargetLufs - _activeLoudnessDb!).clamp(-12.0, 12.0);
+    if (_normEnabled) {
+      final trackLoudnessDb = _activeLoudnessDb ?? -14.0;
+      final deltaDb = (_normTargetLufs - trackLoudnessDb).clamp(-12.0, 12.0);
       normLinear = math.pow(10.0, deltaDb / 20.0).toDouble();
     }
     final effective = (_volume * normLinear).clamp(0.0, 2.0);

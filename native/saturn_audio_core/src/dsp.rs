@@ -187,7 +187,8 @@ impl TenBandEqualizer {
 /// Never rides volume up and down dynamically during a song: applies ONE constant
 /// gain per track derived from platform loudness metadata (`loudnessDb` / `gain` /
 /// `inputI`) or embedded ReplayGain / R128 tags. Tracks without loudness metadata
-/// play cleanly at unity gain (0 dB).
+/// use -14 LUFS as a reference, so the user adjustment applies without
+/// estimating or riding gain from live audio.
 pub struct LoudnessNormalizer {
     pub enabled: bool,
     pub target_lufs: f32,
@@ -218,7 +219,7 @@ impl LoudnessNormalizer {
     }
 
     /// Compute constant linear gain from per-track loudness metadata (`track_loudness_db`).
-    /// - If `None`, returns unity gain (`1.0`) — zero dynamic pumping.
+    /// - If `None`, applies only the user's target offset relative to -14 LUFS.
     /// - If `<= -5.0`, treated as absolute integrated loudness in LUFS (e.g. `-11.2 LUFS` or ReplayGain-derived LUFS).
     /// - If `> -5.0`, treated as YouTube-style offset relative to `-14.0 LUFS` (e.g. `+3.2 dB` louder than -14).
     #[inline]
@@ -226,12 +227,9 @@ impl LoudnessNormalizer {
         if !self.enabled {
             return 1.0;
         }
-        let Some(track_db) = track_loudness_db else {
-            return 1.0;
-        };
-        if !track_db.is_finite() {
-            return 1.0;
-        }
+        let track_db = track_loudness_db
+            .filter(|value| value.is_finite())
+            .unwrap_or(-14.0);
         let diff_db = if track_db <= -5.0 {
             self.target_lufs - track_db
         } else {

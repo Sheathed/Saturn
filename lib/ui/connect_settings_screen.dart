@@ -33,6 +33,7 @@ class _SaturnConnectSettingsScreenState
 
   String? _pendingCode;
   Timer? _pollTimer;
+  bool _pollInProgress = false;
 
   @override
   void initState() {
@@ -93,6 +94,7 @@ class _SaturnConnectSettingsScreenState
 
   Future<void> _handleStartCodePairing() async {
     _pollTimer?.cancel();
+    _pollTimer = null;
     setState(() {
       _busy = true;
       _error = null;
@@ -114,39 +116,59 @@ class _SaturnConnectSettingsScreenState
       });
 
       _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
+        if (_pollInProgress) return;
         final code = _pendingCode;
         if (code == null || !mounted) {
           timer.cancel();
           return;
         }
+        _pollInProgress = true;
         try {
           final status = await _connect.pollDevicePairing(
             serverUrl: serverUrl,
             code: code,
             deviceName: deviceName,
           );
-          if (!mounted) return;
+          if (!mounted ||
+              _pendingCode != code ||
+              !identical(_pollTimer, timer)) {
+            return;
+          }
           if (status == 'approved') {
             timer.cancel();
+            _pollTimer = null;
             setState(() {
               _pendingCode = null;
+              _error = null;
               _statusMessage = 'Device paired successfully!';
             });
           } else if (status == 'expired') {
             timer.cancel();
+            _pollTimer = null;
             setState(() {
               _pendingCode = null;
+              _statusMessage = null;
               _error = 'Pairing code expired. Generate a new code to try again.';
             });
           }
         } on SaturnConnectServerException catch (error) {
+          if (!mounted ||
+              _pendingCode != code ||
+              !identical(_pollTimer, timer)) {
+            return;
+          }
           timer.cancel();
-          if (!mounted) return;
+          _pollTimer = null;
           setState(() {
             _pendingCode = null;
+            _statusMessage = null;
             _error = error.message;
           });
-        } catch (_) {}
+        } catch (_) {
+          // Keep polling after transient network failures.
+        } finally {
+          _pollInProgress = false;
+        }
       });
     } catch (e) {
       if (mounted) {

@@ -4,7 +4,9 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import '../../api/definitions.dart';
+import '../../translations.i18n.dart';
 import '../lyrics_provider.dart';
+import 'genius_cloudflare.dart';
 
 const _lyricsBlockElements = {'div', 'p', 'li', 'section', 'h1', 'h2', 'h3'};
 
@@ -66,18 +68,16 @@ class GeniusLyricsProvider extends LyricsProvider {
     final searchUri = Uri.parse(
       'https://genius.com/api/search/multi?per_page=5&q=${Uri.encodeComponent(query)}',
     );
-    debugPrint('[GeniusProvider] Searching: $searchUri');
-
     try {
-      final searchResponse = await http.get(searchUri);
-      debugPrint(
-        '[GeniusProvider] Search Response Code: ${searchResponse.statusCode}',
-      );
-      debugPrint(
-        '[GeniusProvider] Search Response Body: ${searchResponse.body}',
-      );
+      final searchResponse = await _getWithChallengeRecovery(searchUri);
 
       if (searchResponse.statusCode != 200) {
+        if (_isCloudflareChallenge(searchResponse)) {
+          return Lyrics(
+            errorMessage:
+                'Genius Cloudflare verification could not be completed.'.i18n,
+          );
+        }
         return Lyrics(
           errorMessage: 'Genius search failed: ${searchResponse.statusCode}',
         );
@@ -99,10 +99,21 @@ class GeniusLyricsProvider extends LyricsProvider {
       final hit = songSection['hits'][0]['result'];
       final String url = hit['url'];
 
-      debugPrint('[GeniusProvider] Fetching lyrics from: $url');
-      final lyricsResponse = await http.get(Uri.parse(url));
+      final lyricsUri = Uri.parse(url);
+      if (!_isGeniusUri(lyricsUri)) {
+        return Lyrics(
+          errorMessage: 'Genius returned an invalid lyrics URL'.i18n,
+        );
+      }
+      final lyricsResponse = await _getWithChallengeRecovery(lyricsUri);
 
       if (lyricsResponse.statusCode != 200) {
+        if (_isCloudflareChallenge(lyricsResponse)) {
+          return Lyrics(
+            errorMessage:
+                'Genius Cloudflare verification could not be completed.'.i18n,
+          );
+        }
         return Lyrics(errorMessage: 'Failed to fetch lyrics page');
       }
 
@@ -148,4 +159,41 @@ class GeniusLyricsProvider extends LyricsProvider {
       return Lyrics(errorMessage: 'Error fetching Genius lyrics: $e');
     }
   }
+
+  Future<http.Response> _getWithChallengeRecovery(Uri uri) async {
+    Future<http.Response> request() async {
+      final headers = await GeniusCloudflare.requestHeaders(uri);
+      return http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 20));
+    }
+
+    var response = await request();
+    if (!_isCloudflareChallenge(response)) return response;
+    if (!await GeniusCloudflare.solve(uri)) return response;
+    response = await request();
+    return response;
+  }
+
+  bool _isCloudflareChallenge(http.Response response) {
+    final headers = {
+      for (final entry in response.headers.entries)
+        entry.key.toLowerCase(): entry.value.toLowerCase(),
+    };
+    final body = response.body.toLowerCase();
+    final explicitChallenge =
+        headers['cf-mitigated'] == 'challenge' ||
+        body.contains('challenge-platform') ||
+        body.contains('cf-chl-') ||
+        body.contains('just a moment...') ||
+        body.contains('checking your browser') ||
+        body.contains('verify you are human');
+    return explicitChallenge ||
+        ((response.statusCode == 403 || response.statusCode == 503) &&
+            headers.containsKey('cf-ray'));
+  }
+
+  bool _isGeniusUri(Uri uri) =>
+      uri.scheme == 'https' &&
+      (uri.host == 'genius.com' || uri.host.endsWith('.genius.com'));
 }

@@ -330,6 +330,16 @@ const language_en_US = {
     'BPM': 'BPM',
     'ReplayGain track gain': 'ReplayGain track gain',
     'Genre': 'Genre',
+    'Genius Cloudflare verification': 'Genius Cloudflare verification',
+    'Genius Cloudflare verification could not be completed.':
+        'Genius Cloudflare verification could not be completed.',
+    'Genius returned an invalid lyrics URL':
+        'Genius returned an invalid lyrics URL',
+    'Complete the Cloudflare check in this window, then tap Continue.':
+        'Complete the Cloudflare check in this window, then tap Continue.',
+    'Checking verification…': 'Checking verification…',
+    'Verification is still in progress. Finish it, then try again.':
+        'Verification is still in progress. Finish it, then try again.',
     'Contributors': 'Contributors',
     'Album art': 'Album art',
 

@@ -45,7 +45,15 @@ mkdir -p "$(dirname "$sdk_path")"
 tmp_path="$(mktemp "${sdk_path}.XXXXXX")"
 trap 'rm -f "$tmp_path"' EXIT
 
-curl_args=(--fail --silent --show-error --location --retry 3 --max-time 300)
+curl_args=(
+  --fail
+  --silent
+  --show-error
+  --location
+  --retry 3
+  --max-time 300
+  --header "Accept: application/octet-stream"
+)
 if [[ -n "${DISCORD_SOCIAL_SDK_TOKEN:-}" ]]; then
   curl_args+=(--header "Authorization: Bearer ${DISCORD_SOCIAL_SDK_TOKEN}")
 fi

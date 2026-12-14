@@ -759,6 +759,26 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    final currentDeviceId = settings.connectDeviceId;
+    final currentServerUrl = settings.connectServerUrl;
+    if (isSignedIn &&
+        currentDeviceId != null &&
+        currentDeviceId.isNotEmpty &&
+        currentServerUrl != null &&
+        currentServerUrl.isNotEmpty) {
+      try {
+        final base = _normalizeBaseUrl(currentServerUrl);
+        await http.delete(
+          Uri.parse(
+            '$base/api/devices/${Uri.encodeComponent(currentDeviceId)}',
+          ),
+          headers: _authHeaders(),
+        );
+      } catch (error) {
+        _log.fine('Could not remove this device during sign-out: $error');
+      }
+    }
+
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _clockSyncTimer?.cancel();

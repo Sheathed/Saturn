@@ -406,17 +406,24 @@ class _LyricsScreenState extends State<LyricsScreen>
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, ''),
-            child: Text('Reset to default'.i18n),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel'.i18n),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, textController.text),
-            child: Text('Save'.i18n),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, ''),
+                child: Text('Reset to default'.i18n),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text('Cancel'.i18n),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, textController.text),
+                child: Text('Save'.i18n),
+              ),
+            ],
           ),
         ],
       ),

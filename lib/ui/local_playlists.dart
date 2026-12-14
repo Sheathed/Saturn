@@ -151,9 +151,16 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
             title: Text('Imported'.i18n),
             content: Text('Playlist "${imported.title}" imported successfully'),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text('OK'.i18n),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('OK'.i18n),
+                  ),
+                ],
               ),
             ],
           ),
@@ -168,9 +175,16 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
             title: Text('Error'.i18n),
             content: Text('Failed to import playlist: $e'),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text('OK'.i18n),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('OK'.i18n),
+                  ),
+                ],
               ),
             ],
           ),
@@ -479,21 +493,28 @@ class CreateLocalPlaylistDialogState extends State<CreateLocalPlaylistDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('Cancel'.i18n),
-        ),
-        TextButton(
-          onPressed: () {
-            widget.onSave(
-              titleController.text,
-              descriptionController.text.isEmpty
-                  ? null
-                  : descriptionController.text,
-            );
-            Navigator.pop(context);
-          },
-          child: Text('Save'.i18n),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('Cancel'.i18n),
+            ),
+            TextButton(
+              onPressed: () {
+                widget.onSave(
+                  titleController.text,
+                  descriptionController.text.isEmpty
+                      ? null
+                      : descriptionController.text,
+                );
+                Navigator.pop(context);
+              },
+              child: Text('Save'.i18n),
+            ),
+          ],
         ),
       ],
     );

@@ -506,41 +506,48 @@ class DownloadTile extends StatelessWidget {
               'Are you sure you want to delete this download?'.i18n,
             ),
             actions: [
-              TextButton(
-                style: ButtonStyle(
-                  overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                    Set<WidgetState> states,
-                  ) {
-                    if (states.contains(WidgetState.pressed)) {
-                      return Theme.of(
-                        context,
-                      ).primaryColor.withValues(alpha: 0.3);
-                    }
-                    return null;
-                  }),
-                ),
-                child: Text('Cancel'.i18n),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              TextButton(
-                style: ButtonStyle(
-                  overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                    Set<WidgetState> states,
-                  ) {
-                    if (states.contains(WidgetState.pressed)) {
-                      return Theme.of(
-                        context,
-                      ).primaryColor.withValues(alpha: 0.3);
-                    }
-                    return null;
-                  }),
-                ),
-                child: Text('Delete'.i18n),
-                onPressed: () async {
-                  await downloadManager.removeDownload(download.id!);
-                  updateCallback();
-                  if (context.mounted) Navigator.of(context).pop();
-                },
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    style: ButtonStyle(
+                      overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                        Set<WidgetState> states,
+                      ) {
+                        if (states.contains(WidgetState.pressed)) {
+                          return Theme.of(
+                            context,
+                          ).primaryColor.withValues(alpha: 0.3);
+                        }
+                        return null;
+                      }),
+                    ),
+                    child: Text('Cancel'.i18n),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  TextButton(
+                    style: ButtonStyle(
+                      overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                        Set<WidgetState> states,
+                      ) {
+                        if (states.contains(WidgetState.pressed)) {
+                          return Theme.of(
+                            context,
+                          ).primaryColor.withValues(alpha: 0.3);
+                        }
+                        return null;
+                      }),
+                    ),
+                    child: Text('Delete'.i18n),
+                    onPressed: () async {
+                      await downloadManager.removeDownload(download.id!);
+                      updateCallback();
+                      if (context.mounted) Navigator.of(context).pop();
+                    },
+                  ),
+                ],
               ),
             ],
           );
@@ -708,13 +715,20 @@ class _DownloadLogViewerState extends State<DownloadLogViewer> {
                     'Are you sure you want to clear the download log?'.i18n,
                   ),
                   actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: Text('Cancel'.i18n),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text('Clear'.i18n),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: Text('Cancel'.i18n),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: Text('Clear'.i18n),
+                        ),
+                      ],
                     ),
                   ],
                 ),

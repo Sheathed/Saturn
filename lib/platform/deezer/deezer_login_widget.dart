@@ -143,11 +143,18 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
                   .i18n,
             ),
             actions: [
-              TextButton(
-                child: Text('Continue'.i18n),
-                onPressed: () {
-                  if (context.mounted) Navigator.of(context).pop();
-                },
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    child: Text('Continue'.i18n),
+                    onPressed: () {
+                      if (context.mounted) Navigator.of(context).pop();
+                    },
+                  ),
+                ],
               ),
             ],
           ),

@@ -203,16 +203,23 @@ class _SaturnConnectSettingsScreenState
           },
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text('Cancel'.i18n),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              unawaited(_handleApproveOtherDevice());
-            },
-            child: Text('Approve'.i18n),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text('Cancel'.i18n),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(dialogContext).pop();
+                  unawaited(_handleApproveOtherDevice());
+                },
+                child: Text('Approve'.i18n),
+              ),
+            ],
           ),
         ],
       ),

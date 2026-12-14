@@ -705,34 +705,41 @@ class _FontSelectorState extends State<FontSelector> {
               .i18n,
         ),
         actions: [
-          TextButton(
-            style: ButtonStyle(
-              overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
-                Set<material.WidgetState> states,
-              ) {
-                if (states.contains(material.WidgetState.pressed)) {
-                  return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-                }
-                return null;
-              }),
-            ),
-            onPressed: () async {
-              setState(() => settings.font = font);
-              await settings.save();
-              if (context.mounted) Navigator.of(context).pop();
-              widget.callback();
-              //Global setState
-              updateTheme();
-            },
-            child: Text('Apply'.i18n),
-          ),
-          TextButton(
-            style: const ButtonStyle(),
-            onPressed: () {
-              Navigator.of(context).pop();
-              widget.callback();
-            },
-            child: const Text('Cancel'),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                style: ButtonStyle(
+                  overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
+                    Set<material.WidgetState> states,
+                  ) {
+                    if (states.contains(material.WidgetState.pressed)) {
+                      return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                    }
+                    return null;
+                  }),
+                ),
+                onPressed: () async {
+                  setState(() => settings.font = font);
+                  await settings.save();
+                  if (context.mounted) Navigator.of(context).pop();
+                  widget.callback();
+                  //Global setState
+                  updateTheme();
+                },
+                child: Text('Apply'.i18n),
+              ),
+              TextButton(
+                style: const ButtonStyle(),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.callback();
+                },
+                child: const Text('Cancel'),
+              ),
+            ],
           ),
         ],
       ),
@@ -1014,69 +1021,76 @@ class _FilenameTemplateDialogState extends State<FilenameTemplateDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Cancel'.i18n),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Reset'.i18n),
-          onPressed: () {
-            _controller.value = _controller.value.copyWith(
-              text: '%artist% - %title%',
-            );
-            _new = '%artist% - %title%';
-          },
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Clear'.i18n),
-          onPressed: () => _controller.clear(),
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
-              Set<material.WidgetState> states,
-            ) {
-              if (states.contains(material.WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Save'.i18n),
-          onPressed: () {
-            widget.onSave(_new);
-            Navigator.of(context).pop();
-          },
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Cancel'.i18n),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Reset'.i18n),
+              onPressed: () {
+                _controller.value = _controller.value.copyWith(
+                  text: '%artist% - %title%',
+                );
+                _new = '%artist% - %title%';
+              },
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Clear'.i18n),
+              onPressed: () => _controller.clear(),
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
+                  Set<material.WidgetState> states,
+                ) {
+                  if (states.contains(material.WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Save'.i18n),
+              onPressed: () {
+                widget.onSave(_new);
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -1228,22 +1242,29 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
                 ),
               ),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text('Cancel'.i18n),
-                ),
-                FilledButton(
-                  onPressed: () async {
-                    settings.downloadLyricsProviders = List<String>.from(
-                      ordered,
-                    );
-                    await settings.save();
-                    if (dialogContext.mounted) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                    if (mounted) setState(() {});
-                  },
-                  child: Text('Save'.i18n),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text('Cancel'.i18n),
+                    ),
+                    FilledButton(
+                      onPressed: () async {
+                        settings.downloadLyricsProviders = List<String>.from(
+                          ordered,
+                        );
+                        await settings.save();
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                        if (mounted) setState(() {});
+                      },
+                      child: Text('Save'.i18n),
+                    ),
+                  ],
                 ),
               ],
             );
@@ -1365,22 +1386,29 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
                             .i18n,
                       ),
                       actions: [
-                        TextButton(
-                          style: ButtonStyle(
-                            overlayColor:
-                                WidgetStateProperty.resolveWith<Color?>((
-                                  Set<WidgetState> states,
-                                ) {
-                                  if (states.contains(WidgetState.pressed)) {
-                                    return Theme.of(
-                                      context,
-                                    ).primaryColor.withValues(alpha: 0.3);
-                                  }
-                                  return null;
-                                }),
-                          ),
-                          child: Text('Dismiss'.i18n),
-                          onPressed: () => Navigator.of(context).pop(),
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            TextButton(
+                              style: ButtonStyle(
+                                overlayColor:
+                                    WidgetStateProperty.resolveWith<Color?>((
+                                      Set<WidgetState> states,
+                                    ) {
+                                      if (states.contains(WidgetState.pressed)) {
+                                        return Theme.of(
+                                          context,
+                                        ).primaryColor.withValues(alpha: 0.3);
+                                      }
+                                      return null;
+                                    }),
+                              ),
+                              child: Text('Dismiss'.i18n),
+                              onPressed: () => Navigator.of(context).pop(),
+                            ),
+                          ],
                         ),
                       ],
                     );
@@ -2274,15 +2302,22 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                     ),
                   ),
                   actions: [
-                    TextButton(
-                      onPressed: () => launchUrlString(
-                        'https://www.last.fm/api/account/create',
-                      ),
-                      child: Text('Open LastFM API account page'.i18n),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text('Close'.i18n),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: () => launchUrlString(
+                            'https://www.last.fm/api/account/create',
+                          ),
+                          child: Text('Open LastFM API account page'.i18n),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text('Close'.i18n),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -2479,53 +2514,60 @@ class _LastFMLoginState extends State<LastFMLogin> {
         ],
       ),
       actions: [
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Cancel'.i18n),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Login'.i18n),
-          onPressed: () async {
-            LastFM last;
-            try {
-              last = await LastFM.authenticate(
-                apiKey: settings.lastFMAPIKey ?? '',
-                apiSecret: settings.lastFMAPISecret ?? '',
-                username: _username,
-                password: _password,
-              );
-            } catch (e) {
-              Logger.root.severe('Error authorizing LastFM: $e');
-              Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
-              return;
-            }
-            //Save
-            settings.lastFMUsername = last.username;
-            settings.lastFMPassword = last.passwordHash;
-            await settings.save();
-            await GetIt.I<AudioPlayerHandler>().authorizeLastFM();
-            if (context.mounted) Navigator.of(context).pop();
-          },
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Cancel'.i18n),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Login'.i18n),
+              onPressed: () async {
+                LastFM last;
+                try {
+                  last = await LastFM.authenticate(
+                    apiKey: settings.lastFMAPIKey ?? '',
+                    apiSecret: settings.lastFMAPISecret ?? '',
+                    username: _username,
+                    password: _password,
+                  );
+                } catch (e) {
+                  Logger.root.severe('Error authorizing LastFM: $e');
+                  Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
+                  return;
+                }
+                //Save
+                settings.lastFMUsername = last.username;
+                settings.lastFMPassword = last.passwordHash;
+                await settings.save();
+                await GetIt.I<AudioPlayerHandler>().authorizeLastFM();
+                if (context.mounted) Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );

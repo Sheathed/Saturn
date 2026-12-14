@@ -1198,9 +1198,16 @@ class MenuSheet {
               title: Text('Exported'.i18n),
               content: Text('Playlist saved successfully.'),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text('OK'.i18n),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text('OK'.i18n),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1215,9 +1222,16 @@ class MenuSheet {
               title: Text('Error'.i18n),
               content: Text('Failed to export playlist: $e'),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text('OK'.i18n),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text('OK'.i18n),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1244,13 +1258,20 @@ class MenuSheet {
           title: Text('Delete playlist?'.i18n),
           content: Text('This cannot be undone.'.i18n),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text('Cancel'.i18n),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text('Delete'.i18n),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text('Cancel'.i18n),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text('Delete'.i18n),
+                ),
+              ],
             ),
           ],
         ),
@@ -1733,78 +1754,85 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Dismiss'.i18n),
-          onPressed: () {
-            Navigator.of(context).pop();
-          },
-        ),
-        if (cache.sleepTimer != null)
-          TextButton(
-            style: ButtonStyle(
-              overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                Set<WidgetState> states,
-              ) {
-                if (states.contains(WidgetState.pressed)) {
-                  return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-                }
-                return null;
-              }),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Dismiss'.i18n),
+              onPressed: () {
+                Navigator.of(context).pop();
+              },
             ),
-            child: Text('Cancel current timer'.i18n),
-            onPressed: () {
-              cache.sleepTimer!.cancel();
-              cache.sleepTimer = null;
-              cache.sleepTimerTime = null;
-              Fluttertoast.showToast(
-                msg: 'Sleep timer canceled'.i18n,
-                gravity: ToastGravity.BOTTOM,
-                toastLength: Toast.LENGTH_SHORT,
-              );
-              Navigator.of(context).pop();
-            },
-          ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Save'.i18n),
-          onPressed: () {
-            Duration duration = Duration(hours: hours, minutes: minutes);
-            cache.sleepTimer?.cancel();
-            //Create timer
-            cache.sleepTimer = Stream.fromFuture(Future.delayed(duration))
-                .listen((_) {
-                  GetIt.I<AudioPlayerHandler>().pause();
-                  cache.sleepTimer?.cancel();
-                  cache.sleepTimerTime = null;
+            if (cache.sleepTimer != null)
+              TextButton(
+                style: ButtonStyle(
+                  overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                    Set<WidgetState> states,
+                  ) {
+                    if (states.contains(WidgetState.pressed)) {
+                      return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                    }
+                    return null;
+                  }),
+                ),
+                child: Text('Cancel current timer'.i18n),
+                onPressed: () {
+                  cache.sleepTimer!.cancel();
                   cache.sleepTimer = null;
-                });
-            cache.sleepTimerTime = DateTime.now().add(duration);
-            Fluttertoast.showToast(
-              msg: 'Sleep timer set'.i18n,
-              gravity: ToastGravity.BOTTOM,
-              toastLength: Toast.LENGTH_SHORT,
-            );
-            Navigator.of(context).pop();
-          },
+                  cache.sleepTimerTime = null;
+                  Fluttertoast.showToast(
+                    msg: 'Sleep timer canceled'.i18n,
+                    gravity: ToastGravity.BOTTOM,
+                    toastLength: Toast.LENGTH_SHORT,
+                  );
+                  Navigator.of(context).pop();
+                },
+              ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Save'.i18n),
+              onPressed: () {
+                Duration duration = Duration(hours: hours, minutes: minutes);
+                cache.sleepTimer?.cancel();
+                //Create timer
+                cache.sleepTimer = Stream.fromFuture(Future.delayed(duration))
+                    .listen((_) {
+                      GetIt.I<AudioPlayerHandler>().pause();
+                      cache.sleepTimer?.cancel();
+                      cache.sleepTimerTime = null;
+                      cache.sleepTimer = null;
+                    });
+                cache.sleepTimerTime = DateTime.now().add(duration);
+                Fluttertoast.showToast(
+                  msg: 'Sleep timer set'.i18n,
+                  gravity: ToastGravity.BOTTOM,
+                  toastLength: Toast.LENGTH_SHORT,
+                );
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );

@@ -1786,7 +1786,18 @@ class SaturnConnectService extends ChangeNotifier {
     final local = handler.queue.value;
     if (local.length != tracks.length) return false;
     for (var i = 0; i < tracks.length; i++) {
-      if (local[i].id != tracks[i].id) return false;
+      final localItem = local[i];
+      final remoteItem = tracks[i].toMediaItem();
+      if (localItem.id != remoteItem.id ||
+          localItem.extras?['platformId'] !=
+              remoteItem.extras?['platformId'] ||
+          localItem.title != remoteItem.title ||
+          localItem.artist != remoteItem.artist ||
+          localItem.album != remoteItem.album ||
+          localItem.artUri != remoteItem.artUri ||
+          localItem.duration != remoteItem.duration) {
+        return false;
+      }
     }
     final localIdx = handler.playbackState.value.queueIndex ?? -1;
     return localIdx == targetIdx;

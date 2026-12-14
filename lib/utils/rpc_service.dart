@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:logging/logging.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
 import 'package:saturn/settings.dart';
 import 'package:saturn/utils/app_config.dart';
@@ -23,9 +24,16 @@ class DiscordRPCService {
 
   final DiscordPresenceBackend _backend = createDiscordPresenceBackend();
   Timer? _reconnectTimer;
+  StreamSubscription<void>? _backendReadySubscription;
   String? _cachedAppVersion;
   DiscordPresenceActivity? _lastActivity;
+  DateTime? _nextReconnectAt;
+  int _reconnectFailures = 0;
+  bool _reconnectInFlight = false;
+  bool _restoreInFlight = false;
   bool _started = false;
+
+  static const _reconnectDelays = [2, 5, 10, 20, 30, 60];
 
   DiscordRPCService._();
 
@@ -123,9 +131,12 @@ class DiscordRPCService {
     DesktopWindowState.instance.renderingActive.addListener(
       _onVisibilityChanged,
     );
+    _backendReadySubscription ??= _backend.onReady.listen((_) {
+      unawaited(_restoreActivityAfterReconnect());
+    });
     unawaited(_backend.initialize(_applicationId));
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
       if (!settings.enableDiscordRPC) {
         _reconnectTimer?.cancel();
         _reconnectTimer = null;
@@ -136,13 +147,59 @@ class DiscordRPCService {
           _lastActivity == null) {
         return;
       }
-      if (!_backend.isConnected) {
-        final ok = await _backend.initialize(_applicationId);
-        if (ok && _lastActivity != null) {
-          await _backend.setActivity(_lastActivity!);
-        }
-      }
+      await _maintainConnection();
     });
+  }
+
+  Future<void> _maintainConnection() async {
+    if (_backend.isConnected) {
+      _reconnectFailures = 0;
+      _nextReconnectAt = null;
+      return;
+    }
+    if (_reconnectInFlight ||
+        (_nextReconnectAt != null && DateTime.now().isBefore(_nextReconnectAt!))) {
+      return;
+    }
+    _reconnectInFlight = true;
+    try {
+      await _backend.initialize(_applicationId);
+      if (_backend.isConnected) {
+        _reconnectFailures = 0;
+        _nextReconnectAt = null;
+        await _restoreActivityAfterReconnect();
+      } else {
+        final delayIndex = _reconnectFailures.clamp(0, _reconnectDelays.length - 1);
+        _reconnectFailures++;
+        _nextReconnectAt = DateTime.now().add(
+          Duration(seconds: _reconnectDelays[delayIndex]),
+        );
+      }
+    } catch (error, stackTrace) {
+      Logger.root.fine('Discord RPC reconnect attempt failed', error, stackTrace);
+      final delayIndex = _reconnectFailures.clamp(0, _reconnectDelays.length - 1);
+      _reconnectFailures++;
+      _nextReconnectAt = DateTime.now().add(
+        Duration(seconds: _reconnectDelays[delayIndex]),
+      );
+    } finally {
+      _reconnectInFlight = false;
+    }
+  }
+
+  Future<void> _restoreActivityAfterReconnect() async {
+    if (_restoreInFlight) return;
+    _restoreInFlight = true;
+    try {
+      await _backend.clearActivity();
+      _reconnectFailures = 0;
+      _nextReconnectAt = null;
+      if (!settings.enableDiscordRPC || !_backend.isConnected) return;
+      final activity = _lastActivity;
+      if (activity != null) await _backend.setActivity(activity);
+    } finally {
+      _restoreInFlight = false;
+    }
   }
 
   Future<void> updateRPC(
@@ -206,6 +263,8 @@ class DiscordRPCService {
       ),
     );
     _lastActivity = activity;
+    if (!_backend.isConnected) await _maintainConnection();
+    if (!_backend.isConnected) return;
     await _backend.setActivity(activity);
   }
 
@@ -233,7 +292,7 @@ class DiscordRPCService {
     if (activity == null) return;
     unawaited(() async {
       if (!_backend.isConnected) {
-        await _backend.initialize(_applicationId);
+        await _maintainConnection();
       }
       if (_backend.isConnected && _lastActivity != null) {
         await _backend.setActivity(_lastActivity!);
@@ -248,6 +307,8 @@ class DiscordRPCService {
     );
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _backendReadySubscription?.cancel();
+    _backendReadySubscription = null;
     _lastActivity = null;
     unawaited(_backend.disconnect());
     _started = false;

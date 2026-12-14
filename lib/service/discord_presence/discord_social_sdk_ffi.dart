@@ -17,6 +17,13 @@ final class DiscordOpaqueC extends Struct {
   external Pointer<Void> opaque;
 }
 
+typedef _DiscordStatusChangedNative = Void Function(
+  Int32,
+  Int32,
+  Int32,
+  Pointer<Void>,
+);
+
 /// Direct `dart:ffi` wrapper over Discord Social SDK's `libdiscord_partner_sdk.so`
 /// (`cdiscord.h` C ABI) for zero-OAuth local Android Rich Presence via the installed
 /// Discord app's `IDiscordRpcService`.
@@ -24,13 +31,26 @@ class DiscordSocialSdkFfi {
   static final _log = Logger('DiscordSocialSdkFfi');
   static DiscordSocialSdkFfi? _instance;
   static bool _loadAttempted = false;
+  static void Function(int status, int error, int detail)? _statusListener;
+  static final Pointer<NativeFunction<_DiscordStatusChangedNative>>
+  _statusCallback = Pointer.fromFunction<_DiscordStatusChangedNative>(
+    _handleStatusChanged,
+  );
 
   final DynamicLibrary _lib;
 
   late final void Function() runCallbacks;
   late final void Function(Pointer<DiscordOpaqueC>) clientInit;
+  late final void Function(Pointer<DiscordOpaqueC>) clientConnect;
+  late final int Function(Pointer<DiscordOpaqueC>) clientGetStatus;
   late final void Function(Pointer<DiscordOpaqueC>) clientDrop;
   late final void Function(Pointer<DiscordOpaqueC>, int) clientSetApplicationId;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    Pointer<NativeFunction<_DiscordStatusChangedNative>>,
+    Pointer<NativeFunction<Void Function(Pointer<Void>)>>,
+    Pointer<Void>,
+  ) clientSetStatusChangedCallback;
   late final void Function(Pointer<DiscordOpaqueC>) clientClearRichPresence;
   late final void Function(
     Pointer<DiscordOpaqueC>,
@@ -91,6 +111,14 @@ class DiscordSocialSdkFfi {
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
     >('Discord_Client_Init');
+    clientConnect = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_Connect');
+    clientGetStatus = _lib.lookupFunction<
+      Int32 Function(Pointer<DiscordOpaqueC>),
+      int Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_GetStatus');
     clientDrop = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
@@ -99,6 +127,20 @@ class DiscordSocialSdkFfi {
       Void Function(Pointer<DiscordOpaqueC>, Uint64),
       void Function(Pointer<DiscordOpaqueC>, int)
     >('Discord_Client_SetApplicationId');
+    clientSetStatusChangedCallback = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordStatusChangedNative>>,
+        Pointer<NativeFunction<Void Function(Pointer<Void>)>>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordStatusChangedNative>>,
+        Pointer<NativeFunction<Void Function(Pointer<Void>)>>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_SetStatusChangedCallback');
     clientClearRichPresence = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
@@ -244,6 +286,30 @@ class DiscordSocialSdkFfi {
       }
     }
     return null;
+  }
+
+  void monitorClient(
+    Pointer<DiscordOpaqueC> client,
+    void Function(int status, int error, int detail) onStatusChanged,
+  ) {
+    _statusListener = onStatusChanged;
+    clientSetStatusChangedCallback(
+      client,
+      _statusCallback,
+      Pointer.fromAddress(0),
+      Pointer.fromAddress(0),
+    );
+  }
+
+  static void clearStatusListener() => _statusListener = null;
+
+  static void _handleStatusChanged(
+    int status,
+    int error,
+    int detail,
+    Pointer<Void> userData,
+  ) {
+    _statusListener?.call(status, error, detail);
   }
 
   /// Helper to allocate a `DiscordStringC` (UTF-8 bytes + length) in [arena].

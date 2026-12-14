@@ -5,6 +5,9 @@ class _NoopDiscordPresenceBackend implements DiscordPresenceBackend {
   bool get isConnected => false;
 
   @override
+  Stream<void> get onReady => const Stream<void>.empty();
+
+  @override
   Future<bool> initialize(String applicationId) async => false;
 
   @override

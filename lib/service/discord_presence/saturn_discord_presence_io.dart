@@ -21,6 +21,9 @@ class DesktopRustDiscordBackend implements DiscordPresenceBackend {
   bool get isConnected => _ffi?.discordIsConnected() == 1;
 
   @override
+  Stream<void> get onReady => const Stream<void>.empty();
+
+  @override
   Future<bool> initialize(String applicationId) async {
     _appId = applicationId;
     final ffi = _ffi;
@@ -63,20 +66,34 @@ class DesktopRustDiscordBackend implements DiscordPresenceBackend {
 /// for zero-OAuth local Discord Rich Presence via the installed Discord app.
 class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
   static final _log = Logger('AndroidDiscordSocialBackend');
+  static const _readyStatus = 3;
+  static const _disconnectedStatus = 0;
+  static const _connectingStatus = 1;
+  static const _connectedStatus = 2;
+  static const _reconnectingStatus = 4;
+  static const _retryDelays = [2, 5, 10, 20, 30, 60];
 
   DiscordSocialSdkFfi? _sdk;
   Pointer<DiscordOpaqueC>? _client;
   int _applicationId = 0;
   Timer? _callbackTimer;
+  Timer? _recoveryTimer;
+  Timer? _connectionWatchdog;
+  final StreamController<void> _readyController =
+      StreamController<void>.broadcast(sync: true);
   bool _connected = false;
   bool _hasActivePresence = false;
+  bool _recovering = false;
+  int _recoveryAttempt = 0;
 
   @override
   bool get isConnected => _connected && _client != null;
 
   @override
+  Stream<void> get onReady => _readyController.stream;
+
+  @override
   Future<bool> initialize(String applicationId) async {
-    if (_connected && _client != null) return true;
     final sdk = DiscordSocialSdkFfi.tryLoad();
     if (sdk == null) {
       _log.fine('Discord Social SDK native library not bundled');
@@ -84,42 +101,163 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
     }
     final appIdInt = int.tryParse(applicationId);
     if (appIdInt == null || appIdInt <= 0) return false;
+    if (_client != null && _sdk == sdk && _applicationId == appIdInt) {
+      try {
+        sdk.runCallbacks();
+        _handleStatusChanged(sdk.clientGetStatus(_client!), 0, 0);
+      } catch (_) {}
+      return isConnected;
+    }
+    if (_client != null) _dropClient(clearActivity: true);
 
     try {
       final client = calloc<DiscordOpaqueC>();
-      sdk.clientInit(client);
-      sdk.clientSetApplicationId(client, appIdInt);
-      sdk.runCallbacks();
+      try {
+        sdk.clientInit(client);
+        sdk.monitorClient(client, _handleStatusChanged);
+        sdk.clientSetApplicationId(client, appIdInt);
+        sdk.clientConnect(client);
 
-      _sdk = sdk;
-      _client = client;
-      _applicationId = appIdInt;
-      _connected = true;
-      DesktopWindowState.instance.renderingActive.removeListener(
-        _rescheduleCallbackTimer,
-      );
-      DesktopWindowState.instance.renderingActive.addListener(
-        _rescheduleCallbackTimer,
-      );
-      _rescheduleCallbackTimer();
-      _log.info('Android Discord Social SDK initialized (appId=$appIdInt)');
-      return true;
+        _sdk = sdk;
+        _client = client;
+        _applicationId = appIdInt;
+        _connected = false;
+        DesktopWindowState.instance.renderingActive.removeListener(
+          _rescheduleCallbackTimer,
+        );
+        DesktopWindowState.instance.renderingActive.addListener(
+          _rescheduleCallbackTimer,
+        );
+        _rescheduleCallbackTimer();
+        _scheduleConnectionWatchdog();
+        sdk.runCallbacks();
+        _handleStatusChanged(sdk.clientGetStatus(client), 0, 0);
+        _log.info('Android Discord Social SDK initialized (appId=$appIdInt)');
+        return true;
+      } catch (_) {
+        DiscordSocialSdkFfi.clearStatusListener();
+        sdk.clientDrop(client);
+        calloc.free(client);
+        rethrow;
+      }
     } catch (e) {
       _log.warning('Android Discord Social SDK init failed: $e');
-      _connected = false;
+      _dropClient(clearActivity: false);
       return false;
+    }
+  }
+
+  void _handleStatusChanged(int status, int error, int detail) {
+    final wasConnected = _connected;
+    _connected = status == _readyStatus;
+    if (_connected) {
+      _connectionWatchdog?.cancel();
+      _connectionWatchdog = null;
+      _recoveryTimer?.cancel();
+      _recoveryTimer = null;
+      _recoveryAttempt = 0;
+      if (!wasConnected) _readyController.add(null);
+      _rescheduleCallbackTimer();
+      _log.info('Discord Social SDK is ready');
+      return;
+    }
+
+    if (status == _reconnectingStatus) {
+      // The Social SDK owns transient reconnects. Let it finish instead of
+      // replacing its client and interrupting its recovery state.
+      _connectionWatchdog?.cancel();
+      _connectionWatchdog = null;
+      _recoveryTimer?.cancel();
+      _recoveryTimer = null;
+      _rescheduleCallbackTimer();
+      _log.info('Discord Social SDK is reconnecting');
+      return;
+    }
+
+    if (status == _connectingStatus || status == _connectedStatus) {
+      _recoveryTimer?.cancel();
+      _recoveryTimer = null;
+      _scheduleConnectionWatchdog();
+      _rescheduleCallbackTimer();
+      return;
+    }
+
+    _rescheduleCallbackTimer();
+    _scheduleConnectionWatchdog();
+    if (status == _disconnectedStatus || error != 0) {
+      _log.warning(
+        'Discord Social SDK disconnected (status=$status, error=$error, detail=$detail)',
+      );
+      _scheduleRecovery();
+    }
+  }
+
+  void _scheduleConnectionWatchdog() {
+    if (_connectionWatchdog?.isActive == true || _client == null) return;
+    _connectionWatchdog = Timer(const Duration(seconds: 30), () {
+      _connectionWatchdog = null;
+      if (!_connected && !_recovering) _scheduleRecovery();
+    });
+  }
+
+  void _scheduleRecovery() {
+    if (_recovering || _recoveryTimer?.isActive == true || _client == null) {
+      return;
+    }
+    final delayIndex = _recoveryAttempt.clamp(0, _retryDelays.length - 1);
+    final delay = _retryDelays[delayIndex];
+    _recoveryAttempt++;
+    _recoveryTimer = Timer(Duration(seconds: delay), () {
+      _recoveryTimer = null;
+      unawaited(_reconnectClient());
+    });
+  }
+
+  Future<void> _reconnectClient() async {
+    if (_recovering || _connected || _applicationId <= 0) return;
+    _recovering = true;
+    try {
+      final sdk = _sdk;
+      final client = _client;
+      if (sdk == null || client == null) return;
+      _log.info('Reconnecting Discord Social SDK client');
+      sdk.clientConnect(client);
+      sdk.runCallbacks();
+      _handleStatusChanged(sdk.clientGetStatus(client), 0, 0);
+      _scheduleConnectionWatchdog();
+    } finally {
+      _recovering = false;
+    }
+  }
+
+  void _dropClient({required bool clearActivity}) {
+    final sdk = _sdk;
+    final client = _client;
+    _client = null;
+    _connected = false;
+    _hasActivePresence = false;
+    if (sdk != null && client != null) {
+      try {
+        DiscordSocialSdkFfi.clearStatusListener();
+        if (clearActivity) sdk.clientClearRichPresence(client);
+        sdk.runCallbacks();
+        sdk.clientDrop(client);
+      } catch (error) {
+        _log.fine('Discord Social SDK client cleanup failed: $error');
+      }
+      calloc.free(client);
     }
   }
 
   void _rescheduleCallbackTimer() {
     _callbackTimer?.cancel();
     _callbackTimer = null;
-    if (!_connected || _sdk == null) return;
+    if (_client == null || _sdk == null) return;
     final visible = DesktopWindowState.instance.isRenderingActive;
     // When backgrounded with no active presence, stop pumping completely (0% CPU).
     // While playing in background, pump every 2s so Discord's Android local IPC
     // stays alive across track switches instead of timing out at 10s.
-    if (!visible && !_hasActivePresence) return;
+    if (!visible && !_hasActivePresence && _connected) return;
     final interval = visible
         ? const Duration(seconds: 1)
         : const Duration(seconds: 2);
@@ -141,13 +279,6 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
       if (!wasActive) _rescheduleCallbackTimer();
       sdk.updateActivity(client, _applicationId, activity);
       sdk.runCallbacks();
-      for (final delayMs in const [150, 500, 1200]) {
-        Future<void>.delayed(Duration(milliseconds: delayMs), () {
-          try {
-            _sdk?.runCallbacks();
-          } catch (_) {}
-        });
-      }
       return true;
     } catch (e) {
       _log.warning('Android Discord Social SDK setActivity failed: $e');
@@ -175,18 +306,13 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
     );
     _callbackTimer?.cancel();
     _callbackTimer = null;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
+    _connectionWatchdog?.cancel();
+    _connectionWatchdog = null;
     _connected = false;
-    final sdk = _sdk;
-    final client = _client;
-    _client = null;
-    if (sdk != null && client != null) {
-      try {
-        sdk.clientClearRichPresence(client);
-        sdk.runCallbacks();
-        sdk.clientDrop(client);
-      } catch (_) {}
-      calloc.free(client);
-    }
+    DiscordSocialSdkFfi.clearStatusListener();
+    _dropClient(clearActivity: true);
   }
 }
 

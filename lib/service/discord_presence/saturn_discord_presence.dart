@@ -147,6 +147,7 @@ class DiscordPresenceActivity {
 /// and any future iOS/OAuth backend plug in cleanly.
 abstract class DiscordPresenceBackend {
   bool get isConnected;
+  Stream<void> get onReady;
   Future<bool> initialize(String applicationId);
   Future<bool> setActivity(DiscordPresenceActivity activity);
   Future<void> clearActivity();

@@ -179,6 +179,8 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   static const Set<String> _forbiddenSettingsKeys = {
+    // The app language follows each device's own preference and system locale.
+    'language',
     'platformConfigs',
     'privateSoundCloudRelayEnabled',
     'privateSoundCloudRelayUrl',

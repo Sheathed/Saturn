@@ -249,9 +249,20 @@ class SoundCloudApi {
     if (rawId.isNotEmpty) {
       _remember('track', rawId, source['permalink_url'] as String? ?? '');
     }
-    final uploaderArtist = artistFromUser(
-      source['user'] as Map<String, dynamic>? ?? {},
-    );
+    final user = source['user'];
+    final uploaderData = user is Map
+        ? Map<String, dynamic>.from(user)
+        : <String, dynamic>{};
+    if (uploaderData['id'] == null && uploaderData['urn'] == null) {
+      final userUrn = source['user_urn']?.toString();
+      final userId =
+          source['user_id'] ??
+          (userUrn != null && userUrn.contains(':')
+              ? userUrn.split(':').last
+              : null);
+      if (userId != null) uploaderData['id'] = userId;
+    }
+    final uploaderArtist = artistFromUser(uploaderData);
     final publisherMeta =
         (source['publisher_metadata'] ?? source['publisherMetadata']) as Map?;
     final publisherArtist = publisherMeta?['artist']?.toString().trim();

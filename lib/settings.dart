@@ -6,6 +6,7 @@ import 'dart:ui';
 
 import 'package:external_path/external_path.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -34,6 +35,8 @@ class Settings {
   //Main
   @JsonKey(defaultValue: false)
   late bool ignoreInterruptions;
+  @JsonKey(defaultValue: false)
+  late bool pauseOnTaskRemoved;
   @JsonKey(defaultValue: false)
   late bool enableEqualizer;
   @JsonKey(defaultValue: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
@@ -465,21 +468,36 @@ class Settings {
     }
     String path = await getPath();
     File f = File(path);
+    late Settings loaded;
     if (await f.exists()) {
       String data = await f.readAsString();
-      return Settings.fromJson(jsonDecode(data));
-    }
-    Settings s = Settings.fromJson({});
-    //Set default path, because async
-    if (Platform.isAndroid) {
-      s.downloadPath = await ExternalPath.getExternalStoragePublicDirectory(
-        ExternalPath.DIRECTORY_MUSIC,
-      );
+      loaded = Settings.fromJson(jsonDecode(data));
     } else {
-      s.downloadPath = (await getDownloadsDirectory())!.path;
+      loaded = Settings.fromJson({});
+      //Set default path, because async
+      if (Platform.isAndroid) {
+        loaded.downloadPath =
+            await ExternalPath.getExternalStoragePublicDirectory(
+              ExternalPath.DIRECTORY_MUSIC,
+            );
+      } else {
+        loaded.downloadPath = (await getDownloadsDirectory())!.path;
+      }
+      loaded.save();
     }
-    s.save();
-    return s;
+    if (Platform.isAndroid) {
+      try {
+        await const MethodChannel('s.s.saturn/audio_bridge').invokeMethod(
+          'setPauseOnTaskRemoved',
+          {'enabled': loaded.pauseOnTaskRemoved},
+        );
+      } on MissingPluginException {
+        // The Android activity channel may not be registered in headless mode.
+      } on PlatformException {
+        // Playback still works if the preference bridge is unavailable.
+      }
+    }
+    return loaded;
   }
 
   Future save() async {

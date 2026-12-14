@@ -2370,6 +2370,28 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 },
               ),
             ),
+          if (!kIsWeb && Platform.isAndroid)
+            ListTile(
+              title: Text('Pause when app closes'.i18n),
+              leading: const Icon(Icons.swipe_down_alt),
+              trailing: Switch(
+                value: settings.pauseOnTaskRemoved,
+                onChanged: (bool value) async {
+                  setState(() => settings.pauseOnTaskRemoved = value);
+                  await settings.save();
+                  try {
+                    await const MethodChannel('s.s.saturn/audio_bridge')
+                        .invokeMethod('setPauseOnTaskRemoved', {
+                          'enabled': value,
+                        });
+                  } on PlatformException catch (error) {
+                    Logger.root.warning(
+                      'Could not update pause-on-dismiss preference: ${error.code}',
+                    );
+                  }
+                },
+              ),
+            ),
           ListTile(
             title: Text('Disable Eastereggs'.i18n),
             leading: const Icon(Icons.egg),

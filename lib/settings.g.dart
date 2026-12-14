@@ -13,6 +13,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       )
       ..language = json['language'] as String?
       ..ignoreInterruptions = json['ignoreInterruptions'] as bool? ?? false
+      ..pauseOnTaskRemoved = json['pauseOnTaskRemoved'] as bool? ?? false
       ..enableEqualizer = json['enableEqualizer'] as bool? ?? false
       ..equalizerBands =
           (json['equalizerBands'] as List<dynamic>?)
@@ -178,6 +179,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
 Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'language': instance.language,
   'ignoreInterruptions': instance.ignoreInterruptions,
+  'pauseOnTaskRemoved': instance.pauseOnTaskRemoved,
   'enableEqualizer': instance.enableEqualizer,
   'equalizerBands': instance.equalizerBands,
   'crossfadeSeconds': instance.crossfadeSeconds,

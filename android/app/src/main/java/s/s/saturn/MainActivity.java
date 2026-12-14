@@ -322,6 +322,15 @@ public class MainActivity extends FlutterActivity {
                     result.success(null);
                     break;
                 }
+                case "setPauseOnTaskRemoved": {
+                    Boolean enabled = call.argument("enabled");
+                    appContext.getSharedPreferences("saturn_playback_behavior", Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean("pauseOnTaskRemoved", Boolean.TRUE.equals(enabled))
+                            .apply();
+                    result.success(null);
+                    break;
+                }
                 case "getSystemVolume": {
                     android.media.AudioManager am =
                             (android.media.AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);

@@ -252,6 +252,7 @@ const language_en_US = {
     'Shuffle': 'Shuffle',
     'Library shuffle': 'Library shuffle',
     'Ignore interruptions': 'Ignore interruptions',
+    'Pause when app closes': 'Pause when app closes',
     'Requires app restart to apply!': 'Requires app restart to apply!',
     'Ask before downloading': 'Ask before downloading',
 

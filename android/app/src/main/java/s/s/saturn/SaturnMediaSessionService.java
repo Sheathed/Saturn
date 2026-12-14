@@ -765,6 +765,12 @@ public class SaturnMediaSessionService extends MediaLibraryService {
 
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
+        boolean pauseOnTaskRemoved = getSharedPreferences(
+                "saturn_playback_behavior", MODE_PRIVATE
+        ).getBoolean("pauseOnTaskRemoved", false);
+        if (pauseOnTaskRemoved && proxyPlayer != null && proxyPlayer.playing) {
+            proxyPlayer.pause();
+        }
         // Do NOT call super.onTaskRemoved() — MediaSessionService's default
         // implementation calls stopSelf() when paused, which destroys the
         // notification instead of keeping it / handing off to Media Resumption.

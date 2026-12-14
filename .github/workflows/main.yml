@@ -256,6 +256,13 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
+      - name: Install Discord Social SDK
+        env:
+          DISCORD_SOCIAL_SDK_URL: ${{ secrets.discord_social_sdk_url }}
+          DISCORD_SOCIAL_SDK_TOKEN: ${{ secrets.discord_social_sdk_token }}
+          DISCORD_SOCIAL_SDK_SHA256: ${{ secrets.discord_social_sdk_sha256 }}
+        run: bash tool/ci/install_discord_social_sdk.sh
+
       - name: Generate environment code
         env:
           ENV_FILE: ${{ secrets.env }}

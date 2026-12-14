@@ -247,7 +247,7 @@ class _SaturnConnectSettingsScreenState
               leading: const Icon(Icons.hub_rounded),
               title: Text('Self-Hosted Saturn Connect'.i18n),
               subtitle: Text(
-                'Optional sync for playback, queue, history, lyric preferences, and offline playlists. Platform logins are never synced.'
+                'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are never synced.'
                     .i18n,
               ),
             ),
@@ -400,7 +400,10 @@ class _SaturnConnectSettingsScreenState
               title: Text(_connect.isSyncing ? 'Syncing...'.i18n : 'Sync now'.i18n),
               subtitle: _connect.lastSyncAt != null
                   ? Text('${'Last synced'.i18n} ${_connect.lastSyncAt!.toLocal().toString().substring(11, 19)}')
-                  : Text('Push and pull portable settings, history & playlists'.i18n),
+              : Text(
+                  'Push and pull portable settings, listening and search history, and playlists'
+                      .i18n,
+                ),
               onTap: _connect.isSyncing ? null : () => _connect.syncNow(),
             ),
             ListTile(
@@ -432,8 +435,10 @@ class _SaturnConnectSettingsScreenState
             ),
             SwitchListTile(
               secondary: const Icon(Icons.history_rounded),
-              title: Text('Listening history'.i18n),
-              subtitle: Text('Merge recently played tracks across devices'.i18n),
+              title: Text('Listening & search history'.i18n),
+              subtitle: Text(
+                'Merge listening and search history across devices'.i18n,
+              ),
               value: settings.connectSyncHistory,
               onChanged: (v) async {
                 setState(() => settings.connectSyncHistory = v);

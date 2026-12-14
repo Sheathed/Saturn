@@ -213,6 +213,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _playbackPublishDebounce;
   Timer? _settingsPushDebounce;
   Timer? _historyPushDebounce;
+  Timer? _searchHistoryPushDebounce;
   Timer? _playlistsPushDebounce;
   Timer? _remoteVolumeDebounce;
   Timer? _livenessWatchdog;
@@ -252,6 +253,7 @@ class SaturnConnectService extends ChangeNotifier {
   int _lastPushedHistoryLen = 0;
   final Set<String> _dirtyPlaylistIds = {};
   final Set<String> _deletedPlaylistIds = {};
+  final Map<String, Map<String, dynamic>> _dirtySearchHistoryEntries = {};
   String? _lastError;
 
   List<ConnectDeviceInfo> _devices = const [];
@@ -767,6 +769,9 @@ class SaturnConnectService extends ChangeNotifier {
     _settingsPushDebounce = null;
     _historyPushDebounce?.cancel();
     _historyPushDebounce = null;
+    _searchHistoryPushDebounce?.cancel();
+    _searchHistoryPushDebounce = null;
+    _dirtySearchHistoryEntries.clear();
     _playlistsPushDebounce?.cancel();
     _playlistsPushDebounce = null;
     _remoteVolumeDebounce?.cancel();
@@ -1245,7 +1250,9 @@ class SaturnConnectService extends ChangeNotifier {
             unawaited(_pullSettings());
           }
         } else if (scope == 'history' && settings.connectSyncHistory) {
-          unawaited(_pullHistory());
+          unawaited(
+            Future.wait<void>([_pullHistory(), _pullSearchHistory()]),
+          );
         } else if (scope == 'playlists' && settings.connectSyncPlaylists) {
           unawaited(_pullPlaylists());
         }
@@ -2003,6 +2010,21 @@ class SaturnConnectService extends ChangeNotifier {
     );
   }
 
+  /// Push new search-history entries live across paired devices.
+  void notifyLocalSearchHistoryChanged() {
+    if (!isSignedIn || !settings.connectSyncHistory) return;
+    final recent = cache.exportSearchHistoryForSync(full: false);
+    if (recent.isEmpty) return;
+    final entry = recent.single;
+    final key = '${entry['type']}:${entry['platformId']}:${entry['itemId']}';
+    _dirtySearchHistoryEntries[key] = entry;
+    _searchHistoryPushDebounce?.cancel();
+    _searchHistoryPushDebounce = Timer(
+      const Duration(milliseconds: 1200),
+      () => unawaited(_pushSearchHistory()),
+    );
+  }
+
   /// Called when a local/offline playlist is created, edited, or deleted so
   /// Saturn Connect pushes only the changed playlist live across devices.
   void notifyLocalPlaylistsChanged({String? playlistId, bool deleted = false}) {
@@ -2148,7 +2170,9 @@ class SaturnConnectService extends ChangeNotifier {
       }
       if (settings.connectSyncHistory) {
         await _pushHistory();
+        await _pushSearchHistory(full: true);
         await _pullHistory();
+        await _pullSearchHistory();
       }
       if (settings.connectSyncPlaylists) {
         await _pushPlaylists();
@@ -2465,6 +2489,41 @@ class SaturnConnectService extends ChangeNotifier {
         _applyingRemoteHistory = false;
       }
     }
+  }
+
+  Future<void> _pushSearchHistory({bool full = false}) async {
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final entries = full
+        ? cache.exportSearchHistoryForSync()
+        : _dirtySearchHistoryEntries.values.toList();
+    if (entries.isEmpty) return;
+    final sent = {
+      for (final entry in entries)
+        '${entry['type']}:${entry['platformId']}:${entry['itemId']}':
+            jsonEncode(entry),
+    };
+    final res = await http.post(
+      Uri.parse('$base/api/connect/sync/search-history'),
+      headers: _authHeaders(),
+      body: jsonEncode({'entries': entries}),
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) return;
+    for (final entry in sent.entries) {
+      if (jsonEncode(_dirtySearchHistoryEntries[entry.key]) == entry.value) {
+        _dirtySearchHistoryEntries.remove(entry.key);
+      }
+    }
+  }
+
+  Future<void> _pullSearchHistory() async {
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.get(
+      Uri.parse('$base/api/connect/sync/search-history?limit=50'),
+      headers: _authHeaders(),
+    );
+    if (res.statusCode != 200) return;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    await cache.mergeSearchHistoryFromSync(body['entries'] as List? ?? const []);
   }
 
   Future<void> _pushPlaylists({bool deltaOnly = false}) async {

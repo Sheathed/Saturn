@@ -200,6 +200,119 @@ class Cache {
     }
 
     await save();
+    SaturnConnectService.instance.notifyLocalSearchHistoryChanged();
+  }
+
+  /// Compact, credential-free search history payload for Saturn Connect.
+  List<Map<String, dynamic>> exportSearchHistoryForSync({bool full = true}) {
+    final serialized = _searchHistoryToJson(searchHistory);
+    final selected = full || serialized.isEmpty
+        ? serialized
+        : serialized.skip(serialized.length - 1);
+    final entries = <Map<String, dynamic>>[];
+    for (final raw in selected) {
+      final typeIndex = raw['type'];
+      if (typeIndex is! int ||
+          typeIndex < 0 ||
+          typeIndex >= SearchHistoryItemType.values.length ||
+          raw['data'] is! Map) {
+        continue;
+      }
+      final type = SearchHistoryItemType.values[typeIndex];
+      final data = Map<String, dynamic>.from(raw['data'] as Map);
+      final id = data['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final platformId = data['platformId']?.toString() ?? 'deezer';
+      entries.add({
+        'type': type.name.toLowerCase(),
+        'platformId': platformId,
+        'itemId': id,
+        'data': _sanitizeSearchHistoryData(data),
+      });
+    }
+    return entries;
+  }
+
+  /// Merge remote entries into local history, preserving the server's order
+  /// for shared entries and keeping local-only entries.
+  Future<void> mergeSearchHistoryFromSync(List<dynamic> entries) async {
+    searchHistory ??= [];
+    final remote = entries.whereType<Map>().toList()
+      ..sort(
+        (a, b) =>
+            ((a['updatedAtMs'] as num?)?.toInt() ?? 0).compareTo(
+              (b['updatedAtMs'] as num?)?.toInt() ?? 0,
+            ),
+      );
+    var changed = false;
+    for (final raw in remote) {
+      final typeName = raw['type']?.toString().toUpperCase();
+      final typeIndex = SearchHistoryItemType.values.indexWhere(
+        (type) => type.name == typeName,
+      );
+      final rawData = raw['data'];
+      if (typeIndex < 0 || rawData is! Map) continue;
+      final data = Map<String, dynamic>.from(rawData);
+      final itemId = raw['itemId']?.toString();
+      if (itemId == null || itemId.isEmpty) continue;
+      data['id'] = itemId;
+      data['platformId'] = raw['platformId']?.toString() ?? 'deezer';
+      try {
+        final item = _searchHistoryItemFromJson({
+          'type': typeIndex,
+          'data': data,
+        });
+        final key = _searchHistorySyncKey(item);
+        searchHistory!.removeWhere((existing) => _searchHistorySyncKey(existing) == key);
+        searchHistory!.add(item);
+        changed = true;
+      } catch (_) {
+        // Ignore entries written by unsupported or malformed clients.
+      }
+    }
+    if (!changed) return;
+    if (searchHistory!.length > 50) {
+      searchHistory!.removeRange(0, searchHistory!.length - 50);
+    }
+    await save();
+  }
+
+  static String _searchHistorySyncKey(SearchHistoryItem item) {
+    final data = item.data;
+    String? platformId;
+    String? id;
+    try {
+      platformId = data.platformId?.toString();
+      id = data.id?.toString();
+    } catch (_) {}
+    return '${item.type.name}:${platformId ?? 'deezer'}:${id ?? ''}';
+  }
+
+  static Map<String, dynamic> _sanitizeSearchHistoryData(
+    Map<String, dynamic> data,
+  ) => _sanitizeSearchHistoryValue(data) as Map<String, dynamic>;
+
+  static Object? _sanitizeSearchHistoryValue(Object? value) {
+    if (value is List) {
+      return value.map(_sanitizeSearchHistoryValue).toList();
+    }
+    if (value is Map) {
+      return Map<String, dynamic>.fromEntries(
+        value.entries.where((entry) {
+          final key = entry.key.toString();
+          return !RegExp(
+            r'(token|secret|password|playbackdetails|credential|authorization|license|cookie|transcodings|lyrics|fallback|contributors|toptracks|similarartists|playlists|albums|tracks|highlight)',
+            caseSensitive: false,
+          ).hasMatch(key);
+        }).map(
+          (entry) => MapEntry(
+            entry.key.toString(),
+            _sanitizeSearchHistoryValue(entry.value),
+          ),
+        ),
+      );
+    }
+    return value;
   }
 
   //Save, load

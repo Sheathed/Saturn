@@ -2291,8 +2291,7 @@ class _DesktopInfoTab extends StatelessWidget {
         final albumTitle = album?.title ?? item.album ?? '';
         // Match the artist entries exposed by the track menu: prefer
         // navigable artists when the platform provides them.
-        final artists =
-            track.navigableArtists ?? track.artists ?? const <Artist>[];
+        final artists = _playerArtistTargets(track);
         final textTheme = Theme.of(context).textTheme;
 
         final theme = Theme.of(context);
@@ -2454,11 +2453,7 @@ class _DesktopInfoTab extends StatelessWidget {
                           artist,
                           onTap: artist.id == null || artist.id!.isEmpty
                               ? null
-                              : () => _popPlayerThenOpen(
-                                  context,
-                                  '/artist/${Uri.encodeComponent(artist.id!)}',
-                                  artist,
-                                ),
+                              : () => _openPlayerArtistPage(context, artist),
                         ),
                       )
                       .toList(),
@@ -2552,6 +2547,21 @@ void _popPlayerThenOpen(BuildContext context, String route, Object extra) {
   });
 }
 
+List<Artist> _playerArtistTargets(Track track) =>
+    (track.navigableArtists ?? track.artists ?? const <Artist>[])
+        .where((artist) => artist.id?.isNotEmpty == true)
+        .toList();
+
+void _openPlayerArtistPage(BuildContext context, Artist artist) {
+  final id = artist.id;
+  if (id == null || id.isEmpty) return;
+  _popPlayerThenOpen(
+    context,
+    '/artist/${Uri.encodeComponent(id)}',
+    artist,
+  );
+}
+
 class _ClickablePlayerArtist extends StatelessWidget {
   final MediaItem? item;
   final String text;
@@ -2571,20 +2581,6 @@ class _ClickablePlayerArtist extends StatelessWidget {
     this.selectable = false,
   });
 
-  List<Artist> _navigableArtists(MediaItem item) {
-    final track = Track.fromMediaItem(item);
-    final raw = track.navigableArtists ?? track.artists ?? const <Artist>[];
-    final seen = <String>{};
-    final result = <Artist>[];
-    for (final artist in raw) {
-      final id = artist.id;
-      if (id != null && id.isNotEmpty && seen.add(id)) {
-        result.add(artist);
-      }
-    }
-    return result;
-  }
-
   void _handleTap(BuildContext context) {
     final mediaItem = item;
     if (mediaItem == null) return;
@@ -2599,86 +2595,9 @@ class _ClickablePlayerArtist extends StatelessWidget {
       return;
     }
 
-    final artists = _navigableArtists(mediaItem);
+    final artists = _playerArtistTargets(Track.fromMediaItem(mediaItem));
     if (artists.isEmpty) return;
-
-    if (artists.length == 1) {
-      final artist = artists.first;
-      _popPlayerThenOpen(
-        context,
-        '/artist/${Uri.encodeComponent(artist.id!)}',
-        artist,
-      );
-      return;
-    }
-
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
-    if (isWide) {
-      showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text('Artists'.i18n),
-          contentPadding: const EdgeInsets.symmetric(vertical: 8),
-          content: SizedBox(
-            width: 340,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: artists
-                  .map(
-                    (artist) => ArtistHorizontalTile(
-                      artist,
-                      onTap: () {
-                        Navigator.of(dialogContext).pop();
-                        _popPlayerThenOpen(
-                          context,
-                          '/artist/${Uri.encodeComponent(artist.id!)}',
-                          artist,
-                        );
-                      },
-                    ),
-                  )
-                  .toList(),
-            ),
-          ),
-        ),
-      );
-    } else {
-      showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (sheetContext) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(
-                  'Artists'.i18n,
-                  style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              ...artists.map(
-                (artist) => ArtistHorizontalTile(
-                  artist,
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _popPlayerThenOpen(
-                      context,
-                      '/artist/${Uri.encodeComponent(artist.id!)}',
-                      artist,
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      );
-    }
+    _openPlayerArtistPage(context, artists.first);
   }
 
   @override
@@ -2689,7 +2608,8 @@ class _ClickablePlayerArtist extends StatelessWidget {
         : null;
     final hasTarget =
         (show != null && show.id != null && show.id!.isNotEmpty) ||
-        (mediaItem != null && _navigableArtists(mediaItem).isNotEmpty);
+        (mediaItem != null &&
+            _playerArtistTargets(Track.fromMediaItem(mediaItem)).isNotEmpty);
 
     if (!hasTarget) {
       return selectable

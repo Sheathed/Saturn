@@ -44,8 +44,66 @@ class Track {
   Track? fallback;
   //Charts
   int? variation;
-  bool? unavailable;
+  bool? _unavailable;
   String? unavailableReason;
+  List<String>? unavailableOnPlatforms;
+  /// Do not play a preview stream, even if stream resolution succeeds.
+  bool skipPlaybackAttempt;
+
+  static const unavailableOnAllPlatforms = '*';
+  static const playbackPlatformIds = <String>[
+    'android',
+    'ios',
+    'linux',
+    'macos',
+    'windows',
+    'web',
+  ];
+
+  bool? get unavailable => unavailableOnPlatforms == null
+      ? _unavailable
+      : isUnavailableOn(currentPlaybackPlatformId);
+
+  set unavailable(bool? value) {
+    final existingPlatforms = unavailableOnPlatforms;
+    if (existingPlatforms == null) {
+      _unavailable = value;
+      return;
+    }
+    final platforms = List<String>.of(existingPlatforms);
+    final currentPlatform = currentPlaybackPlatformId;
+    if (value == true) {
+      if (!platforms.contains(unavailableOnAllPlatforms) &&
+          !platforms.contains(currentPlatform)) {
+        platforms.add(currentPlatform);
+      }
+    } else if (value == false) {
+      if (platforms.remove(unavailableOnAllPlatforms)) {
+        platforms.addAll(
+          playbackPlatformIds.where((platform) => platform != currentPlatform),
+        );
+      }
+      platforms.remove(currentPlatform);
+    }
+    unavailableOnPlatforms = platforms;
+  }
+
+  static String get currentPlaybackPlatformId {
+    if (kIsWeb) return 'web';
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isLinux) return 'linux';
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isWindows) return 'windows';
+    return 'unknown';
+  }
+
+  bool isUnavailableOn(String platformId) {
+    final platforms = unavailableOnPlatforms;
+    if (platforms == null) return _unavailable == true;
+    return platforms.contains(unavailableOnAllPlatforms) ||
+        platforms.contains(platformId);
+  }
 
   /// The platform this track originated from, e.g. 'deezer', 'soundcloud'.
   @JsonKey(defaultValue: 'deezer')
@@ -110,13 +168,17 @@ class Track {
     this.variation,
     this.navigableArtists,
     this.platformId = 'deezer',
-    this.unavailable = false,
+    bool? unavailable = false,
     this.unavailableReason,
-  });
+    this.unavailableOnPlatforms,
+    this.skipPlaybackAttempt = false,
+  }) : _unavailable = unavailable;
 
-  String get unavailableMessage => unavailableReason == 'drm'
-      ? 'Track is unavailable due to DRM'
-      : 'Track is unavailable'.i18n;
+  String get unavailableMessage => switch (unavailableReason) {
+    'drm' => 'Track is unavailable due to DRM',
+    'go_plus' => 'Premium SoundCloud Go+ track; only a preview is available',
+    _ => 'Track is unavailable'.i18n,
+  };
 
   /// Title used for external metadata providers. Neuro Karaoke can append a
   /// stream-source label to playable titles; it is not part of the song name.
@@ -173,6 +235,8 @@ class Track {
     extras: {
       'unavailable': unavailable == true,
       'unavailableReason': unavailableReason,
+      'unavailableOnPlatforms': unavailableOnPlatforms,
+      'skipPlaybackAttempt': skipPlaybackAttempt,
       'playbackDetails': jsonEncode(playbackDetails),
       'thumb': albumArt?.thumb,
       'lyrics': jsonEncode(lyrics?.toJson()),
@@ -310,7 +374,24 @@ class Track {
       variation: variation,
       unavailable: mi.extras?['unavailable'] == true,
       unavailableReason: mi.extras?['unavailableReason'] as String?,
+      unavailableOnPlatforms: _stringListFromExtra(
+        mi.extras?['unavailableOnPlatforms'],
+      ),
+      skipPlaybackAttempt: mi.extras?['skipPlaybackAttempt'] == true,
     );
+  }
+
+  static List<String>? _stringListFromExtra(Object? value) {
+    if (value is List) return value.map((item) => item.toString()).toList();
+    if (value is String && value.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is List) {
+          return decoded.map((item) => item.toString()).toList();
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   //JSON
@@ -415,6 +496,8 @@ class Track {
     'lyrics': jsonEncode(lyrics?.toJson()),
     'unavailable': unavailable == true ? 1 : 0,
     'unavailableReason': unavailableReason,
+    'unavailableOnPlatforms': jsonEncode(unavailableOnPlatforms),
+    'skipPlaybackAttempt': skipPlaybackAttempt ? 1 : 0,
     'favorite': (favorite ?? false) ? 1 : 0,
     'diskNumber': diskNumber,
     'explicit': (explicit ?? false) ? 1 : 0,
@@ -447,6 +530,12 @@ class Track {
     offline: (data['offline'] == 1) ? true : false,
     unavailable: data['unavailable'] == 1 || data['unavailable'] == true,
     unavailableReason: data['unavailableReason'] as String?,
+    unavailableOnPlatforms: _stringListFromExtra(
+      data['unavailableOnPlatforms'] as String?,
+    ),
+    skipPlaybackAttempt:
+        data['skipPlaybackAttempt'] == 1 ||
+        data['skipPlaybackAttempt'] == true,
     lyrics: data['lyrics'] == null || data['lyrics'] == 'null'
         ? null
         : LyricsFull.fromJson(jsonDecode(data['lyrics'])),

@@ -87,7 +87,8 @@ class DownloadManager {
       id TEXT PRIMARY KEY, title TEXT, album TEXT, artists TEXT DEFAULT '',
       duration INTEGER DEFAULT 0, albumArt TEXT, trackNumber INTEGER,
       offline INTEGER DEFAULT 0, lyrics TEXT, unavailable INTEGER DEFAULT 0,
-      unavailableReason TEXT,
+      unavailableReason TEXT, unavailableOnPlatforms TEXT,
+      skipPlaybackAttempt INTEGER DEFAULT 0,
       favorite INTEGER DEFAULT 0,
       library INTEGER DEFAULT 0, diskNumber INTEGER, explicit INTEGER DEFAULT 0,
       contributors TEXT, fallback TEXT, qualityFormat TEXT,
@@ -572,6 +573,16 @@ class DownloadManager {
           'ALTER TABLE "$table" ADD COLUMN unavailableReason TEXT',
         );
       }
+      if (!columnNames.contains('unavailableOnPlatforms')) {
+        await database.execute(
+          'ALTER TABLE "$table" ADD COLUMN unavailableOnPlatforms TEXT',
+        );
+      }
+      if (!columnNames.contains('skipPlaybackAttempt')) {
+        await database.execute(
+          'ALTER TABLE "$table" ADD COLUMN skipPlaybackAttempt INTEGER DEFAULT 0',
+        );
+      }
       if (!columnNames.contains('qualityFormat')) {
         await database.execute(
           'ALTER TABLE "$table" ADD COLUMN qualityFormat TEXT',
@@ -886,6 +897,8 @@ class DownloadManager {
       {
         'unavailable': track.unavailable == true ? 1 : 0,
         'unavailableReason': track.unavailableReason,
+        'unavailableOnPlatforms': jsonEncode(track.unavailableOnPlatforms),
+        'skipPlaybackAttempt': track.skipPlaybackAttempt ? 1 : 0,
       },
       where: 'id == ?',
       whereArgs: [track.id],

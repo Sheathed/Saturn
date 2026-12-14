@@ -1404,7 +1404,33 @@ class SaturnConnectService extends ChangeNotifier {
         'qualityFormat': qualityFormat,
       if (qualityBitrate != null && qualityBitrate > 0)
         'qualityBitrate': qualityBitrate,
+      if (item.extras?['unavailable'] is bool)
+        'unavailable': item.extras?['unavailable'] == true,
+      if (item.extras?['unavailableOnPlatforms'] is List)
+        'unavailableOnPlatforms':
+            (item.extras!['unavailableOnPlatforms'] as List)
+                .map((platform) => platform.toString())
+                .toList(),
+      if (item.extras?['unavailableReason'] is String)
+        'unavailableReason': item.extras?['unavailableReason'],
+      if (item.extras?['skipPlaybackAttempt'] is bool)
+        'skipPlaybackAttempt': item.extras?['skipPlaybackAttempt'] == true,
     };
+  }
+
+  static List<String>? _unavailablePlatformsFromWire(Object? value) {
+    if (value is List) {
+      return value.map((platform) => platform.toString()).toList();
+    }
+    if (value is String && value.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is List) {
+          return decoded.map((platform) => platform.toString()).toList();
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   void _publishPlaybackSnapshot({
@@ -1677,6 +1703,12 @@ class SaturnConnectService extends ChangeNotifier {
               : null,
           qualityFormat: raw['qualityFormat']?.toString(),
           qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
+          unavailable: raw['unavailable'] == true,
+          unavailableOnPlatforms: _unavailablePlatformsFromWire(
+            raw['unavailableOnPlatforms'],
+          ),
+          unavailableReason: raw['unavailableReason']?.toString(),
+          skipPlaybackAttempt: raw['skipPlaybackAttempt'] == true,
         ),
       );
     }
@@ -1704,6 +1736,12 @@ class SaturnConnectService extends ChangeNotifier {
                 : null,
             qualityFormat: fallbackTrack['qualityFormat']?.toString(),
             qualityBitrate: (fallbackTrack['qualityBitrate'] as num?)?.toInt(),
+            unavailable: fallbackTrack['unavailable'] == true,
+            unavailableOnPlatforms: _unavailablePlatformsFromWire(
+              fallbackTrack['unavailableOnPlatforms'],
+            ),
+            unavailableReason: fallbackTrack['unavailableReason']?.toString(),
+            skipPlaybackAttempt: fallbackTrack['skipPlaybackAttempt'] == true,
           ),
         );
       }
@@ -1750,6 +1788,12 @@ class SaturnConnectService extends ChangeNotifier {
           : null,
       qualityFormat: raw['qualityFormat']?.toString(),
       qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
+      unavailable: raw['unavailable'] == true,
+      unavailableOnPlatforms: _unavailablePlatformsFromWire(
+        raw['unavailableOnPlatforms'],
+      ),
+      unavailableReason: raw['unavailableReason']?.toString(),
+      skipPlaybackAttempt: raw['skipPlaybackAttempt'] == true,
     ).toMediaItem();
   }
 

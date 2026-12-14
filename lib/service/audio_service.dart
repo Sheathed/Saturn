@@ -2796,6 +2796,38 @@ class AudioPlayerHandler {
       // of a connection-refused error from an unbound localhost port.
       return await _getProxyAudioSource(mediaItem, qualityCode);
     } catch (e) {
+      final platformId = mediaItem.extras?['platformId']?.toString();
+      if (e is StreamUnavailableException && platformId == 'soundcloud') {
+        final message = e.message.toLowerCase();
+        if (message.contains('go+') || message.contains('drm-encrypted')) {
+          final isGoPlus = message.contains('go+');
+          final unavailableOnPlatforms = isGoPlus
+              ? [Track.unavailableOnAllPlatforms]
+              : Track.playbackPlatformIds
+                    .where((platform) => platform != 'android')
+                    .toList();
+          final unavailableItem = mediaItem.copyWith(
+            extras: {
+              ...?mediaItem.extras,
+              'unavailable':
+                  unavailableOnPlatforms.contains(
+                    Track.unavailableOnAllPlatforms,
+                  ) ||
+                  unavailableOnPlatforms.contains(
+                    Track.currentPlaybackPlatformId,
+                  ),
+              'unavailableOnPlatforms': unavailableOnPlatforms,
+              'unavailableReason': isGoPlus ? 'go_plus' : 'drm',
+              'skipPlaybackAttempt': isGoPlus,
+            },
+          );
+          _syncUnavailableMetadata(unavailableItem);
+          return SaturnAudioSource(
+            uri: Uri(scheme: 'saturn-unavailable', path: unavailableItem.id),
+            tag: unavailableItem,
+          );
+        }
+      }
       Logger.root.fine('Direct CDN resolution fell back to proxy: $e');
       try {
         return await _getProxyAudioSource(mediaItem);
@@ -3100,6 +3132,18 @@ class AudioPlayerHandler {
       currentQueue[currentIndex] = merged;
       _publishMediaItem(merged);
     }
+  }
+
+  void _syncUnavailableMetadata(MediaItem updated) {
+    var queueChanged = false;
+    for (var index = 0; index < currentQueue.length; index++) {
+      if (currentQueue[index].id == updated.id) {
+        currentQueue[index] = updated;
+        queueChanged = true;
+      }
+    }
+    if (queueChanged) queue.add(List.unmodifiable(currentQueue));
+    if (mediaItem.value?.id == updated.id) _publishMediaItem(updated);
   }
 
   Future<int> _preferredQualityCode() async {

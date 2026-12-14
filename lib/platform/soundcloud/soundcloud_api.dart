@@ -119,7 +119,26 @@ class SoundCloudApi {
     return hasEncrypted && !hasFullClear;
   }
 
-  static bool _hasSubscriberTier(Map source, Map? authorization) {
+  static bool _hasSubscriberTier(Map source, Map? authorization) =>
+      _hasSubscriberMidTier(source, authorization) ||
+      _hasSubscriberHighTier(source, authorization);
+
+  static bool _hasSubscriberMidTier(Map source, Map? authorization) {
+    final model =
+        (source['monetizationModel'] ??
+                source['monetization_model'] ??
+                authorization?['monetizationModel'] ??
+                authorization?['monetization_model'])
+        ?.toString()
+        .toUpperCase();
+    return source['subMidTier'] == true ||
+        source['sub_mid_tier'] == true ||
+        authorization?['subMidTier'] == true ||
+        authorization?['sub_mid_tier'] == true ||
+        model == 'SUB_MID_TIER';
+  }
+
+  static bool _hasSubscriberHighTier(Map source, Map? authorization) {
     final model =
         (source['monetizationModel'] ??
                 source['monetization_model'] ??
@@ -127,15 +146,10 @@ class SoundCloudApi {
                 authorization?['monetization_model'])
             ?.toString()
             .toUpperCase();
-    return source['subMidTier'] == true ||
-        source['sub_mid_tier'] == true ||
-        source['subHighTier'] == true ||
+    return source['subHighTier'] == true ||
         source['sub_high_tier'] == true ||
-        authorization?['subMidTier'] == true ||
-        authorization?['sub_mid_tier'] == true ||
         authorization?['subHighTier'] == true ||
         authorization?['sub_high_tier'] == true ||
-        model == 'SUB_MID_TIER' ||
         model == 'SUB_HIGH_TIER';
   }
 
@@ -274,8 +288,8 @@ class SoundCloudApi {
         (source['policy'] ??
                 source['track_authorization_policy'] ??
                 auth?['policy'])
-        ?.toString()
-        .toUpperCase();
+            ?.toString()
+            .toUpperCase();
     final isBlocked =
         source['blocked'] == true ||
         auth?['blocked'] == true ||
@@ -283,16 +297,6 @@ class SoundCloudApi {
         policy == 'BLOCK' ||
         source['access']?.toString().toLowerCase() == 'blocked';
 
-    // Search and feed responses can omit all media data for monetized tracks.
-    // The iSpy response, for example, only provides MONETIZE/AD_SUPPORTED and
-    // resolves to a protected HLS route. Use monetization as a fallback signal
-    // only when SoundCloud provides no clear progressive transcode.
-    final hasEncryptedStream = transcodingList.any(isEncryptedTranscoding);
-    final hasFullClearStream = transcodingList.any(
-      (entry) =>
-          isFullClearTranscoding(entry) &&
-          (!hasEncryptedStream || entry['is_legacy_transcoding'] != true),
-    );
     final monetizationModel =
         (source['monetization_model'] ??
                 source['monetizationModel'] ??
@@ -301,6 +305,10 @@ class SoundCloudApi {
             ?.toString()
             .toUpperCase();
     final hasSubscriberTier = _hasSubscriberTier(source, auth);
+    final access = source['access']?.toString().toLowerCase();
+    final isGoPlusTrack =
+        _hasSubscriberHighTier(source, auth) || access == 'preview';
+    final isPremiumTrack = _hasSubscriberMidTier(source, auth);
     final hasFullLengthTranscoding = transcodingList.any(
       (entry) =>
           entry['snipped'] != true &&
@@ -316,14 +324,9 @@ class SoundCloudApi {
     final fullDuration = num.tryParse(
       (source['full_duration'] ?? source['fullDuration'] ?? '').toString(),
     );
-    final hasShortPreviewDuration =
-        trackDuration != null &&
-        trackDuration > 0 &&
-        trackDuration <= 31000;
     final hasPreviewOnlyDuration =
         auth?['snipped'] == true ||
         source['snipped'] == true ||
-        hasShortPreviewDuration ||
         (snipDuration != null && snipDuration > 0) ||
         (trackDuration != null &&
             fullDuration != null &&
@@ -331,7 +334,6 @@ class SoundCloudApi {
             fullDuration > trackDuration) ||
         (transcodingList.isNotEmpty &&
             transcodingList.every((entry) => entry['snipped'] == true));
-    final access = source['access']?.toString().toLowerCase();
     // SoundCloud marks tracks that are only available as a preview to this
     // account with authorization.snipped. Their preview transcode can still
     // look like a normal, playable stream and report a 30 second duration, so
@@ -341,32 +343,31 @@ class SoundCloudApi {
         auth?['snipped'] == true ||
         source['snipped'] == true ||
         (hasSubscriberTier &&
-            (hasShortPreviewDuration ||
-                (!hasFullLengthTranscoding && hasPreviewOnlyDuration)));
-    final hasClearProgressiveStream = transcodingList.any((entry) {
-      final protocol = (entry['format'] as Map?)?['protocol']
-          ?.toString()
-          .toLowerCase();
-      return isFullClearTranscoding(entry) && protocol == 'progressive';
-    });
-    final monetizedWithoutClearStream =
-        (policy == 'MONETIZE' ||
-            monetizationModel == 'AD_SUPPORTED' ||
-            auth?['monetizable'] == true) &&
-        !hasClearProgressiveStream;
+            !hasFullLengthTranscoding &&
+            hasPreviewOnlyDuration);
+    final isGoPlusUnavailable = isGoPlusTrack || isSubscriberPreviewOnly;
     final isDrmOnly =
         _knownDrmOnlyTrackIds.contains(rawId) ||
-        isDrmOnlyTranscodingList(transcodingList) ||
-        (hasSubscriberTier && !hasFullClearStream) ||
-        monetizedWithoutClearStream;
+        isDrmOnlyTranscodingList(transcodingList);
 
     final effectiveSupportsDrm = supportsDrm ?? Platform.isAndroid;
-    final isDrmUnavailable =
-        isSubscriberPreviewOnly || (!effectiveSupportsDrm && isDrmOnly);
-    final isUnavailable = isBlocked || isDrmUnavailable;
-    final unavailableReason = isDrmUnavailable
-        ? 'drm'
-        : (isBlocked ? 'blocked' : null);
+    final isDrmUnavailable = !effectiveSupportsDrm && isDrmOnly;
+    final isUnavailable = isBlocked || isGoPlusUnavailable || isDrmUnavailable;
+    final unavailableOnPlatforms = isBlocked || isGoPlusUnavailable
+        ? [Track.unavailableOnAllPlatforms]
+        : isDrmOnly
+        ? [
+            ...Track.playbackPlatformIds.where(
+              (platform) => platform != 'android',
+            ),
+            if (!effectiveSupportsDrm) Track.currentPlaybackPlatformId,
+          ].toSet().toList()
+        : null;
+    final unavailableReason = isBlocked
+        ? 'blocked'
+        : isGoPlusUnavailable
+        ? 'go_plus'
+        : (isDrmOnly ? 'drm' : null);
 
     return Track(
       id: rawId,
@@ -397,6 +398,8 @@ class SoundCloudApi {
       }(),
       unavailable: isUnavailable,
       unavailableReason: unavailableReason,
+      unavailableOnPlatforms: unavailableOnPlatforms,
+      skipPlaybackAttempt: isGoPlusUnavailable,
       explicit: false,
       addedDate: DateTime.tryParse(
         (source['created_at']?.toString() ?? '').replaceAll('/', '-'),
@@ -413,6 +416,8 @@ class SoundCloudApi {
         source['duration'] == source['full_duration'],
         if (transcodings != null) jsonEncode(transcodings),
         if (isSubscriberPreviewOnly) 'subscriber_preview',
+        if (isPremiumTrack) 'subscriber_mid_tier',
+        if (isGoPlusTrack) 'subscriber_high_tier',
       ],
       platformId: 'soundcloud',
     );

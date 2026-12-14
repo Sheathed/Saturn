@@ -80,23 +80,17 @@ class SoundCloudStreamProvider extends StreamProvider {
 
   static bool isDrmOnly(Track track) {
     final transcodings = savedTranscodings(track);
-    if (SoundCloudApi.isDrmOnlyTranscodingList(transcodings)) return true;
-    final policy = track.playbackDetails != null &&
-            track.playbackDetails!.length > 3
-        ? track.playbackDetails![3]?.toString().toUpperCase()
-        : null;
-    return policy == 'MONETIZE' &&
-        !transcodings.any((stream) {
-          final protocol = (stream['format'] as Map?)?['protocol']
-              ?.toString()
-              .toLowerCase();
-          return SoundCloudApi.isFullClearTranscoding(stream) &&
-              protocol == 'progressive';
-        });
+    return SoundCloudApi.isDrmOnlyTranscodingList(transcodings);
   }
 
   static bool isSubscriberPreviewOnly(Track track) =>
       track.playbackDetails?.contains('subscriber_preview') ?? false;
+
+  static bool isPremiumTrack(Track track) =>
+      track.playbackDetails?.contains('subscriber_mid_tier') ?? false;
+
+  static bool isGoPlusTrack(Track track) =>
+      track.playbackDetails?.contains('subscriber_high_tier') ?? false;
 
   static bool hasWidevine(Track track) => savedTranscodings(
     track,
@@ -281,7 +275,7 @@ class SoundCloudStreamProvider extends StreamProvider {
   @override
   Future<StreamResponse> getStream(Track track, AudioQuality quality) async {
     if (track.id == null) throw ArgumentError('SoundCloud track ID is missing');
-    if (isSubscriberPreviewOnly(track)) {
+    if (isSubscriberPreviewOnly(track) || isGoPlusTrack(track)) {
       throw const StreamUnavailableException(
         'A SoundCloud Go+ subscription is required to play the full track',
       );
@@ -382,7 +376,13 @@ class SoundCloudStreamProvider extends StreamProvider {
         if (hasLicenseToken && !supportsWidevine) {
           track
             ..unavailable = true
-            ..unavailableReason = 'drm';
+            ..unavailableReason = 'drm'
+            ..unavailableOnPlatforms = {
+              ...Track.playbackPlatformIds.where(
+                (platform) => platform != 'android',
+              ),
+              Track.currentPlaybackPlatformId,
+            }.toList();
           throw const StreamUnavailableException(
             'SoundCloud only provided a DRM-encrypted stream for this track',
           );

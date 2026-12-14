@@ -50,6 +50,10 @@ Track _$TrackFromJson(Map<String, dynamic> json) => Track(
   platformId: json['platformId'] as String? ?? 'deezer',
   unavailable: json['unavailable'] as bool? ?? false,
   unavailableReason: json['unavailableReason'] as String?,
+  unavailableOnPlatforms: (json['unavailableOnPlatforms'] as List<dynamic>?)
+      ?.map((e) => e as String)
+      .toList(),
+  skipPlaybackAttempt: json['skipPlaybackAttempt'] as bool? ?? false,
 );
 
 Map<String, dynamic> _$TrackToJson(Track instance) => <String, dynamic>{
@@ -76,6 +80,8 @@ Map<String, dynamic> _$TrackToJson(Track instance) => <String, dynamic>{
   'variation': instance.variation,
   'unavailable': instance.unavailable,
   'unavailableReason': instance.unavailableReason,
+  'unavailableOnPlatforms': instance.unavailableOnPlatforms,
+  'skipPlaybackAttempt': instance.skipPlaybackAttempt,
   'platformId': instance.platformId,
   'playbackDetails': instance.playbackDetails,
   'playbackDetailsFallback': instance.playbackDetailsFallback,

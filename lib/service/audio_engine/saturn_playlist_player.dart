@@ -293,8 +293,19 @@ class SaturnPlaylistPlayer {
   int? _computeNextIndex() {
     final idx = _currentIndex;
     if (idx == null || _sources.isEmpty) return null;
-    if (_loopMode == LoopMode.one) return idx;
-    if (idx + 1 < _sources.length) return idx + 1;
+    var candidate = _nextIndexAfter(idx);
+    final visited = <int>{};
+    while (candidate != null && visited.add(candidate)) {
+      final source = _sources[candidate];
+      if (source.uri.scheme != 'saturn-unavailable') return candidate;
+      candidate = _nextIndexAfter(candidate);
+    }
+    return null;
+  }
+
+  int? _nextIndexAfter(int index) {
+    if (_loopMode == LoopMode.one) return index;
+    if (index + 1 < _sources.length) return index + 1;
     if (_loopMode == LoopMode.all) return 0;
     return null;
   }
@@ -307,6 +318,17 @@ class SaturnPlaylistPlayer {
     Duration initialPosition = Duration.zero,
     bool autoPlay = false,
   }) async {
+    if (source.uri.scheme == 'saturn-unavailable' ||
+        source.tag.extras?['unavailable'] == true ||
+        source.tag.extras?['skipPlaybackAttempt'] == true) {
+      _deckLoaded = false;
+      _loadingTrack = false;
+      _desiredPlaying = false;
+      _errorController.add(
+        SaturnPlayerError('Track is unavailable', index: _currentIndex),
+      );
+      return;
+    }
     if (source.uri.scheme == 'saturn-unresolved') {
       _deckLoaded = false;
       _loadingTrack = false;
@@ -371,14 +393,31 @@ class SaturnPlaylistPlayer {
   }) async {
     if (_disposed || !_deckLoaded) return;
     final gen = expectedGeneration ?? _loadGeneration;
-    final nextIdx = _computeNextIndex();
-    if (nextIdx != null && nextIdx >= 0 && nextIdx < _sources.length) {
+    var nextIdx = _computeNextIndex();
+    final visited = <int>{};
+    SaturnAudioSource? fresh;
+    while (nextIdx != null &&
+        nextIdx >= 0 &&
+        nextIdx < _sources.length &&
+        visited.add(nextIdx)) {
       final targetId = _sources[nextIdx].tag.id;
       if (!force && _preloadedNextTrackId == targetId) {
         return;
       }
-      final fresh = await _resolveFreshSource(nextIdx);
+      fresh = await _resolveFreshSource(nextIdx);
       if (_disposed || !_deckLoaded || gen != _loadGeneration) return;
+      final nowUnavailable =
+          fresh.uri.scheme == 'saturn-unavailable' ||
+          fresh.tag.extras?['unavailable'] == true ||
+          fresh.tag.extras?['skipPlaybackAttempt'] == true;
+      if (nowUnavailable) {
+        fresh = fresh.copyWith(
+          uri: Uri(scheme: 'saturn-unavailable', path: fresh.tag.id),
+        );
+        _sources[nextIdx] = fresh;
+        nextIdx = _computeNextIndex();
+        continue;
+      }
       final currentNextIdx = _computeNextIndex();
       if (currentNextIdx != nextIdx ||
           currentNextIdx == null ||
@@ -390,14 +429,14 @@ class SaturnPlaylistPlayer {
       if (accepted && gen == _loadGeneration) {
         _preloadedNextTrackId = fresh.tag.id;
       }
-    } else {
-      if (!force && _preloadedNextTrackId == null) {
-        return;
-      }
-      final accepted = await engine.setNextTrack(null);
-      if (accepted && gen == _loadGeneration) {
-        _preloadedNextTrackId = null;
-      }
+      return;
+    }
+    if (!force && _preloadedNextTrackId == null) {
+      return;
+    }
+    final accepted = await engine.setNextTrack(null);
+    if (accepted && gen == _loadGeneration) {
+      _preloadedNextTrackId = null;
     }
   }
 

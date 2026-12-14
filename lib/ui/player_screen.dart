@@ -2595,9 +2595,79 @@ class _ClickablePlayerArtist extends StatelessWidget {
       return;
     }
 
-    final artists = _playerArtistTargets(Track.fromMediaItem(mediaItem));
+    final track = Track.fromMediaItem(mediaItem);
+    final artists = _playerArtistTargets(track);
     if (artists.isEmpty) return;
+
+    if (track.platformId == 'deezer' && artists.length > 1) {
+      _showDeezerArtistPicker(context, artists);
+      return;
+    }
     _openPlayerArtistPage(context, artists.first);
+  }
+
+  void _showDeezerArtistPicker(
+    BuildContext context,
+    List<Artist> artists,
+  ) {
+    void openArtist(Artist artist, BuildContext pickerContext) {
+      Navigator.of(pickerContext).pop();
+      _openPlayerArtistPage(context, artist);
+    }
+
+    if (MediaQuery.sizeOf(context).width >= 720) {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Artists'.i18n),
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: artists
+                  .map(
+                    (artist) => ArtistHorizontalTile(
+                      artist,
+                      onTap: () => openArtist(artist, dialogContext),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                'Artists'.i18n,
+                style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ...artists.map(
+              (artist) => ArtistHorizontalTile(
+                artist,
+                onTap: () => openArtist(artist, sheetContext),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 
   @override

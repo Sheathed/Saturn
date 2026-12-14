@@ -728,6 +728,7 @@ class AlbumTile extends StatelessWidget {
   final bool showPlatformBadge;
   final bool hidePlatformBadge;
   final String? subtitleOverride;
+  final EdgeInsetsGeometry? contentPadding;
 
   const AlbumTile(
     this.album, {
@@ -738,6 +739,7 @@ class AlbumTile extends StatelessWidget {
     this.showPlatformBadge = false,
     this.hidePlatformBadge = false,
     this.subtitleOverride,
+    this.contentPadding,
   });
 
   @override
@@ -761,6 +763,7 @@ class AlbumTile extends StatelessWidget {
       ],
     );
     return ListTile(
+      contentPadding: contentPadding,
       title: Text(album.title ?? '', maxLines: 1),
       subtitle: subtitle,
       leading: _pinnedImage(
@@ -986,6 +989,7 @@ class ArtistHorizontalTile extends StatelessWidget {
   final VoidCallback? onHold;
   final Widget? trailing;
   final bool showPlatformBadge;
+  final EdgeInsetsGeometry? contentPadding;
 
   const ArtistHorizontalTile(
     this.artist, {
@@ -995,6 +999,7 @@ class ArtistHorizontalTile extends StatelessWidget {
     this.onTap,
     this.trailing,
     this.showPlatformBadge = false,
+    this.contentPadding,
   });
 
   @override
@@ -1005,6 +1010,7 @@ class ArtistHorizontalTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2.0),
       child: ListTile(
+        contentPadding: contentPadding,
         title: Row(
           children: [
             if (rank != null)

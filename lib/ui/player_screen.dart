@@ -2416,6 +2416,7 @@ class _DesktopInfoTab extends StatelessWidget {
                 'Album',
                 AlbumTile(
                   albumForTile,
+                  contentPadding: const EdgeInsets.only(left: 2),
                   onTap: albumId == null
                       ? null
                       : () => _popPlayerThenOpen(
@@ -2451,6 +2452,7 @@ class _DesktopInfoTab extends StatelessWidget {
                       .map(
                         (artist) => ArtistHorizontalTile(
                           artist,
+                          contentPadding: const EdgeInsets.only(left: 2),
                           onTap: artist.id == null || artist.id!.isEmpty
                               ? null
                               : () => _openPlayerArtistPage(context, artist),

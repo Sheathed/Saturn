@@ -301,6 +301,8 @@ class Settings {
   String? connectUsername;
   @JsonKey(defaultValue: true)
   bool connectSyncSettings = true;
+  @JsonKey(defaultValue: ['language'])
+  List<String> connectSettingsNotSynced = ['language'];
   @JsonKey(defaultValue: true)
   bool connectSyncHistory = true;
   @JsonKey(defaultValue: true)

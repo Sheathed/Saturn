@@ -226,6 +226,104 @@ class _SaturnConnectSettingsScreenState
     );
   }
 
+  String _settingSyncLabel(String key) {
+    switch (key) {
+      case 'cacheSorts':
+        return 'Library sort orders'.i18n;
+      case 'podcastPlaybackSpeed':
+        return 'Podcast playback speed'.i18n;
+    }
+    final words = key
+        .replaceAllMapped(
+          RegExp(r'([A-Z]+)([A-Z][a-z])'),
+          (m) => '${m[1]} ${m[2]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'([a-z0-9])([A-Z])'),
+          (m) => '${m[1]} ${m[2]}',
+        );
+    return words.isEmpty
+        ? words
+        : '${words[0].toUpperCase()}${words.substring(1)}'.i18n;
+  }
+
+  Future<void> _showSettingsSyncOptions() async {
+    final options = _connect.settingsSyncOptions;
+    final selected = options
+        .where((key) => !settings.connectSettingsNotSynced.contains(key))
+        .toSet();
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Settings synced between devices'.i18n),
+          content: SizedBox(
+            width: 480,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 560),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Choose which app settings this device sends to and receives from your other devices. Credentials and device-specific settings always stay local.'
+                          .i18n,
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: options.map((key) {
+                        return CheckboxListTile(
+                          dense: true,
+                          title: Text(_settingSyncLabel(key)),
+                          subtitle: key == 'language'
+                              ? Text(
+                                  'Off by default so each device can use its own language.'
+                                      .i18n,
+                                )
+                              : null,
+                          value: selected.contains(key),
+                          onChanged: (value) => setDialogState(() {
+                            if (value == true) {
+                              selected.add(key);
+                            } else {
+                              selected.remove(key);
+                            }
+                          }),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text('Cancel'.i18n),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text('Save'.i18n),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (save != true) return;
+
+    setState(() {
+      settings.connectSettingsNotSynced = options
+          .where((key) => !selected.contains(key))
+          .toList();
+    });
+    await settings.save();
+    await _connect.syncNow();
+  }
+
   IconData _platformIcon(String platform) => switch (platform) {
     'android' || 'ios' => Icons.smartphone_rounded,
     'web' || 'controller' => Icons.public_rounded,
@@ -432,6 +530,15 @@ class _SaturnConnectSettingsScreenState
                 setState(() => settings.connectSyncSettings = v);
                 await settings.save();
               },
+            ),
+            ListTile(
+              leading: const Icon(Icons.checklist_rounded),
+              title: Text('Choose synced settings'.i18n),
+              subtitle: Text(
+                'Select which settings update across your devices'.i18n,
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _showSettingsSyncOptions,
             ),
             SwitchListTile(
               secondary: const Icon(Icons.history_rounded),

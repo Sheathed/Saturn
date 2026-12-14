@@ -173,6 +173,11 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..connectDeviceName = json['connectDeviceName'] as String?
       ..connectUsername = json['connectUsername'] as String?
       ..connectSyncSettings = json['connectSyncSettings'] as bool? ?? true
+      ..connectSettingsNotSynced =
+          (json['connectSettingsNotSynced'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          ['language']
       ..connectSyncHistory = json['connectSyncHistory'] as bool? ?? true
       ..connectSyncPlaylists = json['connectSyncPlaylists'] as bool? ?? true;
 
@@ -264,6 +269,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'connectDeviceName': instance.connectDeviceName,
   'connectUsername': instance.connectUsername,
   'connectSyncSettings': instance.connectSyncSettings,
+  'connectSettingsNotSynced': instance.connectSettingsNotSynced,
   'connectSyncHistory': instance.connectSyncHistory,
   'connectSyncPlaylists': instance.connectSyncPlaylists,
 };

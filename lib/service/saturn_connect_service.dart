@@ -179,8 +179,6 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   static const Set<String> _forbiddenSettingsKeys = {
-    // The app language follows each device's own preference and system locale.
-    'language',
     'platformConfigs',
     'privateSoundCloudRelayEnabled',
     'privateSoundCloudRelayUrl',
@@ -201,6 +199,7 @@ class SaturnConnectService extends ChangeNotifier {
     'connectDeviceName',
     'connectUsername',
     'connectSyncSettings',
+    'connectSettingsNotSynced',
     'connectSyncHistory',
     'connectSyncPlaylists',
     'tier',
@@ -251,6 +250,8 @@ class SaturnConnectService extends ChangeNotifier {
   _pendingRemoteCommands = [];
   String? _lastPushedSettingsJson;
   Map<String, dynamic>? _lastSyncedSettings;
+  Map<String, dynamic> _remotePortableSettings = {};
+  bool _remoteSettingsLoaded = false;
   String? _lastPushedHistoryHeadKey;
   int _lastPushedHistoryLen = 0;
   final Set<String> _dirtyPlaylistIds = {};
@@ -806,6 +807,8 @@ class SaturnConnectService extends ChangeNotifier {
     _optimisticHoldUntil = null;
     _lastPushedSettingsJson = null;
     _lastSyncedSettings = null;
+    _remotePortableSettings = {};
+    _remoteSettingsLoaded = false;
     _settingsRev = 0;
     _detachAudioListeners();
     await _ws?.close();
@@ -828,6 +831,8 @@ class SaturnConnectService extends ChangeNotifier {
     _settingsRev = 0;
     _lastPushedSettingsJson = null;
     _lastSyncedSettings = null;
+    _remotePortableSettings = {};
+    _remoteSettingsLoaded = false;
     _lastSyncAt = null;
     _disconnectedAt = null;
   }
@@ -2173,18 +2178,38 @@ class SaturnConnectService extends ChangeNotifier {
     final full = settings.toJson();
     final portable = <String, dynamic>{};
     for (final entry in full.entries) {
-      if (_forbiddenSettingsKeys.contains(entry.key)) continue;
-      if (entry.key.toLowerCase().contains('secret') ||
-          entry.key.toLowerCase().contains('password') ||
-          entry.key.toLowerCase().contains('token') ||
-          entry.key.toLowerCase().contains('apikey')) {
+      if (!_canSyncSetting(entry.key) ||
+          settings.connectSettingsNotSynced.contains(entry.key)) {
         continue;
       }
       portable[entry.key] = entry.value;
     }
-    portable['cacheSorts'] = cache.sorts.map((s) => s.toJson()).toList();
-    portable['podcastPlaybackSpeed'] = cache.podcastPlaybackSpeed;
+    if (!settings.connectSettingsNotSynced.contains('cacheSorts')) {
+      portable['cacheSorts'] = cache.sorts.map((s) => s.toJson()).toList();
+    }
+    if (!settings.connectSettingsNotSynced.contains('podcastPlaybackSpeed')) {
+      portable['podcastPlaybackSpeed'] = cache.podcastPlaybackSpeed;
+    }
     return portable;
+  }
+
+  bool _canSyncSetting(String key) {
+    final lowerKey = key.toLowerCase();
+    return !_forbiddenSettingsKeys.contains(key) &&
+        !lowerKey.contains('secret') &&
+        !lowerKey.contains('password') &&
+        !lowerKey.contains('token') &&
+        !lowerKey.contains('apikey');
+  }
+
+  List<String> get settingsSyncOptions {
+    final keys = settings
+        .toJson()
+        .keys
+        .where(_canSyncSetting)
+        .toSet()
+      ..addAll({'cacheSorts', 'podcastPlaybackSpeed'});
+    return keys.toList()..sort();
   }
 
   Future<void> syncNow({bool forceSettingsPull = false}) async {
@@ -2267,7 +2292,8 @@ class SaturnConnectService extends ChangeNotifier {
     }
 
     for (final key in last.keys) {
-      if (!current.containsKey(key)) {
+      if (!current.containsKey(key) &&
+          !settings.connectSettingsNotSynced.contains(key)) {
         delta[key] = null;
       }
     }
@@ -2298,6 +2324,11 @@ class SaturnConnectService extends ChangeNotifier {
           _lastPushedSettingsJson = encodedData;
           _lastSyncedSettings = jsonDecode(encodedData) as Map<String, dynamic>;
           final body = jsonDecode(res.body) as Map<String, dynamic>;
+          final remote = body['data'];
+          if (remote is Map) {
+            _remotePortableSettings = Map<String, dynamic>.from(remote);
+            _remoteSettingsLoaded = true;
+          }
           _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
           return;
         }
@@ -2311,15 +2342,42 @@ class SaturnConnectService extends ChangeNotifier {
       }
     }
 
+    if (!_remoteSettingsLoaded) {
+      try {
+        final current = await http.get(
+          Uri.parse('$base/api/connect/sync/settings'),
+          headers: _authHeaders(),
+        );
+        if (current.statusCode == 200) {
+          final currentBody = jsonDecode(current.body) as Map<String, dynamic>;
+          final remote = currentBody['data'];
+          if (remote is Map) {
+            _remotePortableSettings = Map<String, dynamic>.from(remote);
+            _remoteSettingsLoaded = true;
+          }
+        }
+      } catch (_) {}
+    }
+    final upload = Map<String, dynamic>.from(portable);
+    for (final key in settings.connectSettingsNotSynced) {
+      if (_canSyncSetting(key) && _remotePortableSettings.containsKey(key)) {
+        upload[key] = _remotePortableSettings[key];
+      }
+    }
     final res = await http.put(
       Uri.parse('$base/api/connect/sync/settings'),
       headers: _authHeaders(),
-      body: jsonEncode({'rev': _settingsRev, 'data': portable}),
+      body: jsonEncode({'rev': _settingsRev, 'data': upload}),
     );
     if (res.statusCode == 200) {
       _lastPushedSettingsJson = encodedData;
       _lastSyncedSettings = jsonDecode(encodedData) as Map<String, dynamic>;
       final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final remote = body['data'];
+      if (remote is Map) {
+        _remotePortableSettings = Map<String, dynamic>.from(remote);
+        _remoteSettingsLoaded = true;
+      }
       _settingsRev = (body['rev'] as num?)?.toInt() ?? _settingsRev + 1;
     }
   }
@@ -2342,10 +2400,12 @@ class SaturnConnectService extends ChangeNotifier {
       body = jsonDecode(res.body) as Map<String, dynamic>;
     }
     final remoteRev = (body['rev'] as num?)?.toInt() ?? 0;
-    if (!force && remoteRev <= _settingsRev) return;
-    _settingsRev = remoteRev;
     final data = body['data'];
     if (data is! Map) return;
+    _remotePortableSettings = Map<String, dynamic>.from(data);
+    _remoteSettingsLoaded = true;
+    if (!force && remoteRev <= _settingsRev) return;
+    _settingsRev = remoteRev;
 
     // Apply the complete portable snapshot. Credentials, platform configs,
     // device-specific paths, and Connect account state remain local.
@@ -2357,11 +2417,8 @@ class SaturnConnectService extends ChangeNotifier {
       );
       for (final entry in Map<String, dynamic>.from(data).entries) {
         final key = entry.key;
-        if (_forbiddenSettingsKeys.contains(key) ||
-            key.toLowerCase().contains('secret') ||
-            key.toLowerCase().contains('password') ||
-            key.toLowerCase().contains('token') ||
-            key.toLowerCase().contains('apikey') ||
+        if (!_canSyncSetting(key) ||
+            settings.connectSettingsNotSynced.contains(key) ||
             key == 'cacheSorts' ||
             key == 'podcastPlaybackSpeed') {
           continue;
@@ -2379,14 +2436,16 @@ class SaturnConnectService extends ChangeNotifier {
       if (settings.useArtColor) settings.initArtColorListener();
 
       var cachePrefsChanged = false;
-      if (data['podcastPlaybackSpeed'] is num) {
+      if (!settings.connectSettingsNotSynced.contains('podcastPlaybackSpeed') &&
+          data['podcastPlaybackSpeed'] is num) {
         final spd = (data['podcastPlaybackSpeed'] as num).toDouble();
         if (spd > 0 && cache.podcastPlaybackSpeed != spd) {
           cache.podcastPlaybackSpeed = spd;
           cachePrefsChanged = true;
         }
       }
-      if (data['cacheSorts'] is List) {
+      if (!settings.connectSettingsNotSynced.contains('cacheSorts') &&
+          data['cacheSorts'] is List) {
         final incomingSorts = <Sorting>[];
         for (final raw in data['cacheSorts'] as List) {
           if (raw is Map) {

@@ -11,6 +11,13 @@ import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../utils/app_webview_proxy.dart';
 
+class GeniusSongSelection {
+  const GeniusSongSelection({required this.uri, required this.markup});
+
+  final Uri uri;
+  final String markup;
+}
+
 /// Loads Genius' public pages in a WebView and handles Cloudflare checks there.
 class GeniusCloudflare {
   GeniusCloudflare._();
@@ -28,6 +35,107 @@ class GeniusCloudflare {
   static Future<String?> renderedPage(Uri uri) async {
     if (!_isGeniusUri(uri) || kIsWeb) return null;
     return _serialize(() => _renderedPage(uri));
+  }
+
+  /// Lets the user search Genius' public site and select the exact song page.
+  /// This avoids guessing from unrelated recommendation links on its search
+  /// page, and keeps any Cloudflare interaction in the same visible browser.
+  static Future<GeniusSongSelection?> chooseSong(Uri searchUri) async {
+    if (!_isGeniusUri(searchUri) || kIsWeb) return null;
+    final context = rootNavigatorKey.currentContext;
+    if (context == null || !context.mounted) return null;
+
+    final controller = WebViewController();
+    try {
+      await _configure(controller);
+      await controller.loadRequest(searchUri);
+    } catch (error) {
+      debugPrint('[GeniusCloudflare] Could not open Genius search: $error');
+      return null;
+    }
+    if (!context.mounted) return null;
+
+    var selecting = false;
+    var message =
+        'Search Genius, open the song you want, then select it here.'.i18n;
+    return openAppWebView<GeniusSongSelection>(
+      context: context,
+      serviceName: 'Choose a Genius song'.i18n,
+      controller: controller,
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.refresh),
+          tooltip: 'Reload'.i18n,
+          onPressed: () => controller.reload(),
+        ),
+      ],
+      bottomBar: StatefulBuilder(
+        builder: (barContext, setState) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(child: Text(message)),
+              TextButton(
+                onPressed: () => Navigator.of(barContext).pop(),
+                child: Text('Cancel'.i18n),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: selecting
+                    ? null
+                    : () async {
+                        setState(() {
+                          selecting = true;
+                          message = 'Checking selected song…'.i18n;
+                        });
+                        final selectedUri = Uri.tryParse(
+                          await controller.currentUrl() ?? '',
+                        );
+                        if (selectedUri == null || !_isSongUri(selectedUri)) {
+                          if (!barContext.mounted) return;
+                          setState(() {
+                            selecting = false;
+                            message =
+                                'Open a Genius song page before selecting it.'
+                                    .i18n;
+                          });
+                          return;
+                        }
+                        final hasLyrics = await _hasPageContent(
+                          controller,
+                          selectedUri,
+                        );
+                        if (!hasLyrics) {
+                          if (!barContext.mounted) return;
+                          setState(() {
+                            selecting = false;
+                            message =
+                                'Wait for the song page or Cloudflare check to finish, then try again.'
+                                    .i18n;
+                          });
+                          return;
+                        }
+                        final markup = await _renderedMarkup(controller);
+                        if (!barContext.mounted) return;
+                        if (markup == null || markup.isEmpty) {
+                          setState(() {
+                            selecting = false;
+                            message =
+                                'Could not read the selected song page.'.i18n;
+                          });
+                          return;
+                        }
+                        Navigator.of(barContext).pop(
+                          GeniusSongSelection(uri: selectedUri, markup: markup),
+                        );
+                      },
+                child: Text('Use this song'.i18n),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   static Future<String?> _renderedPage(Uri uri) async {
@@ -69,7 +177,9 @@ class GeniusCloudflare {
   static Future<String?> _renderedMarkup(WebViewController controller) async {
     try {
       final value = await controller.runJavaScriptReturningResult(
-        'document.documentElement ? document.documentElement.outerHTML : ""',
+        'Array.from(document.querySelectorAll('
+        '${jsonEncode('[data-lyrics-container="true"]')}))'
+        '.map((element) => element.outerHTML).join("\\n")',
       );
       return value is String ? value : value.toString();
     } catch (_) {
@@ -225,4 +335,7 @@ class GeniusCloudflare {
   static bool _isGeniusUri(Uri uri) =>
       uri.scheme == 'https' &&
       (uri.host == 'genius.com' || uri.host.endsWith('.genius.com'));
+
+  static bool _isSongUri(Uri uri) =>
+      _isGeniusUri(uri) && uri.path.toLowerCase().endsWith('-lyrics');
 }

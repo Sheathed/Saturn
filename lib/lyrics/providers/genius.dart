@@ -76,9 +76,21 @@ class GeniusLyricsProvider extends LyricsProvider {
 
     try {
       final searchUri = Uri.https('genius.com', '/search', {'q': query});
-      final markup = await GeniusCloudflare.renderedPage(searchUri);
-      if (markup == null || markup.isEmpty) return const [];
-      return _parseSearchResults(markup, track).take(8).toList();
+      final selection = await GeniusCloudflare.chooseSong(searchUri);
+      if (selection == null) return const [];
+      final lyrics = _parseLyrics(selection.markup);
+      if (!lyrics.isLoaded()) return const [];
+      return [
+        LyricsCandidate(
+          id: selection.uri.toString(),
+          providerId: id,
+          title: track.title ?? name,
+          artist: track.artistString ?? '',
+          album: track.album?.title,
+          duration: track.duration,
+          lyrics: lyrics,
+        ),
+      ];
     } catch (error) {
       debugPrint('[GeniusProvider] Search failed: $error');
       return const [];
@@ -106,70 +118,6 @@ class GeniusLyricsProvider extends LyricsProvider {
     }
   }
 
-  List<LyricsCandidate> _parseSearchResults(String markup, Track track) {
-    final document = html_parser.parse(markup);
-    final expectedTitle = _normalizeMatchText(track.title ?? '');
-    final expectedTitleWords = expectedTitle
-        .split(' ')
-        .where((w) => w.isNotEmpty)
-        .toSet();
-    final results = <LyricsCandidate>[];
-    final seen = <String>{};
-
-    for (final anchor in document.querySelectorAll('a[href]')) {
-      final href = anchor.attributes['href'];
-      if (href == null) continue;
-      final parsed = Uri.tryParse(href);
-      if (parsed == null) continue;
-      final uri = parsed.hasScheme
-          ? parsed
-          : Uri.https('genius.com', parsed.path);
-      if (!_isGeniusUri(uri) ||
-          !uri.path.toLowerCase().endsWith('-lyrics') ||
-          !seen.add(uri.toString())) {
-        continue;
-      }
-
-      final slug = uri.pathSegments.isEmpty
-          ? ''
-          : uri.pathSegments.last.replaceFirst(
-              RegExp(r'-lyrics$', caseSensitive: false),
-              '',
-            );
-      final title = anchor.text
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .replaceFirst(RegExp(r'\s+Lyrics$', caseSensitive: false), '')
-          .trim();
-      final contextText = _resultContext(anchor);
-      final searchable = _normalizeMatchText('$slug $title $contextText');
-
-      // Genius may include unrelated recommendations beside the query results.
-      // Keep results related to the requested song so a trending link cannot
-      // silently become the lyrics for the current track.
-      if (expectedTitleWords.isNotEmpty &&
-          !expectedTitleWords.any(searchable.split(' ').contains)) {
-        continue;
-      }
-
-      final displayTitle = title.isEmpty ? _humanizeSlug(slug) : title;
-      final displayArtist = _artistFromContext(contextText, displayTitle);
-      results.add(
-        LyricsCandidate(
-          id: uri.toString(),
-          providerId: id,
-          title: displayTitle,
-          artist: displayArtist.isEmpty
-              ? (track.artistString ?? '')
-              : displayArtist,
-          album: null,
-          duration: null,
-          lyrics: Lyrics(id: uri.toString()),
-        ),
-      );
-    }
-    return results;
-  }
-
   Lyrics _parseLyrics(String markup) {
     final document = html_parser.parse(markup);
     final containers = document.querySelectorAll(
@@ -190,44 +138,6 @@ class GeniusLyricsProvider extends LyricsProvider {
     }
     return Lyrics(syncedLyrics: null, unsyncedLyrics: text);
   }
-
-  String _artistFromContext(String context, String title) {
-    var artist = context;
-    if (title.isNotEmpty) {
-      artist = artist.replaceFirst(title, '');
-    }
-    artist = artist
-        .replaceAll(RegExp(r'\bLyrics\b', caseSensitive: false), '')
-        .replaceFirst(RegExp(r'^[-–—|• ]+'), '')
-        .trim();
-    return artist;
-  }
-
-  String _resultContext(dom.Element anchor) {
-    dom.Node? node = anchor.parent;
-    var best = '';
-    for (var depth = 0; depth < 4 && node != null; depth++) {
-      final text = (node is dom.Element ? node.text : '')
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim();
-      if (text.isNotEmpty && text.length <= 240 && text.length > best.length) {
-        best = text;
-      }
-      if (text.length > 240) break;
-      node = node.parent;
-    }
-    return best;
-  }
-
-  String _humanizeSlug(String slug) =>
-      slug.replaceAll('-', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-
-  String _normalizeMatchText(String value) => value
-      .toLowerCase()
-      .replaceAll(RegExp(r'\([^)]*\)|\[[^]]*\]'), ' ')
-      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-      .trim()
-      .replaceAll(RegExp(r'\s+'), ' ');
 
   bool _isGeniusUri(Uri uri) =>
       uri.scheme == 'https' &&

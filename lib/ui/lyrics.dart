@@ -615,6 +615,21 @@ class _LyricsScreenState extends State<LyricsScreen>
               _selectedProviderIndex = provIdx;
             }
 
+            if (providerId == 'genius' && candidateId != null) {
+              await _chooseLyricsCandidate(
+                LyricsCandidate(
+                  id: candidateId,
+                  providerId: providerId,
+                  title: track.title ?? 'Genius',
+                  artist: track.artistString ?? '',
+                  album: track.album?.title,
+                  duration: track.duration,
+                  lyrics: Lyrics(id: candidateId),
+                ),
+              );
+              return;
+            }
+
             try {
               final candidates = await lyricsProvider.getLyricsCandidates(
                 track,
@@ -1174,6 +1189,15 @@ class _LyricsScreenState extends State<LyricsScreen>
         await _chooseLyricsCandidate(preferred);
         return true;
       }
+    }
+
+    if (candidates.length == 1 && _hasAnyLyrics(candidates.first.lyrics)) {
+      final selected = candidates.first;
+      _lyricsCandidates = candidates;
+      _selectedLyricsCandidateId = selected.id;
+      _syncLyricsChoicesButton();
+      _updateLyricsState(selected.lyrics);
+      return true;
     }
 
     if (!mounted || requestId != _lyricsLoadGeneration) return true;

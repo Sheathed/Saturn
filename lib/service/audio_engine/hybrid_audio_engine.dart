@@ -40,7 +40,7 @@ class HybridAudioEngine implements SaturnAudioEngine {
 
   @override
   Duration get position =>
-      _usingDrm ? _android.lastDrmSnapshot.position : _rust.position;
+      _usingDrm ? _android.position : _rust.position;
 
   @override
   Duration get bufferedPosition =>

@@ -24,6 +24,8 @@ class AndroidMediaBridge {
 
   bool _initialized = false;
   AudioEngineSnapshot _lastDrmSnapshot = const AudioEngineSnapshot();
+  final Stopwatch _positionClock = Stopwatch();
+  Duration _positionClockBase = Duration.zero;
 
   Stream<OsMediaControlEvent> get osControlEvents =>
       _osControlController.stream;
@@ -31,6 +33,20 @@ class AndroidMediaBridge {
   Stream<void> get drmCompletedStream => _drmCompletedController.stream;
   Stream<String> get drmErrorStream => _drmErrorController.stream;
   AudioEngineSnapshot get lastDrmSnapshot => _lastDrmSnapshot;
+
+  Duration get position {
+    final snapshot = _lastDrmSnapshot;
+    if (!snapshot.playing || !_positionClock.isRunning) {
+      return snapshot.position;
+    }
+    final elapsed = Duration(
+      microseconds: (_positionClock.elapsedMicroseconds * snapshot.speed)
+          .round(),
+    );
+    final estimated = _positionClockBase + elapsed;
+    final duration = snapshot.duration;
+    return duration != null && estimated > duration ? duration : estimated;
+  }
 
   Future<void> initialize() async {
     if (_initialized || !Platform.isAndroid) return;
@@ -78,6 +94,14 @@ class AndroidMediaBridge {
           speed: (args['speed'] as num?)?.toDouble() ?? 1.0,
           volume: (args['volume'] as num?)?.toDouble() ?? 1.0,
         );
+        _positionClock
+          ..stop()
+          ..reset();
+        _positionClockBase = _lastDrmSnapshot.position;
+        if (_lastDrmSnapshot.playing &&
+            _lastDrmSnapshot.processingState == AudioProcessingState.ready) {
+          _positionClock.start();
+        }
         _drmStateController.add(_lastDrmSnapshot);
         return null;
       case 'onDrmCompleted':

@@ -39,6 +39,16 @@ public class SaturnDrmPlayer {
     private final Context context;
     private final Listener listener;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static final long POSITION_UPDATE_INTERVAL_MS = 100;
+    private final Runnable positionUpdateRunnable = new Runnable() {
+        @Override
+        public void run() {
+            ExoPlayer p = player;
+            if (p == null || !p.isPlaying()) return;
+            emitState();
+            mainHandler.postDelayed(this, POSITION_UPDATE_INTERVAL_MS);
+        }
+    };
     @Nullable
     private ExoPlayer player;
 
@@ -54,7 +64,10 @@ public class SaturnDrmPlayer {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
         player = new ExoPlayer.Builder(context)
-                .setAudioAttributes(attrs, true)
+                // SaturnMediaSessionService owns Android audio focus for both
+                // the Rust and DRM engines. A second ExoPlayer focus request
+                // competes with that session and can immediately pause DRM.
+                .setAudioAttributes(attrs, false)
                 .setHandleAudioBecomingNoisy(true)
                 .build();
         player.addListener(new Player.Listener() {
@@ -68,6 +81,34 @@ public class SaturnDrmPlayer {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                emitState();
+                mainHandler.removeCallbacks(positionUpdateRunnable);
+                if (isPlaying) {
+                    mainHandler.postDelayed(
+                            positionUpdateRunnable,
+                            POSITION_UPDATE_INTERVAL_MS
+                    );
+                }
+            }
+
+            @Override
+            public void onPositionDiscontinuity(
+                    @NonNull Player.PositionInfo oldPosition,
+                    @NonNull Player.PositionInfo newPosition,
+                    int reason
+            ) {
+                emitState();
+            }
+
+            @Override
+            public void onPlaybackParametersChanged(
+                    @NonNull PlaybackParameters playbackParameters
+            ) {
+                emitState();
+            }
+
+            @Override
+            public void onVolumeChanged(float volume) {
                 emitState();
             }
 
@@ -189,6 +230,7 @@ public class SaturnDrmPlayer {
 
     public void release() {
         mainHandler.post(() -> {
+            mainHandler.removeCallbacks(positionUpdateRunnable);
             if (player != null) {
                 player.release();
                 player = null;

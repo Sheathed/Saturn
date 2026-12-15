@@ -81,6 +81,7 @@ class CachedImage extends StatefulWidget {
   final bool fullThumb;
   final bool rounded;
   final BoxFit? fit;
+  final IconData? placeholderIcon;
 
   const CachedImage({
     super.key,
@@ -91,6 +92,7 @@ class CachedImage extends StatefulWidget {
     this.fullThumb = false,
     this.rounded = false,
     this.fit,
+    this.placeholderIcon,
   });
 
   @override
@@ -111,6 +113,7 @@ class _CachedImageState extends State<CachedImage> {
           rounded: false,
           fullThumb: widget.fullThumb,
           fit: widget.fit,
+          placeholderIcon: widget.placeholderIcon,
         ),
       );
     }
@@ -127,6 +130,7 @@ class _CachedImageState extends State<CachedImage> {
             rounded: false,
             fullThumb: widget.fullThumb,
             fit: widget.fit,
+            placeholderIcon: widget.placeholderIcon,
           ),
         ),
       );
@@ -147,11 +151,37 @@ class _CachedImageState extends State<CachedImage> {
           .clamp(1, 2048)
           .toInt();
     }
+
     // Decode to a single target dimension. Supplying both dimensions to the
     // image decoder can force non-square source art into the widget's box
     // before BoxFit.cover gets a chance to crop it, which visibly stretches
     // portrait and landscape covers in tiles and the player bar.
     final cacheWidth = decodeSize(effectiveWidth);
+
+    Widget placeholder() {
+      if (widget.placeholderIcon != null) {
+        return Container(
+          width: effectiveWidth,
+          height: effectiveHeight,
+          alignment: Alignment.center,
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: Icon(
+            widget.placeholderIcon,
+            size: effectiveWidth == null
+                ? 24
+                : (effectiveWidth * 0.56).clamp(18, 32),
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        );
+      }
+      return Image.asset(
+        'assets/cover_thumb.jpg',
+        width: effectiveWidth,
+        height: effectiveHeight,
+        fit: widget.fit ?? BoxFit.cover,
+        filterQuality: FilterQuality.high,
+      );
+    }
 
     final uri = Uri.tryParse(widget.url);
     if (uri?.scheme == 'file') {
@@ -162,13 +192,7 @@ class _CachedImageState extends State<CachedImage> {
         cacheWidth: cacheWidth,
         fit: widget.fit ?? BoxFit.cover,
         filterQuality: FilterQuality.high,
-        errorBuilder: (context, error, stackTrace) => Image.asset(
-          'assets/cover_thumb.jpg',
-          width: effectiveWidth,
-          height: effectiveHeight,
-          fit: widget.fit ?? BoxFit.cover,
-          filterQuality: FilterQuality.high,
-        ),
+        errorBuilder: (context, error, stackTrace) => placeholder(),
       );
     }
 
@@ -179,7 +203,10 @@ class _CachedImageState extends State<CachedImage> {
           height: effectiveHeight,
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           child: Icon(
-            Icons.music_note,
+            widget.placeholderIcon ?? Icons.music_note,
+            size: widget.placeholderIcon != null && effectiveWidth != null
+                ? (effectiveWidth * 0.56).clamp(18, 32)
+                : null,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         );
@@ -201,6 +228,7 @@ class _CachedImageState extends State<CachedImage> {
       fit: widget.fit ?? BoxFit.cover,
       filterQuality: FilterQuality.high,
       placeholder: (context, url) {
+        if (widget.placeholderIcon != null) return placeholder();
         if (widget.fullThumb) {
           return Image.asset(
             'assets/cover.jpg',
@@ -214,11 +242,7 @@ class _CachedImageState extends State<CachedImage> {
           height: effectiveHeight,
         );
       },
-      errorWidget: (context, url, error) => Image.asset(
-        'assets/cover_thumb.jpg',
-        width: effectiveWidth,
-        height: effectiveHeight,
-      ),
+      errorWidget: (context, url, error) => placeholder(),
     );
   }
 }

@@ -1049,7 +1049,13 @@ class ArtistHorizontalTile extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             _pinnedImage(
-              CachedImage(url: artist.picture?.thumb ?? '', circular: true),
+              CachedImage(
+                url: artist.picture?.thumb ?? '',
+                width: 40,
+                height: 40,
+                circular: true,
+                placeholderIcon: Icons.person,
+              ),
               artist.pinned,
             ),
             if (artist.variation != null)

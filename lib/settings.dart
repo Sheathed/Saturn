@@ -269,6 +269,10 @@ class Settings {
   @JsonKey(defaultValue: 'deezer')
   String activePlatformId = 'deezer';
 
+  /// The last selected History tab: 'local' or a platform ID.
+  @JsonKey(defaultValue: '')
+  String historyTabPlatformId = '';
+
   /// Per-platform opaque config maps, keyed by platformId.
   @JsonKey(defaultValue: {})
   Map<String, dynamic> platformConfigs = {};

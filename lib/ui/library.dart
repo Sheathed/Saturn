@@ -2164,17 +2164,36 @@ class _HistoryScreenState extends State<HistoryScreen>
     final activeIndex = _historyPlatforms.indexWhere(
       (p) => p.platformId == PlatformManager.instance.activePlatformId,
     );
-    final initialIndex = activeIndex >= 0 ? activeIndex + 1 : 0;
+    final savedIndex = _historyPlatforms.indexWhere(
+      (p) => p.platformId == settings.historyTabPlatformId,
+    );
+    final initialIndex = savedIndex >= 0
+        ? savedIndex + 1
+        : activeIndex >= 0
+        ? activeIndex + 1
+        : 0;
     _tabController = TabController(
       length: 1 + _historyPlatforms.length,
       vsync: this,
       initialIndex: initialIndex,
     );
     _tabController.addListener(_onTabChanged);
+    _saveSelectedTab();
   }
 
   void _onTabChanged() {
+    if (_tabController.indexIsChanging) return;
     if (mounted) setState(() {});
+    _saveSelectedTab();
+  }
+
+  void _saveSelectedTab() {
+    final selectedTabId = _tabController.index == 0
+        ? 'local'
+        : _historyPlatforms[_tabController.index - 1].platformId;
+    if (settings.historyTabPlatformId == selectedTabId) return;
+    settings.historyTabPlatformId = selectedTabId;
+    unawaited(settings.save());
   }
 
   @override

@@ -146,6 +146,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..noPremium = json['noPremium'] as bool? ?? false
       ..tier = json['tier'] as String?
       ..activePlatformId = json['activePlatformId'] as String? ?? 'deezer'
+      ..historyTabPlatformId = json['historyTabPlatformId'] as String? ?? ''
       ..platformConfigs = json['platformConfigs'] as Map<String, dynamic>? ?? {}
       ..lyricsChoices =
           (json['lyricsChoices'] as Map<String, dynamic>?)?.map(
@@ -258,6 +259,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'noPremium': instance.noPremium,
   'tier': instance.tier,
   'activePlatformId': instance.activePlatformId,
+  'historyTabPlatformId': instance.historyTabPlatformId,
   'platformConfigs': instance.platformConfigs,
   'lyricsChoices': instance.lyricsChoices,
   'lyricsSearchTerms': instance.lyricsSearchTerms,

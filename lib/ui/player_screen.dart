@@ -19,6 +19,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../platform/platform_registry.dart';
 import '../router/app_router.dart';
 
 import '../service/audio_service.dart';
@@ -2453,9 +2454,8 @@ class _DesktopInfoTab extends StatelessWidget {
                         (artist) => ArtistHorizontalTile(
                           artist,
                           contentPadding: const EdgeInsets.only(left: 2),
-                          onTap: artist.id == null || artist.id!.isEmpty
-                              ? null
-                              : () => _openPlayerArtistPage(context, artist),
+                          onTap: () =>
+                              unawaited(_openPlayerArtistPage(context, artist)),
                         ),
                       )
                       .toList(),
@@ -2549,19 +2549,73 @@ void _popPlayerThenOpen(BuildContext context, String route, Object extra) {
   });
 }
 
-List<Artist> _playerArtistTargets(Track track) =>
-    (track.navigableArtists ?? track.artists ?? const <Artist>[])
-        .where((artist) => artist.id?.isNotEmpty == true)
-        .toList();
+List<Artist> _playerArtistTargets(Track track) {
+  final seen = <String>{};
+  final source = track.navigableArtists?.isNotEmpty == true
+      ? track.navigableArtists!
+      : track.artists ?? const <Artist>[];
+  final artists = <Artist>[];
+  for (final artist in source) {
+    final name = artist.name?.trim();
+    final id = artist.id?.trim();
+    if (name == null || name.isEmpty) continue;
+    final key = id?.isNotEmpty == true
+        ? '${artist.platformId}:$id'
+        : '${track.platformId}:${name.toLowerCase()}';
+    if (!seen.add(key)) continue;
+    artists.add(
+      Artist(
+        id: id?.isNotEmpty == true ? id : null,
+        name: name,
+        platformId: track.platformId,
+      ),
+    );
+  }
+  if (artists.isEmpty) {
+    final names = (track.displayArtistName ?? track.artistString ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty);
+    for (final name in names) {
+      final key = '${track.platformId}:${name.toLowerCase()}';
+      if (seen.add(key)) {
+        artists.add(Artist(name: name, platformId: track.platformId));
+      }
+    }
+  }
+  return artists;
+}
 
-void _openPlayerArtistPage(BuildContext context, Artist artist) {
-  final id = artist.id;
+Future<void> _openPlayerArtistPage(BuildContext context, Artist artist) async {
+  var target = artist;
+  if (target.id?.isNotEmpty != true) {
+    final name = target.name?.trim();
+    final platform = PlatformRegistry.instance.get(target.platformId);
+    if (name == null || name.isEmpty || platform == null) return;
+    try {
+      final results = await platform.search(name);
+      if (!context.mounted) return;
+      final artists = results.artists ?? const <Artist>[];
+      final normalizedName = name.toLowerCase();
+      target =
+          artists
+              .where(
+                (result) =>
+                    result.name?.trim().toLowerCase() == normalizedName &&
+                    result.id?.isNotEmpty == true,
+              )
+              .firstOrNull ??
+          (artists.length == 1 && artists.first.id?.isNotEmpty == true
+              ? artists.first
+              : target);
+    } catch (error, stack) {
+      appLogger.warning('Artist lookup failed for "$name"', error, stack);
+      return;
+    }
+  }
+  final id = target.id;
   if (id == null || id.isEmpty) return;
-  _popPlayerThenOpen(
-    context,
-    '/artist/${Uri.encodeComponent(id)}',
-    artist,
-  );
+  _popPlayerThenOpen(context, '/artist/${Uri.encodeComponent(id)}', target);
 }
 
 class _ClickablePlayerArtist extends StatelessWidget {
@@ -2583,7 +2637,7 @@ class _ClickablePlayerArtist extends StatelessWidget {
     this.selectable = false,
   });
 
-  void _handleTap(BuildContext context) {
+  Future<void> _handleTap(BuildContext context) async {
     final mediaItem = item;
     if (mediaItem == null) return;
 
@@ -2599,22 +2653,22 @@ class _ClickablePlayerArtist extends StatelessWidget {
 
     final track = Track.fromMediaItem(mediaItem);
     final artists = _playerArtistTargets(track);
+    if (artists.isEmpty && text.trim().isNotEmpty) {
+      artists.add(Artist(name: text.trim(), platformId: track.platformId));
+    }
     if (artists.isEmpty) return;
 
-    if (track.platformId == 'deezer' && artists.length > 1) {
-      _showDeezerArtistPicker(context, artists);
+    if (artists.length > 1) {
+      _showArtistPicker(context, artists);
       return;
     }
-    _openPlayerArtistPage(context, artists.first);
+    await _openPlayerArtistPage(context, artists.first);
   }
 
-  void _showDeezerArtistPicker(
-    BuildContext context,
-    List<Artist> artists,
-  ) {
+  void _showArtistPicker(BuildContext context, List<Artist> artists) {
     void openArtist(Artist artist, BuildContext pickerContext) {
       Navigator.of(pickerContext).pop();
-      _openPlayerArtistPage(context, artist);
+      unawaited(_openPlayerArtistPage(context, artist));
     }
 
     if (MediaQuery.sizeOf(context).width >= 720) {
@@ -2681,7 +2735,8 @@ class _ClickablePlayerArtist extends StatelessWidget {
     final hasTarget =
         (show != null && show.id != null && show.id!.isNotEmpty) ||
         (mediaItem != null &&
-            _playerArtistTargets(Track.fromMediaItem(mediaItem)).isNotEmpty);
+            (_playerArtistTargets(Track.fromMediaItem(mediaItem)).isNotEmpty ||
+                text.trim().isNotEmpty));
 
     if (!hasTarget) {
       return selectable
@@ -2708,7 +2763,7 @@ class _ClickablePlayerArtist extends StatelessWidget {
           maxLines: maxLines,
           textAlign: textAlign,
           style: style,
-          onTap: () => _handleTap(context),
+          onTap: () => unawaited(_handleTap(context)),
         ),
       );
     }
@@ -2720,7 +2775,7 @@ class _ClickablePlayerArtist extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         mouseCursor: SystemMouseCursors.click,
-        onTap: () => _handleTap(context),
+        onTap: () => unawaited(_handleTap(context)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: Text(

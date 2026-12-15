@@ -307,73 +307,7 @@ class DeezerAPI {
       throw StateError('Deezer returned no track data for $id');
     }
     final rawTrack = tracks.first as Map;
-    final track = Track.fromPrivateJson(rawTrack);
-    if (!(track.artists ?? const <Artist>[]).any(
-      (artist) => artist.id?.isNotEmpty == true,
-    )) {
-      await _restoreArtistsFromPublicTrack(track, id);
-    }
-    return track;
-  }
-
-  Future<void> _restoreArtistsFromPublicTrack(Track track, String id) async {
-    try {
-      final data = await callPublicApi(
-        'track/${Uri.encodeComponent(id)}',
-      ).timeout(const Duration(seconds: 10));
-      final artists = <Artist>[];
-      final seen = <String>{};
-
-      void addArtist(dynamic rawArtist) {
-        if (rawArtist is! Map) return;
-        final artistId = rawArtist['id']?.toString();
-        final name = rawArtist['name']?.toString().trim();
-        if (artistId == null ||
-            artistId.isEmpty ||
-            name == null ||
-            name.isEmpty ||
-            !seen.add(artistId)) {
-          return;
-        }
-        artists.add(
-          Artist(
-            id: artistId,
-            name: name,
-            platformId: 'deezer',
-            picture: rawArtist['picture_xl'] == null
-                ? null
-                : ImageDetails(
-                    fullUrl: rawArtist['picture_xl'].toString(),
-                    thumbUrl: rawArtist['picture_small']?.toString(),
-                  ),
-          ),
-        );
-      }
-
-      addArtist(data['artist']);
-      final contributors = data['contributors'];
-      if (contributors is List) {
-        for (final contributor in contributors) {
-          if (contributor is Map &&
-              const {
-                'main',
-                'featured',
-              }.contains(contributor['role']?.toString().toLowerCase())) {
-            addArtist(contributor);
-          }
-        }
-      }
-
-      if (artists.isNotEmpty) {
-        track.artists = artists;
-        track.displayArtistName = null;
-      }
-    } catch (error) {
-      Logger.root.warning(
-        'Could not restore Deezer artist metadata for track $id',
-        error,
-      );
-    }
+    return Track.fromPrivateJson(rawTrack);
   }
 
   Future<Map<String, dynamic>?> downloadAlbumContributors(

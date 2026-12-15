@@ -184,6 +184,10 @@ Future<void> _runSaturnMain() async {
           await _configureMobileOrientation();
         }
         await _requestNotificationPermission();
+        // The app is already open at this point. Give startup work (including
+        // platform sign-in checks and queue restoration) first use of a slow
+        // connection before fetching GitHub release metadata.
+        await Future<void>.delayed(const Duration(seconds: 5));
         await UpdateService.instance.checkForUpdates(notifyIfAvailable: true);
       }());
     }

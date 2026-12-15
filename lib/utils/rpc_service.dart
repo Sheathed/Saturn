@@ -293,10 +293,12 @@ class DiscordRPCService {
     unawaited(() async {
       if (!_backend.isConnected) {
         await _maintainConnection();
+        return; // _maintainConnection clears stale state before restoring.
       }
-      if (_backend.isConnected && _lastActivity != null) {
-        await _backend.setActivity(_lastActivity!);
-      }
+      // Android's direct Social SDK RPC path has no authenticated connection
+      // status to observe. Clear and republish on resume to refresh stale IPC
+      // activity after Discord or Android suspended the app in the background.
+      await _restoreActivityAfterReconnect();
     }());
   }
 

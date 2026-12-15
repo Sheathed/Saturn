@@ -731,6 +731,26 @@ fn parse_alsa_card_index(hw_device: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
+fn recover_alsa_write_error(
+    pcm: &alsa::pcm::PCM,
+    error: alsa::Error,
+    consecutive_errors: &mut u32,
+) {
+    *consecutive_errors = consecutive_errors.saturating_add(1);
+    if let Err(recovery_error) = pcm.try_recover(error, true) {
+        log::warn!("ALSA playback recovery failed: {recovery_error}");
+    }
+
+    // A removed or wedged output device can make writei/recover fail
+    // immediately forever. Let the device/stop signal make progress instead
+    // of spinning the exclusive sink thread at full CPU.
+    if *consecutive_errors >= 3 {
+        let backoff_ms = (1_u64 << (*consecutive_errors - 3).min(7)).min(100);
+        thread::sleep(std::time::Duration::from_millis(backoff_ms));
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug)]
 enum AlsaSampleFmt {
     F32,
@@ -826,6 +846,7 @@ fn start_linux_alsa_exclusive(
         .spawn(move || {
             let frames = 1024;
             let mut f32_buf = vec![0.0_f32; frames * 2];
+            let mut consecutive_write_errors = 0;
             match chosen_fmt {
                 AlsaSampleFmt::F32 => {
                     let Ok(io) = pcm.io_f32() else {
@@ -838,7 +859,9 @@ fn start_linux_alsa_exclusive(
                             f32_buf.fill(0.0);
                         }
                         if let Err(err) = io.writei(&f32_buf) {
-                            let _ = pcm.try_recover(err, true);
+                            recover_alsa_write_error(&pcm, err, &mut consecutive_write_errors);
+                        } else {
+                            consecutive_write_errors = 0;
                         }
                     }
                 }
@@ -857,7 +880,9 @@ fn start_linux_alsa_exclusive(
                             *dst = (src.clamp(-1.0, 1.0) * (i32::MAX as f64) as f32) as i32;
                         }
                         if let Err(err) = io.writei(&i32_buf) {
-                            let _ = pcm.try_recover(err, true);
+                            recover_alsa_write_error(&pcm, err, &mut consecutive_write_errors);
+                        } else {
+                            consecutive_write_errors = 0;
                         }
                     }
                 }
@@ -878,7 +903,9 @@ fn start_linux_alsa_exclusive(
                             byte_buf[off + 2] = ((v >> 16) & 0xFF) as u8;
                         }
                         if let Err(err) = io.writei(&byte_buf) {
-                            let _ = pcm.try_recover(err, true);
+                            recover_alsa_write_error(&pcm, err, &mut consecutive_write_errors);
+                        } else {
+                            consecutive_write_errors = 0;
                         }
                     }
                 }
@@ -897,7 +924,9 @@ fn start_linux_alsa_exclusive(
                             *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
                         }
                         if let Err(err) = io.writei(&i16_buf) {
-                            let _ = pcm.try_recover(err, true);
+                            recover_alsa_write_error(&pcm, err, &mut consecutive_write_errors);
+                        } else {
+                            consecutive_write_errors = 0;
                         }
                     }
                 }

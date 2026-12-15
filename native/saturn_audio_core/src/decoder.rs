@@ -1259,10 +1259,11 @@ impl Read for CancellableReader {
                 Some(generation) if self.seek_gen.load(Ordering::Acquire) != generation
             )
         {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "superseded by newer seek or track",
-            ));
+            // Report EOF here: BlowfishStripeDecryptingReader retries
+            // Interrupted reads, which would spin forever while this
+            // cancellation condition remains true. The range fetcher checks
+            // the cancellation generation again before accepting the result.
+            return Ok(0);
         }
         self.inner.read(buf)
     }

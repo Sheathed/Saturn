@@ -1592,6 +1592,8 @@ class AudioPlayerHandler {
       var qItem = currentQueue[queueIndex];
       if (currentItem == null || currentItem.id == qItem.id) {
         if (currentItem != null) {
+          final isRadioStation =
+              qItem.extras?['isRadio'] == true || qItem.id.startsWith('radio:');
           final remoteFormat = currentItem.extras?['qualityFormat'];
           final remoteBitrate = currentItem.extras?['qualityBitrate'];
           final remoteDuration = currentItem.duration;
@@ -1602,18 +1604,42 @@ class AudioPlayerHandler {
           final qualityUpdated =
               remoteFormat != qItem.extras?['qualityFormat'] ||
               remoteBitrate != qItem.extras?['qualityBitrate'];
-          if (durationUpdated || qualityUpdated) {
-            final mergedExtras = Map<String, dynamic>.from(qItem.extras ?? {});
+          final radioMetadataUpdated =
+              isRadioStation &&
+              (currentItem.title != qItem.title ||
+                  currentItem.artist != qItem.artist ||
+                  currentItem.album != qItem.album ||
+                  currentItem.artUri != qItem.artUri ||
+                  currentItem.displayTitle != qItem.displayTitle ||
+                  currentItem.displaySubtitle != qItem.displaySubtitle ||
+                  currentItem.duration != qItem.duration);
+          if (durationUpdated || qualityUpdated || radioMetadataUpdated) {
+            final mergedExtras = <String, dynamic>{
+              ...?qItem.extras,
+              ...?currentItem.extras,
+            };
             if (remoteFormat != null) {
               mergedExtras['qualityFormat'] = remoteFormat;
             }
             if (remoteBitrate != null) {
               mergedExtras['qualityBitrate'] = remoteBitrate;
             }
-            qItem = qItem.copyWith(
-              duration: durationUpdated ? remoteDuration : qItem.duration,
-              extras: mergedExtras,
-            );
+            qItem = isRadioStation
+                ? qItem.copyWith(
+                    title: currentItem.title,
+                    artist: currentItem.artist,
+                    album: currentItem.album,
+                    artUri: currentItem.artUri,
+                    duration: remoteDuration,
+                    displayTitle: currentItem.displayTitle,
+                    displaySubtitle: currentItem.displaySubtitle,
+                    displayDescription: currentItem.displayDescription,
+                    extras: {...mergedExtras, 'isRadio': true},
+                  )
+                : qItem.copyWith(
+                    duration: durationUpdated ? remoteDuration : qItem.duration,
+                    extras: mergedExtras,
+                  );
             currentQueue[queueIndex] = qItem;
           }
         }
@@ -1629,6 +1655,12 @@ class AudioPlayerHandler {
       final prev = mediaItem.value;
       final itemChanged =
           prev?.id != targetItem.id ||
+          prev?.title != targetItem.title ||
+          prev?.artist != targetItem.artist ||
+          prev?.album != targetItem.album ||
+          prev?.artUri != targetItem.artUri ||
+          prev?.displayTitle != targetItem.displayTitle ||
+          prev?.displaySubtitle != targetItem.displaySubtitle ||
           prev?.duration != targetItem.duration ||
           prev?.extras?['qualityFormat'] !=
               targetItem.extras?['qualityFormat'] ||

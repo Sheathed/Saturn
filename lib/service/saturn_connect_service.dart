@@ -144,6 +144,14 @@ class ConnectPlaybackState {
 /// Does nothing (no timers, no network calls, no UI elsewhere) unless the user
 /// explicitly signs in or pairs a device in Settings -> Saturn Connect.
 class SaturnConnectService extends ChangeNotifier {
+  static const _heartbeatInterval = Duration(seconds: 25);
+  // Allow one delayed/missed heartbeat to recover before replacing a socket.
+  // A second probe is sent at the next interval, so this timeout avoids
+  // reconnecting on a single slow response while still detecting half-open
+  // sockets promptly.
+  static const _heartbeatTimeout = Duration(seconds: 30);
+  static const _resumeHeartbeatTimeout = Duration(seconds: 10);
+
   SaturnConnectService._();
   static final SaturnConnectService instance = SaturnConnectService._();
 
@@ -261,6 +269,7 @@ class SaturnConnectService extends ChangeNotifier {
 
   List<ConnectDeviceInfo> _devices = const [];
   ConnectPlaybackState _remotePlayback = const ConnectPlaybackState();
+  Map<String, dynamic>? _latestRemoteQueueSnapshot;
 
   bool get isSignedIn =>
       (settings.connectServerUrl?.trim().isNotEmpty ?? false) &&
@@ -531,7 +540,7 @@ class SaturnConnectService extends ChangeNotifier {
     final probeSentAt = DateTime.now();
     sendClockSync();
     _livenessWatchdog?.cancel();
-    _livenessWatchdog = Timer(const Duration(seconds: 4), () {
+    _livenessWatchdog = Timer(_resumeHeartbeatTimeout, () {
       if (!isSignedIn || !_connected) return;
       final lastMsg = _lastServerMessageAt;
       if (lastMsg == null || lastMsg.isBefore(probeSentAt)) {
@@ -802,6 +811,7 @@ class SaturnConnectService extends ChangeNotifier {
     _livenessWatchdog?.cancel();
     _livenessWatchdog = null;
     _pendingRemoteCommands.clear();
+    _latestRemoteQueueSnapshot = null;
     _disconnectedAt = null;
     _lastServerMessageAt = null;
     _optimisticHoldUntil = null;
@@ -881,12 +891,12 @@ class SaturnConnectService extends ChangeNotifier {
 
       sendClockSync();
       _clockSyncTimer?.cancel();
-      _clockSyncTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+      _clockSyncTimer = Timer.periodic(_heartbeatInterval, (_) {
         if (!_connected) return;
         final probeAt = DateTime.now();
         sendClockSync();
         _livenessWatchdog?.cancel();
-        _livenessWatchdog = Timer(const Duration(seconds: 6), () {
+        _livenessWatchdog = Timer(_heartbeatTimeout, () {
           if (!isSignedIn || !_connected) return;
           final last = _lastServerMessageAt;
           if (last == null || last.isBefore(probeAt)) {
@@ -1233,6 +1243,7 @@ class SaturnConnectService extends ChangeNotifier {
       case 'queue_state':
         if (msg['queue'] is Map && !isThisDeviceActive) {
           final qMap = Map<String, dynamic>.from(msg['queue'] as Map);
+          _latestRemoteQueueSnapshot = qMap;
           unawaited(
             _restoreRemoteQueueIfIdle(qMap, _remotePlayback).then((_) {
               if (isControllingRemoteDevice) {
@@ -2009,6 +2020,11 @@ class SaturnConnectService extends ChangeNotifier {
       await handler.pauseLocalPlayback();
     } finally {
       _applyingRemoteTransfer = false;
+    }
+    final latestQueue = _latestRemoteQueueSnapshot;
+    if (latestQueue != null && isControllingRemoteDevice) {
+      await _restoreRemoteQueueIfIdle(latestQueue, _remotePlayback);
+      _syncRemotePlaybackToHandler();
     }
     notifyListeners();
   }

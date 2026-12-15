@@ -616,16 +616,26 @@ class _LyricsScreenState extends State<LyricsScreen>
             }
 
             if (providerId == 'genius' && candidateId != null) {
+              final candidates = await lyricsProvider.getLyricsCandidates(
+                track,
+                searchTerms: _searchTermsForTrack(track),
+              );
+              if (!mounted || requestId != _lyricsLoadGeneration) return;
+              _lyricsCandidates = candidates;
+              final savedCandidate = candidates
+                  .where((candidate) => candidate.id == candidateId)
+                  .firstOrNull;
               await _chooseLyricsCandidate(
-                LyricsCandidate(
-                  id: candidateId,
-                  providerId: providerId,
-                  title: track.title ?? 'Genius',
-                  artist: track.artistString ?? '',
-                  album: track.album?.title,
-                  duration: track.duration,
-                  lyrics: Lyrics(id: candidateId),
-                ),
+                savedCandidate ??
+                    LyricsCandidate(
+                      id: candidateId,
+                      providerId: providerId,
+                      title: track.title ?? 'Genius',
+                      artist: track.artistString ?? '',
+                      album: track.album?.title,
+                      duration: track.duration,
+                      lyrics: Lyrics(id: candidateId),
+                    ),
               );
               return;
             }
@@ -648,6 +658,29 @@ class _LyricsScreenState extends State<LyricsScreen>
               }
 
               final usableCandidates = _distinctUsableCandidates(candidates);
+
+              if (providerId == 'lrclib' && candidateId != null) {
+                final savedCandidate = usableCandidates
+                    .where((candidate) => candidate.id == candidateId)
+                    .firstOrNull;
+                final selected =
+                    savedCandidate ??
+                    LyricsCandidate(
+                      id: candidateId,
+                      providerId: providerId,
+                      title: track.title ?? 'LRCLIB',
+                      artist: track.artistString ?? '',
+                      album: track.album?.title,
+                      duration: track.duration,
+                      lyrics: Lyrics(id: candidateId),
+                    );
+                _lyricsCandidates = savedCandidate == null
+                    ? [...usableCandidates, selected]
+                    : usableCandidates;
+                _selectedLyricsCandidateId = selected.id;
+                await _chooseLyricsCandidate(selected);
+                return;
+              }
 
               if (usableCandidates.isNotEmpty) {
                 LyricsCandidate selected = usableCandidates.first;
@@ -842,16 +875,14 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
     final track = Track.fromMediaItem(mediaItem);
     var selectedCandidate = candidate;
-    if (!candidate.lyrics.isLoaded()) {
+    var relatedCandidates = const <LyricsCandidate>[];
+    if (!candidate.lyrics.isLoaded() || candidate.providerId == 'lrclib') {
       final provider = LyricsRegistry.instance.get(candidate.providerId);
       if (provider == null) {
         _showLyricsUnavailable();
         return;
       }
-      final loadedLyrics = await provider.loadLyricsCandidate(
-        track,
-        candidate,
-      );
+      final loadedLyrics = await provider.loadLyricsCandidate(track, candidate);
       if (!mounted || requestId != _lyricsLoadGeneration) return;
       if (!_hasAnyLyrics(loadedLyrics)) {
         _showLyricsUnavailable();
@@ -863,9 +894,14 @@ class _LyricsScreenState extends State<LyricsScreen>
         title: candidate.title,
         artist: candidate.artist,
         album: candidate.album,
+        language: candidate.language,
         duration: candidate.duration,
         wordSynced: candidate.wordSynced,
         lyrics: loadedLyrics,
+      );
+      relatedCandidates = await provider.getRelatedLyricsCandidates(
+        track,
+        candidate,
       );
     }
     _removeSavedLyricsChoice(track);
@@ -882,10 +918,36 @@ class _LyricsScreenState extends State<LyricsScreen>
     );
     setState(() {
       _selectedLyricsCandidateId = selectedCandidate.id;
+      final candidatesById = <String, LyricsCandidate>{};
+      void addCandidate(LyricsCandidate candidate) {
+        final key = '${candidate.providerId}|${candidate.id}';
+        final previous = candidatesById[key];
+        candidatesById[key] = LyricsCandidate(
+          id: candidate.id,
+          providerId: candidate.providerId,
+          title: candidate.title,
+          artist: candidate.artist,
+          album: candidate.album ?? previous?.album,
+          language: candidate.language ?? previous?.language,
+          duration: candidate.duration ?? previous?.duration,
+          wordSynced: candidate.wordSynced || (previous?.wordSynced ?? false),
+          lyrics: candidate.lyrics,
+        );
+      }
+
+      for (final existing in _lyricsCandidates) {
+        addCandidate(existing);
+      }
+      for (final related in relatedCandidates) {
+        addCandidate(related);
+      }
+      addCandidate(selectedCandidate);
+      _lyricsCandidates = candidatesById.values.toList();
       if (provIdx >= 0) {
         _selectedProviderIndex = provIdx;
       }
     });
+    _syncLyricsChoicesButton();
     _updateLyricsState(selectedCandidate.lyrics);
   }
 
@@ -1181,37 +1243,24 @@ class _LyricsScreenState extends State<LyricsScreen>
       _showLyricsUnavailable();
       return true;
     }
-    if (preferredId != null) {
-      final preferred = candidates
-          .where((candidate) => candidate.id == preferredId)
-          .firstOrNull;
-      if (preferred != null) {
-        await _chooseLyricsCandidate(preferred);
-        return true;
-      }
-    }
-
-    if (candidates.length == 1 && _hasAnyLyrics(candidates.first.lyrics)) {
-      final selected = candidates.first;
-      _lyricsCandidates = candidates;
-      _selectedLyricsCandidateId = selected.id;
-      _syncLyricsChoicesButton();
-      _updateLyricsState(selected.lyrics);
-      return true;
-    }
-
     if (!mounted || requestId != _lyricsLoadGeneration) return true;
+    final candidate = preferredId == null
+        ? candidates.first
+        : candidates
+                  .where((candidate) => candidate.id == preferredId)
+                  .firstOrNull ??
+              candidates.first;
     setState(() {
       _lyricsCandidates = candidates;
-      _selectedLyricsCandidateId = null;
+      _selectedLyricsCandidateId = candidate.id;
       lyrics = null;
-      _loading = false;
+      _loading = true;
       _error = false;
-      _lyricsUnavailable = true;
+      _lyricsUnavailable = false;
       _currentIndex = 0;
     });
     _syncLyricsChoicesButton();
-    await _showLyricsCandidateSheet();
+    await _chooseLyricsCandidate(candidate);
     return true;
   }
 
@@ -2437,9 +2486,9 @@ class _LyricsScreenState extends State<LyricsScreen>
             ),
             const Divider(height: 1),
             Expanded(
-              child: SilkyListView.separated(
-                silkyConfig: silkyScrollConfig,
+              child: ListView.separated(
                 controller: scrollController,
+                physics: const ClampingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 itemCount: versionCandidates.length,
                 separatorBuilder: (context, index) =>
@@ -2494,6 +2543,11 @@ class _LyricsScreenState extends State<LyricsScreen>
                                     : 'Plain text lyrics'.i18n,
                                 selected: isSelected,
                               ),
+                              if (item.language?.isNotEmpty == true)
+                                _lyricsTypeBadge(
+                                  item.language!,
+                                  selected: isSelected,
+                                ),
                               if (item.wordSynced)
                                 _lyricsTypeBadge(
                                   'Word-by-word'.i18n,

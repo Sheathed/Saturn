@@ -36,6 +36,13 @@ abstract class LyricsProvider {
     Track track,
     LyricsCandidate candidate,
   ) async => candidate.lyrics;
+
+  /// Returns alternate records discovered while loading a candidate page.
+  /// Providers can use this for page-level choices such as translations.
+  Future<List<LyricsCandidate>> getRelatedLyricsCandidates(
+    Track track,
+    LyricsCandidate candidate,
+  ) async => const [];
 }
 
 class LyricsCandidate {
@@ -44,6 +51,7 @@ class LyricsCandidate {
   final String title;
   final String artist;
   final String? album;
+  final String? language;
   final Duration? duration;
   final bool wordSynced;
   final Lyrics lyrics;
@@ -54,6 +62,7 @@ class LyricsCandidate {
     required this.title,
     required this.artist,
     this.album,
+    this.language,
     this.duration,
     this.wordSynced = false,
     required this.lyrics,

@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
@@ -10,19 +10,17 @@ import '../../settings.dart';
 import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../utils/app_webview_proxy.dart';
+import '../../utils/web_backend.dart';
 
-class GeniusSongSelection {
-  const GeniusSongSelection({required this.uri, required this.markup});
-
-  final Uri uri;
-  final String markup;
-}
-
-/// Loads Genius' public pages in a WebView and handles Cloudflare checks there.
+/// Fetches Genius pages normally and opens a WebView only after an actual
+/// Cloudflare challenge response. WebView cookies are retained by the browser
+/// and reused for later Genius requests until the browser expires them.
 class GeniusCloudflare {
   GeniusCloudflare._();
 
   static Future<void> _pending = Future<void>.value();
+  static Future<bool>? _solveInFlight;
+  static String? _userAgent;
 
   static Future<T> _serialize<T>(Future<T> Function() action) {
     final result = _pending.then((_) => action());
@@ -30,192 +28,140 @@ class GeniusCloudflare {
     return result;
   }
 
-  /// Returns markup after Genius' public page has rendered in a WebView.
-  /// This intentionally uses website pages rather than Genius' private API.
-  static Future<String?> renderedPage(Uri uri) async {
-    if (!_isGeniusUri(uri) || kIsWeb) return null;
-    return _serialize(() => _renderedPage(uri));
-  }
+  static Future<String?> fetchPage(Uri uri) async {
+    if (!_isGeniusUri(uri)) return null;
 
-  /// Lets the user search Genius' public site and select the exact song page.
-  /// This avoids guessing from unrelated recommendation links on its search
-  /// page, and keeps any Cloudflare interaction in the same visible browser.
-  static Future<GeniusSongSelection?> chooseSong(Uri searchUri) async {
-    if (!_isGeniusUri(searchUri) || kIsWeb) return null;
-    final context = rootNavigatorKey.currentContext;
-    if (context == null || !context.mounted) return null;
+    var response = await _get(uri);
+    final challenged = _isChallenge(response);
+    debugPrint(
+      '[GeniusHTTP] ${uri.path} -> ${response.statusCode}; '
+      'challenge=$challenged; '
+      'contentType=${response.headers['content-type'] ?? 'unknown'}',
+    );
+    if (!challenged) {
+      if (response.statusCode != 200) {
+        debugPrint(
+          '[GeniusHTTP] Request failed with HTTP ${response.statusCode}',
+        );
+        return null;
+      }
+      return response.body;
+    }
 
-    final controller = WebViewController();
-    try {
-      await _configure(controller);
-      await controller.loadRequest(searchUri);
-    } catch (error) {
-      debugPrint('[GeniusCloudflare] Could not open Genius search: $error');
+    debugPrint('[GeniusHTTP] Cloudflare challenge detected; starting solver');
+    if (!await _solve(uri)) {
+      debugPrint('[GeniusHTTP] Cloudflare solver did not complete');
       return null;
     }
-    if (!context.mounted) return null;
-
-    var selecting = false;
-    var message =
-        'Search Genius, open the song you want, then select it here.'.i18n;
-    return openAppWebView<GeniusSongSelection>(
-      context: context,
-      serviceName: 'Choose a Genius song'.i18n,
-      controller: controller,
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.refresh),
-          tooltip: 'Reload'.i18n,
-          onPressed: () => controller.reload(),
-        ),
-      ],
-      bottomBar: StatefulBuilder(
-        builder: (barContext, setState) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Expanded(child: Text(message)),
-              TextButton(
-                onPressed: () => Navigator.of(barContext).pop(),
-                child: Text('Cancel'.i18n),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: selecting
-                    ? null
-                    : () async {
-                        setState(() {
-                          selecting = true;
-                          message = 'Checking selected song…'.i18n;
-                        });
-                        final selectedUri = Uri.tryParse(
-                          await controller.currentUrl() ?? '',
-                        );
-                        if (selectedUri == null || !_isSongUri(selectedUri)) {
-                          if (!barContext.mounted) return;
-                          setState(() {
-                            selecting = false;
-                            message =
-                                'Open a Genius song page before selecting it.'
-                                    .i18n;
-                          });
-                          return;
-                        }
-                        final hasLyrics = await _hasPageContent(
-                          controller,
-                          selectedUri,
-                        );
-                        if (!hasLyrics) {
-                          if (!barContext.mounted) return;
-                          setState(() {
-                            selecting = false;
-                            message =
-                                'Wait for the song page or Cloudflare check to finish, then try again.'
-                                    .i18n;
-                          });
-                          return;
-                        }
-                        final markup = await _renderedMarkup(controller);
-                        if (!barContext.mounted) return;
-                        if (markup == null || markup.isEmpty) {
-                          setState(() {
-                            selecting = false;
-                            message =
-                                'Could not read the selected song page.'.i18n;
-                          });
-                          return;
-                        }
-                        Navigator.of(barContext).pop(
-                          GeniusSongSelection(uri: selectedUri, markup: markup),
-                        );
-                      },
-                child: Text('Use this song'.i18n),
-              ),
-            ],
-          ),
-        ),
-      ),
+    response = await _get(uri);
+    final stillChallenged = _isChallenge(response);
+    debugPrint(
+      '[GeniusHTTP] Retry ${uri.path} -> ${response.statusCode}; '
+      'challenge=$stillChallenged',
     );
+    if (response.statusCode != 200 || stillChallenged) return null;
+    return response.body;
   }
 
-  static Future<String?> _renderedPage(Uri uri) async {
+  static Future<http.Response> _get(Uri uri) async {
+    final client = WebBackend.createHttpClient();
+    try {
+      return await client
+          .get(uri, headers: await _requestHeaders(uri))
+          .timeout(const Duration(seconds: 20));
+    } finally {
+      client.close();
+    }
+  }
+
+  static Future<Map<String, String>> _requestHeaders(Uri uri) async {
+    final cookies = await _readGeniusCookies();
+    debugPrint(
+      '[GeniusHTTP] Request cookie names: '
+      '${cookies.isEmpty ? '(none)' : cookies.keys.join(', ')}',
+    );
+    final headers = <String, String>{
+      'Accept': uri.path == '/api/search/multi'
+          ? 'application/json, text/plain, */*'
+          : 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+    };
+    if (cookies.isNotEmpty) {
+      headers['Cookie'] = cookies.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; ');
+    }
+    if (cookies.containsKey('cf_clearance')) {
+      final userAgent = _userAgent;
+      if (userAgent != null && userAgent.isNotEmpty) {
+        headers['User-Agent'] = userAgent;
+      }
+    }
+    return headers;
+  }
+
+  static bool _isChallenge(http.Response response) {
+    final headers = {
+      for (final entry in response.headers.entries)
+        entry.key.toLowerCase(): entry.value.toLowerCase(),
+    };
+    if (headers['cf-mitigated'] == 'challenge') return true;
+    // Genius song pages can include Cloudflare's generic challenge scripts
+    // even when the page is usable. Only inspect body markers on error
+    // responses; a successful 200 response is not itself a challenge.
+    if (response.statusCode < 400) return false;
+    final body = response.body.toLowerCase();
+    return body.contains('challenge-platform') ||
+        body.contains('cf-chl-') ||
+        body.contains('just a moment...') ||
+        body.contains('checking your browser') ||
+        body.contains('verify you are human');
+  }
+
+  static Future<bool> _solve(Uri uri) {
+    final existing = _solveInFlight;
+    if (existing != null) return existing;
+    final solving = _serialize(() async {
+      if (kIsWeb) return false;
+      try {
+        if (await _solveOffscreen(uri)) return true;
+      } catch (_) {
+        // Some challenges require a visible browser interaction.
+      }
+      return _solveVisible(uri);
+    });
+    _solveInFlight = solving;
+    return solving.whenComplete(() {
+      if (identical(_solveInFlight, solving)) _solveInFlight = null;
+    });
+  }
+
+  static Future<bool> _solveOffscreen(Uri uri) async {
     OffscreenWebViewSession? session;
     try {
+      debugPrint('[GeniusHTTP] Trying offscreen Cloudflare verification');
       session = await OffscreenWebViewSession.create();
       final controller = session.controller;
       await _configure(controller);
+      _userAgent = await controller.getUserAgent();
       await controller.loadRequest(uri);
 
-      String? markup;
-      for (var attempt = 0; attempt < 15; attempt++) {
-        final challenge = await _pageShowsChallenge(controller);
-        if (!challenge) {
-          markup = await _renderedMarkup(controller);
-          if (await _hasPageContent(controller, uri) ||
-              (attempt == 14 && markup != null)) {
-            break;
-          }
-        } else if (attempt == 5) {
-          await session!.close();
-          session = null;
-          if (!await _solveVisible(uri)) return null;
-          return await _renderedPage(uri);
+      // This poll runs only after HTTP confirmed a real Cloudflare challenge.
+      for (var attempt = 0; attempt < 12; attempt++) {
+        if (await _pageIsClear(controller)) {
+          debugPrint('[GeniusHTTP] Offscreen verification completed');
+          return true;
         }
         await Future<void>.delayed(const Duration(seconds: 1));
       }
-      return markup;
+      debugPrint('[GeniusHTTP] Offscreen verification timed out');
+      return false;
     } catch (error) {
-      debugPrint('[GeniusCloudflare] Browser page load failed: $error');
-      return null;
+      debugPrint('[GeniusHTTP] Offscreen verification failed: $error');
+      rethrow;
     } finally {
       try {
         await session?.close().timeout(const Duration(seconds: 5));
       } catch (_) {}
-    }
-  }
-
-  static Future<String?> _renderedMarkup(WebViewController controller) async {
-    try {
-      final value = await controller.runJavaScriptReturningResult(
-        'Array.from(document.querySelectorAll('
-        '${jsonEncode('[data-lyrics-container="true"]')}))'
-        '.map((element) => element.outerHTML).join("\\n")',
-      );
-      return value is String ? value : value.toString();
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static Future<bool> _hasPageContent(
-    WebViewController controller,
-    Uri uri,
-  ) async {
-    final selector = uri.path == '/search'
-        ? 'a[href*="-lyrics"]'
-        : '[data-lyrics-container="true"]';
-    try {
-      final result = await controller.runJavaScriptReturningResult(
-        'document.querySelector(${jsonEncode(selector)}) !== null',
-      );
-      return result == true || result.toString().trim() == 'true';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> _pageShowsChallenge(WebViewController controller) async {
-    try {
-      final result = await controller.runJavaScriptReturningResult(
-        'Boolean(document.body && '
-        '(/just a moment|checking your browser|verify you are human|'
-        'cloudflare ray id|challenge-platform/i.test(document.body.innerText) || '
-        'document.querySelector("#challenge-form, .cf-challenge") !== null))',
-      );
-      return result == true ||
-          result.toString().trim().replaceAll('"', '') == 'true';
-    } catch (_) {
-      return true;
     }
   }
 
@@ -226,6 +172,7 @@ class GeniusCloudflare {
     final controller = WebViewController();
     try {
       await _configure(controller);
+      _userAgent ??= await controller.getUserAgent();
       await controller.loadRequest(uri);
     } catch (_) {
       return false;
@@ -248,48 +195,46 @@ class GeniusCloudflare {
         ),
       ],
       bottomBar: StatefulBuilder(
-        builder: (barContext, setState) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Expanded(child: Text(message)),
-                TextButton(
-                  onPressed: () => Navigator.of(barContext).pop(false),
-                  child: Text('Cancel'.i18n),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: checking
-                      ? null
-                      : () async {
+        builder: (barContext, setState) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(child: Text(message)),
+              TextButton(
+                onPressed: () => Navigator.of(barContext).pop(false),
+                child: Text('Cancel'.i18n),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: checking
+                    ? null
+                    : () async {
+                        setState(() {
+                          checking = true;
+                          message = 'Checking verification…'.i18n;
+                        });
+                        final passed = await _pageIsClear(controller);
+                        if (!barContext.mounted) return;
+                        if (passed) {
+                          Navigator.of(barContext).pop(true);
+                        } else {
                           setState(() {
-                            checking = true;
-                            message = 'Checking verification…'.i18n;
+                            checking = false;
+                            message =
+                                'Verification is still in progress. Finish it, then try again.'
+                                    .i18n;
                           });
-                          final passed = await _pageIsClear(controller);
-                          if (!barContext.mounted) return;
-                          if (passed) {
-                            Navigator.of(barContext).pop(true);
-                          } else {
-                            setState(() {
-                              checking = false;
-                              message =
-                                  'Verification is still in progress. Finish it, then try again.'
-                                      .i18n;
-                            });
-                          }
-                        },
-                  child: Text('Continue'.i18n),
-                ),
-              ],
-            ),
-          );
-        },
+                        }
+                      },
+                child: Text('Continue'.i18n),
+              ),
+            ],
+          ),
+        ),
       ),
     );
     if (result != true) return false;
-    final cookies = await _readCloudflareCookies();
+    final cookies = await _readGeniusCookies();
     return cookies.containsKey('cf_clearance');
   }
 
@@ -307,25 +252,31 @@ class GeniusCloudflare {
   }
 
   static Future<bool> _pageIsClear(WebViewController controller) async {
-    final cookies = await _readCloudflareCookies();
+    final cookies = await _readGeniusCookies();
     if (!cookies.containsKey('cf_clearance')) return false;
-    return !await _pageShowsChallenge(controller);
+    try {
+      final result = await controller.runJavaScriptReturningResult(
+        'Boolean(document.body && '
+        '(/just a moment|checking your browser|verify you are human|'
+        'cloudflare ray id|challenge-platform/i.test(document.body.innerText) || '
+        'document.querySelector("#challenge-form, .cf-challenge") !== null))',
+      );
+      return result != true &&
+          result.toString().trim().replaceAll('"', '') != 'true';
+    } catch (_) {
+      return false;
+    }
   }
 
-  static Future<Map<String, String>> _readCloudflareCookies() async {
-    final platform = WebViewPlatform.instance;
-    if (platform == null) return const {};
+  static Future<Map<String, String>> _readGeniusCookies() async {
+    if (WebViewPlatform.instance == null) return const {};
     try {
       final cookies = await WebViewCookieManager().getCookies(
         domain: Uri.https('genius.com', '/'),
       );
       return {
         for (final cookie in cookies)
-          if (cookie.value.isNotEmpty &&
-              (cookie.name == 'cf_clearance' ||
-                  cookie.name == '__cf_bm' ||
-                  cookie.name.startsWith('cf_chl_')))
-            cookie.name: cookie.value,
+          if (cookie.value.isNotEmpty) cookie.name: cookie.value,
       };
     } catch (_) {
       return const {};
@@ -335,7 +286,4 @@ class GeniusCloudflare {
   static bool _isGeniusUri(Uri uri) =>
       uri.scheme == 'https' &&
       (uri.host == 'genius.com' || uri.host.endsWith('.genius.com'));
-
-  static bool _isSongUri(Uri uri) =>
-      _isGeniusUri(uri) && uri.path.toLowerCase().endsWith('-lyrics');
 }

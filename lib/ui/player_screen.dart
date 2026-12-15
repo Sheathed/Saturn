@@ -2290,6 +2290,11 @@ class _DesktopInfoTab extends StatelessWidget {
             );
         final albumId = album?.id;
         final albumTitle = album?.title ?? item.album ?? '';
+        final radioTrackId = item.extras?['radioTrackId']?.toString().trim();
+        final radioHasNowPlayingTrack =
+            radioTrackId != null && radioTrackId.isNotEmpty;
+        final radioWithoutNowPlayingTrack =
+            AudioPlayerHandler.isRadioItem(item) && !radioHasNowPlayingTrack;
         // Match the artist entries exposed by the track menu: prefer
         // navigable artists when the platform provides them.
         final artists = _playerArtistTargets(track);
@@ -2393,7 +2398,7 @@ class _DesktopInfoTab extends StatelessWidget {
                           ),
                           const SizedBox(height: 6),
                           _ClickablePlayerArtist(
-                            item: item,
+                            item: radioWithoutNowPlayingTrack ? null : item,
                             text:
                                 track.artistString ??
                                 item.displaySubtitle ??
@@ -2454,8 +2459,11 @@ class _DesktopInfoTab extends StatelessWidget {
                         (artist) => ArtistHorizontalTile(
                           artist,
                           contentPadding: const EdgeInsets.only(left: 2),
-                          onTap: () =>
-                              unawaited(_openPlayerArtistPage(context, artist)),
+                          onTap: radioWithoutNowPlayingTrack
+                              ? null
+                              : () => unawaited(
+                                  _openPlayerArtistPage(context, artist),
+                                ),
                         ),
                       )
                       .toList(),

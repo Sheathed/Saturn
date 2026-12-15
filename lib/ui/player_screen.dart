@@ -2214,7 +2214,11 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                     final queueList = ListView.builder(
                       controller: controller,
                       physics: physics,
-                      padding: const EdgeInsets.only(top: 4, right: 14),
+                      padding: const EdgeInsets.only(
+                        top: 4,
+                        left: 14,
+                        right: 14,
+                      ),
                       itemExtent: _desktopQueueItemExtent,
                       itemCount: itemCount,
                       itemBuilder: (context, index) => buildQueueItem(index),
@@ -2224,7 +2228,11 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                   final queueList = ReorderableListView.builder(
                     scrollController: controller,
                     physics: physics,
-                    padding: const EdgeInsets.only(top: 4, right: 14),
+                    padding: const EdgeInsets.only(
+                      top: 4,
+                      left: 14,
+                      right: 14,
+                    ),
                     buildDefaultDragHandles: false,
                     itemExtent: _desktopQueueItemExtent,
                     itemCount: itemCount,
@@ -2575,6 +2583,7 @@ List<Artist> _playerArtistTargets(Track track) {
       Artist(
         id: id?.isNotEmpty == true ? id : null,
         name: name,
+        picture: artist.picture,
         platformId: track.platformId,
       ),
     );

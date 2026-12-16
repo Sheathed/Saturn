@@ -126,7 +126,6 @@ const _offlineLyricsProvider = _OfflineLyricsProvider();
 class _LyricsScreenState extends State<LyricsScreen>
     with WidgetsBindingObserver {
   static const double _providerSwitcherHeight = 60;
-  String appBarTitle = 'Lyrics'.i18n;
   Lyrics? lyrics;
   bool _loading = true;
   bool _error = false;
@@ -300,14 +299,17 @@ class _LyricsScreenState extends State<LyricsScreen>
     }).toList();
   }
 
-  void _syncLyricsChoicesButton() {
-    // A chooser is useful only when there are multiple real records.
+  bool get _canChooseLyrics {
     final hasPendingGeniusMatches =
         _lyricsDisplayProviderId == 'provider:genius' &&
         _selectedLyricsCandidateId == null &&
         _lyricsVersionCandidates.isNotEmpty;
-    final hasChoices =
-        _lyricsVersionCandidates.length > 1 || hasPendingGeniusMatches;
+    return _lyricsVersionCandidates.length > 1 || hasPendingGeniusMatches;
+  }
+
+  void _syncLyricsChoicesButton() {
+    // A chooser is useful only when there are multiple real records.
+    final hasChoices = _canChooseLyrics;
     widget.controller?._updateToolbar(
       state: LyricsToolbarState(
         canChooseLyrics: hasChoices,
@@ -976,7 +978,6 @@ class _LyricsScreenState extends State<LyricsScreen>
     _activeSyncInterval = null;
     if (!mounted) return;
     setState(() {
-      appBarTitle = 'Lyrics'.i18n;
       lyrics = null;
       _loading = false;
       _error = false;
@@ -1169,8 +1170,6 @@ class _LyricsScreenState extends State<LyricsScreen>
       );
     }
 
-    String screenTitle = 'Lyrics'.i18n;
-
     _lyricKeys = List.generate(
       newLyrics.syncedLyrics?.length ?? 0,
       (_) => GlobalKey(),
@@ -1186,8 +1185,6 @@ class _LyricsScreenState extends State<LyricsScreen>
 
     if (newLyrics.syncedLyrics?.isNotEmpty == true) {
       _startSyncTimer();
-    } else if (newLyrics.unsyncedLyrics?.isNotEmpty == true) {
-      screenTitle = 'Unsynchronized lyrics'.i18n;
     }
 
     final playerHandler = GetIt.I<AudioPlayerHandler>();
@@ -1198,7 +1195,6 @@ class _LyricsScreenState extends State<LyricsScreen>
 
     if (mounted) {
       setState(() {
-        appBarTitle = screenTitle;
         lyrics = newLyrics;
         _loading = false;
         _error = false;
@@ -1330,7 +1326,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   Widget _buildTranslationControls() {
-    if (!_hasTranslation && !_hasRomanization && _lyricsCandidates.length < 2) {
+    if (!_hasTranslation && !_hasRomanization) {
       return const SizedBox.shrink();
     }
     final primary = Theme.of(context).colorScheme.primary;
@@ -1360,15 +1356,6 @@ class _LyricsScreenState extends State<LyricsScreen>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (_lyricsCandidates.length > 1)
-          IconButton(
-            tooltip: 'Choose lyrics'.i18n,
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-            padding: EdgeInsets.zero,
-            onPressed: _showLyricsCandidateSheet,
-            icon: const Icon(Icons.lyrics_outlined, size: 19),
-          ),
         if (_hasTranslation)
           toggle(
             label: 'Translation',
@@ -3442,8 +3429,14 @@ class _LyricsScreenState extends State<LyricsScreen>
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: FreezerAppBar(
-        appBarTitle,
+        'Lyrics'.i18n,
         actions: [
+          if (_canChooseLyrics)
+            IconButton(
+              tooltip: 'Choose lyrics'.i18n,
+              onPressed: _showLyricsCandidateSheet,
+              icon: const Icon(Icons.lyrics_outlined),
+            ),
           IconButton(
             tooltip: 'Edit lyrics search terms'.i18n,
             style: IconButton.styleFrom(

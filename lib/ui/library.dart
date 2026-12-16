@@ -109,6 +109,22 @@ class LibraryAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
+Future<void> _playLibraryShuffle() async {
+  final tracks = await PlatformManager.instance.active.getLibraryShuffle();
+  if (tracks.isEmpty) return;
+  final firstId = tracks.first.id;
+  if (firstId == null || firstId.isEmpty) return;
+  await GetIt.I<AudioPlayerHandler>().playFromTrackList(
+    tracks,
+    firstId,
+    QueueSource(
+      id: 'libraryshuffle',
+      source: 'libraryshuffle',
+      text: 'Library shuffle'.i18n,
+    ),
+  );
+}
+
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key});
 
@@ -135,24 +151,21 @@ class LibraryScreen extends StatelessWidget {
                 context.push('/downloads');
               },
             ),
-          ListTile(
-            title: Text('Shuffle'.i18n),
-            leading: const LeadingIcon(Icons.shuffle, color: Color(0xffeca704)),
-            onTap: () async {
-              List<Track> tracks = await PlatformManager.instance.active
-                  .getLibraryShuffle();
-              GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                tracks,
-                tracks[0].id!,
-                QueueSource(
-                  id: 'libraryshuffle',
-                  source: 'libraryshuffle',
-                  text: 'Library shuffle'.i18n,
-                ),
-              );
-            },
-          ),
-          const FreezerDivider(),
+          if (PlatformManager
+              .instance
+              .active
+              .capabilities
+              .supportsLibraryShuffle) ...[
+            ListTile(
+              title: Text('Shuffle'.i18n),
+              leading: const LeadingIcon(
+                Icons.shuffle,
+                color: Color(0xffeca704),
+              ),
+              onTap: _playLibraryShuffle,
+            ),
+            const FreezerDivider(),
+          ],
           if (PlatformManager.instance.active.capabilities.supportsLibrarySync)
             ListTile(
               title: Text('Tracks'.i18n),
@@ -488,6 +501,16 @@ class _LibraryTracksState extends State<LibraryTracks> {
       appBar: FreezerAppBar(
         'Tracks'.i18n,
         actions: [
+          if (PlatformManager
+              .instance
+              .active
+              .capabilities
+              .supportsLibraryShuffle)
+            IconButton(
+              tooltip: 'Library shuffle'.i18n,
+              icon: Icon(Icons.shuffle, semanticLabel: 'Library shuffle'.i18n),
+              onPressed: _playLibraryShuffle,
+            ),
           IconButton(
             icon: Icon(
               _sort.reverse

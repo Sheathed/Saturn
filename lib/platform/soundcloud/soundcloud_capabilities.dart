@@ -13,6 +13,7 @@ const soundCloudCapabilities = PlatformCapabilities(
   supportsDownload: true,
   supportsShows: false,
   supportsPlaylistEdit: true,
+  supportsLibraryShuffle: true,
   supportsLibrarySync: true,
   supportsExplorePage: true,
   supportsListenLogging: true,

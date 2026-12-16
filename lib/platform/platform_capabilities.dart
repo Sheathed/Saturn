@@ -39,6 +39,9 @@ class PlatformCapabilities {
   /// Library sync (favourites, saved albums, artists)
   final bool supportsLibrarySync;
 
+  /// Shuffled playback across the user's library collection
+  final bool supportsLibraryShuffle;
+
   /// Dedicated explore/browse page
   final bool supportsExplorePage;
 
@@ -80,6 +83,7 @@ class PlatformCapabilities {
     this.supportsShows = false,
     this.supportsPlaylistEdit = false,
     this.supportsLibrarySync = false,
+    this.supportsLibraryShuffle = false,
     this.supportsExplorePage = false,
     this.supportsListenLogging = false,
     this.supportsHistory = false,

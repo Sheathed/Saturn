@@ -10,6 +10,7 @@ const deezerCapabilities = PlatformCapabilities(
   supportsShows: true,
   supportsPlaylistEdit: true,
   supportsLibrarySync: true,
+  supportsLibraryShuffle: true,
   supportsExplorePage: true,
   supportsListenLogging: true,
   supportsRadio: true,

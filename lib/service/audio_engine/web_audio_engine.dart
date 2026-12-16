@@ -289,7 +289,8 @@ class WebAudioEngine implements SaturnAudioEngine {
       final deltaDb = (_normTargetLufs - trackLoudnessDb).clamp(-12.0, 12.0);
       normLinear = math.pow(10.0, deltaDb / 20.0).toDouble();
     }
-    final effective = (_volume * normLinear).clamp(0.0, 2.0);
+    final perceptualVolume = _volume * _volume * _volume;
+    final effective = (perceptualVolume * normLinear).clamp(0.0, 2.0);
     if (_masterGain != null) {
       _masterGain!.gain.value = effective;
       _deckA.volume = 1.0;

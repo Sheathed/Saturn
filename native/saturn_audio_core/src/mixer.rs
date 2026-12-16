@@ -351,6 +351,7 @@ impl AudioMixer {
             if popped == frames {
                 self.processing_state = ProcessingState::Ready;
                 if !self.bit_perfect {
+                    let volume_gain = perceptual_volume_gain(self.volume);
                     let track_loudness =
                         self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
                     for f in 0..frames {
@@ -364,8 +365,8 @@ impl AudioMixer {
                         } else {
                             1.0
                         };
-                        l *= self.volume * g;
-                        r *= self.volume * g;
+                        l *= volume_gain * g;
+                        r *= volume_gain * g;
                         out[f * 2] = l;
                         out[f * 2 + 1] = r;
                     }
@@ -381,6 +382,7 @@ impl AudioMixer {
             }
             // Partial pop: process the popped prefix, then handle the remaining
             // frames (EOF promotion / buffering) in the per-frame loop below.
+            let volume_gain = perceptual_volume_gain(self.volume);
             if popped > 0 {
                 self.processing_state = ProcessingState::Ready;
                 if !self.bit_perfect {
@@ -397,8 +399,8 @@ impl AudioMixer {
                         } else {
                             1.0
                         };
-                        l *= self.volume * g;
-                        r *= self.volume * g;
+                        l *= volume_gain * g;
+                        r *= volume_gain * g;
                         out[f * 2] = l;
                         out[f * 2 + 1] = r;
                     }
@@ -449,8 +451,8 @@ impl AudioMixer {
                     } else {
                         1.0
                     };
-                    l *= self.volume * g;
-                    r *= self.volume * g;
+                    l *= volume_gain * g;
+                    r *= volume_gain * g;
                 }
                 out[f * 2] = l;
                 out[f * 2 + 1] = r;
@@ -567,6 +569,7 @@ impl AudioMixer {
             };
 
             if !self.bit_perfect {
+                let volume_gain = perceptual_volume_gain(self.volume);
                 l = crate::dsp::soft_limit(l);
                 r = crate::dsp::soft_limit(r);
                 (l, r) = self.eq.process_stereo(l, r);
@@ -576,8 +579,8 @@ impl AudioMixer {
                 } else {
                     1.0
                 };
-                l *= self.volume * g;
-                r *= self.volume * g;
+                l *= volume_gain * g;
+                r *= volume_gain * g;
             }
 
             out[f * 2] = l;
@@ -603,6 +606,14 @@ impl AudioMixer {
     }
 }
 
+/// Perceptual cubic volume curve matching mpv (`gain = v^3` for `v` in `0.0..=1.0`).
+/// At 50% this yields -18 dB (~half perceived loudness), at 10% -60 dB, and at 1% -120 dB.
+#[inline]
+pub fn perceptual_volume_gain(volume: f32) -> f32 {
+    let v = volume.clamp(0.0, 1.0);
+    v * v * v
+}
+
 /// Equal-power crossfade gains (`cos(t * pi/2)`, `sin(t * pi/2)`), maintaining
 /// constant perceived energy (`gain_a^2 + gain_b^2 == 1.0`) across the entire fade.
 #[inline]
@@ -615,6 +626,17 @@ pub fn equal_power_gains(t: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perceptual_volume_matches_mpv_cubic_curve() {
+        assert_eq!(perceptual_volume_gain(0.0), 0.0);
+        assert_eq!(perceptual_volume_gain(1.0), 1.0);
+        assert!((perceptual_volume_gain(0.5) - 0.125).abs() < 1e-6);
+        assert!((perceptual_volume_gain(0.1) - 0.001).abs() < 1e-7);
+        assert!((perceptual_volume_gain(0.01) - 1e-6).abs() < 1e-9);
+        assert_eq!(perceptual_volume_gain(-0.5), 0.0);
+        assert_eq!(perceptual_volume_gain(1.5), 1.0);
+    }
 
     #[test]
     fn snapshot_does_not_hide_a_decoder_underrun() {

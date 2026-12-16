@@ -258,6 +258,8 @@ class SaturnConnectService extends ChangeNotifier {
   DateTime? _lastServerMessageAt;
   DateTime? _disconnectedAt;
   DateTime? _optimisticHoldUntil;
+  DateTime? _remoteVolumeHoldUntil;
+  double? _optimisticRemoteVolume;
   final List<({Map<String, dynamic> payload, DateTime queuedAt})>
   _pendingRemoteCommands = [];
   String? _lastPushedSettingsJson;
@@ -408,10 +410,17 @@ class SaturnConnectService extends ChangeNotifier {
   void sendRemoteVolume(double volume) {
     if (!isControllingRemoteDevice) return;
     final clamped = volume.clamp(0.0, 1.0);
+    _optimisticRemoteVolume = clamped;
+    _remoteVolumeHoldUntil = DateTime.now().add(
+      const Duration(milliseconds: 900),
+    );
     _remotePlayback = _remotePlayback.copyWith(volume: clamped);
     notifyListeners();
     _remoteVolumeDebounce?.cancel();
     _remoteVolumeDebounce = Timer(const Duration(milliseconds: 50), () {
+      _remoteVolumeHoldUntil = DateTime.now().add(
+        const Duration(milliseconds: 900),
+      );
       sendRemoteCommand({'kind': 'set_volume', 'volume': clamped});
     });
   }
@@ -845,6 +854,8 @@ class SaturnConnectService extends ChangeNotifier {
     _pendingRemoteCommands.clear();
     _latestRemoteQueueSnapshot = null;
     _disconnectedAt = null;
+    _remoteVolumeHoldUntil = null;
+    _optimisticRemoteVolume = null;
     _replacedByNewerConnection = false;
     _replacedBannerDismissed = false;
     _lastServerMessageAt = null;
@@ -1278,7 +1289,28 @@ class SaturnConnectService extends ChangeNotifier {
             break;
           }
           _optimisticHoldUntil = null;
-          _remotePlayback = incoming;
+          var effectiveIncoming = incoming;
+          final volHoldUntil = _remoteVolumeHoldUntil;
+          final optimisticVol = _optimisticRemoteVolume;
+          if (incoming.activeDeviceId != _remotePlayback.activeDeviceId) {
+            _remoteVolumeHoldUntil = null;
+            _optimisticRemoteVolume = null;
+          } else if (volHoldUntil != null && optimisticVol != null) {
+            if (DateTime.now().isBefore(volHoldUntil)) {
+              if ((incoming.volume - optimisticVol).abs() <= 0.015) {
+                _remoteVolumeHoldUntil = null;
+                _optimisticRemoteVolume = null;
+              } else {
+                // Ignore stale in-flight volume echo from before the remote
+                // device applied our latest slider update.
+                effectiveIncoming = incoming.copyWith(volume: optimisticVol);
+              }
+            } else {
+              _remoteVolumeHoldUntil = null;
+              _optimisticRemoteVolume = null;
+            }
+          }
+          _remotePlayback = effectiveIncoming;
           if (_remotePlayback.activeDeviceId != deviceId) {
             _isLocallyActive = false;
             if (isControllingRemoteDevice) {
@@ -1474,6 +1506,7 @@ class SaturnConnectService extends ChangeNotifier {
     Duration? fallbackDuration,
   }) {
     final cdnArt = _resolveCdnArtUrl(item);
+    final artCaption = item.extras?['caption']?.toString().trim();
     final qualityFormat = item.extras?['qualityFormat']?.toString();
     final qualityBitrateRaw = item.extras?['qualityBitrate'];
     final qualityBitrate = qualityBitrateRaw is num
@@ -1492,6 +1525,7 @@ class SaturnConnectService extends ChangeNotifier {
       'artist': item.artist ?? '',
       if (item.album != null) 'album': item.album,
       'artUrl': ?cdnArt,
+      if (artCaption != null && artCaption.isNotEmpty) 'artCaption': artCaption,
       if (resolvedDuration != null)
         'durationMs': resolvedDuration.inMilliseconds,
       if (qualityFormat != null && qualityFormat.isNotEmpty)
@@ -1878,6 +1912,9 @@ class SaturnConnectService extends ChangeNotifier {
     final id = raw['id']?.toString();
     if (id == null || id.isEmpty) return null;
     final art = raw['artUrl']?.toString();
+    final artCaptionRaw = raw['artCaption']?.toString().trim();
+    final artCaption =
+        (artCaptionRaw != null && artCaptionRaw.isNotEmpty) ? artCaptionRaw : null;
     final platformId = raw['platformId']?.toString() ?? 'deezer';
     final localArt = art == null || art.isEmpty
         ? null
@@ -1891,8 +1928,12 @@ class SaturnConnectService extends ChangeNotifier {
           ? Album(title: raw['album'].toString())
           : null,
       albumArt: localArt != null
-          ? ImageDetails(fullUrl: localArt, thumbUrl: localArt)
-          : null,
+          ? ImageDetails(
+              fullUrl: localArt,
+              thumbUrl: localArt,
+              caption: artCaption,
+            )
+          : (artCaption != null ? ImageDetails(caption: artCaption) : null),
       duration: raw['durationMs'] != null
           ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
           : null,
@@ -2590,6 +2631,7 @@ class SaturnConnectService extends ChangeNotifier {
       final t = recent[i];
       if (t.id == null || t.id!.isEmpty) continue;
       final cdnArt = _resolveTrackCdnArtUrl(t.albumArt);
+      final artCaption = t.albumArt?.caption?.trim();
       entries.add({
         'platformId': t.platformId,
         'trackId': t.id!,
@@ -2598,6 +2640,8 @@ class SaturnConnectService extends ChangeNotifier {
         'artist': t.artistString ?? '',
         if (t.album?.title != null) 'album': t.album!.title,
         'artUrl': ?cdnArt,
+        if (artCaption != null && artCaption.isNotEmpty)
+          'artCaption': artCaption,
         if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
       });
     }

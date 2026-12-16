@@ -1647,7 +1647,8 @@ class AudioPlayerHandler {
             existing.extras?['qualityFormat'] !=
                 radioItem.extras?['qualityFormat'] ||
             existing.extras?['qualityBitrate'] !=
-                radioItem.extras?['qualityBitrate'];
+                radioItem.extras?['qualityBitrate'] ||
+            existing.extras?['caption'] != radioItem.extras?['caption'];
         if (changed) {
           final merged = existing.copyWith(
             title: radioItem.title,
@@ -1680,6 +1681,7 @@ class AudioPlayerHandler {
         if (currentItem != null) {
           final remoteFormat = currentItem.extras?['qualityFormat'];
           final remoteBitrate = currentItem.extras?['qualityBitrate'];
+          final remoteCaption = currentItem.extras?['caption'];
           final remoteDuration = currentItem.duration;
           final durationUpdated =
               remoteDuration != null &&
@@ -1688,7 +1690,10 @@ class AudioPlayerHandler {
           final qualityUpdated =
               remoteFormat != qItem.extras?['qualityFormat'] ||
               remoteBitrate != qItem.extras?['qualityBitrate'];
-          if (durationUpdated || qualityUpdated) {
+          final captionUpdated =
+              remoteCaption != null &&
+              remoteCaption != qItem.extras?['caption'];
+          if (durationUpdated || qualityUpdated || captionUpdated) {
             final mergedExtras = <String, dynamic>{
               ...?qItem.extras,
               ...?currentItem.extras,

@@ -1122,6 +1122,7 @@ class AudioPlayerHandler {
     if (Platform.isAndroid) await _androidRuntimeReady.future;
     await _startSession();
     _playerVolumeSub = _player.volumeStream.distinct().listen((volume) {
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) return;
       final normalizedVolume = volume.clamp(0.0, 1.0).toDouble();
       if (settings.playerVolume == normalizedVolume) return;
       settings.playerVolume = normalizedVolume;
@@ -2555,7 +2556,17 @@ class AudioPlayerHandler {
       sourceResolver: (item) => _resolveDirectAudioSource(item),
     );
     await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
-    await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      // Mobile uses system media volume rather than an in-app PCM volume
+      // slider; auto-reset any previously synced playerVolume back to 1.0.
+      if (settings.playerVolume != 1.0) {
+        settings.playerVolume = 1.0;
+        unawaited(settings.save());
+      }
+      await _player.setVolume(1.0);
+    } else {
+      await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
+    }
     await _player.engine.setIgnoreInterruptions(settings.ignoreInterruptions);
     await _loadEmptyPlaylist();
     Logger.root.info('Saturn audio engine initialized!');

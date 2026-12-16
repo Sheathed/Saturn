@@ -2557,13 +2557,16 @@ class AudioPlayerHandler {
     );
     await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      // Mobile uses system media volume rather than an in-app PCM volume
-      // slider; auto-reset any previously synced playerVolume back to 1.0.
-      if (settings.playerVolume != 1.0) {
-        settings.playerVolume = 1.0;
+      // Mobile uses system media volume rather than an in-app slider. Keep a
+      // calmer -6 dB internal gain (0.7 on the quadratic curve = 0.49 linear)
+      // so the lowest hardware volume steps aren't overly loud, and reset any
+      // previously Connect-synced desktop volume automatically.
+      const mobileDefaultVolume = 0.7;
+      if (settings.playerVolume != mobileDefaultVolume) {
+        settings.playerVolume = mobileDefaultVolume;
         unawaited(settings.save());
       }
-      await _player.setVolume(1.0);
+      await _player.setVolume(mobileDefaultVolume);
     } else {
       await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
     }

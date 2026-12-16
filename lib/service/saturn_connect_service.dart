@@ -202,6 +202,8 @@ class SaturnConnectService extends ChangeNotifier {
     'downloadPath',
     'audioOutputDevice',
     'playerVolume',
+    'enableExclusiveMode',
+    'enableBitPerfectMode',
     'connectServerUrl',
     'connectDeviceToken',
     'connectDeviceId',

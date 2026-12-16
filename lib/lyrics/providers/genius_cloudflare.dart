@@ -177,8 +177,67 @@ class GeniusCloudflare {
     }
 
     final controller = WebViewController();
+    var completed = false;
+    var checking = false;
+    var message =
+        'Complete the Cloudflare check in this window, then tap Continue.'.i18n;
+    BuildContext? dialogContext;
+    StateSetter? dialogSetState;
+    Timer? pollTimer;
+
+    Future<void> tryComplete({bool manual = false}) async {
+      final barContext = dialogContext;
+      if (completed || checking || barContext == null || !barContext.mounted) {
+        return;
+      }
+      checking = true;
+      if (manual && dialogSetState != null) {
+        dialogSetState!(() {
+          message = 'Checking verification…'.i18n;
+        });
+      }
+      try {
+        final passed = await _pageIsClear(controller);
+        if (completed || !barContext.mounted) return;
+        if (passed) {
+          completed = true;
+          pollTimer?.cancel();
+          if (dialogSetState != null) {
+            dialogSetState!(() {
+              message = 'Checking verification…'.i18n;
+            });
+          }
+          await _captureUserAgent(controller);
+          final body = await _readLoadedBody(controller, uri);
+          if (!barContext.mounted) return;
+          Navigator.of(barContext).pop(
+            _VerificationResult(verified: true, uri: uri, body: body),
+          );
+        } else if (manual && dialogSetState != null) {
+          dialogSetState!(() {
+            message =
+                'Verification is still in progress. Finish it, then try again.'
+                    .i18n;
+          });
+        }
+      } finally {
+        if (!completed) {
+          checking = false;
+          if (manual &&
+              dialogContext != null &&
+              dialogContext!.mounted &&
+              dialogSetState != null) {
+            dialogSetState!(() {});
+          }
+        }
+      }
+    }
+
     try {
-      await _configure(controller);
+      await _configure(
+        controller,
+        onPageFinished: (_) => unawaited(tryComplete()),
+      );
       await controller.loadRequest(uri);
     } catch (error) {
       debugPrint(
@@ -188,82 +247,75 @@ class GeniusCloudflare {
     }
     if (!context.mounted) return const _VerificationResult(verified: false);
 
-    // Best-effort capture before presentation; also refreshed on Continue once
-    // the WebView is guaranteed mounted and loaded.
+    // Best-effort capture before presentation; also refreshed on completion
+    // once the WebView is guaranteed mounted and loaded.
     unawaited(_captureUserAgent(controller));
 
-    var checking = false;
-    var message =
-        'Complete the Cloudflare check in this window, then tap Continue.'.i18n;
-    final result = await openAppWebView<_VerificationResult>(
-      context: context,
-      serviceName: 'Genius Cloudflare verification'.i18n,
-      controller: controller,
-      barrierDismissible: false,
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.refresh),
-          tooltip: 'Reload'.i18n,
-          onPressed: () => controller.reload(),
-        ),
-      ],
-      bottomBar: StatefulBuilder(
-        builder: (barContext, setState) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Expanded(child: Text(message)),
-              TextButton(
-                onPressed: () => Navigator.of(
-                  barContext,
-                ).pop(const _VerificationResult(verified: false)),
-                child: Text('Cancel'.i18n),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: checking
-                    ? null
-                    : () async {
-                        setState(() {
-                          checking = true;
-                          message = 'Checking verification…'.i18n;
-                        });
-                        final passed = await _pageIsClear(controller);
-                        if (!barContext.mounted) return;
-                        if (passed) {
-                          await _captureUserAgent(controller);
-                          final body = await _readLoadedBody(controller, uri);
-                          if (!barContext.mounted) return;
-                          Navigator.of(barContext).pop(
-                            _VerificationResult(
-                              verified: true,
-                              uri: uri,
-                              body: body,
-                            ),
-                          );
-                        } else {
-                          setState(() {
-                            checking = false;
-                            message =
-                                'Verification is still in progress. Finish it, then try again.'
-                                    .i18n;
-                          });
-                        }
-                      },
-                child: Text('Continue'.i18n),
-              ),
-            ],
-          ),
-        ),
-      ),
+    pollTimer = Timer.periodic(
+      const Duration(milliseconds: 800),
+      (_) => unawaited(tryComplete()),
     );
-    return result ?? const _VerificationResult(verified: false);
+
+    try {
+      final result = await openAppWebView<_VerificationResult>(
+        context: context,
+        serviceName: 'Genius Cloudflare verification'.i18n,
+        controller: controller,
+        barrierDismissible: false,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Reload'.i18n,
+            onPressed: () => controller.reload(),
+          ),
+        ],
+        bottomBar: StatefulBuilder(
+          builder: (barContext, setState) {
+            dialogContext = barContext;
+            dialogSetState = setState;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(child: Text(message)),
+                  TextButton(
+                    onPressed: () {
+                      completed = true;
+                      pollTimer?.cancel();
+                      Navigator.of(
+                        barContext,
+                      ).pop(const _VerificationResult(verified: false));
+                    },
+                    child: Text('Cancel'.i18n),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: checking
+                        ? null
+                        : () => unawaited(tryComplete(manual: true)),
+                    child: Text('Continue'.i18n),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      return result ?? const _VerificationResult(verified: false);
+    } finally {
+      completed = true;
+      pollTimer.cancel();
+    }
   }
 
-  static Future<void> _configure(WebViewController controller) async {
+  static Future<void> _configure(
+    WebViewController controller, {
+    void Function(String url)? onPageFinished,
+  }) async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
     await controller.setNavigationDelegate(
       NavigationDelegate(
+        onPageFinished: onPageFinished,
         onHttpAuthRequest:
             !AppWebViewProxy.handlesAuthChallenges ||
                 settings.proxyUsername == null

@@ -68,17 +68,37 @@ class PlayerBarState extends State<PlayerBar> {
     return (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
   }
 
-  Future<void> _updateBackground() async {
+  Future<void> _updateBackground({bool force = false}) async {
     final item = audioHandler.mediaItem.value;
-    if (item == null) return;
-    if (!settings.colorGradientBackground && !settings.blurPlayerBackground) {
+    if (item == null) {
+      if (force && mounted) setState(() {});
+      return;
+    }
+    if (!settings.themeAdditonalItems ||
+        (!settings.colorGradientBackground && !settings.blurPlayerBackground)) {
+      if (mounted) {
+        setState(() {
+          _blurImage = null;
+          _bgGradient = null;
+          _lastPaletteSource = null;
+        });
+      }
       return;
     }
     final source =
         item.extras?['saturnOriginalArtUri'] ??
         item.artUri?.toString() ??
         item.extras?['thumb'];
-    if (source == null || source.isEmpty || source == _lastPaletteSource) {
+    if (source == null || source.isEmpty) {
+      if (force && mounted) setState(() {});
+      return;
+    }
+    final needsBlur = settings.blurPlayerBackground;
+    final alreadyLoaded =
+        !force &&
+        source == _lastPaletteSource &&
+        (needsBlur ? _blurImage != null : _bgGradient != null);
+    if (alreadyLoaded) {
       return;
     }
     _lastPaletteSource = source;
@@ -86,17 +106,22 @@ class PlayerBarState extends State<PlayerBar> {
 
     // Load downscaled image for blur background (avoids decoding 1000px+ art
     // just to apply a sigma-20 Gaussian blur).
-    if (settings.blurPlayerBackground) {
-      setState(() {
-        _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
-      });
+    if (needsBlur) {
+      if (mounted) {
+        setState(() {
+          _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
+          _bgGradient = null;
+        });
+      }
       // _bgGradient is only rendered when !settings.blurPlayerBackground, so
       // skip expensive PaletteGeneratorMaster quantization here.
       return;
     }
 
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    if (!mounted || requestId != _paletteRequestId) return;
+    if (!force) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!mounted || requestId != _paletteRequestId) return;
+    }
 
     // Generate a color palette from the image
     final palette = await imagesDatabase.getPaletteGenerator(source);
@@ -104,6 +129,7 @@ class PlayerBarState extends State<PlayerBar> {
 
     // Set gradient based on the dominant color
     setState(() {
+      _blurImage = null;
       _bgGradient = LinearGradient(
         begin: Alignment.centerLeft,
         end: Alignment.centerRight,
@@ -120,8 +146,8 @@ class PlayerBarState extends State<PlayerBar> {
     if (mounted) setState(() {});
   }
 
-  void updateBackground() {
-    _updateBackground();
+  void updateBackground({bool force = true}) {
+    _updateBackground(force: force);
   }
 
   late final Stream<MediaItem?> _displayItemStream = audioHandler.mediaItem
@@ -138,7 +164,7 @@ class PlayerBarState extends State<PlayerBar> {
           event.extras?['saturnOriginalArtUri'] ??
           event.artUri?.toString() ??
           event.extras?['thumb'];
-      if (source != _lastPaletteSource) updateBackground();
+      if (source != _lastPaletteSource) _updateBackground();
     });
 
     updateColor = _updateBackground;
@@ -151,7 +177,7 @@ class PlayerBarState extends State<PlayerBar> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    updateBackground();
+    _updateBackground();
   }
 
   @override
@@ -171,61 +197,51 @@ class PlayerBarState extends State<PlayerBar> {
   Widget build(BuildContext context) {
     final useDesktopLayout =
         _isDesktopPlatform && MediaQuery.sizeOf(context).width >= 900;
+    final baseBackgroundColor =
+        Theme.of(context).bottomAppBarTheme.color ??
+        Theme.of(context).colorScheme.surface;
 
     return Stack(
       children: [
+        // Base mini-player background so seasonal effects render above it
+        // (even when themeAdditonalItems is off) and ancestor Material ink
+        // splashes never bleed through semi-transparent gradients.
+        Positioned.fill(child: ColoredBox(color: baseBackgroundColor)),
+
         // Blur background image
         if (settings.themeAdditonalItems &&
             settings.blurPlayerBackground &&
             _blurImage != null)
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: SizedBox(
-              height: 100.0,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Container(
-                      color: Theme.of(context).bottomAppBarTheme.color,
-                    ),
-                  ),
-                  if (_blurImage != null)
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: ClipRect(
-                          child: FittedBox(
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: ClipRect(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(
+                    width: 160,
+                    height: 160,
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: 4.5,
+                        sigmaY: 4.5,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          image: DecorationImage(
+                            image: _blurImage!,
                             fit: BoxFit.cover,
-                            child: SizedBox(
-                              width: 160,
-                              height: 160,
-                              child: ImageFiltered(
-                                imageFilter: ImageFilter.blur(
-                                  sigmaX: 4.5,
-                                  sigmaY: 4.5,
-                                  tileMode: TileMode.clamp,
-                                ),
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    image: DecorationImage(
-                                      image: _blurImage!,
-                                      fit: BoxFit.cover,
-                                      filterQuality: FilterQuality.low,
-                                      colorFilter: ColorFilter.mode(
-                                        Colors.black.withValues(alpha: 0.25),
-                                        BlendMode.dstATop,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                            filterQuality: FilterQuality.low,
+                            colorFilter: ColorFilter.mode(
+                              Colors.black.withValues(alpha: 0.25),
+                              BlendMode.dstATop,
                             ),
                           ),
                         ),
                       ),
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -236,7 +252,9 @@ class PlayerBarState extends State<PlayerBar> {
             settings.colorGradientBackground &&
             _bgGradient != null)
           Positioned.fill(
-            child: Container(decoration: BoxDecoration(gradient: _bgGradient)),
+            child: DecoratedBox(
+              decoration: BoxDecoration(gradient: _bgGradient),
+            ),
           ),
 
         StreamBuilder<MediaItem?>(
@@ -252,10 +270,12 @@ class PlayerBarState extends State<PlayerBar> {
                 : null;
             return Positioned.fill(
               child: IgnorePointer(
-                // Keep the animation state mounted while tracks change. If the
-                // effect widget is removed between stream events its ticker
-                // restarts at zero and falling decorations visibly jump.
-                child: _PlayerBarSeasonalDecoration(season: activeSeason),
+                child: ClipRect(
+                  // Keep the animation state mounted while tracks change. If the
+                  // effect widget is removed between stream events its ticker
+                  // restarts at zero and falling decorations visibly jump.
+                  child: _PlayerBarSeasonalDecoration(season: activeSeason),
+                ),
               ),
             );
           },
@@ -305,12 +325,11 @@ class PlayerBarState extends State<PlayerBar> {
                   Container(
                     color: _focusNode.hasFocus
                         ? Colors.black26
-                        : settings.themeAdditonalItems
-                        ? Colors.transparent
-                        : Theme.of(context).bottomAppBarTheme.color,
+                        : Colors.transparent,
                     child: ListTile(
                       dense: true,
                       focusNode: _focusNode,
+                      splashColor: Colors.transparent,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 8.0,
                       ),
@@ -422,6 +441,9 @@ class PlayerBarState extends State<PlayerBar> {
             children: [
               InkWell(
                 focusNode: _focusNode,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                hoverColor: Colors.transparent,
                 onTap: () {
                   openPlayerScreen();
                   SystemChrome.setSystemUIOverlayStyle(
@@ -435,9 +457,7 @@ class PlayerBarState extends State<PlayerBar> {
                   height: 64,
                   color: _focusNode.hasFocus
                       ? Colors.black26
-                      : settings.themeAdditonalItems
-                      ? Colors.transparent
-                      : Theme.of(context).bottomAppBarTheme.color,
+                      : Colors.transparent,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: LayoutBuilder(
                     builder: (context, constraints) {

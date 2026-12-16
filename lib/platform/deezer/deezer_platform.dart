@@ -4,6 +4,7 @@ import 'package:logging/logging.dart';
 import 'package:saturn/platform/deezer/deezer_widgets.dart';
 import 'package:saturn/platform/platform_registry.dart';
 
+import 'deezer_family_profile_ui.dart';
 import 'deezer_login_widget.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,6 +53,55 @@ class DeezerPlatform extends MusicPlatform {
   // Keep a reference to the existing global singleton so we don't break the
   // old code paths that still reference it during the migration.
   DeezerAPI get _api => deezerAPI;
+
+  List<DeezerFamilyProfile>? _cachedFamilyProfiles;
+
+  List<DeezerFamilyProfile>? get cachedFamilyProfiles => _cachedFamilyProfiles;
+
+  /// Returns switchable Deezer Family profiles for the signed-in account.
+  Future<List<DeezerFamilyProfile>> getFamilyProfiles({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _cachedFamilyProfiles != null) {
+      return _cachedFamilyProfiles!;
+    }
+    final profiles = await _api.getFamilyProfiles(onlySwitchable: true);
+    _cachedFamilyProfiles = profiles;
+    return profiles;
+  }
+
+  /// Switches to another Deezer Family profile, persists the new ARL, clears
+  /// cached Deezer account state, and notifies listeners.
+  Future<bool> switchFamilyProfile(String accountId) async {
+    final updatedArl = await _api.switchFamilyProfile(accountId);
+    if (updatedArl == null || updatedArl.isEmpty) {
+      return false;
+    }
+
+    arl = updatedArl;
+    await g.settings.save();
+
+    cache.platformLibraryTracks.remove(platformId);
+    cache.platformLibraryPlaylists.remove(platformId);
+    cache.trackFavoriteRevision.value++;
+    try {
+      await cache.save();
+    } catch (e, st) {
+      appLogger.warning('Could not save cache after Deezer profile switch', e, st);
+    }
+    try {
+      final hp = HomePage();
+      if (await hp.exists()) {
+        await hp.wipe();
+      }
+    } catch (e, st) {
+      appLogger.warning('Could not wipe HomePage cache after Deezer profile switch', e, st);
+    }
+
+    _cachedFamilyProfiles = await _api.getFamilyProfiles(onlySwitchable: true);
+    await PlatformManager.instance.refreshLoggedInStatus(forceNotify: true);
+    return true;
+  }
 
   Map<String, dynamic> get _config {
     final c = g.settings.platformConfigs['deezer'];
@@ -193,6 +243,10 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   List<PlatformSetting> get settings => [
+    WidgetPlatformSetting(
+      id: 'deezer_family_profile',
+      builder: (_) => const DeezerFamilyProfileSettingsTile(),
+    ),
     ChoicePlatformSetting(
       id: 'deezer_language',
       title: 'Content language'.i18n,
@@ -337,6 +391,7 @@ class DeezerPlatform extends MusicPlatform {
   @override
   Future<void> logout() async {
     arl = null;
+    _cachedFamilyProfiles = null;
     deezerAPI = DeezerAPI();
     await g.settings.save();
   }

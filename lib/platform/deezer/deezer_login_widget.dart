@@ -8,6 +8,7 @@ import 'package:logging/logging.dart';
 
 import '../../api/definitions.dart';
 import '../../platform/deezer/deezer_api.dart';
+import '../../platform/deezer/deezer_family_profile_ui.dart';
 import '../../platform/deezer/deezer_login.dart';
 import '../../platform/deezer/deezer_platform.dart';
 import '../../settings.dart';
@@ -46,8 +47,44 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
     super.dispose();
   }
 
+  Future<void> _promptFamilyProfileIfNeeded() async {
+    try {
+      final profiles = await DeezerPlatform.instance
+          .getFamilyProfiles(forceRefresh: true)
+          .timeout(const Duration(seconds: 10), onTimeout: () => const []);
+      if (!mounted || profiles.length < 2) return;
+
+      final selected = await showDeezerFamilyProfilePickerDialog(
+        context,
+        profiles: profiles,
+        currentUserId: deezerAPI.userId,
+      );
+      if (!mounted || selected == null || selected.id == deezerAPI.userId) {
+        return;
+      }
+
+      final switched = await DeezerPlatform.instance.switchFamilyProfile(
+        selected.id,
+      );
+      if (!switched && mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Failed to switch Deezer profile'.i18n)),
+        );
+      }
+    } catch (e, st) {
+      appLogger.warning(
+        'Could not check Deezer family profiles after login',
+        e,
+        st,
+      );
+    }
+  }
+
   // Pre-cache homepage and notify parent once Deezer authorization succeeded.
-  Future<void> _completeLogin() async {
+  Future<void> _completeLogin({bool promptFamilyProfile = false}) async {
+    if (promptFamilyProfile) {
+      await _promptFamilyProfileIfNeeded();
+    }
     deezerAPI.arl = DeezerPlatform.instance.arl;
     settings.offlineMode = false;
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
@@ -108,7 +145,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
 
     if (authorized) {
       try {
-        await _completeLogin();
+        await _completeLogin(promptFamilyProfile: true);
       } finally {
         if (mounted) setState(() => _isVerifyingSession = false);
       }
@@ -205,7 +242,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
 
     if (authorized) {
       try {
-        await _completeLogin();
+        await _completeLogin(promptFamilyProfile: true);
       } finally {
         if (mounted) {
           setState(() {

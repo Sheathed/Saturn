@@ -824,5 +824,15 @@ const language_en_US = {
     'github.com/Sheathed': 'github.com/Sheathed',
     'hiya!! please star the repo': 'hiya!! please star the repo',
     'www.autow.in': 'www.autow.in',
+    'Choose Deezer profile': 'Choose Deezer profile',
+    'Select which Deezer Family profile to use.':
+        'Select which Deezer Family profile to use.',
+    'Family profile': 'Family profile',
+    'Switch between Deezer Family profiles':
+        'Switch between Deezer Family profiles',
+    'Switched Deezer profile to': 'Switched Deezer profile to',
+    'Failed to switch Deezer profile': 'Failed to switch Deezer profile',
+    'Admin': 'Admin',
+    'Kids': 'Kids',
   },
 };

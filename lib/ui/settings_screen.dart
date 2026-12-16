@@ -3430,6 +3430,8 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
                           setState(() {});
                         },
                       );
+                    } else if (setting is WidgetPlatformSetting) {
+                      return setting.builder(context);
                     }
                     return const SizedBox.shrink();
                   }),

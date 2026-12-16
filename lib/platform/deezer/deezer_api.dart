@@ -11,6 +11,59 @@ import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../../utils/json_isolate.dart';
 import '../music_platform.dart';
+import 'deezer_image_urls.dart';
+
+class DeezerFamilyProfile {
+  final String id;
+  final String name;
+  final String? pictureHash;
+  final bool isKid;
+  final bool isAdmin;
+  final bool isLoggableAs;
+  final String caption;
+
+  const DeezerFamilyProfile({
+    required this.id,
+    required this.name,
+    this.pictureHash,
+    this.isKid = false,
+    this.isAdmin = false,
+    this.isLoggableAs = false,
+    this.caption = '',
+  });
+
+  String? get avatarUrl {
+    final hash = pictureHash?.trim();
+    if (hash == null || hash.isEmpty) return null;
+    return deezerImageUrl('user', hash, '250', '250');
+  }
+
+  factory DeezerFamilyProfile.fromGwJson(Map<dynamic, dynamic> json) {
+    final rawId = json['USER_ID']?.toString().trim() ?? '';
+    final rawName = (json['BLOG_NAME']?.toString() ?? '').trim();
+    final rawPicture = (json['USER_PICTURE']?.toString() ?? '').trim();
+    final isKid = json['IS_KID'] == true || json['IS_KID'] == 1;
+    final parentId = json['PARENT_ID'];
+    final extraFamily = json['EXTRA_FAMILY'] is Map
+        ? json['EXTRA_FAMILY'] as Map
+        : const <dynamic, dynamic>{};
+    final isLoggableAs =
+        extraFamily['IS_LOGGABLE_AS'] == true ||
+        extraFamily['IS_LOGGABLE_AS'] == 1;
+    final caption = (extraFamily['CAPTION']?.toString() ?? '').trim();
+    final isAdmin = parentId == null || caption.toLowerCase() == 'admin';
+
+    return DeezerFamilyProfile(
+      id: rawId,
+      name: rawName.isNotEmpty ? rawName : rawId,
+      pictureHash: rawPicture.isEmpty ? null : rawPicture,
+      isKid: isKid,
+      isAdmin: isAdmin,
+      isLoggableAs: isLoggableAs,
+      caption: caption,
+    );
+  }
+}
 
 DeezerAPI deezerAPI = DeezerAPI();
 
@@ -137,11 +190,24 @@ class DeezerAPI {
         '${_jsonShape(response)}',
       );
     }
-    //Grab SID
-    if (method == 'deezer.getUserData' && res.headers['set-cookie'] != null) {
-      for (String cookieHeader in res.headers['set-cookie']!.split(';')) {
-        if (cookieHeader.startsWith('sid=')) {
-          sid = cookieHeader.split('=')[1];
+    // Grab session cookies (SID on getUserData / loginMulti, new ARL on loginMulti)
+    final setCookieHeader = res.headers['set-cookie'];
+    if (setCookieHeader != null &&
+        (method == 'deezer.getUserData' || method == 'user.loginMulti')) {
+      final parsedSid = extractCookieFromSetCookieHeader(
+        setCookieHeader,
+        'sid',
+      );
+      if (parsedSid != null) {
+        sid = parsedSid;
+      }
+      if (method == 'user.loginMulti') {
+        final parsedArl = extractCookieFromSetCookieHeader(
+          setCookieHeader,
+          'arl',
+        );
+        if (parsedArl != null) {
+          arl = parsedArl;
         }
       }
     }
@@ -245,6 +311,119 @@ class DeezerAPI {
       }
       Logger.root.severe('Login Error (D): ' + e.toString());
       return false;
+    }
+  }
+
+  /// Extracts a cookie value by name from a combined `Set-Cookie` header string.
+  static String? extractCookieFromSetCookieHeader(
+    String? setCookieHeader,
+    String cookieName,
+  ) {
+    if (setCookieHeader == null || setCookieHeader.isEmpty) return null;
+    final pattern = RegExp(
+      '(?:^|,\\s*)${RegExp.escape(cookieName)}=([^;,\\s]+)',
+    );
+    String? matchedValue;
+    for (final match in pattern.allMatches(setCookieHeader)) {
+      final candidate = match.group(1)?.trim();
+      if (candidate != null &&
+          candidate.isNotEmpty &&
+          candidate.toLowerCase() != 'deleted') {
+        matchedValue = candidate;
+      }
+    }
+    return matchedValue;
+  }
+
+  /// Parses `deezer.getChildAccounts` results into [DeezerFamilyProfile] items.
+  static List<DeezerFamilyProfile> parseFamilyProfiles(
+    dynamic results, {
+    bool onlySwitchable = true,
+  }) {
+    if (results is! List) return const [];
+    final profiles = <DeezerFamilyProfile>[];
+    final seenIds = <String>{};
+    for (final entry in results) {
+      if (entry is! Map) continue;
+      final profile = DeezerFamilyProfile.fromGwJson(entry);
+      if (profile.id.isEmpty || !seenIds.add(profile.id)) continue;
+      if (onlySwitchable && !profile.isLoggableAs) continue;
+      profiles.add(profile);
+    }
+    return profiles;
+  }
+
+  /// Fetches Deezer Family profiles associated with the current account.
+  ///
+  /// When [onlySwitchable] is true (default), independent linked family
+  /// accounts (`IS_LOGGABLE_AS == false`) are excluded.
+  Future<List<DeezerFamilyProfile>> getFamilyProfiles({
+    bool onlySwitchable = true,
+  }) async {
+    if (arl == null || arl!.isEmpty) return const [];
+    if (token == null && !await authorize()) return const [];
+    try {
+      final data = await callGwApi(
+        'deezer.getChildAccounts',
+        params: const {},
+      );
+      return parseFamilyProfiles(
+        data['results'],
+        onlySwitchable: onlySwitchable,
+      );
+    } catch (e, st) {
+      Logger.root.warning('Failed to fetch Deezer family profiles', e, st);
+      return const [];
+    }
+  }
+
+  /// Switches the active Deezer Family profile via `user.loginMulti`.
+  ///
+  /// Returns the updated ARL on success, or `null` on failure.
+  Future<String?> switchFamilyProfile(String accountId) async {
+    final targetId = accountId.trim();
+    if (targetId.isEmpty || arl == null || arl!.isEmpty) return null;
+    if (token == null && !await authorize()) return null;
+    if (userId == targetId) return arl;
+
+    final previousArl = arl;
+    final previousSid = sid;
+    try {
+      final data = await callGwApi(
+        'user.loginMulti',
+        params: {'account_id': targetId},
+      );
+      final error = data['error'];
+      final hasError =
+          (error is List && error.isNotEmpty) ||
+          (error is Map && error.isNotEmpty);
+      if (hasError) {
+        Logger.root.warning('Deezer user.loginMulti returned error: $error');
+        arl = previousArl;
+        sid = previousSid;
+        return null;
+      }
+
+      // Refresh user data & CSRF token for the newly selected profile.
+      token = null;
+      final authorized = await rawAuthorize();
+      if (!authorized || (userId != null && userId != targetId)) {
+        Logger.root.warning(
+          'Deezer profile switch authorization mismatch '
+          '(expected=$targetId, actual=$userId, authorized=$authorized)',
+        );
+        arl = previousArl;
+        sid = previousSid;
+        token = null;
+        await rawAuthorize();
+        return null;
+      }
+      return arl;
+    } catch (e, st) {
+      Logger.root.warning('Failed to switch Deezer family profile', e, st);
+      arl = previousArl;
+      sid = previousSid;
+      return null;
     }
   }
 

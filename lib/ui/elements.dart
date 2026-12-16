@@ -8,7 +8,6 @@ import 'package:saturn/platform/music_platform.dart';
 import 'package:saturn/platform/platform_manager.dart';
 import 'package:saturn/platform/platform_registry.dart';
 import '../router/app_router.dart';
-import '../utils/app_config.dart';
 import '../utils/update_service.dart';
 import '../translations.i18n.dart';
 
@@ -166,10 +165,8 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
       }
     }
 
-    final trimmedTitle = title.trim();
-    final pageTitle = trimmedTitle.isEmpty || trimmedTitle == appTitle
-        ? appTitle
-        : '$trimmedTitle - $appTitle';
+    final pageTitle = formatAppPageTitle(title);
+    registerRoutePageTitle(context, title);
 
     return Title(
       title: pageTitle,

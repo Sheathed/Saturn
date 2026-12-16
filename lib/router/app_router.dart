@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:saturn/platform/platform_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../api/definitions.dart';
 import '../translations.i18n.dart';
+import '../utils/app_config.dart';
 import '../ui/details_screens.dart';
 import '../ui/downloads_screen.dart';
 import '../ui/elements.dart';
@@ -62,6 +64,75 @@ final ValueNotifier<bool> bodyOverlayActive = ValueNotifier(false);
 final GlobalKey<NavigatorState> _shellNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'shell',
 );
+
+final Map<Route<dynamic>, String> _routePageTitles = {};
+String? _lastAppliedPageTitle;
+
+void _applyBrowserPageTitle(String title, {int? primaryColor}) {
+  if (_lastAppliedPageTitle == title) return;
+  _lastAppliedPageTitle = title;
+  SystemChrome.setApplicationSwitcherDescription(
+    ApplicationSwitcherDescription(
+      label: title,
+      primaryColor: primaryColor ?? 0xFF000000,
+    ),
+  );
+}
+
+String formatAppPageTitle(String rawTitle) {
+  final trimmed = rawTitle.trim();
+  if (trimmed.isEmpty || trimmed == appTitle) return appTitle;
+  return '$trimmed - $appTitle';
+}
+
+void registerRoutePageTitle(BuildContext context, String rawTitle) {
+  final pageTitle = formatAppPageTitle(rawTitle);
+  final route = ModalRoute.of(context);
+  if (route != null) {
+    _routePageTitles[route] = pageTitle;
+    if (!route.isCurrent) return;
+  }
+  _applyBrowserPageTitle(
+    pageTitle,
+    primaryColor: Theme.of(context).colorScheme.primary.toARGB32(),
+  );
+}
+
+class _PageTitleRouteObserver extends NavigatorObserver {
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routePageTitles.remove(route);
+    if (previousRoute != null) {
+      final restored = _routePageTitles[previousRoute];
+      if (restored != null) {
+        _applyBrowserPageTitle(restored);
+      }
+    }
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routePageTitles.remove(route);
+    if (previousRoute != null && previousRoute.isCurrent) {
+      final restored = _routePageTitles[previousRoute];
+      if (restored != null) {
+        _applyBrowserPageTitle(restored);
+      }
+    }
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != null) _routePageTitles.remove(oldRoute);
+    if (newRoute != null) {
+      final title = _routePageTitles[newRoute];
+      if (title != null) _applyBrowserPageTitle(title);
+    }
+  }
+}
+
+final NavigatorObserver _rootPageTitleObserver = _PageTitleRouteObserver();
+final NavigatorObserver _shellPageTitleObserver = _PageTitleRouteObserver();
 
 bool isShellRouteContext(BuildContext context) =>
     identical(Navigator.maybeOf(context), _shellNavigatorKey.currentState);
@@ -254,6 +325,7 @@ class _PlatformScopedPage extends StatelessWidget {
 // GoRouter configuration
 final GoRouter appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
+  observers: [_rootPageTitleObserver],
   initialLocation: AppRoutes.home,
   debugLogDiagnostics: true,
   routes: [
@@ -264,6 +336,7 @@ final GoRouter appRouter = GoRouter(
     // Shell route with bottom navigation
     ShellRoute(
       navigatorKey: _shellNavigatorKey,
+      observers: [_shellPageTitleObserver],
       builder: (context, state, child) {
         return ShellRouteScaffold(child: child);
       },

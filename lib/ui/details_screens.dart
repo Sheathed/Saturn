@@ -2002,8 +2002,16 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
           return;
         }
 
+        // Populate metadata for direct-URL loads where only the ID was passed.
+        playlist.title = localPlaylist.title;
+        playlist.description = localPlaylist.description;
+        playlist.trackCount = localPlaylist.trackIds.length;
+        if (playlist.mosaicImages == null || playlist.mosaicImages!.isEmpty) {
+          playlist.mosaicImages = localPlaylist.mosaicImages;
+        }
+
         if (pos >= localPlaylist.trackIds.length) {
-          setState(() => _loading = false);
+          if (mounted) setState(() => _loading = false);
           return;
         }
 

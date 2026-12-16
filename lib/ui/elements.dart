@@ -153,12 +153,12 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
     }
 
     Widget? fallbackLeading;
-    if (!Navigator.canPop(context)) {
+    if (!Navigator.canPop(context) &&
+        ModalRoute.of(context)?.isCurrent == true) {
       final router = GoRouter.maybeOf(context);
       if (router != null) {
-        final fallback = fallbackRouteForLocation(
-          GoRouterState.of(context).uri.path,
-        );
+        final routePath = router.routeInformationProvider.value.uri.path;
+        final fallback = fallbackRouteForLocation(routePath);
         if (fallback != null) {
           fallbackLeading = BackButton(onPressed: () => router.go(fallback));
         }

@@ -120,5 +120,59 @@ void main() {
       expect(imported.title, 'Imported Web List');
       expect(imported.trackIds, ['deezer:42', 'soundcloud:99']);
     });
+
+    test('preserves cached mosaicImages across synced upserts when leading tracks match', () async {
+      final storage = <String, String>{};
+      final manager = LocalPlaylistManager();
+      await manager.initWeb(
+        readState: (key) => storage[key],
+        writeState: (key, value) async => storage[key] = value,
+      );
+
+      final t1 = DateTime.utc(2026, 12, 16, 10, 0);
+      final t2 = DateTime.utc(2026, 12, 16, 11, 0);
+      final t3 = DateTime.utc(2026, 12, 16, 12, 0);
+
+      await manager.upsertSyncedPlaylist(
+        LocalPlaylist(
+          id: 'art_1',
+          title: 'Art Test',
+          trackIds: ['deezer:1', 'deezer:2', 'deezer:3', 'deezer:4'],
+          createdAt: t1,
+          updatedAt: t1,
+          mosaicImages: ['https://img/1.jpg', 'https://img/2.jpg'],
+        ),
+      );
+
+      // Sync update with same first 4 tracks (5th added) and null mosaicImages
+      // should keep the cached artwork.
+      await manager.upsertSyncedPlaylist(
+        LocalPlaylist(
+          id: 'art_1',
+          title: 'Art Test Renamed',
+          trackIds: ['1', '2', '3', '4', 'deezer:5'],
+          createdAt: t2,
+          updatedAt: t2,
+          mosaicImages: null,
+        ),
+      );
+      final afterKeep = await manager.getPlaylist('art_1');
+      expect(afterKeep!.title, 'Art Test Renamed');
+      expect(afterKeep.mosaicImages, ['https://img/1.jpg', 'https://img/2.jpg']);
+
+      // Sync update with incoming mosaicImages replaces it.
+      await manager.upsertSyncedPlaylist(
+        LocalPlaylist(
+          id: 'art_1',
+          title: 'Art Test Renamed',
+          trackIds: ['deezer:9', 'deezer:2', 'deezer:3', 'deezer:4'],
+          createdAt: t3,
+          updatedAt: t3,
+          mosaicImages: ['https://img/9.jpg'],
+        ),
+      );
+      final afterReplace = await manager.getPlaylist('art_1');
+      expect(afterReplace!.mosaicImages, ['https://img/9.jpg']);
+    });
   });
 }

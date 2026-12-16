@@ -337,6 +337,22 @@ class LocalPlaylistManager {
     );
   }
 
+  static bool _sameLeadingTracks(List<String> a, List<String> b) {
+    final aHead = a
+        .take(4)
+        .map((id) => LocalPlaylistTrackReference.parse(id).storageKey)
+        .toList();
+    final bHead = b
+        .take(4)
+        .map((id) => LocalPlaylistTrackReference.parse(id).storageKey)
+        .toList();
+    if (aHead.length != bHead.length) return false;
+    for (var i = 0; i < aHead.length; i++) {
+      if (aHead[i] != bHead[i]) return false;
+    }
+    return true;
+  }
+
   /// Inserts or updates a synced local playlist if the incoming timestamp is
   /// newer than any existing local copy.
   Future<bool> upsertSyncedPlaylist(LocalPlaylist incoming) async {
@@ -348,7 +364,27 @@ class LocalPlaylistManager {
     if (existing != null && !incoming.updatedAt.isAfter(existing.updatedAt)) {
       return false;
     }
-    final sqlData = incoming.toSQL();
+    var merged = incoming;
+    if (existing != null) {
+      final keepExistingMosaic =
+          (incoming.mosaicImages == null || incoming.mosaicImages!.isEmpty) &&
+          existing.mosaicImages != null &&
+          existing.mosaicImages!.isNotEmpty &&
+          _sameLeadingTracks(existing.trackIds, incoming.trackIds);
+      merged = LocalPlaylist(
+        id: cleanId,
+        title: incoming.title,
+        description: incoming.description,
+        trackIds: incoming.trackIds,
+        createdAt: existing.createdAt,
+        updatedAt: incoming.updatedAt,
+        offline: incoming.offline,
+        mosaicImages: keepExistingMosaic
+            ? existing.mosaicImages
+            : incoming.mosaicImages,
+      );
+    }
+    final sqlData = merged.toSQL();
     sqlData['id'] = cleanId;
     if (_webMode) {
       final normalized = LocalPlaylist.fromSQL(sqlData);

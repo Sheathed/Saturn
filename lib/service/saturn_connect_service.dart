@@ -2688,19 +2688,28 @@ class SaturnConnectService extends ChangeNotifier {
       for (final lp in localPlaylists) {
         if (dirtyFilter != null && !dirtyFilter.contains(lp.id)) continue;
         final tracks = <Map<String, dynamic>>[];
-        for (final storedId in lp.trackIds) {
-          final ref = LocalPlaylistTrackReference.parse(storedId);
+        final mosaic = lp.mosaicImages ?? const <String>[];
+        for (var i = 0; i < lp.trackIds.length; i++) {
+          final ref = LocalPlaylistTrackReference.parse(lp.trackIds[i]);
+          final artUrl = i < mosaic.length && mosaic[i].isNotEmpty
+              ? mosaic[i]
+              : null;
           tracks.add({
             'id': ref.trackId,
             'platformId': ref.platformId,
             'title': ref.trackId,
             'artist': '',
+            'artUrl': ?artUrl,
           });
         }
+        final coverUrl = mosaic.isNotEmpty && mosaic.first.isNotEmpty
+            ? mosaic.first
+            : null;
         payload.add({
           'id': 'local:${lp.id}',
           'title': lp.title,
           if (lp.description != null) 'description': lp.description,
+          'coverUrl': ?coverUrl,
           'keepOffline': lp.offline,
           'deleted': false,
           'updatedAtMs': lp.updatedAt.millisecondsSinceEpoch,
@@ -2798,11 +2807,24 @@ class SaturnConnectService extends ChangeNotifier {
         final keepOffline = raw['keepOffline'] == true;
         final rawTracks = (raw['tracks'] as List? ?? const []).whereType<Map>();
         final trackIds = <String>[];
+        final syncedMosaic = <String>[];
         for (final t in rawTracks) {
           final tid = t['id']?.toString();
           final pid = t['platformId']?.toString() ?? 'deezer';
           if (tid == null || tid.isEmpty) continue;
           trackIds.add(pid == 'deezer' ? tid : '$pid:$tid');
+          if (syncedMosaic.length < 4) {
+            final artUrl = t['artUrl']?.toString().trim();
+            if (artUrl != null && artUrl.isNotEmpty) {
+              syncedMosaic.add(artUrl);
+            }
+          }
+        }
+        if (syncedMosaic.isEmpty) {
+          final coverUrl = raw['coverUrl']?.toString().trim();
+          if (coverUrl != null && coverUrl.isNotEmpty) {
+            syncedMosaic.add(coverUrl);
+          }
         }
         final updatedAt = DateTime.fromMillisecondsSinceEpoch(updatedAtMs);
         final lp = LocalPlaylist(
@@ -2813,6 +2835,7 @@ class SaturnConnectService extends ChangeNotifier {
           createdAt: updatedAt,
           updatedAt: updatedAt,
           offline: kIsWeb ? false : keepOffline,
+          mosaicImages: syncedMosaic.isNotEmpty ? syncedMosaic : null,
         );
         try {
           await downloadManager.localPlaylistManager.upsertSyncedPlaylist(lp);

@@ -2033,15 +2033,26 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         }
 
         if (pos == 0) {
-          playlist.mosaicImages = tracks
+          final resolvedMosaic = tracks
               .take(4)
               .map((t) => t.albumArt?.fullUrl ?? '')
               .where((u) => u.isNotEmpty)
               .toList();
-          localPlaylist.mosaicImages = playlist.mosaicImages;
-          await downloadManager.localPlaylistManager.updatePlaylist(
-            localPlaylist,
-          );
+          playlist.mosaicImages = resolvedMosaic;
+          final existingMosaic = localPlaylist.mosaicImages ?? const <String>[];
+          final mosaicChanged =
+              resolvedMosaic.isNotEmpty &&
+              (resolvedMosaic.length != existingMosaic.length ||
+                  !List.generate(
+                    resolvedMosaic.length,
+                    (i) => resolvedMosaic[i] == existingMosaic[i],
+                  ).every((match) => match));
+          if (mosaicChanged) {
+            localPlaylist.mosaicImages = resolvedMosaic;
+            await downloadManager.localPlaylistManager.updatePlaylist(
+              localPlaylist,
+            );
+          }
         }
       } else {
         final page = await PlatformManager.instance

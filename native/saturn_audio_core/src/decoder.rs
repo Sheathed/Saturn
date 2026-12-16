@@ -68,14 +68,11 @@ struct DeckBuffer {
     pcm_sample_rate: u32,
 }
 
-// Buffer ~45s of decoded stereo PCM on mobile (matching ExoPlayer's ~50s
-// DefaultLoadControl target so cellular/Wi-Fi radios can burst-fetch and sleep
-// cleanly across network handoffs) and ~60s on desktop (averaging ExoPlayer
-// and mpv defaults to absorb CDN stalls without excessive RAM use).
-#[cfg(any(target_os = "android", target_os = "ios"))]
-const MAX_BUFFER_FRAMES: usize = 48_000 * 45;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-const MAX_BUFFER_FRAMES: usize = 48_000 * 60;
+// Keep a lean 15s decoded stereo PCM ring buffer (~5.7 MiB at 48 kHz f32)
+// ahead of the audio sink while `HttpMediaSource` proactively prefetches up to
+// 48–64 MiB of compressed bytes in RAM (enough for an entire FLAC or MP3/AAC
+// track on mobile or desktop with minimal RAM footprint).
+const MAX_BUFFER_FRAMES: usize = 48_000 * 15;
 
 impl DecodedDeck {
     pub fn spawn(spec: TrackSpec, target_sample_rate: u32, bit_perfect: bool) -> Self {
@@ -319,7 +316,7 @@ fn decode_loop(
     }
 
     let active_seek_gen = Arc::new(AtomicU64::new(seek_gen.load(Ordering::Acquire)));
-    let (source, ext_hint) = open_media_source(spec, cancel, seek_gen, &active_seek_gen)?;
+    let (source, ext_hint, readahead) = open_media_source(spec, cancel, seek_gen, &active_seek_gen)?;
     let mss = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext_hint {
@@ -480,20 +477,24 @@ fn decode_loop(
             }
         }
 
-        // Backpressure: wait if ring buffer already has enough decoded PCM
-        {
+        // Backpressure: wait if ring buffer already has enough decoded PCM,
+        // while continuing to pump compressed HTTP read-ahead blocks in RAM.
+        loop {
+            if let Some(ref ra) = readahead {
+                ra.pump();
+            }
             let (lock, cvar) = &**buffer;
-            let mut guard = lock.lock().unwrap();
-            while guard.samples.len() >= MAX_BUFFER_FRAMES * 2 && !cancel.load(Ordering::Acquire) {
-                if seek_request_ms.lock().unwrap().is_some() {
-                    break;
-                }
-                let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
-                guard = g;
+            let guard = lock.lock().unwrap();
+            if guard.samples.len() < MAX_BUFFER_FRAMES * 2
+                || cancel.load(Ordering::Acquire)
+                || seek_request_ms.lock().unwrap().is_some()
+            {
+                break;
             }
-            if cancel.load(Ordering::Acquire) {
-                return Ok(());
-            }
+            let _ = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
         }
 
         let packet = match format.next_packet() {
@@ -1102,7 +1103,7 @@ fn open_media_source(
     cancel: &Arc<AtomicBool>,
     seek_gen: &Arc<AtomicU64>,
     active_seek_gen: &Arc<AtomicU64>,
-) -> Result<(Box<dyn MediaSource>, Option<String>), String> {
+) -> Result<(Box<dyn MediaSource>, Option<String>, Option<HttpReadaheadHandle>), String> {
     let ext = guess_ext_from_uri(&spec.uri);
     if let Some(path) = spec.uri.strip_prefix("file://") {
         let decoded_path = percent_decode(path);
@@ -1117,15 +1118,15 @@ fn open_media_source(
         };
         let file = File::open(decoded_path)
             .map_err(|e| format!("Cannot open local file {decoded_path}: {e}"))?;
-        return Ok((Box::new(file), ext));
+        return Ok((Box::new(file), ext, None));
     }
     if !spec.uri.starts_with("http://") && !spec.uri.starts_with("https://") {
         let file = File::open(&spec.uri)
             .map_err(|e| format!("Cannot open local file {}: {e}", spec.uri))?;
-        return Ok((Box::new(file), ext));
+        return Ok((Box::new(file), ext, None));
     }
 
-    let http_src = HttpMediaSource::open(
+    let (http_src, readahead) = HttpMediaSource::open(
         spec.uri.clone(),
         spec.headers.clone(),
         spec.blowfish_stripe_key.clone(),
@@ -1133,7 +1134,7 @@ fn open_media_source(
         Arc::clone(seek_gen),
         Arc::clone(active_seek_gen),
     )?;
-    Ok((Box::new(http_src), ext))
+    Ok((Box::new(http_src), ext, Some(readahead)))
 }
 
 fn is_windows_drive_uri_path(path: &str) -> bool {
@@ -1180,17 +1181,176 @@ const HEADER_CACHE_LIMIT: usize = 256 * 1024; // 256 KB in-RAM header cache
 const MAX_FORWARD_SKIP: u64 = 64 * 1024; // Skip small forward seeks in-place without reconnecting
 const RANGE_BLOCK_SIZE: u64 = 256 * 1024; // 256 KB (128 x 2048B Blowfish stripes)
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const MAX_CACHED_BLOCKS: usize = 64; // Up to 16 MB LRU compressed block cache per deck on mobile
+const MAX_CACHED_BLOCKS: usize = 192; // Up to 48 MiB compressed block cache on mobile (full FLAC / long MP3)
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-const MAX_CACHED_BLOCKS: usize = 128; // Up to 32 MB LRU compressed block cache per deck on desktop
+const MAX_CACHED_BLOCKS: usize = 256; // Up to 64 MiB compressed block cache on desktop
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_PREFETCH_AHEAD_BLOCKS: u64 = 160; // 40 MiB forward read-ahead (keeps 8 MiB back-seek headroom)
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_PREFETCH_AHEAD_BLOCKS: u64 = 224; // 56 MiB forward read-ahead (keeps 8 MiB back-seek headroom)
+
+struct HttpBlockCache {
+    blocks: std::collections::HashMap<u64, Vec<u8>>,
+    block_lru: VecDeque<u64>,
+    /// In-flight background fetch: (block index, seek generation, result).
+    prefetch: Option<(
+        u64,
+        u64,
+        Mutex<std::sync::mpsc::Receiver<(u64, u64, io::Result<Vec<u8>>)>>,
+    )>,
+    last_read_block: u64,
+    total_len: Option<u64>,
+    range_supported: bool,
+    eof_reached: bool,
+}
+
+impl HttpBlockCache {
+    fn new() -> Self {
+        Self {
+            blocks: std::collections::HashMap::new(),
+            block_lru: VecDeque::new(),
+            prefetch: None,
+            last_read_block: 0,
+            total_len: None,
+            range_supported: false,
+            eof_reached: false,
+        }
+    }
+
+    fn insert_block(&mut self, block_idx: u64, data: Vec<u8>) {
+        if (data.len() as u64) < RANGE_BLOCK_SIZE {
+            self.eof_reached = true;
+            if self.total_len.is_none() {
+                self.total_len = Some(block_idx * RANGE_BLOCK_SIZE + data.len() as u64);
+            }
+        }
+        if self.blocks.contains_key(&block_idx) {
+            self.blocks.insert(block_idx, data);
+            return;
+        }
+        if self.blocks.len() >= MAX_CACHED_BLOCKS {
+            // Never evict block 0 (container header / seek table).
+            while let Some(oldest) = self.block_lru.pop_front() {
+                if oldest == 0 {
+                    continue;
+                }
+                if self.blocks.remove(&oldest).is_some() {
+                    break;
+                }
+            }
+        }
+        self.blocks.insert(block_idx, data);
+        if block_idx != 0 {
+            self.block_lru.push_back(block_idx);
+        }
+    }
+
+    fn poll_prefetch(&mut self, current_seek_gen: u64, interrupted: bool) {
+        let done = match &self.prefetch {
+            Some((idx, generation, rx)) => match rx.lock().unwrap().try_recv() {
+                Ok(res) => Some((*idx, *generation, Some(res))),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some((*idx, *generation, None)),
+            },
+            None => None,
+        };
+        if let Some((idx, generation, res)) = done {
+            self.prefetch = None;
+            if generation == current_seek_gen && !interrupted {
+                if let Some((result_idx, result_generation, Ok(data))) = res {
+                    if result_idx == idx
+                        && result_generation == generation
+                        && !self.blocks.contains_key(&idx)
+                    {
+                        self.insert_block(idx, data);
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_prefetch_block(&self, anchor_block: u64) -> Option<(u64, u64, u64)> {
+        if self.prefetch.is_some() || !self.range_supported {
+            return None;
+        }
+        let max_block = anchor_block.saturating_add(MAX_PREFETCH_AHEAD_BLOCKS);
+        let mut candidate = anchor_block + 1;
+        while candidate <= max_block {
+            let start = candidate * RANGE_BLOCK_SIZE;
+            if let Some(len) = self.total_len {
+                if start >= len {
+                    return None;
+                }
+            } else if self.eof_reached {
+                return None;
+            }
+            if !self.blocks.contains_key(&candidate) {
+                let end = match self.total_len {
+                    Some(len) => (start + RANGE_BLOCK_SIZE - 1).min(len.saturating_sub(1)),
+                    None => start + RANGE_BLOCK_SIZE - 1,
+                };
+                return Some((candidate, start, end));
+            }
+            candidate += 1;
+        }
+        None
+    }
+}
+
+struct HttpReadaheadHandle {
+    cache: Arc<Mutex<HttpBlockCache>>,
+    agent: ureq::Agent,
+    url: String,
+    headers: Vec<(String, String)>,
+    blowfish_stripe_key: Option<Vec<u8>>,
+    cancel: Arc<AtomicBool>,
+    seek_gen: Arc<AtomicU64>,
+    active_seek_gen: Arc<AtomicU64>,
+}
+
+impl HttpReadaheadHandle {
+    fn pump(&self) {
+        let interrupted = self.cancel.load(Ordering::Acquire)
+            || self.seek_gen.load(Ordering::Acquire) != self.active_seek_gen.load(Ordering::Acquire);
+        if interrupted {
+            return;
+        }
+        let current_gen = self.seek_gen.load(Ordering::Acquire);
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        cache.poll_prefetch(current_gen, false);
+        let anchor = cache.last_read_block;
+        let Some((next, start, end)) = cache.next_prefetch_block(anchor) else {
+            return;
+        };
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let task = RangePrefetchTask {
+            block_idx: next,
+            generation: current_gen,
+            agent: self.agent.clone(),
+            url: self.url.clone(),
+            headers: self.headers.clone(),
+            key: self.blowfish_stripe_key.clone(),
+            start,
+            end,
+            cancel: Arc::clone(&self.cancel),
+            seek_gen: Arc::clone(&self.seek_gen),
+            result_tx,
+        };
+        if range_prefetch_workers().try_send(task).is_ok() {
+            cache.prefetch = Some((next, current_gen, Mutex::new(result_rx)));
+        }
+    }
+}
 
 /// Seekable HTTP/HTTPS `MediaSource` with:
 /// - Optional inline Deezer Blowfish stripe decryption
 /// - Bounded 256 KB HTTP Range block fetches so `ureq` reuses the warm
 ///   keep-alive TCP+TLS(+proxy CONNECT) socket across seeks instead of doing a
 ///   fresh handshake on every Symphonia seek probe
-/// - 6 MB in-RAM LRU block cache (with block 0 pinned) so repeated seeks and
-///   nearby probes resolve in <1 µs with zero network requests
+/// - Proactive 48–64 MiB compressed block read-ahead cache (block 0 pinned) so
+///   the entire track buffers into RAM quickly and survives mobile network drops
 /// - Transparent fallback to streaming reads if a server ignores `Range`
 struct HttpMediaSource {
     agent: ureq::Agent,
@@ -1203,17 +1363,10 @@ struct HttpMediaSource {
     header_cache: Vec<u8>,
     reader: Option<Box<dyn Read + Send + Sync>>,
     range_supported: bool,
-    blocks: std::collections::HashMap<u64, Vec<u8>>,
-    block_lru: VecDeque<u64>,
+    cache: Arc<Mutex<HttpBlockCache>>,
     cancel: Arc<AtomicBool>,
     seek_gen: Arc<AtomicU64>,
     active_seek_gen: Arc<AtomicU64>,
-    /// In-flight background fetch: (block index, seek generation, result).
-    prefetch: Option<(
-        u64,
-        u64,
-        Mutex<std::sync::mpsc::Receiver<(u64, u64, io::Result<Vec<u8>>)>>,
-    )>,
 }
 
 struct RangePrefetchTask {
@@ -1395,41 +1548,25 @@ fn fetch_range_block_bytes(
 impl HttpMediaSource {
     /// Moves a finished prefetch into the block cache (non-blocking).
     fn poll_prefetch(&mut self) {
-        let done = match &self.prefetch {
-            Some((idx, generation, rx)) => match rx.lock().unwrap().try_recv() {
-                Ok(res) => Some((*idx, *generation, Some(res))),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(_) => Some((*idx, *generation, None)),
-            },
-            None => None,
-        };
-        if let Some((idx, generation, res)) = done {
-            self.prefetch = None;
-            if generation == self.seek_gen.load(Ordering::Acquire)
-                && !self.is_interrupted()
-            {
-                if let Some((result_idx, result_generation, Ok(data))) = res {
-                    if result_idx == idx
-                        && result_generation == generation
-                        && !self.blocks.contains_key(&idx)
-                    {
-                        self.insert_block(idx, data);
-                    }
-                }
-            }
+        let current_gen = self.seek_gen.load(Ordering::Acquire);
+        let interrupted = self.is_interrupted();
+        let mut cache = self.cache.lock().unwrap();
+        cache.poll_prefetch(current_gen, interrupted);
+        if self.total_len.is_none() && cache.total_len.is_some() {
+            self.total_len = cache.total_len;
         }
     }
 
     /// Waits for an in-flight prefetch of `block_idx` (if any) so we don't
     /// issue a duplicate request for the same bytes.
     fn wait_prefetch(&mut self, block_idx: u64) {
-        let pending = matches!(&self.prefetch, Some((idx, _, _)) if *idx == block_idx);
-        if !pending {
-            return;
-        }
         loop {
             self.poll_prefetch();
-            if self.prefetch.is_none() || self.is_interrupted() {
+            let pending = {
+                let cache = self.cache.lock().unwrap();
+                matches!(&cache.prefetch, Some((idx, _, _)) if *idx == block_idx)
+            };
+            if !pending || self.is_interrupted() {
                 return;
             }
             thread::sleep(Duration::from_millis(5));
@@ -1437,28 +1574,16 @@ impl HttpMediaSource {
     }
 
     fn maybe_prefetch_next(&mut self, block_idx: u64) {
-        if self.prefetch.is_some() || !self.range_supported {
+        let current_gen = self.seek_gen.load(Ordering::Acquire);
+        let mut cache = self.cache.lock().unwrap();
+        cache.last_read_block = block_idx;
+        let Some((next, start, end)) = cache.next_prefetch_block(block_idx) else {
             return;
-        }
-        let next = block_idx + 1;
-        if self.blocks.contains_key(&next) {
-            return;
-        }
-        let start = next * RANGE_BLOCK_SIZE;
-        if let Some(len) = self.total_len {
-            if start >= len {
-                return;
-            }
-        }
-        let end = match self.total_len {
-            Some(len) => (start + RANGE_BLOCK_SIZE - 1).min(len.saturating_sub(1)),
-            None => start + RANGE_BLOCK_SIZE - 1,
         };
-        let generation = self.seek_gen.load(Ordering::Acquire);
         let (result_tx, result_rx) = std::sync::mpsc::channel();
         let task = RangePrefetchTask {
             block_idx: next,
-            generation,
+            generation: current_gen,
             agent: self.agent.clone(),
             url: self.url.clone(),
             headers: self.headers.clone(),
@@ -1470,7 +1595,7 @@ impl HttpMediaSource {
             result_tx,
         };
         if range_prefetch_workers().try_send(task).is_ok() {
-            self.prefetch = Some((next, generation, Mutex::new(result_rx)));
+            cache.prefetch = Some((next, current_gen, Mutex::new(result_rx)));
         }
     }
 
@@ -1487,8 +1612,19 @@ impl HttpMediaSource {
         cancel: Arc<AtomicBool>,
         seek_gen: Arc<AtomicU64>,
         active_seek_gen: Arc<AtomicU64>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, HttpReadaheadHandle), String> {
         let agent = build_http_agent_for(&url);
+        let cache = Arc::new(Mutex::new(HttpBlockCache::new()));
+        let handle = HttpReadaheadHandle {
+            cache: Arc::clone(&cache),
+            agent: agent.clone(),
+            url: url.clone(),
+            headers: headers.clone(),
+            blowfish_stripe_key: blowfish_stripe_key.clone(),
+            cancel: Arc::clone(&cancel),
+            seek_gen: Arc::clone(&seek_gen),
+            active_seek_gen: Arc::clone(&active_seek_gen),
+        };
         let mut src = Self {
             agent,
             url,
@@ -1500,15 +1636,13 @@ impl HttpMediaSource {
             header_cache: Vec::with_capacity(64 * 1024),
             reader: None,
             range_supported: false,
-            blocks: std::collections::HashMap::new(),
-            block_lru: VecDeque::new(),
+            cache,
             cancel,
             seek_gen,
             active_seek_gen,
-            prefetch: None,
         };
         src.open_initial()?;
-        Ok(src)
+        Ok((src, handle))
     }
 
     /// Issue a bounded Range request for block 0 so Range-capable CDNs keep the
@@ -1570,7 +1704,12 @@ impl HttpMediaSource {
                 self.total_len = Some(block.len() as u64);
             }
             self.range_supported = true;
-            self.insert_block(0, block);
+            {
+                let mut cache = self.cache.lock().unwrap();
+                cache.range_supported = true;
+                cache.total_len = self.total_len;
+                cache.insert_block(0, block);
+            }
             self.pos = 0;
             self.stream_pos = 0;
             return Ok(());
@@ -1578,6 +1717,7 @@ impl HttpMediaSource {
 
         // Server ignored Range (returned 200 OK): fall back to streaming mode.
         self.range_supported = false;
+        self.cache.lock().unwrap().range_supported = false;
         self.pos = 0;
         self.stream_pos = 0;
         reader.generation = Some(self.active_seek_gen.load(Ordering::Acquire));
@@ -1586,24 +1726,13 @@ impl HttpMediaSource {
     }
 
     fn insert_block(&mut self, block_idx: u64, data: Vec<u8>) {
-        if self.blocks.contains_key(&block_idx) {
-            self.blocks.insert(block_idx, data);
-            return;
+        let mut cache = self.cache.lock().unwrap();
+        if self.total_len.is_some() && cache.total_len.is_none() {
+            cache.total_len = self.total_len;
         }
-        if self.blocks.len() >= MAX_CACHED_BLOCKS {
-            // Never evict block 0 (container header / seek table).
-            while let Some(oldest) = self.block_lru.pop_front() {
-                if oldest == 0 {
-                    continue;
-                }
-                if self.blocks.remove(&oldest).is_some() {
-                    break;
-                }
-            }
-        }
-        self.blocks.insert(block_idx, data);
-        if block_idx != 0 {
-            self.block_lru.push_back(block_idx);
+        cache.insert_block(block_idx, data);
+        if self.total_len.is_none() && cache.total_len.is_some() {
+            self.total_len = cache.total_len;
         }
     }
 
@@ -1795,24 +1924,30 @@ impl Read for HttpMediaSource {
             let block_idx = self.pos / RANGE_BLOCK_SIZE;
             let in_block = (self.pos % RANGE_BLOCK_SIZE) as usize;
             self.poll_prefetch();
-            if !self.blocks.contains_key(&block_idx) {
+            let has_block = self.cache.lock().unwrap().blocks.contains_key(&block_idx);
+            if !has_block {
                 self.wait_prefetch(block_idx);
             }
-            if !self.blocks.contains_key(&block_idx) {
+            let has_block = self.cache.lock().unwrap().blocks.contains_key(&block_idx);
+            if !has_block {
                 self.fetch_block(block_idx)?;
             }
-            // Keep the next block warm so the decoder never blocks on the
-            // network during playback.
+            // Keep prefetching compressed blocks ahead so the whole song
+            // buffers into RAM even while the PCM ring buffer is full.
             self.maybe_prefetch_next(block_idx);
-            let Some(block) = self.blocks.get(&block_idx) else {
-                return Ok(0);
+            let n = {
+                let cache = self.cache.lock().unwrap();
+                let Some(block) = cache.blocks.get(&block_idx) else {
+                    return Ok(0);
+                };
+                if in_block >= block.len() {
+                    return Ok(0);
+                }
+                let avail = block.len() - in_block;
+                let take = avail.min(buf.len());
+                buf[..take].copy_from_slice(&block[in_block..in_block + take]);
+                take
             };
-            if in_block >= block.len() {
-                return Ok(0);
-            }
-            let avail = block.len() - in_block;
-            let n = avail.min(buf.len());
-            buf[..n].copy_from_slice(&block[in_block..in_block + n]);
             self.pos += n as u64;
             return Ok(n);
         }

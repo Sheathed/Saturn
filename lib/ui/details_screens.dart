@@ -1967,13 +1967,65 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         playlist.user?.id == currentUserId;
   }
 
-  void _openAddTracksScreen() {
-    Navigator.of(context).push(
+  Future<void> _reloadTracksAfterEdit() async {
+    final isLocal =
+        playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false);
+    if (!isLocal && playlist.id != null) {
+      PlatformManager.instance
+          .getPlatform(playlist.platformId)
+          .invalidatePlaylistTracksCache(playlist.id!);
+    }
+    setState(() {
+      _trackLoadVersion++;
+      _loading = false;
+      _fullLoaded = false;
+      playlist.tracks = <Track>[];
+      playlist.trackCount = null;
+      if (isLocal) {
+        playlist.duration = null;
+      }
+      _hasMoreTracks = true;
+      _cachedSortedTracks = null;
+      _lastSourceTracks = null;
+      _error = false;
+    });
+    await _loadTracks();
+    if (!isLocal && playlist.id != null && mounted) {
+      try {
+        final refreshed = await PlatformManager.instance
+            .getPlatform(playlist.platformId)
+            .getPlaylist(playlist.id!, limit: 1);
+        if (!mounted) return;
+        setState(() {
+          if (refreshed.trackCount != null) {
+            playlist.trackCount = refreshed.trackCount;
+          }
+          if (refreshed.duration != null &&
+              refreshed.duration! > Duration.zero) {
+            playlist.duration = refreshed.duration;
+          }
+          if (refreshed.image != null) {
+            playlist.image = refreshed.image;
+          }
+          if (refreshed.mosaicImages?.isNotEmpty == true) {
+            playlist.mosaicImages = refreshed.mosaicImages;
+            playlist.mosaicImageCaptions = refreshed.mosaicImageCaptions;
+          }
+        });
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _openAddTracksScreen() async {
+    bool mutated = false;
+    await Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (context) => PlaylistAddTracksScreen(
           playlist: playlist,
           onTrackAdded: (track) {
+            mutated = true;
             if (!mounted) return;
             setState(() {
               playlist.tracks ??= <Track>[];
@@ -1993,6 +2045,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
             });
           },
           onTrackRemoved: (track) {
+            mutated = true;
             if (!mounted) return;
             setState(() {
               final before = playlist.tracks?.length ?? 0;
@@ -2016,6 +2069,9 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         ),
       ),
     );
+    if (mutated && mounted) {
+      await _reloadTracksAfterEdit();
+    }
   }
 
   Widget _buildAddTracksRow(BuildContext context) {

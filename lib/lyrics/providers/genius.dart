@@ -10,9 +10,76 @@ import 'genius_cloudflare.dart';
 
 const _lyricsBlockElements = {'div', 'p', 'li', 'section', 'h1', 'h2', 'h3'};
 
-String _lyricsNodeText(dom.Node node) {
+const _skippedLyricsTags = {
+  'script',
+  'style',
+  'noscript',
+  'svg',
+  'button',
+  'select',
+  'option',
+  'input',
+  'textarea',
+  'form',
+  'nav',
+  'header',
+  'footer',
+  'aside',
+  'iframe',
+};
+
+final _skippedLyricsAttrPattern = RegExp(
+  r'(?:lyricsheader|translation|dropdown|contributor|songbio|readmore|'
+  r'inread|primis|advert|promo|sidebar|toolbar|rightrail|embed)',
+  caseSensitive: false,
+);
+
+final _standaloneLanguageLinePattern = RegExp(
+  r'^(?:arabic|bengali|chinese|mandarin|czech|danish|dutch|english|finnish|'
+  r'french|german|greek|hebrew|hindi|hungarian|indonesian|italian|japanese|'
+  r'korean|norwegian|persian|polish|portuguese|romanian|russian|serbian|'
+  r'spanish|swedish|thai|turkish|ukrainian|vietnamese|romanization|'
+  r'romanized|transliteration|espa[nñ]ol|portugu[eê]s|polski|fran[cç]ais|'
+  r'deutsch|italiano|nederlands|t[uü]rk[cç]e|bahasa\s+indonesia|'
+  r'ti[eế]ng\s+vi[eệ]t|русский|українська|日本語|한국어|中文|العربية|हिन्दी|'
+  r'ภาษาไทย|עברית|ελληνικά|svenska|čeština|română|magyar|فارسی|srpski|'
+  r'hrvatski|suomi|dansk|norsk)(?:\s*\([^)]*\))?$',
+  caseSensitive: false,
+);
+
+bool _shouldSkipLyricsElement(dom.Element element, {required bool isRoot}) {
+  if (isRoot) return false;
+  final tag = element.localName?.toLowerCase();
+  if (tag != null && _skippedLyricsTags.contains(tag)) return true;
+
+  if (element.attributes['data-exclude-from-selection']?.toLowerCase() ==
+      'true') {
+    return true;
+  }
+  if (element.attributes['aria-hidden']?.toLowerCase() == 'true') {
+    return true;
+  }
+
+  for (final entry in element.attributes.entries) {
+    final key = entry.key.toString().toLowerCase();
+    if (key == 'class' ||
+        key == 'id' ||
+        key == 'role' ||
+        key.startsWith('data-')) {
+      if (_skippedLyricsAttrPattern.hasMatch(entry.value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+String _lyricsNodeText(dom.Node node, {bool isRoot = false}) {
   if (node is dom.Text) return node.data;
-  if (node is dom.Element && node.localName == 'br') return '\n';
+  if (node is dom.Element) {
+    if (_shouldSkipLyricsElement(node, isRoot: isRoot)) return '';
+    if (node.localName == 'br') return '\n';
+  }
 
   final text = node.nodes.map(_lyricsNodeText).join();
   if (node is dom.Element &&
@@ -45,27 +112,78 @@ String _normalizeLyrics(String lyrics) {
   return normalized.join('\n').trim();
 }
 
+String _stripLeadingHeaderLines(String lyrics) {
+  final lines = lyrics.split('\n');
+  var index = 0;
+  final contributorsLine = RegExp(
+    r'^\d*\s*contributors?(?:\b.*)?$',
+    caseSensitive: false,
+  );
+  final translationsLabel = RegExp(r'^translations?$', caseSensitive: false);
+  final titleLyricsHeader = RegExp(r'^.{1,200}\s+lyrics$', caseSensitive: false);
+  final ticketPromoLine = RegExp(
+    r'^(?:see\s+.+\s+live|get\s+tickets\s+as\s+low\s+as\b.*)$',
+    caseSensitive: false,
+  );
+
+  while (index < lines.length) {
+    final line = lines[index].trim();
+    if (line.isEmpty ||
+        contributorsLine.hasMatch(line) ||
+        translationsLabel.hasMatch(line) ||
+        _standaloneLanguageLinePattern.hasMatch(line) ||
+        titleLyricsHeader.hasMatch(line) ||
+        ticketPromoLine.hasMatch(line)) {
+      index++;
+      continue;
+    }
+    break;
+  }
+  return lines.sublist(index).join('\n').trim();
+}
+
+String _stripInlineGeniusJunk(String lyrics) {
+  final promoLine = RegExp(
+    r'^(?:you\s+might\s+also\s+like|see\s+.+\s+live|'
+    r'get\s+tickets\s+as\s+low\s+as\b.*)$',
+    caseSensitive: false,
+  );
+  final filtered = lyrics
+      .split('\n')
+      .where((line) => !promoLine.hasMatch(line.trim()))
+      .join('\n');
+  return _normalizeLyrics(filtered);
+}
+
 String _stripGeniusPreamble(String lyrics) {
+  final cleaned = _stripLeadingHeaderLines(lyrics);
   final readMore = RegExp(
     r'\bread\s+more\b',
     caseSensitive: false,
-  ).firstMatch(lyrics);
+  ).firstMatch(cleaned);
   final sectionHeading = RegExp(
     r'^\s*\[(?:intro|verse|pre[- ]?chorus|chorus|refrain|hook|bridge|'
     r'outro|interlude|instrumental|post[- ]?chorus|part\s+\d+)[^\]]*\]\s*$',
     caseSensitive: false,
     multiLine: true,
-  ).firstMatch(lyrics);
+  ).firstMatch(cleaned);
 
   if (readMore != null &&
       readMore.start < 1500 &&
       (sectionHeading == null || readMore.start < sectionHeading.start)) {
-    return lyrics.substring(readMore.end).trim();
+    return _stripLeadingHeaderLines(cleaned.substring(readMore.end).trim());
   }
   if (sectionHeading != null && sectionHeading.start > 0) {
-    return lyrics.substring(sectionHeading.start).trim();
+    final beforeHeading = cleaned.substring(0, sectionHeading.start);
+    final looksLikePreamble = RegExp(
+      r'\b(?:contributors?|translations?|lyrics|read\s+more)\b',
+      caseSensitive: false,
+    ).hasMatch(beforeHeading);
+    if (looksLikePreamble) {
+      return cleaned.substring(sectionHeading.start).trim();
+    }
   }
-  return lyrics;
+  return cleaned;
 }
 
 class GeniusLyricsProvider extends LyricsProvider {
@@ -474,6 +592,16 @@ class GeniusLyricsProvider extends LyricsProvider {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
+  @visibleForTesting
+  Lyrics parseLyricsForTest(String markup) => _parseLyrics(markup);
+
+  @visibleForTesting
+  List<LyricsCandidate> parseTranslationLinksForTest(
+    String markup,
+    Track track,
+    String currentId,
+  ) => _parseTranslationLinks(markup, track, currentId);
+
   Lyrics _parseLyrics(String markup) {
     final document = html_parser.parse(markup);
     final containers = document.querySelectorAll(
@@ -486,11 +614,13 @@ class GeniusLyricsProvider extends LyricsProvider {
       return Lyrics(errorMessage: 'Could not parse lyrics from Genius');
     }
 
-    var text = _normalizeLyrics(containers.map(_lyricsNodeText).join('\n\n'));
-    text = _stripGeniusPreamble(text)
-        .replaceFirst(RegExp(r'^\d*\s*Contributors?[^\n]*\n*'), '')
-        .replaceFirst(RegExp(r'^[^\n]*?Lyrics\n+'), '')
-        .replaceFirst(RegExp(r'\d*\s*Embed$'), '')
+    var text = _normalizeLyrics(
+      containers
+          .map((container) => _lyricsNodeText(container, isRoot: true))
+          .join('\n\n'),
+    );
+    text = _stripInlineGeniusJunk(_stripGeniusPreamble(text))
+        .replaceFirst(RegExp(r'\d*\s*Embed$', caseSensitive: false), '')
         .trim();
     if (text.isEmpty) {
       debugPrint('[GeniusProvider] Lyrics containers parsed to empty text');

@@ -85,6 +85,28 @@ String formatAppPageTitle(String rawTitle) {
   return '$trimmed - $appTitle';
 }
 
+String? _defaultTitleForUri(Uri uri) {
+  final path = uri.path;
+  if (path == AppRoutes.home || path == AppRoutes.main) return 'Home'.i18n;
+  if (path == AppRoutes.browse) return 'Browse'.i18n;
+  if (path == AppRoutes.search) return 'Search'.i18n;
+  if (path == AppRoutes.searchResults) {
+    final q = uri.queryParameters['q']?.trim();
+    return (q != null && q.isNotEmpty) ? '$q - ${'Search'.i18n}' : 'Search'.i18n;
+  }
+  if (path == AppRoutes.library) return 'Library'.i18n;
+  if (path == AppRoutes.libraryTracks) return 'Tracks'.i18n;
+  if (path == AppRoutes.libraryAlbums) return 'Albums'.i18n;
+  if (path == AppRoutes.libraryArtists) return 'Artists'.i18n;
+  if (path == AppRoutes.libraryPlaylists) return 'Playlists'.i18n;
+  if (path == AppRoutes.libraryPodcasts) return 'Podcasts'.i18n;
+  if (path == AppRoutes.libraryHistory) return 'History'.i18n;
+  if (path == AppRoutes.settings) return 'Settings'.i18n;
+  if (path == AppRoutes.downloads) return 'Downloads'.i18n;
+  if (path == AppRoutes.logs) return 'Application Log'.i18n;
+  return null;
+}
+
 void registerRoutePageTitle(BuildContext context, String rawTitle) {
   final pageTitle = formatAppPageTitle(rawTitle);
   final route = ModalRoute.of(context);
@@ -92,32 +114,48 @@ void registerRoutePageTitle(BuildContext context, String rawTitle) {
     _routePageTitles[route] = pageTitle;
     if (!route.isCurrent) return;
   }
-  _applyBrowserPageTitle(
-    pageTitle,
-    primaryColor: Theme.of(context).colorScheme.primary.toARGB32(),
+  final primaryColor = Theme.of(context).colorScheme.primary.toARGB32();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (route != null && !route.isCurrent) return;
+    _applyBrowserPageTitle(pageTitle, primaryColor: primaryColor);
+  });
+}
+
+void _restoreTitleForRoute(Route<dynamic>? route) {
+  final registered = route == null ? null : _routePageTitles[route];
+  if (registered != null) {
+    _applyBrowserPageTitle(registered);
+    return;
+  }
+  final fallback = _defaultTitleForUri(
+    appRouter.routeInformationProvider.value.uri,
   );
+  _applyBrowserPageTitle(formatAppPageTitle(fallback ?? appTitle));
 }
 
 class _PageTitleRouteObserver extends NavigatorObserver {
   @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route.isCurrent) _restoreTitleForRoute(route);
+    });
+  }
+
+  @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _routePageTitles.remove(route);
-    if (previousRoute != null) {
-      final restored = _routePageTitles[previousRoute];
-      if (restored != null) {
-        _applyBrowserPageTitle(restored);
-      }
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreTitleForRoute(previousRoute);
+    });
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _routePageTitles.remove(route);
     if (previousRoute != null && previousRoute.isCurrent) {
-      final restored = _routePageTitles[previousRoute];
-      if (restored != null) {
-        _applyBrowserPageTitle(restored);
-      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _restoreTitleForRoute(previousRoute);
+      });
     }
   }
 
@@ -125,8 +163,9 @@ class _PageTitleRouteObserver extends NavigatorObserver {
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
     if (oldRoute != null) _routePageTitles.remove(oldRoute);
     if (newRoute != null) {
-      final title = _routePageTitles[newRoute];
-      if (title != null) _applyBrowserPageTitle(title);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (newRoute.isCurrent) _restoreTitleForRoute(newRoute);
+      });
     }
   }
 }
@@ -292,7 +331,10 @@ Future<T?> pushTrack<T>(BuildContext context, Track track) {
 
 /// Returns a sensible parent route when the user lands directly on a deep link
 /// (or refreshes the browser) and there is no previous route to pop to.
-String? fallbackRouteForLocation(String path) {
+///
+/// On wide screens (`isWideScreen == true`), `/library/*` destinations are
+/// top-level sidebar items and should not show a back button.
+String? fallbackRouteForLocation(String path, {bool isWideScreen = false}) {
   if (path == AppRoutes.home ||
       path == AppRoutes.browse ||
       path == AppRoutes.search ||
@@ -300,7 +342,9 @@ String? fallbackRouteForLocation(String path) {
       path == AppRoutes.main) {
     return null;
   }
-  if (path.startsWith('${AppRoutes.library}/')) return AppRoutes.library;
+  if (path.startsWith('${AppRoutes.library}/')) {
+    return isWideScreen ? null : AppRoutes.library;
+  }
   if (path.startsWith('${AppRoutes.search}/')) return AppRoutes.search;
   return AppRoutes.home;
 }

@@ -763,6 +763,15 @@ const language_en_US = {
     'Romanization': 'Romanization',
     'Saturn': 'Saturn',
     'Saturn Connect': 'Saturn Connect',
+    'Saturn Connect was opened in another tab or window. Auto-reconnect is paused.':
+        'Saturn Connect was opened in another tab or window. Auto-reconnect is paused.',
+    'Reconnect': 'Reconnect',
+    'Paused · Opened in another tab or window':
+        'Paused · Opened in another tab or window',
+    'Disconnected · Opened in another tab or window':
+        'Disconnected · Opened in another tab or window',
+    'Auto-reconnect is paused because a newer connection took over.':
+        'Auto-reconnect is paused because a newer connection took over.',
     'Saturn doesn\'t allow for usage of non-paid accounts.': 'Saturn doesn\'t allow for usage of non-paid accounts.',
     'Select country': 'Select country',
     'Self-Hosted Saturn Connect': 'Self-Hosted Saturn Connect',

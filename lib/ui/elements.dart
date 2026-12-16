@@ -158,70 +158,69 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
       final router = GoRouter.maybeOf(context);
       if (router != null) {
         final routePath = router.routeInformationProvider.value.uri.path;
-        final fallback = fallbackRouteForLocation(routePath);
+        final isWideScreen = MediaQuery.sizeOf(context).width >= 600;
+        final fallback = fallbackRouteForLocation(
+          routePath,
+          isWideScreen: isWideScreen,
+        );
         if (fallback != null) {
           fallbackLeading = BackButton(onPressed: () => router.go(fallback));
         }
       }
     }
 
-    final pageTitle = formatAppPageTitle(title);
     registerRoutePageTitle(context, title);
 
-    return Title(
-      title: pageTitle,
-      color: Theme.of(context).colorScheme.primary,
-      child: Stack(
-        children: [
-          if (hasScopedDesktopScrollState)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: kToolbarHeight,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.linear,
-                color: scopedScrollState
-                    ? Theme.of(context).colorScheme.surfaceContainerLow
-                    : Theme.of(context).scaffoldBackgroundColor,
-              ),
+    return Stack(
+      children: [
+        if (hasScopedDesktopScrollState)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: kToolbarHeight,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.linear,
+              color: scopedScrollState
+                  ? Theme.of(context).colorScheme.surfaceContainerLow
+                  : Theme.of(context).scaffoldBackgroundColor,
             ),
-          if (enableBlur)
-            ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: blurStrength,
-                  sigmaY: blurStrength,
-                ),
-                child: Container(
-                  color: Theme.of(
-                    context,
-                  ).scaffoldBackgroundColor.withValues(alpha: opacity),
-                ),
-              ),
-            ),
-          AppBar(
-            leading: fallbackLeading,
-            systemOverlayStyle: SystemUiOverlayStyle(
-              statusBarBrightness: Theme.of(context).brightness,
-            ),
-            elevation: 0.0,
-            backgroundColor: appBarBackground,
-            surfaceTintColor: Colors.transparent,
-            scrolledUnderElevation: 0,
-            foregroundColor: (Theme.of(context).brightness == Brightness.light)
-                ? Colors.black
-                : Colors.white,
-            title: Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w900),
-            ),
-            actions: actions,
-            bottom: bottom as PreferredSizeWidget?,
           ),
-        ],
-      ),
+        if (enableBlur)
+          ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(
+                sigmaX: blurStrength,
+                sigmaY: blurStrength,
+              ),
+              child: Container(
+                color: Theme.of(
+                  context,
+                ).scaffoldBackgroundColor.withValues(alpha: opacity),
+              ),
+            ),
+          ),
+        AppBar(
+          leading: fallbackLeading,
+          systemOverlayStyle: SystemUiOverlayStyle(
+            statusBarBrightness: Theme.of(context).brightness,
+          ),
+          elevation: 0.0,
+          backgroundColor: appBarBackground,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          foregroundColor: (Theme.of(context).brightness == Brightness.light)
+              ? Colors.black
+              : Colors.white,
+          title: Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w900),
+          ),
+          actions: actions,
+          bottom: bottom as PreferredSizeWidget?,
+        ),
+      ],
     );
   }
 }

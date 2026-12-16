@@ -125,7 +125,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                if (!ignoreInterruptions && proxyPlayer != null && proxyPlayer.playing) {
+                if (!ignoreInterruptions && !pendingRemote && proxyPlayer != null && proxyPlayer.playing) {
                     resumeOnFocusGain = false;
                     dispatchControl("pause", 0);
                 }
@@ -137,7 +137,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override
                 public void onAudioFocusChange(int focusChange) {
-                    if (ignoreInterruptions) {
+                    if (ignoreInterruptions || pendingRemote) {
                         return;
                     }
                     switch (focusChange) {
@@ -199,7 +199,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     }
 
     private void requestAudioFocus() {
-        if (ignoreInterruptions || audioManager == null || hasAudioFocus) return;
+        if (ignoreInterruptions || pendingRemote || audioManager == null || hasAudioFocus) return;
         try {
             int res;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -392,7 +392,23 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         pendingPlaying = playing;
         pendingPositionMs = positionMs;
         SaturnMediaSessionService svc = instance;
-        if (svc != null && svc.proxyPlayer != null) {
+        if (svc == null) {
+            if (!isRemote && (playing || buffering)) {
+                Context ctx = appContext;
+                if (ctx != null) {
+                    try {
+                        androidx.core.content.ContextCompat.startForegroundService(
+                                ctx,
+                                new Intent(ctx, SaturnMediaSessionService.class)
+                        );
+                    } catch (Throwable t) {
+                        android.util.Log.w("SaturnAudio", "startForegroundService failed: " + t.getMessage());
+                    }
+                }
+            }
+            return;
+        }
+        if (svc.proxyPlayer != null) {
             if (isRemote) {
                 // Mirroring another Saturn Connect device: do not hijack local
                 // Android AudioFocus or hold a local playback WakeLock, so phone
@@ -400,11 +416,15 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 svc.cancelPauseForegroundGrace();
                 svc.resumeOnFocusGain = false;
                 svc.awaitingTransientPause = false;
+                if (svc.isDucked) {
+                    svc.isDucked = false;
+                    dispatchControl("unduck", 100);
+                }
                 svc.abandonAudioFocus();
                 svc.updateWakeLock(false);
             } else {
                 boolean wasPlaying = svc.proxyPlayer.playing;
-                if (!playing) {
+                if (!playing && !buffering) {
                     svc.awaitingTransientPause = false;
                     if (wasPlaying) {
                         // Keep the mediaPlayback foreground service alive for a brief
@@ -417,20 +437,22 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     }
                 } else {
                     svc.cancelPauseForegroundGrace();
-                    if (!wasPlaying && !svc.awaitingTransientPause) {
-                        // Only clear resumeOnFocusGain and request audio focus on a genuine
-                        // paused -> playing transition, never on periodic position ticks (which
-                        // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
-                        svc.resumeOnFocusGain = false;
-                        svc.requestAudioFocus();
-                    } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
-                        svc.requestAudioFocus();
+                    if (playing) {
+                        if (!wasPlaying && !svc.awaitingTransientPause) {
+                            // Only clear resumeOnFocusGain and request audio focus on a genuine
+                            // paused -> playing transition, never on periodic position ticks (which
+                            // could race AUDIOFOCUS_LOSS_TRANSIENT before Dart processes pause).
+                            svc.resumeOnFocusGain = false;
+                            svc.requestAudioFocus();
+                        } else if (!svc.hasAudioFocus && !svc.awaitingTransientPause) {
+                            svc.requestAudioFocus();
+                        }
                     }
                 }
-                svc.updateWakeLock(playing);
+                svc.updateWakeLock(playing || buffering);
             }
             svc.proxyPlayer.updatePlayback(playing, positionMs, buffering);
-            svc.safeUpdateNotification(!isRemote && (playing || svc.pausedForegroundGraceActive));
+            svc.safeUpdateNotification(!isRemote && (playing || buffering || svc.pausedForegroundGraceActive));
         }
     }
 
@@ -675,14 +697,21 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                         if (controlCallback != null) {
                             dispatchControl("play", 0);
                         } else {
-                            // Cold start from Android Media Resumption: boot MainActivity with auto-resume
+                            // Cold start from Android Media Resumption: boot the cached
+                            // FlutterEngine headlessly in-process (avoids Android 10+
+                            // Background Activity Launch restrictions) and promote to
+                            // foreground immediately while Dart restores the queue.
+                            if (proxyPlayer != null) {
+                                proxyPlayer.updatePlayback(true, pendingPositionMs, true);
+                            }
+                            safeUpdateNotification(true);
                             try {
-                                Intent resumeIntent = new Intent(SaturnMediaSessionService.this, MainActivity.class);
-                                resumeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                                resumeIntent.putExtra(EXTRA_AUTO_RESUME, true);
-                                startActivity(resumeIntent);
+                                MainActivity.ensureBackgroundFlutterEngine(
+                                        getApplicationContext(),
+                                        true
+                                );
                             } catch (Throwable err) {
-                                android.util.Log.w("SaturnAudio", "Media resumption launch failed: " + err.getMessage());
+                                android.util.Log.w("SaturnAudio", "Media resumption engine boot failed: " + err.getMessage());
                             }
                         }
                         return Futures.immediateFuture(
@@ -816,17 +845,19 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         if (cb != null) {
             cb.onControl(action, value);
         } else if ("play".equals(action)) {
-            // Activity was swiped away and process is headless: cold-boot MainActivity
-            // with EXTRA_AUTO_RESUME so tapping Play on the detached notification resumes.
-            Context ctx = instance != null ? instance : appContext;
+            // Process is headless (no Dart callback yet): boot the cached
+            // FlutterEngine directly in-process with autoResume so tapping Play
+            // on a detached notification works even under Android BAL limits.
+            SaturnMediaSessionService svc = instance;
+            Context ctx = svc != null ? svc.getApplicationContext() : appContext;
+            if (svc != null) {
+                svc.safeUpdateNotification(true);
+            }
             if (ctx != null) {
                 try {
-                    Intent resumeIntent = new Intent(ctx, MainActivity.class);
-                    resumeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    resumeIntent.putExtra(EXTRA_AUTO_RESUME, true);
-                    ctx.startActivity(resumeIntent);
+                    MainActivity.ensureBackgroundFlutterEngine(ctx, true);
                 } catch (Throwable err) {
-                    android.util.Log.w("SaturnAudio", "Cold resume launch failed: " + err.getMessage());
+                    android.util.Log.w("SaturnAudio", "Cold resume engine boot failed: " + err.getMessage());
                 }
             }
         }
@@ -1069,8 +1100,13 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         @NonNull
         @Override
         protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
-            // Optimistic update so watch/lockscreen responds immediately
+            // Optimistic update so watch/lockscreen responds immediately; show
+            // buffering if Flutter is still cold-booting so we don't falsely
+            // claim steady playback before Dart actually starts the engine.
             this.playing = playWhenReady;
+            if (playWhenReady && controlCallback == null) {
+                this.buffering = true;
+            }
             invalidateState();
             dispatchControl(playWhenReady ? "play" : "pause", 0);
             return Futures.immediateVoidFuture();

@@ -159,14 +159,31 @@ public class MainActivity extends FlutterActivity {
      * Saturn from Android recents destroys only the UI Activity while keeping
      * Dart's AudioPlayerHandler, queue advancement, audio focus interruptions,
      * WearOS/Bluetooth controls, and Media3 notification state 100% alive.
+     *
+     * Also callable directly from {@link SaturnMediaSessionService} during
+     * Android Media Resumption or detached notification Play taps so Flutter
+     * boots headlessly in-process without violating Android 10+ Background
+     * Activity Launch restrictions.
      */
-    @Nullable
-    @Override
-    public FlutterEngine provideFlutterEngine(@NonNull Context context) {
+    @NonNull
+    public static FlutterEngine ensureBackgroundFlutterEngine(
+            @NonNull Context context,
+            boolean autoResume
+    ) {
+        Context appContext = context.getApplicationContext();
+        SaturnMediaSessionService.setAppContext(appContext);
+        try {
+            nativeInitAndroidContext(appContext);
+        } catch (Throwable t) {
+            android.util.Log.e("SaturnAudio", "Failed to init Rust Android context", t);
+        }
+
         FlutterEngineCache cache = FlutterEngineCache.getInstance();
         FlutterEngine engine = cache.get(ENGINE_ID);
         if (engine == null) {
-            Context appContext = context.getApplicationContext();
+            if (autoResume) {
+                pendingAutoResume = true;
+            }
             engine = new FlutterEngine(appContext);
             GeneratedPluginRegistrant.registerWith(engine);
             registerSaturnChannels(appContext, engine);
@@ -174,8 +191,26 @@ public class MainActivity extends FlutterActivity {
                     DartExecutor.DartEntrypoint.createDefault()
             );
             cache.put(ENGINE_ID, engine);
+        } else if (autoResume) {
+            MethodChannel bridge = sharedAudioBridge;
+            if (bridge != null) {
+                mainHandler.post(() -> {
+                    Map<String, Object> payload = new HashMap<>();
+                    payload.put("action", "play");
+                    payload.put("seekMs", 0L);
+                    bridge.invokeMethod("onMediaControl", payload);
+                });
+            } else {
+                pendingAutoResume = true;
+            }
         }
         return engine;
+    }
+
+    @Nullable
+    @Override
+    public FlutterEngine provideFlutterEngine(@NonNull Context context) {
+        return ensureBackgroundFlutterEngine(context, false);
     }
 
     @Override

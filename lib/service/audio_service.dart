@@ -2718,6 +2718,7 @@ class AudioPlayerHandler {
             playing: nextState.playing,
             buffering: osBuffering,
             position: nextState.updatePosition,
+            isRemote: SaturnConnectService.instance.isControllingRemoteDevice,
           ),
         );
         final nextShuffle =

@@ -4843,6 +4843,11 @@ class AudioPlayerHandler {
             // called. Subscribe now so Neuro21 metadata/socket updates resume
             // with the restored session instead of waiting for pause/play.
             _startRadioPolling();
+          } else if (!_playbackRequested &&
+              !SaturnConnectService.instance.isControllingRemoteDevice) {
+            // Warm the active track's stream & PCM buffer in the background so
+            // clicking Play after app open starts immediately without buffering.
+            unawaited(_player.prebufferCurrentPaused());
           }
         }
         // Rebuild sources using current provider/proxy URLs, then persist the

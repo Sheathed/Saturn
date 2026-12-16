@@ -68,13 +68,14 @@ struct DeckBuffer {
     pcm_sample_rate: u32,
 }
 
-// On mobile (Android/iOS), buffer ~20s of stereo PCM so cellular/Wi-Fi radios
-// can burst-fetch and enter low-power sleep between wakes. Desktop keeps 12s
-// to absorb CDN/network jitter around the 256 KB compressed range boundaries.
+// Buffer ~45s of decoded stereo PCM on mobile (matching ExoPlayer's ~50s
+// DefaultLoadControl target so cellular/Wi-Fi radios can burst-fetch and sleep
+// cleanly across network handoffs) and ~60s on desktop (averaging ExoPlayer
+// and mpv defaults to absorb CDN stalls without excessive RAM use).
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const MAX_BUFFER_FRAMES: usize = 48_000 * 20;
+const MAX_BUFFER_FRAMES: usize = 48_000 * 45;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-const MAX_BUFFER_FRAMES: usize = 48_000 * 12;
+const MAX_BUFFER_FRAMES: usize = 48_000 * 60;
 
 impl DecodedDeck {
     pub fn spawn(spec: TrackSpec, target_sample_rate: u32, bit_perfect: bool) -> Self {
@@ -1178,7 +1179,10 @@ fn percent_decode(input: &str) -> String {
 const HEADER_CACHE_LIMIT: usize = 256 * 1024; // 256 KB in-RAM header cache
 const MAX_FORWARD_SKIP: u64 = 64 * 1024; // Skip small forward seeks in-place without reconnecting
 const RANGE_BLOCK_SIZE: u64 = 256 * 1024; // 256 KB (128 x 2048B Blowfish stripes)
-const MAX_CACHED_BLOCKS: usize = 24; // Up to 6 MB LRU block cache per deck
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_CACHED_BLOCKS: usize = 64; // Up to 16 MB LRU compressed block cache per deck on mobile
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_CACHED_BLOCKS: usize = 128; // Up to 32 MB LRU compressed block cache per deck on desktop
 
 /// Seekable HTTP/HTTPS `MediaSource` with:
 /// - Optional inline Deezer Blowfish stripe decryption

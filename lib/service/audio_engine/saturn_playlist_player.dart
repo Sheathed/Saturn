@@ -550,6 +550,40 @@ class SaturnPlaylistPlayer {
     }
   }
 
+  /// Quietly resolves and pre-buffers the current paused track in the
+  /// background (e.g. after startup restores the last queue) so pressing Play
+  /// starts immediately without a buffering delay.
+  Future<void> prebufferCurrentPaused() async {
+    if (_disposed || _deckLoaded || _loadingTrack || _desiredPlaying) return;
+    final idx = _currentIndex;
+    if (idx == null || idx < 0 || idx >= _sources.length) return;
+    final gen = ++_loadGeneration;
+    final initialPos = _pendingInitialPosition;
+    _loadingTrack = true;
+    try {
+      final fresh = await _resolveFreshSource(idx);
+      if (_disposed || gen != _loadGeneration || _desiredPlaying) return;
+      _deckLoaded = true;
+      _pendingInitialPosition = Duration.zero;
+      await _safeSetTrack(
+        fresh,
+        initialPosition: initialPos,
+        autoPlay: _desiredPlaying,
+      );
+      if (_disposed || gen != _loadGeneration) return;
+      unawaited(_syncNextDeck(expectedGeneration: gen));
+    } catch (e) {
+      if (gen == _loadGeneration) {
+        _deckLoaded = false;
+      }
+      Logger.root.fine('Background startup prebuffer skipped: $e');
+    } finally {
+      if (gen == _loadGeneration) {
+        _loadingTrack = false;
+      }
+    }
+  }
+
   Future<void> addAudioSources(List<SaturnAudioSource> sources) async {
     if (sources.isEmpty) return;
     final wasEmpty = _sources.isEmpty;

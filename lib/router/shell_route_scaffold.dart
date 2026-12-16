@@ -82,7 +82,6 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     if (location == null || location == _observedLocation) return;
     _observedLocation = location;
     _pageScrollPosition = null;
-    _resetPageScrollUnder();
   }
 
   @override
@@ -90,21 +89,39 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.child.key != widget.child.key) {
       _pageScrollPosition = null;
-      if (_isPageScrolledUnder) {
-        setState(() => _isPageScrolledUnder = false);
-      }
     }
   }
 
+  void _onShellScrolledUnderChanged() {
+    final next = shellScrollUnderObserver.isScrolledUnder.value;
+    if (next != _isPageScrolledUnder && mounted) {
+      setState(() => _isPageScrolledUnder = next);
+    }
+  }
+
+  void _onShellRouteRevisionChanged() {
+    _pageScrollPosition = null;
+  }
+
   void _resetPageScrollUnder() {
+    shellScrollUnderObserver.resetCurrent();
     if (_isPageScrolledUnder && mounted) {
       setState(() => _isPageScrolledUnder = false);
     }
   }
 
   bool _handlePageMetricsNotification(ScrollMetricsNotification notification) {
+    final route = ModalRoute.of(notification.context);
+    if (route != null && !route.isCurrent) return false;
     if (notification.depth == 0) {
       _pageScrollPosition = Scrollable.maybeOf(notification.context)?.position;
+      final direction = notification.metrics.axisDirection;
+      if (direction == AxisDirection.down || direction == AxisDirection.up) {
+        shellScrollUnderObserver.updateRouteScroll(
+          route,
+          notification.metrics.extentBefore > 0,
+        );
+      }
     }
     return false;
   }
@@ -175,15 +192,23 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   }
 
   bool _handlePageScrollNotification(ScrollNotification notification) {
+    final route = notification.context != null
+        ? ModalRoute.of(notification.context!)
+        : null;
+    if (route != null && !route.isCurrent) return false;
     if (notification.depth == 0 && notification.context != null) {
       _pageScrollPosition = Scrollable.maybeOf(notification.context!)?.position;
     }
-    if (notification is! ScrollUpdateNotification) return false;
+    if (notification is! ScrollUpdateNotification &&
+        notification is! ScrollEndNotification) {
+      return false;
+    }
     final direction = notification.metrics.axisDirection;
     if (direction != AxisDirection.down && direction != AxisDirection.up) {
       return false;
     }
     final isScrolled = notification.metrics.extentBefore > 0;
+    shellScrollUnderObserver.updateRouteScroll(route, isScrolled);
     if (isScrolled != _isPageScrolledUnder && mounted) {
       setState(() => _isPageScrolledUnder = isScrolled);
     }
@@ -276,6 +301,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   @override
   void initState() {
     super.initState();
+    _isPageScrolledUnder = shellScrollUnderObserver.isScrolledUnder.value;
+    shellScrollUnderObserver.isScrolledUnder.addListener(
+      _onShellScrolledUnderChanged,
+    );
+    shellScrollUnderObserver.routeRevision.addListener(
+      _onShellRouteRevisionChanged,
+    );
     _screenFocusNode.requestFocus();
     _loggedInPlatformsFuture = PlatformRegistry.instance.loggedInPlatforms;
     _knownAuthenticationRevision =
@@ -297,6 +329,12 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   @override
   void dispose() {
     _hideSuggestions();
+    shellScrollUnderObserver.isScrolledUnder.removeListener(
+      _onShellScrolledUnderChanged,
+    );
+    shellScrollUnderObserver.routeRevision.removeListener(
+      _onShellRouteRevisionChanged,
+    );
     _observedRouter?.routeInformationProvider.removeListener(
       _handleRouteChanged,
     );

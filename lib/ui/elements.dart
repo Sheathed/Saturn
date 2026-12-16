@@ -110,6 +110,7 @@ class ScrollUnderScope extends InheritedWidget {
 
 class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
   final String title;
+  final Widget? leading;
   final List<Widget> actions;
   final Widget? bottom;
   final double height;
@@ -120,6 +121,7 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
   const FreezerAppBar(
     this.title, {
     super.key,
+    this.leading,
     this.actions = const [],
     this.bottom,
     this.height = 56.0,
@@ -170,7 +172,9 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
       }
     }
 
-    registerRoutePageTitle(context, title);
+    if (title.trim().isNotEmpty) {
+      registerRoutePageTitle(context, title);
+    }
 
     return Stack(
       children: [
@@ -203,7 +207,7 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
           ),
         AppBar(
-          leading: fallbackLeading,
+          leading: leading ?? fallbackLeading,
           systemOverlayStyle: SystemUiOverlayStyle(
             statusBarBrightness: Theme.of(context).brightness,
           ),

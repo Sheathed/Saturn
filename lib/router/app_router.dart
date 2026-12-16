@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:saturn/platform/platform_manager.dart';
 import 'package:material_ui/material_ui.dart';
@@ -411,6 +412,101 @@ class _PlatformScopedPage extends StatelessWidget {
   }
 }
 
+/// Tracks per-route vertical scroll-under state for the desktop shell header.
+///
+/// Handles both GoRouter transitions and imperative `Navigator.push`/`pop`
+/// routes inside the shell navigator, restoring each route's own scrolled-under
+/// state when navigating back.
+class ShellScrollUnderObserver extends NavigatorObserver {
+  final Map<Route<dynamic>, bool> _scrolledByRoute = {};
+  Route<dynamic>? _currentPageRoute;
+
+  /// Current active page's scrolled-under state.
+  final ValueNotifier<bool> isScrolledUnder = ValueNotifier<bool>(false);
+
+  /// Incremented whenever the active page route changes so the shell can clear
+  /// stale scroll-forwarding references.
+  final ValueNotifier<int> routeRevision = ValueNotifier<int>(0);
+
+  void _setNotifierSafe<T>(ValueNotifier<T> notifier, T value) {
+    if (notifier.value == value) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (notifier.value != value) {
+          notifier.value = value;
+        }
+      });
+    } else {
+      notifier.value = value;
+    }
+  }
+
+  void _activatePageRoute(Route<dynamic>? route) {
+    if (route != null && route is! PageRoute) return;
+    _currentPageRoute = route;
+    final nextScrolled = route != null ? (_scrolledByRoute[route] ?? false) : false;
+    _setNotifierSafe(isScrolledUnder, nextScrolled);
+    _setNotifierSafe(routeRevision, routeRevision.value + 1);
+  }
+
+  void updateRouteScroll(Route<dynamic>? route, bool scrolledUnder) {
+    if (route == null || route is! PageRoute) return;
+    _scrolledByRoute[route] = scrolledUnder;
+    if (route == _currentPageRoute || route.isCurrent) {
+      _currentPageRoute = route;
+      _setNotifierSafe(isScrolledUnder, scrolledUnder);
+    }
+  }
+
+  void resetCurrent() {
+    if (_currentPageRoute != null) {
+      _scrolledByRoute[_currentPageRoute!] = false;
+    }
+    _setNotifierSafe(isScrolledUnder, false);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) {
+      _scrolledByRoute[route] = false;
+      _activatePageRoute(route);
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) {
+      _scrolledByRoute.remove(route);
+      _activatePageRoute(previousRoute);
+    }
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) {
+      _scrolledByRoute.remove(route);
+      if (_currentPageRoute == route) {
+        _activatePageRoute(previousRoute);
+      }
+    }
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute is PageRoute) {
+      _scrolledByRoute.remove(oldRoute);
+    }
+    if (newRoute is PageRoute) {
+      _scrolledByRoute[newRoute] = false;
+      _activatePageRoute(newRoute);
+    }
+  }
+}
+
+final ShellScrollUnderObserver shellScrollUnderObserver =
+    ShellScrollUnderObserver();
+
 // GoRouter configuration
 final GoRouter appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
@@ -425,7 +521,7 @@ final GoRouter appRouter = GoRouter(
     // Shell route with bottom navigation
     ShellRoute(
       navigatorKey: _shellNavigatorKey,
-      observers: [_shellPageTitleObserver],
+      observers: [_shellPageTitleObserver, shellScrollUnderObserver],
       builder: (context, state, child) {
         return ShellRouteScaffold(child: child);
       },

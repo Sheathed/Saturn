@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:saturn/platform/platform_manager.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../api/definitions.dart';
 import '../translations.i18n.dart';
 import '../utils/app_config.dart';
+import 'web_nav_history.dart';
 import '../ui/details_screens.dart';
 import '../ui/downloads_screen.dart';
 import '../ui/elements.dart';
@@ -137,6 +139,11 @@ class _PageTitleRouteObserver extends NavigatorObserver {
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (kIsWeb) {
+        WebNavHistory.record(
+          appRouter.routeInformationProvider.value.uri.toString(),
+        );
+      }
       if (route.isCurrent) _restoreTitleForRoute(route);
     });
   }
@@ -145,6 +152,11 @@ class _PageTitleRouteObserver extends NavigatorObserver {
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _routePageTitles.remove(route);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (kIsWeb) {
+        WebNavHistory.record(
+          appRouter.routeInformationProvider.value.uri.toString(),
+        );
+      }
       _restoreTitleForRoute(previousRoute);
     });
   }
@@ -164,6 +176,11 @@ class _PageTitleRouteObserver extends NavigatorObserver {
     if (oldRoute != null) _routePageTitles.remove(oldRoute);
     if (newRoute != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (kIsWeb) {
+          WebNavHistory.record(
+            appRouter.routeInformationProvider.value.uri.toString(),
+          );
+        }
         if (newRoute.isCurrent) _restoreTitleForRoute(newRoute);
       });
     }
@@ -329,24 +346,52 @@ Future<T?> pushTrack<T>(BuildContext context, Track track) {
   ).push<T>(MaterialPageRoute(builder: (_) => TrackDetails(track)));
 }
 
-/// Returns a sensible parent route when the user lands directly on a deep link
-/// (or refreshes the browser) and there is no previous route to pop to.
-///
-/// On wide screens (`isWideScreen == true`), `/library/*` destinations are
-/// top-level sidebar items and should not show a back button.
-String? fallbackRouteForLocation(String path, {bool isWideScreen = false}) {
+bool _isTopLevelDestination(String path, {required bool isWideScreen}) {
   if (path == AppRoutes.home ||
       path == AppRoutes.browse ||
       path == AppRoutes.search ||
       path == AppRoutes.library ||
       path == AppRoutes.main) {
-    return null;
+    return true;
   }
-  if (path.startsWith('${AppRoutes.library}/')) {
-    return isWideScreen ? null : AppRoutes.library;
+  // On wide screens, `/library/*` destinations are top-level sidebar items.
+  if (isWideScreen && path.startsWith('${AppRoutes.library}/')) {
+    return true;
   }
-  if (path.startsWith('${AppRoutes.search}/')) return AppRoutes.search;
-  return AppRoutes.home;
+  return false;
+}
+
+/// Returns whether a web deep-link / refreshed page with an empty Flutter
+/// Navigator stack should show a fallback back button. Always returns `false`
+/// on native platforms (which keep standard Flutter `AppBar` behavior).
+bool shouldShowWebFallbackBack(Uri uri, {required bool isWideScreen}) {
+  if (!kIsWeb) return false;
+  return !_isTopLevelDestination(uri.path, isWideScreen: isWideScreen);
+}
+
+/// Navigates back on Web when `Navigator.canPop` is false (e.g. after a page
+/// refresh or direct URL open): prefers the tab's recorded `sessionStorage`
+/// history before falling back to a sensible parent route.
+void navigateWebBack(
+  GoRouter router,
+  Uri currentUri, {
+  required bool isWideScreen,
+}) {
+  final previous = WebNavHistory.popPrevious(currentUri.toString());
+  if (previous != null && previous.isNotEmpty) {
+    router.go(previous);
+    return;
+  }
+  final path = currentUri.path;
+  if (!isWideScreen && path.startsWith('${AppRoutes.library}/')) {
+    router.go(AppRoutes.library);
+    return;
+  }
+  if (path.startsWith('${AppRoutes.search}/')) {
+    router.go(AppRoutes.search);
+    return;
+  }
+  router.go(AppRoutes.home);
 }
 
 class _PlatformScopedPage extends StatelessWidget {

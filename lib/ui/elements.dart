@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -153,18 +154,18 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
     }
 
     Widget? fallbackLeading;
-    if (!Navigator.canPop(context) &&
+    if (kIsWeb &&
+        !Navigator.canPop(context) &&
         ModalRoute.of(context)?.isCurrent == true) {
       final router = GoRouter.maybeOf(context);
       if (router != null) {
-        final routePath = router.routeInformationProvider.value.uri.path;
+        final currentUri = router.routeInformationProvider.value.uri;
         final isWideScreen = MediaQuery.sizeOf(context).width >= 600;
-        final fallback = fallbackRouteForLocation(
-          routePath,
-          isWideScreen: isWideScreen,
-        );
-        if (fallback != null) {
-          fallbackLeading = BackButton(onPressed: () => router.go(fallback));
+        if (shouldShowWebFallbackBack(currentUri, isWideScreen: isWideScreen)) {
+          fallbackLeading = BackButton(
+            onPressed: () =>
+                navigateWebBack(router, currentUri, isWideScreen: isWideScreen),
+          );
         }
       }
     }

@@ -2618,7 +2618,8 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                                           );
                                         },
                                       ),
-                                    if (((playlist.platformId == 'local' ||
+                                    if (!kIsWeb &&
+                                        ((playlist.platformId == 'local' ||
                                                 (playlist.id?.startsWith(
                                                       'local_',
                                                     ) ??

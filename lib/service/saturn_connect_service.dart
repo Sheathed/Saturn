@@ -235,8 +235,12 @@ class SaturnConnectService extends ChangeNotifier {
   bool? _lastPublishedPlaying;
   bool? _lastPublishedBuffering;
 
+  static const int closeCodeReplacedByNewerConnection = 4000;
+
   bool _initialized = false;
   bool _connected = false;
+  bool _replacedByNewerConnection = false;
+  bool _replacedBannerDismissed = false;
   bool _syncing = false;
   bool _syncRequestedWhileSyncing = false;
   bool _forceSettingsPullRequestedWhileSyncing = false;
@@ -276,6 +280,9 @@ class SaturnConnectService extends ChangeNotifier {
       (settings.connectDeviceToken?.trim().isNotEmpty ?? false);
 
   bool get isConnected => _connected;
+  bool get isReplacedByNewerConnection => _replacedByNewerConnection;
+  bool get showReplacedBanner =>
+      isSignedIn && _replacedByNewerConnection && !_replacedBannerDismissed;
   bool get isSyncing => _syncing;
   int get clockOffsetMs => _clockOffsetMs;
   int get clockRttMs => _clockRttMs;
@@ -324,6 +331,7 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   bool get _withinReconnectGrace {
+    if (_replacedByNewerConnection) return false;
     final disconnectedAt = _disconnectedAt;
     if (disconnectedAt == null) return false;
     return DateTime.now().difference(disconnectedAt) <
@@ -530,7 +538,11 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   void _onAppVisibilityChanged() {
-    if (!isSignedIn || !DesktopWindowState.instance.isRenderingActive) return;
+    if (!isSignedIn ||
+        _replacedByNewerConnection ||
+        !DesktopWindowState.instance.isRenderingActive) {
+      return;
+    }
     if (!_connected) {
       _connectWebSocket();
       return;
@@ -550,7 +562,27 @@ class SaturnConnectService extends ChangeNotifier {
     });
   }
 
+  /// Dismisses the top replacement notice banner without reconnecting.
+  void dismissReplacedBanner() {
+    if (!_replacedBannerDismissed) {
+      _replacedBannerDismissed = true;
+      notifyListeners();
+    }
+  }
+
+  /// Manually reconnects to Saturn Connect (taking back the session if
+  /// another tab or window replaced this client).
+  void reconnect() {
+    if (!isSignedIn) return;
+    _replacedByNewerConnection = false;
+    _replacedBannerDismissed = false;
+    _lastError = null;
+    notifyListeners();
+    _connectWebSocket();
+  }
+
   void _forceReconnect() {
+    if (_replacedByNewerConnection) return;
     _livenessWatchdog?.cancel();
     _livenessWatchdog = null;
     final old = _ws;
@@ -813,6 +845,8 @@ class SaturnConnectService extends ChangeNotifier {
     _pendingRemoteCommands.clear();
     _latestRemoteQueueSnapshot = null;
     _disconnectedAt = null;
+    _replacedByNewerConnection = false;
+    _replacedBannerDismissed = false;
     _lastServerMessageAt = null;
     _optimisticHoldUntil = null;
     _lastPushedSettingsJson = null;
@@ -852,7 +886,7 @@ class SaturnConnectService extends ChangeNotifier {
   // ==========================================================================
 
   void _connectWebSocket() {
-    if (!isSignedIn) return;
+    if (!isSignedIn || _replacedByNewerConnection) return;
     _reconnectTimer?.cancel();
     _clockSyncTimer?.cancel();
 
@@ -884,6 +918,8 @@ class SaturnConnectService extends ChangeNotifier {
       final isReconnect = _disconnectedAt != null;
       _ws = client;
       _connected = true;
+      _replacedByNewerConnection = false;
+      _replacedBannerDismissed = false;
       _disconnectedAt = null;
       _lastServerMessageAt = DateTime.now();
       _lastError = null;
@@ -920,14 +956,27 @@ class SaturnConnectService extends ChangeNotifier {
             _disconnectedAt = DateTime.now();
             _clockSyncTimer?.cancel();
             _livenessWatchdog?.cancel();
-            notifyListeners();
-            if (isSignedIn) {
+            final replaced =
+                client.closeCode == closeCodeReplacedByNewerConnection;
+            if (replaced) {
+              _replacedByNewerConnection = true;
+              _replacedBannerDismissed = false;
+              _lastError = (client.closeReason?.trim().isNotEmpty ?? false)
+                  ? client.closeReason!.trim()
+                  : 'Replaced by newer connection';
+              _reconnectTimer?.cancel();
+              _reconnectTimer = null;
+              _log.info(
+                'Saturn Connect replaced by newer connection (4000); pausing auto-reconnect',
+              );
+            } else if (isSignedIn && !_replacedByNewerConnection) {
               _reconnectTimer?.cancel();
               _reconnectTimer = Timer(
                 const Duration(seconds: 2),
                 _connectWebSocket,
               );
             }
+            notifyListeners();
           }
         }),
       );
@@ -935,7 +984,7 @@ class SaturnConnectService extends ChangeNotifier {
       _connected = false;
       _lastError = e.toString();
       notifyListeners();
-      if (isSignedIn) {
+      if (isSignedIn && !_replacedByNewerConnection) {
         _reconnectTimer?.cancel();
         _reconnectTimer = Timer(const Duration(seconds: 5), _connectWebSocket);
       }

@@ -35,6 +35,12 @@ class _IoConnectWsClient implements ConnectWsClient {
   Future<void> get done => _done.future;
 
   @override
+  int? get closeCode => _ws.closeCode;
+
+  @override
+  String? get closeReason => _ws.closeReason;
+
+  @override
   void send(String text) {
     if (_ws.readyState == WebSocket.open) {
       _ws.add(text);

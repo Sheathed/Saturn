@@ -10,6 +10,7 @@ import 'package:saturn/platform/platform_capabilities.dart';
 import '../main.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
+import '../ui/connect_devices_sheet.dart';
 import '../ui/login_screen.dart';
 import '../ui/music_link_navigation.dart';
 import '../ui/player_bar.dart';
@@ -1110,6 +1111,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                     children: [
                       // Search bar at the top of content area
                       _buildSearchBar(context),
+                      const ConnectReplacedBanner(),
                       Expanded(
                         child: Focus(
                           focusNode: _screenFocusNode,
@@ -1319,7 +1321,12 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         focusNode: _screenFocusNode,
         skipTraversal: true,
         canRequestFocus: false,
-        child: widget.child,
+        child: Column(
+          children: [
+            const ConnectReplacedBanner(includeTopSafeArea: true),
+            Expanded(child: widget.child),
+          ],
+        ),
       ),
     );
   }

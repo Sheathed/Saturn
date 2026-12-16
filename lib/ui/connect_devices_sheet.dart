@@ -4,6 +4,74 @@ import '../service/saturn_connect_service.dart';
 import '../translations.i18n.dart';
 import 'elements.dart';
 
+/// Banner shown when another tab/window using the same device ID took over the
+/// Saturn Connect session (WebSocket close code 4000). Auto-reconnect stays
+/// paused until the user explicitly taps Reconnect.
+class ConnectReplacedBanner extends StatelessWidget {
+  final bool includeTopSafeArea;
+
+  const ConnectReplacedBanner({
+    super.key,
+    this.includeTopSafeArea = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final connect = SaturnConnectService.instance;
+    return ListenableBuilder(
+      listenable: connect,
+      builder: (context, _) {
+        if (!connect.showReplacedBanner) return const SizedBox.shrink();
+        final cs = Theme.of(context).colorScheme;
+        final banner = Material(
+          color: cs.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.devices_rounded,
+                  size: 18,
+                  color: cs.onSecondaryContainer,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Saturn Connect was opened in another tab or window. Auto-reconnect is paused.'
+                        .i18n,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: cs.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: connect.reconnect,
+                  style: TextButton.styleFrom(
+                    foregroundColor: cs.onSecondaryContainer,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text('Reconnect'.i18n),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss'.i18n,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  color: cs.onSecondaryContainer,
+                  icon: const Icon(Icons.close),
+                  onPressed: connect.dismissReplacedBanner,
+                ),
+              ],
+            ),
+          ),
+        );
+        if (!includeTopSafeArea) return banner;
+        return SafeArea(bottom: false, child: banner);
+      },
+    );
+  }
+}
+
 /// Self-hiding Saturn Connect output device switcher button.
 /// Renders nothing ([SizedBox.shrink]) whenever the user is not signed in to
 /// Saturn Connect, keeping the UI completely clean for users who don't use it.
@@ -108,13 +176,20 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
                     subtitle: Text(
                       connect.isConnected
                           ? '${'Saturn Connect'.i18n} · ${connect.clockRttMs}ms'
+                          : connect.isReplacedByNewerConnection
+                          ? 'Paused · Opened in another tab or window'.i18n
                           : 'Reconnecting...'.i18n,
                     ),
-                    trailing: IconButton(
-                      tooltip: 'Refresh devices'.i18n,
-                      icon: const Icon(Icons.refresh),
-                      onPressed: () => connect.refreshDevices(),
-                    ),
+                    trailing: connect.isReplacedByNewerConnection
+                        ? FilledButton.tonal(
+                            onPressed: connect.reconnect,
+                            child: Text('Reconnect'.i18n),
+                          )
+                        : IconButton(
+                            tooltip: 'Refresh devices'.i18n,
+                            icon: const Icon(Icons.refresh),
+                            onPressed: () => connect.refreshDevices(),
+                          ),
                   ),
                   const FreezerDivider(),
                   if (onlineDevices.isEmpty)

@@ -501,13 +501,24 @@ class _SaturnConnectSettingsScreenState
               title: Text(
                 _connect.isConnected
                     ? '${'Connected as'.i18n} @${_connect.username ?? 'user'}'
+                    : _connect.isReplacedByNewerConnection
+                    ? 'Disconnected · Opened in another tab or window'.i18n
                     : 'Reconnecting to Connect Hub...'.i18n,
               ),
               subtitle: Text(
-                '${_connect.serverUrl ?? ''} · ${_connect.deviceName ?? ''}\n'
-                'RTT ${_connect.clockRttMs}ms · Δ${_connect.clockOffsetMs >= 0 ? '+${_connect.clockOffsetMs}' : _connect.clockOffsetMs}ms',
+                _connect.isReplacedByNewerConnection
+                    ? 'Auto-reconnect is paused because a newer connection took over.'
+                        .i18n
+                    : '${_connect.serverUrl ?? ''} · ${_connect.deviceName ?? ''}\n'
+                        'RTT ${_connect.clockRttMs}ms · Δ${_connect.clockOffsetMs >= 0 ? '+${_connect.clockOffsetMs}' : _connect.clockOffsetMs}ms',
               ),
-              isThreeLine: true,
+              trailing: _connect.isReplacedByNewerConnection
+                  ? FilledButton.tonal(
+                      onPressed: _connect.reconnect,
+                      child: Text('Reconnect'.i18n),
+                    )
+                  : null,
+              isThreeLine: !_connect.isReplacedByNewerConnection,
             ),
             ListTile(
               leading: _connect.isSyncing

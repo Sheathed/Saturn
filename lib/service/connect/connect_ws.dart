@@ -7,6 +7,8 @@ import 'connect_ws_io.dart'
 abstract class ConnectWsClient {
   Stream<String> get messages;
   Future<void> get done;
+  int? get closeCode;
+  String? get closeReason;
   void send(String text);
   Future<void> close();
 }

@@ -10,6 +10,8 @@ class _WebConnectWsClient implements ConnectWsClient {
   final StreamController<String> _messages =
       StreamController<String>.broadcast();
   final Completer<void> _done = Completer<void>();
+  int? _closeCode;
+  String? _closeReason;
 
   _WebConnectWsClient(this._ws) {
     _ws.onmessage = ((web.MessageEvent event) {
@@ -21,7 +23,9 @@ class _WebConnectWsClient implements ConnectWsClient {
     _ws.onerror = ((web.Event _) {
       if (!_done.isCompleted) _done.complete();
     }).toJS;
-    _ws.onclose = ((web.CloseEvent _) {
+    _ws.onclose = ((web.CloseEvent event) {
+      _closeCode = event.code;
+      _closeReason = event.reason;
       if (!_done.isCompleted) _done.complete();
       _messages.close();
     }).toJS;
@@ -32,6 +36,12 @@ class _WebConnectWsClient implements ConnectWsClient {
 
   @override
   Future<void> get done => _done.future;
+
+  @override
+  int? get closeCode => _closeCode;
+
+  @override
+  String? get closeReason => _closeReason;
 
   @override
   void send(String text) {

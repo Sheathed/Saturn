@@ -4,6 +4,7 @@ import 'package:saturn/platform/platform_registry.dart';
 // ignore_for_file: use_build_context_synchronously
 
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_io/io.dart';
 import 'dart:ui' show PointerDeviceKind;
 
@@ -1039,8 +1040,8 @@ class MenuSheet {
       show(context, [
         editLocalPlaylist(playlist, context, onUpdate: onUpdate),
         exportLocalPlaylist(playlist, context),
-        addPlaylistOffline(playlist, context),
-        downloadPlaylist(playlist, context),
+        if (!kIsWeb) addPlaylistOffline(playlist, context),
+        if (!kIsWeb) downloadPlaylist(playlist, context),
         deleteLocalPlaylist(playlist, context, onRemove: onRemove),
         ...options,
       ]);
@@ -1163,6 +1164,8 @@ class MenuSheet {
           trackIds: localPlaylist.trackIds,
           createdAt: localPlaylist.createdAt,
           updatedAt: DateTime.now(),
+          offline: localPlaylist.offline,
+          mosaicImages: localPlaylist.mosaicImages,
         );
         await downloadManager.localPlaylistManager.updatePlaylist(updated);
         p.title = title;

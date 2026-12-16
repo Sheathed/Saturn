@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_io/io.dart';
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import 'package:logging/logging.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../service/saturn_connect_service.dart';
+import '../utils/web_backend.dart';
 import 'definitions.dart';
 
 /// Platform-qualified reference stored in a local playlist. Plain IDs are
@@ -38,9 +40,18 @@ class LocalPlaylistTrackReference {
 }
 
 class LocalPlaylistManager {
+  static const String _webStateKey = 'local_playlists';
+
   Database? db;
+  bool _webMode = false;
+  List<LocalPlaylist> _webPlaylists = [];
+  String? Function(String key) _webReadState = WebBackend.readState;
+  Future<void> Function(String key, String value) _webWriteState =
+      WebBackend.writeState;
   List<LocalPlaylist>? _allPlaylistsCache;
   Future<List<LocalPlaylist>>? _allPlaylistsLoad;
+
+  bool get isInitialized => _webMode || db != null;
 
   void _invalidatePlaylistsCache() {
     _allPlaylistsCache = null;
@@ -49,10 +60,60 @@ class LocalPlaylistManager {
 
   Future<void> init(Database database) async {
     Logger.root.info('Initializing LocalPlaylistManager');
+    _webMode = false;
     db = database;
     _invalidatePlaylistsCache();
     await _createTable();
     Logger.root.info('LocalPlaylistManager initialized');
+  }
+
+  Future<void> initWeb({
+    String? Function(String key)? readState,
+    Future<void> Function(String key, String value)? writeState,
+  }) async {
+    Logger.root.info('Initializing LocalPlaylistManager (web storage)');
+    db = null;
+    _webMode = true;
+    _webReadState = readState ?? WebBackend.readState;
+    _webWriteState = writeState ?? WebBackend.writeState;
+    _invalidatePlaylistsCache();
+    _webPlaylists = _loadWebPlaylists();
+    Logger.root.info(
+      'LocalPlaylistManager (web) initialized with ${_webPlaylists.length} playlists',
+    );
+  }
+
+  List<LocalPlaylist> _loadWebPlaylists() {
+    final raw = _webReadState(_webStateKey);
+    if (raw == null || raw.trim().isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      final loaded = <LocalPlaylist>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          final map = Map<String, dynamic>.from(item);
+          if (map['id'] == null || map['title'] == null) continue;
+          loaded.add(LocalPlaylist.fromSQL(map));
+        }
+      }
+      return loaded;
+    } catch (e) {
+      Logger.root.warning('Failed to decode web local playlists: $e');
+      return [];
+    }
+  }
+
+  Future<void> _persistWebPlaylists() async {
+    final payload = jsonEncode(_webPlaylists.map((p) => p.toSQL()).toList());
+    await _webWriteState(_webStateKey, payload);
+  }
+
+  void _requireInitialized(String caller) {
+    if (!isInitialized) {
+      Logger.root.severe('LocalPlaylistManager not initialized in $caller');
+      throw Exception('Database not initialized');
+    }
   }
 
   Future<void> _createTable() async {
@@ -135,28 +196,35 @@ class LocalPlaylistManager {
     List<String> trackIds = const [],
   }) async {
     Logger.root.info('createPlaylist called with title: $title');
-    if (db == null) {
-      Logger.root.severe('Database is null in createPlaylist');
-      throw Exception('Database not initialized');
-    }
+    _requireInitialized('createPlaylist');
 
-    final id = DateTime.now().millisecondsSinceEpoch.toString();
     final now = DateTime.now();
+    var idNum = now.millisecondsSinceEpoch;
+    if (_webMode) {
+      while (_webPlaylists.any((p) => p.id == idNum.toString())) {
+        idNum++;
+      }
+    }
+    final id = idNum.toString();
 
     final playlist = LocalPlaylist(
       id: id,
       title: title,
       description: description,
-      trackIds: trackIds,
+      trackIds: List<String>.from(trackIds),
       createdAt: now,
       updatedAt: now,
     );
 
     Logger.root.info('Inserting playlist with id: $id');
-    final sqlData = playlist.toSQL();
-    Logger.root.info('SQL data: $sqlData');
-
-    await db!.insert('LocalPlaylists', sqlData);
+    if (_webMode) {
+      _webPlaylists.add(playlist);
+      await _persistWebPlaylists();
+    } else {
+      final sqlData = playlist.toSQL();
+      Logger.root.info('SQL data: $sqlData');
+      await db!.insert('LocalPlaylists', sqlData);
+    }
     _invalidatePlaylistsCache();
     SaturnConnectService.instance.notifyLocalPlaylistsChanged(playlistId: id);
     Logger.root.info('Playlist inserted successfully');
@@ -164,9 +232,9 @@ class LocalPlaylistManager {
   }
 
   Future<List<LocalPlaylist>> getAllPlaylists() async {
-    if (db == null) {
-      Logger.root.severe('Database is null in getAllPlaylists');
-      throw Exception('Database not initialized');
+    _requireInitialized('getAllPlaylists');
+    if (_webMode) {
+      return _webPlaylists.map((p) => LocalPlaylist.fromSQL(p.toSQL())).toList();
     }
     final cached = _allPlaylistsCache;
     if (cached != null) return List<LocalPlaylist>.from(cached);
@@ -195,9 +263,18 @@ class LocalPlaylistManager {
   }
 
   Future<LocalPlaylist?> getPlaylist(String id) async {
-    if (db == null) throw Exception('Database not initialized');
+    _requireInitialized('getPlaylist');
 
     final cleanId = id.startsWith('local_') ? id.substring(6) : id;
+    if (_webMode) {
+      for (final playlist in _webPlaylists) {
+        if (playlist.id == cleanId) {
+          return LocalPlaylist.fromSQL(playlist.toSQL());
+        }
+      }
+      return null;
+    }
+
     final maps = await db!.query(
       'LocalPlaylists',
       where: 'id = ?',
@@ -212,7 +289,7 @@ class LocalPlaylistManager {
     LocalPlaylist playlist, {
     bool notifyConnect = true,
   }) async {
-    if (db == null) throw Exception('Database not initialized');
+    _requireInitialized('updatePlaylist');
 
     final cleanId = playlist.id.startsWith('local_')
         ? playlist.id.substring(6)
@@ -220,12 +297,21 @@ class LocalPlaylistManager {
     final updated = playlist.copyWith(updatedAt: DateTime.now());
     final sqlData = updated.toSQL();
     sqlData['id'] = cleanId;
-    await db!.update(
-      'LocalPlaylists',
-      sqlData,
-      where: 'id = ?',
-      whereArgs: [cleanId],
-    );
+    if (_webMode) {
+      final normalized = LocalPlaylist.fromSQL(sqlData);
+      final index = _webPlaylists.indexWhere((p) => p.id == cleanId);
+      if (index >= 0) {
+        _webPlaylists[index] = normalized;
+        await _persistWebPlaylists();
+      }
+    } else {
+      await db!.update(
+        'LocalPlaylists',
+        sqlData,
+        where: 'id = ?',
+        whereArgs: [cleanId],
+      );
+    }
     _invalidatePlaylistsCache();
     if (notifyConnect) {
       SaturnConnectService.instance.notifyLocalPlaylistsChanged(
@@ -235,10 +321,15 @@ class LocalPlaylistManager {
   }
 
   Future<void> deletePlaylist(String id) async {
-    if (db == null) throw Exception('Database not initialized');
+    _requireInitialized('deletePlaylist');
 
     final cleanId = id.startsWith('local_') ? id.substring(6) : id;
-    await db!.delete('LocalPlaylists', where: 'id = ?', whereArgs: [cleanId]);
+    if (_webMode) {
+      _webPlaylists.removeWhere((p) => p.id == cleanId);
+      await _persistWebPlaylists();
+    } else {
+      await db!.delete('LocalPlaylists', where: 'id = ?', whereArgs: [cleanId]);
+    }
     _invalidatePlaylistsCache();
     SaturnConnectService.instance.notifyLocalPlaylistsChanged(
       playlistId: cleanId,
@@ -249,7 +340,7 @@ class LocalPlaylistManager {
   /// Inserts or updates a synced local playlist if the incoming timestamp is
   /// newer than any existing local copy.
   Future<bool> upsertSyncedPlaylist(LocalPlaylist incoming) async {
-    if (db == null) return false;
+    if (!isInitialized) return false;
     final cleanId = incoming.id.startsWith('local_')
         ? incoming.id.substring(6)
         : incoming.id;
@@ -259,11 +350,22 @@ class LocalPlaylistManager {
     }
     final sqlData = incoming.toSQL();
     sqlData['id'] = cleanId;
-    await db!.insert(
-      'LocalPlaylists',
-      sqlData,
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    if (_webMode) {
+      final normalized = LocalPlaylist.fromSQL(sqlData);
+      final index = _webPlaylists.indexWhere((p) => p.id == cleanId);
+      if (index >= 0) {
+        _webPlaylists[index] = normalized;
+      } else {
+        _webPlaylists.add(normalized);
+      }
+      await _persistWebPlaylists();
+    } else {
+      await db!.insert(
+        'LocalPlaylists',
+        sqlData,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
     _invalidatePlaylistsCache();
     return true;
   }
@@ -272,7 +374,7 @@ class LocalPlaylistManager {
     String playlistId,
     List<String> trackIds,
   ) async {
-    if (db == null) throw Exception('Database not initialized');
+    _requireInitialized('addTracksToPlaylist');
 
     final playlist = await getPlaylist(playlistId);
     if (playlist == null) throw Exception('Playlist not found');
@@ -300,7 +402,7 @@ class LocalPlaylistManager {
     String playlistId,
     String trackId,
   ) async {
-    if (db == null) throw Exception('Database not initialized');
+    _requireInitialized('removeTrackFromPlaylist');
 
     final playlist = await getPlaylist(playlistId);
     if (playlist == null) throw Exception('Playlist not found');
@@ -326,7 +428,7 @@ class LocalPlaylistManager {
   }
 
   /// Opens the platform save dialog and exports a local playlist as JSON.
-  /// Returns the chosen path, or null when the user cancels.
+  /// Returns the chosen path (or file name on web), or null when cancelled.
   Future<String?> exportPlaylistWithPicker(
     LocalPlaylist playlist, {
     String dialogTitle = 'Export Playlist',
@@ -344,14 +446,27 @@ class LocalPlaylistManager {
       dialogTitle: dialogTitle,
       fileName: fileName,
       bytes: bytes,
+      mimeType: 'application/json',
     );
+    // On web, FilePicker.saveFile triggers a browser download and returns null.
+    if (kIsWeb) return result?.toString() ?? fileName;
     return result?.toString();
   }
 
+  LocalPlaylist importPlaylistFromJsonString(String rawJson) {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid playlist JSON');
+    }
+    return LocalPlaylist.fromExportJson(Map<String, dynamic>.from(decoded));
+  }
+
+  LocalPlaylist importPlaylistFromBytes(Uint8List bytes) =>
+      importPlaylistFromJsonString(utf8.decode(bytes));
+
   Future<LocalPlaylist> importPlaylist(String filePath) async {
     final file = File(filePath);
-    final json = jsonDecode(await file.readAsString());
-    return LocalPlaylist.fromExportJson(json);
+    return importPlaylistFromJsonString(await file.readAsString());
   }
 
   Future<void> exportAllPlaylists(String filePath) async {
@@ -362,12 +477,20 @@ class LocalPlaylistManager {
   }
 
   Future<void> importAllPlaylists(String filePath) async {
+    _requireInitialized('importAllPlaylists');
     final file = File(filePath);
     final json = jsonDecode(await file.readAsString()) as List;
 
     for (final item in json) {
       final playlist = LocalPlaylist.fromExportJson(item);
-      await db!.insert('LocalPlaylists', playlist.toSQL());
+      if (_webMode) {
+        _webPlaylists.add(playlist);
+      } else {
+        await db!.insert('LocalPlaylists', playlist.toSQL());
+      }
+    }
+    if (_webMode) {
+      await _persistWebPlaylists();
     }
     _invalidatePlaylistsCache();
   }

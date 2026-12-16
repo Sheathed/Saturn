@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:get_it/get_it.dart';
@@ -2940,7 +2941,8 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       children: <Widget>[
                         if (!isWideScreen) ...[
                           MakePlaylistOffline(playlist, size: 32.0),
-                          if ((playlist.platformId == 'local' ||
+                          if (!kIsWeb &&
+                              (playlist.platformId == 'local' ||
                                   (playlist.id?.startsWith('local_') ??
                                       false) ||
                                   playlist.user?.name !=
@@ -3096,6 +3098,7 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) return const SizedBox.shrink();
     final isLocal =
         widget.playlist.platformId == 'local' ||
         (widget.playlist.id?.startsWith('local_') ?? false);

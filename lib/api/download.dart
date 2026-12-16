@@ -387,7 +387,12 @@ class DownloadManager {
   }
 
   Future _doInit() async {
-    if (kIsWeb) return;
+    if (kIsWeb) {
+      localPlaylistManager = LocalPlaylistManager();
+      await localPlaylistManager.initWeb();
+      _localPlaylistManagerInitialized = true;
+      return;
+    }
     // Initialize download log early
     _downloadLog = DownloadLog();
     await _downloadLog!.open();
@@ -1330,19 +1335,21 @@ class DownloadManager {
     );
 
     // Fallback to offline tracks if network fetch was missing or offline
-    for (final idStr in trackIds) {
-      final ref = LocalPlaylistTrackReference.parse(idStr);
-      if (!trackMap.containsKey(ref.storageKey)) {
-        try {
-          final offlineTrack = await getOfflineTrack(
-            ref.trackId,
-            platformId: ref.platformId,
-          );
-          if (offlineTrack != null) {
-            offlineTrack.platformId = ref.platformId;
-            trackMap[ref.storageKey] = offlineTrack;
-          }
-        } catch (_) {}
+    if (!kIsWeb && db != null) {
+      for (final idStr in trackIds) {
+        final ref = LocalPlaylistTrackReference.parse(idStr);
+        if (!trackMap.containsKey(ref.storageKey)) {
+          try {
+            final offlineTrack = await getOfflineTrack(
+              ref.trackId,
+              platformId: ref.platformId,
+            );
+            if (offlineTrack != null) {
+              offlineTrack.platformId = ref.platformId;
+              trackMap[ref.storageKey] = offlineTrack;
+            }
+          } catch (_) {}
+        }
       }
     }
 
@@ -2193,6 +2200,7 @@ class DownloadManager {
       //Playlist
       if (playlist.platformId == 'local' ||
           (playlist.id?.startsWith('local_') ?? false)) {
+        if (kIsWeb) return false;
         final localId = playlist.id!.startsWith('local_')
             ? playlist.id!.substring(6)
             : playlist.id!;

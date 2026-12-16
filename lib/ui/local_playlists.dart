@@ -123,16 +123,21 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
       Logger.root.info('Opening file picker for import');
 
       // Use file dialog to select JSON file
-      final result = await _pickJsonFile();
-      if (result == null) {
+      final picked = await _pickJsonFile();
+      if (picked == null) {
         Logger.root.info('Import cancelled by user');
         return;
       }
 
-      Logger.root.info('Importing playlist from: $result');
+      Logger.root.info('Importing playlist from: ${picked.path ?? picked.name}');
 
-      final imported = await downloadManager.localPlaylistManager
-          .importPlaylist(result);
+      final imported = picked.path != null
+          ? await downloadManager.localPlaylistManager.importPlaylist(
+              picked.path!,
+            )
+          : downloadManager.localPlaylistManager.importPlaylistFromBytes(
+              await picked.xFile.readAsBytes(),
+            );
 
       // Create new playlist with imported data
       await downloadManager.localPlaylistManager.createPlaylist(
@@ -193,17 +198,13 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
     }
   }
 
-  Future<String?> _pickJsonFile() async {
+  Future<PlatformFile?> _pickJsonFile() async {
     try {
-      final result = await FilePicker.pickFile(
+      return await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['json'],
         dialogTitle: 'Import Playlist'.i18n,
       );
-      if (result != null && result.path != null) {
-        return result.path;
-      }
-      return null;
     } catch (e) {
       Logger.root.severe('Error picking file: $e');
       return null;

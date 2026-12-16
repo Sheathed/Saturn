@@ -2184,7 +2184,7 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _patchPlaylist(String cleanId, Map<String, dynamic> body) async {
-    if (kIsWeb || !isSignedIn) return;
+    if (!isSignedIn) return;
     try {
       final base = _normalizeBaseUrl(settings.connectServerUrl!);
       final res = await http.patch(
@@ -2652,7 +2652,6 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _pushPlaylists({bool deltaOnly = false}) async {
-    if (kIsWeb) return;
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
 
     // Send tombstones for any deleted local playlists first.
@@ -2713,41 +2712,43 @@ class SaturnConnectService extends ChangeNotifier {
     }
 
     // 2. Platform playlists saved for offline use
-    try {
-      final offlinePlaylists = await downloadManager.getOfflinePlaylists();
-      for (final pl in offlinePlaylists) {
-        if (pl.id == null || pl.id!.isEmpty) continue;
-        if (pl.platformId == 'local' || pl.id!.startsWith('local_')) continue;
-        final tracks = <Map<String, dynamic>>[];
-        for (final t in pl.tracks ?? const <Track>[]) {
-          if (t.id == null || t.id!.isEmpty) continue;
-          final trackArt = _resolveTrackCdnArtUrl(t.albumArt);
-          tracks.add({
-            'id': t.id!,
-            'platformId': t.platformId,
-            'title': t.title ?? 'Unknown',
-            'artist': t.artistString ?? '',
-            if (t.album?.title != null) 'album': t.album!.title,
-            'artUrl': ?trackArt,
-            if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
+    if (!kIsWeb) {
+      try {
+        final offlinePlaylists = await downloadManager.getOfflinePlaylists();
+        for (final pl in offlinePlaylists) {
+          if (pl.id == null || pl.id!.isEmpty) continue;
+          if (pl.platformId == 'local' || pl.id!.startsWith('local_')) continue;
+          final tracks = <Map<String, dynamic>>[];
+          for (final t in pl.tracks ?? const <Track>[]) {
+            if (t.id == null || t.id!.isEmpty) continue;
+            final trackArt = _resolveTrackCdnArtUrl(t.albumArt);
+            tracks.add({
+              'id': t.id!,
+              'platformId': t.platformId,
+              'title': t.title ?? 'Unknown',
+              'artist': t.artistString ?? '',
+              if (t.album?.title != null) 'album': t.album!.title,
+              'artUrl': ?trackArt,
+              if (t.duration != null) 'durationMs': t.duration!.inMilliseconds,
+            });
+          }
+          final coverArt = _resolveTrackCdnArtUrl(pl.image);
+          payload.add({
+            'id': '${pl.platformId}:${pl.id}',
+            'title': pl.title ?? 'Offline Playlist',
+            if (pl.description != null) 'description': pl.description,
+            'coverUrl': ?coverArt,
+            'keepOffline': true,
+            'deleted': false,
+            'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+            'tracks': tracks,
           });
         }
-        final coverArt = _resolveTrackCdnArtUrl(pl.image);
-        payload.add({
-          'id': '${pl.platformId}:${pl.id}',
-          'title': pl.title ?? 'Offline Playlist',
-          if (pl.description != null) 'description': pl.description,
-          'coverUrl': ?coverArt,
-          'keepOffline': true,
-          'deleted': false,
-          'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
-          'tracks': tracks,
-        });
+      } catch (e) {
+        _log.fine(
+          'Could not read offline platform playlists for Connect sync: $e',
+        );
       }
-    } catch (e) {
-      _log.fine(
-        'Could not read offline platform playlists for Connect sync: $e',
-      );
     }
 
     if (payload.isEmpty) return;
@@ -2760,7 +2761,6 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _pullPlaylists() async {
-    if (kIsWeb) return;
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
     final res = await http.get(
       Uri.parse('$base/api/connect/sync/playlists'),
@@ -2812,7 +2812,7 @@ class SaturnConnectService extends ChangeNotifier {
           trackIds: trackIds,
           createdAt: updatedAt,
           updatedAt: updatedAt,
-          offline: keepOffline,
+          offline: kIsWeb ? false : keepOffline,
         );
         try {
           await downloadManager.localPlaylistManager.upsertSyncedPlaylist(lp);

@@ -13,7 +13,7 @@ import '../../translations.i18n.dart';
 
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/elements.dart';
 import '../../ui/error.dart';
 import '../../ui/home_screen.dart';
@@ -849,10 +849,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       return YouTubeMusicArtistChart(
         title: title,
         artists: artists,
-        onArtistTap: (artist) => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => ArtistDetails(artist)),
-        ),
+        onArtistTap: (artist) => pushArtist(context, artist),
       );
     }
 
@@ -984,16 +981,12 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                             );
                           } else if (path.startsWith('VL') ||
                               path.startsWith('PL')) {
-                            Navigator.push(
+                            pushPlaylist(
                               context,
-                              MaterialPageRoute(
-                                builder: (_) => PlaylistDetails(
-                                  Playlist(
-                                    id: path,
-                                    title: title,
-                                    platformId: 'youtube_music',
-                                  ),
-                                ),
+                              Playlist(
+                                id: path,
+                                title: title,
+                                platformId: 'youtube_music',
                               ),
                             );
                           } else {
@@ -1313,16 +1306,12 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                   if (browseId != null) {
                     if (browseId.startsWith('VL') ||
                         browseId.startsWith('PL')) {
-                      Navigator.push(
+                      pushPlaylist(
                         context,
-                        MaterialPageRoute(
-                          builder: (_) => PlaylistDetails(
-                            Playlist(
-                              id: browseId,
-                              title: title,
-                              platformId: 'youtube_music',
-                            ),
-                          ),
+                        Playlist(
+                          id: browseId,
+                          title: title,
+                          platformId: 'youtube_music',
                         ),
                       );
                     } else {
@@ -1463,16 +1452,12 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                         if (browseId != null) {
                           if (browseId.startsWith('VL') ||
                               browseId.startsWith('PL')) {
-                            Navigator.push(
+                            pushPlaylist(
                               context,
-                              MaterialPageRoute(
-                                builder: (_) => PlaylistDetails(
-                                  Playlist(
-                                    id: browseId,
-                                    title: btnTitle,
-                                    platformId: 'youtube_music',
-                                  ),
-                                ),
+                              Playlist(
+                                id: browseId,
+                                title: btnTitle,
+                                platformId: 'youtube_music',
                               ),
                             );
                           } else {

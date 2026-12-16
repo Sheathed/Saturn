@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
@@ -15,7 +16,6 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
-import '../ui/details_screens.dart';
 import '../ui/elements.dart';
 import '../ui/menu.dart';
 import './error.dart';
@@ -371,9 +371,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       return AlbumTile(
                         data,
                         showPlatformBadge: true,
-                        onTap: () {
-                          context.push('/album/${data.id}', extra: data);
-                        },
+                        onTap: () => pushAlbum(context, data),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultAlbumMenu(data, context: context);
@@ -384,9 +382,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       return ArtistHorizontalTile(
                         data,
                         showPlatformBadge: true,
-                        onTap: () {
-                          context.push('/artist/${data.id}', extra: data);
-                        },
+                        onTap: () => pushArtist(context, data),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultArtistMenu(data, context: context);
@@ -397,9 +393,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       return PlaylistTile(
                         data,
                         showPlatformBadge: true,
-                        onTap: () {
-                          context.push('/playlist/${data.id}', extra: data);
-                        },
+                        onTap: () => pushPlaylist(context, data),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultPlaylistMenu(data, context: context);
@@ -700,7 +694,7 @@ class SearchResultsScreen extends StatelessWidget {
                   a,
                   onTap: () {
                     cache.addToSearchHistory(a);
-                    context.push('/album/${a.id}', extra: a);
+                    pushAlbum(context, a);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -724,7 +718,7 @@ class SearchResultsScreen extends StatelessWidget {
                   a,
                   onTap: () {
                     cache.addToSearchHistory(a);
-                    context.push('/artist/${a.id}', extra: a);
+                    pushArtist(context, a);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -740,7 +734,7 @@ class SearchResultsScreen extends StatelessWidget {
                   p,
                   onTap: () {
                     cache.addToSearchHistory(p);
-                    context.push('/playlist/${p.id}', extra: p);
+                    pushPlaylist(context, p);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -764,7 +758,7 @@ class SearchResultsScreen extends StatelessWidget {
                   p,
                   onTap: () {
                     cache.addToSearchHistory(p);
-                    context.push('/playlist/${p.id}', extra: p);
+                    pushPlaylist(context, p);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -786,11 +780,7 @@ class SearchResultsScreen extends StatelessWidget {
                 items: results.shows,
                 builder: (s) => ShowTile(
                   s,
-                  onTap: () async {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (context) => ShowScreen(s)),
-                    );
-                  },
+                  onTap: () => pushShow(context, s),
                   onHold: () {
                     MenuSheet().defaultShowMenu(s, context: context);
                   },
@@ -1006,11 +996,7 @@ class AlbumListScreen extends StatelessWidget {
           Album a = albums[i];
           return AlbumTile(
             a,
-            onTap: () {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (context) => AlbumDetails(a)));
-            },
+            onTap: () => pushAlbum(context, a),
             onHold: () {
               MenuSheet m = MenuSheet();
               m.defaultAlbumMenu(a, context: context);
@@ -1037,9 +1023,7 @@ class SearchResultPlaylists extends StatelessWidget {
           Playlist p = playlists[i];
           return PlaylistTile(
             p,
-            onTap: () {
-              context.push('/playlist/${p.id}', extra: p);
-            },
+            onTap: () => pushPlaylist(context, p),
             onHold: () {
               MenuSheet m = MenuSheet();
               m.defaultPlaylistMenu(p, context: context);
@@ -1066,11 +1050,7 @@ class ShowListScreen extends StatelessWidget {
           Show s = shows[i];
           return ShowTile(
             s,
-            onTap: () {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (context) => ShowScreen(s)));
-            },
+            onTap: () => pushShow(context, s),
             onHold: () {
               MenuSheet().defaultShowMenu(s, context: context);
             },

@@ -23,7 +23,7 @@ import 'deezer_image_urls.dart';
 import 'deezer_browse_categories_section.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../utils/logging.dart';
 import '../../ui/elements.dart';
 import '../../ui/tiles.dart';
@@ -165,15 +165,10 @@ class DeezerPlatform extends MusicPlatform {
       title: 'Shows'.i18n,
       icon: const Icon(FontAwesome5.podcast, color: Colors.white),
       color: const Color(0xff7c42bb),
-      onTap: (context) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => ShowScreen(
-              Show(id: 'shows', name: 'Shows'.i18n, platformId: 'deezer'),
-            ),
-          ),
-        );
-      },
+      onTap: (context) => pushShow(
+        context,
+        Show(id: 'shows', name: 'Shows'.i18n, platformId: 'deezer'),
+      ),
     ),
     QuickAccessItem(
       title: 'Charts'.i18n,
@@ -650,11 +645,7 @@ class DeezerPlatform extends MusicPlatform {
             final playlist = item as Playlist;
             return PlaylistTile(
               playlist,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PlaylistDetails(playlist),
-                ),
-              ),
+              onTap: () => pushPlaylist(context, playlist),
             );
           },
         ),
@@ -671,9 +662,7 @@ class DeezerPlatform extends MusicPlatform {
             final similar = item as Artist;
             return ArtistHorizontalTile(
               similar,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => ArtistDetails(similar)),
-              ),
+              onTap: () => pushArtist(context, similar),
             );
           },
         ),

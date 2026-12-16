@@ -1,11 +1,14 @@
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:saturn/platform/music_platform.dart';
 import 'package:saturn/platform/platform_manager.dart';
 import 'package:saturn/platform/platform_registry.dart';
+import '../router/app_router.dart';
+import '../utils/app_config.dart';
 import '../utils/update_service.dart';
 import '../translations.i18n.dart';
 
@@ -150,55 +153,78 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
       });
     }
 
-    return Stack(
-      children: [
-        if (hasScopedDesktopScrollState)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: kToolbarHeight,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.linear,
-              color: scopedScrollState
-                  ? Theme.of(context).colorScheme.surfaceContainerLow
-                  : Theme.of(context).scaffoldBackgroundColor,
-            ),
-          ),
-        if (enableBlur)
-          ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(
-                sigmaX: blurStrength,
-                sigmaY: blurStrength,
+    Widget? fallbackLeading;
+    if (!Navigator.canPop(context)) {
+      final router = GoRouter.maybeOf(context);
+      if (router != null) {
+        final fallback = fallbackRouteForLocation(
+          GoRouterState.of(context).uri.path,
+        );
+        if (fallback != null) {
+          fallbackLeading = BackButton(onPressed: () => router.go(fallback));
+        }
+      }
+    }
+
+    final trimmedTitle = title.trim();
+    final pageTitle = trimmedTitle.isEmpty || trimmedTitle == appTitle
+        ? appTitle
+        : '$trimmedTitle - $appTitle';
+
+    return Title(
+      title: pageTitle,
+      color: Theme.of(context).colorScheme.primary,
+      child: Stack(
+        children: [
+          if (hasScopedDesktopScrollState)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: kToolbarHeight,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.linear,
+                color: scopedScrollState
+                    ? Theme.of(context).colorScheme.surfaceContainerLow
+                    : Theme.of(context).scaffoldBackgroundColor,
               ),
-              child: Container(
-                color: Theme.of(
-                  context,
-                ).scaffoldBackgroundColor.withValues(alpha: opacity),
+            ),
+          if (enableBlur)
+            ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(
+                  sigmaX: blurStrength,
+                  sigmaY: blurStrength,
+                ),
+                child: Container(
+                  color: Theme.of(
+                    context,
+                  ).scaffoldBackgroundColor.withValues(alpha: opacity),
+                ),
               ),
             ),
+          AppBar(
+            leading: fallbackLeading,
+            systemOverlayStyle: SystemUiOverlayStyle(
+              statusBarBrightness: Theme.of(context).brightness,
+            ),
+            elevation: 0.0,
+            backgroundColor: appBarBackground,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            foregroundColor: (Theme.of(context).brightness == Brightness.light)
+                ? Colors.black
+                : Colors.white,
+            title: Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w900),
+            ),
+            actions: actions,
+            bottom: bottom as PreferredSizeWidget?,
           ),
-        AppBar(
-          systemOverlayStyle: SystemUiOverlayStyle(
-            statusBarBrightness: Theme.of(context).brightness,
-          ),
-          elevation: 0.0,
-          backgroundColor: appBarBackground,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          foregroundColor: (Theme.of(context).brightness == Brightness.light)
-              ? Colors.black
-              : Colors.white,
-          title: Text(
-            title,
-            style: const TextStyle(fontWeight: FontWeight.w900),
-          ),
-          actions: actions,
-          bottom: bottom as PreferredSizeWidget?,
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

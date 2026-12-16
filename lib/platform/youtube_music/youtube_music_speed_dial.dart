@@ -9,7 +9,7 @@ import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../translations.i18n.dart';
 import '../../ui/cached_image.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/menu.dart';
 import '../../ui/toast.dart';
 import 'parsers/item_parsers.dart';
@@ -974,16 +974,10 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
         );
         break;
       case SpeedDialItemType.album:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => AlbumDetails(item.toAlbum())),
-        );
+        pushAlbum(context, item.toAlbum());
         break;
       case SpeedDialItemType.artist:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => ArtistDetails(item.toArtist())),
-        );
+        pushArtist(context, item.toArtist());
         break;
       case SpeedDialItemType.playlist:
         final pl = item.toPlaylist();
@@ -998,17 +992,11 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
             platformId: 'youtube_music',
           );
         } else {
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => PlaylistDetails(pl)),
-          );
+          pushPlaylist(context, pl);
         }
         break;
       case SpeedDialItemType.show:
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => ShowScreen(item.toShow())),
-        );
+        pushShow(context, item.toShow());
         break;
     }
   }

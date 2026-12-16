@@ -10,7 +10,7 @@ import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../settings.dart' as app_settings;
 import '../../translations.i18n.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
@@ -915,11 +915,7 @@ class SoundCloudPlatform extends MusicPlatform {
       );
       return SmartTrackListTile(
         stl,
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (context) => PlaylistDetails(playlist)),
-          );
-        },
+        onTap: () => pushPlaylist(context, playlist),
         onHold: () {
           final options = getExtraMenuOptions(context, playlist);
           if (options.isNotEmpty) {
@@ -1291,11 +1287,7 @@ class SoundCloudPlatform extends MusicPlatform {
           final playlist = item as Playlist;
           return PlaylistTile(
             playlist,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PlaylistDetails(playlist),
-              ),
-            ),
+            onTap: () => pushPlaylist(context, playlist),
           );
         },
       ),
@@ -1325,9 +1317,7 @@ class SoundCloudPlatform extends MusicPlatform {
           final similar = item as Artist;
           return ArtistHorizontalTile(
             similar,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => ArtistDetails(similar)),
-            ),
+            onTap: () => pushArtist(context, similar),
           );
         },
       ),

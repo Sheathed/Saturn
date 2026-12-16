@@ -26,7 +26,7 @@ import 'package:fluttericon/typicons_icons.dart';
 
 import 'neurokaraoke_explore_page.dart';
 import 'radio/neuro_radio_service.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/home_screen.dart';
 import '../../platform/platform_manager.dart';
 import '../../service/audio_service.dart';
@@ -1201,19 +1201,14 @@ class NeuroKaraokePlatform extends MusicPlatform {
       title: 'Charts',
       icon: const Icon(FontAwesome5.chart_line, color: Colors.white),
       color: const Color(0xffff555d), // Deezer Charts color
-      onTap: (context) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => PlaylistDetails(
-              Playlist(
-                id: 'trending',
-                title: 'Trending This Week',
-                platformId: 'neurokaraoke',
-              ),
-            ),
-          ),
-        );
-      },
+      onTap: (context) => pushPlaylist(
+        context,
+        Playlist(
+          id: 'trending',
+          title: 'Trending This Week',
+          platformId: 'neurokaraoke',
+        ),
+      ),
     ),
     QuickAccessItem(
       title: 'Artists',

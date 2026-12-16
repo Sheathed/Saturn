@@ -6,7 +6,7 @@ import 'package:get_it/get_it.dart';
 import '../../utils/logging.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/mosaic_image.dart';
 import '../../ui/tiles.dart';
 import '../../ui/menu.dart';
@@ -327,29 +327,26 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                 ] else ...[
                   TextButton(
                     onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) => PlaylistDetails(
-                            Playlist(
-                              id: playlist.id,
-                              title: playlist.title,
-                              description: playlist.description,
-                              image: playlist.image,
-                              duration: playlist.duration,
-                              trackCount: playlist.trackCount,
-                              mosaicImages:
-                                  playlist.mosaicImages ??
-                                  tracks
-                                      .take(4)
-                                      .map((t) => t.albumArt?.fullUrl ?? '')
-                                      .where((u) => u.isNotEmpty)
-                                      .toList(),
-                              mosaicImageCaptions: playlist.mosaicImageCaptions,
-                              disableDownload: true,
-                              tracks: null,
-                              platformId: playlist.platformId,
-                            ),
-                          ),
+                      pushPlaylist(
+                        context,
+                        Playlist(
+                          id: playlist.id,
+                          title: playlist.title,
+                          description: playlist.description,
+                          image: playlist.image,
+                          duration: playlist.duration,
+                          trackCount: playlist.trackCount,
+                          mosaicImages:
+                              playlist.mosaicImages ??
+                              tracks
+                                  .take(4)
+                                  .map((t) => t.albumArt?.fullUrl ?? '')
+                                  .where((u) => u.isNotEmpty)
+                                  .toList(),
+                          mosaicImageCaptions: playlist.mosaicImageCaptions,
+                          disableDownload: true,
+                          tracks: null,
+                          platformId: playlist.platformId,
                         ),
                       );
                     },
@@ -377,16 +374,11 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
         final heroWidget = GestureDetector(
           onTap: () {
             if (title == 'Recent Setlist') {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => PlaylistDetails(playlist),
-                ),
-              );
+              pushPlaylist(context, playlist);
             } else {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => PlaylistDetails(
-                    Playlist(
+              pushPlaylist(
+                context,
+                Playlist(
                       id: playlist.id,
                       title: playlist.title,
                       description: playlist.description,
@@ -405,8 +397,6 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                       tracks: null,
                       platformId: playlist.platformId,
                     ),
-                  ),
-                ),
               );
             }
           },

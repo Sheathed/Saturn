@@ -74,6 +74,115 @@ void resetNavigationToHome() {
   appRouter.go(AppRoutes.home);
 }
 
+String _entityRoutePath(String prefix, String id, {String? platformId}) {
+  final encodedId = Uri.encodeComponent(id);
+  final platform = platformId?.trim();
+  if (platform != null && platform.isNotEmpty) {
+    return '/$prefix/$encodedId?platform=${Uri.encodeQueryComponent(platform)}';
+  }
+  return '/$prefix/$encodedId';
+}
+
+String albumRoutePath(String id, {String? platformId}) =>
+    _entityRoutePath('album', id, platformId: platformId);
+
+String artistRoutePath(String id, {String? platformId}) =>
+    _entityRoutePath('artist', id, platformId: platformId);
+
+String playlistRoutePath(String id, {String? platformId}) {
+  final effectivePlatform =
+      (platformId == null || platformId.isEmpty) && id.startsWith('local_')
+      ? 'local'
+      : platformId;
+  return _entityRoutePath('playlist', id, platformId: effectivePlatform);
+}
+
+String showRoutePath(String id, {String? platformId}) =>
+    _entityRoutePath('show', id, platformId: platformId);
+
+String trackRoutePath(String id, {String? platformId}) =>
+    _entityRoutePath('track', id, platformId: platformId);
+
+Future<T?> pushAlbum<T>(BuildContext context, Album album) {
+  final id = album.id;
+  if (id != null && id.isNotEmpty && GoRouter.maybeOf(context) != null) {
+    return context.push<T>(
+      albumRoutePath(id, platformId: album.platformId),
+      extra: album,
+    );
+  }
+  return Navigator.of(
+    context,
+  ).push<T>(MaterialPageRoute(builder: (_) => AlbumDetails(album)));
+}
+
+Future<T?> pushArtist<T>(BuildContext context, Artist artist) {
+  final id = artist.id;
+  if (id != null && id.isNotEmpty && GoRouter.maybeOf(context) != null) {
+    return context.push<T>(
+      artistRoutePath(id, platformId: artist.platformId),
+      extra: artist,
+    );
+  }
+  return Navigator.of(
+    context,
+  ).push<T>(MaterialPageRoute(builder: (_) => ArtistDetails(artist)));
+}
+
+Future<T?> pushPlaylist<T>(BuildContext context, Playlist playlist) {
+  final id = playlist.id;
+  if (id != null && id.isNotEmpty && GoRouter.maybeOf(context) != null) {
+    return context.push<T>(
+      playlistRoutePath(id, platformId: playlist.platformId),
+      extra: playlist,
+    );
+  }
+  return Navigator.of(
+    context,
+  ).push<T>(MaterialPageRoute(builder: (_) => PlaylistDetails(playlist)));
+}
+
+Future<T?> pushShow<T>(BuildContext context, Show show) {
+  final id = show.id;
+  if (id != null && id.isNotEmpty && GoRouter.maybeOf(context) != null) {
+    return context.push<T>(
+      showRoutePath(id, platformId: show.platformId),
+      extra: show,
+    );
+  }
+  return Navigator.of(
+    context,
+  ).push<T>(MaterialPageRoute(builder: (_) => ShowScreen(show)));
+}
+
+Future<T?> pushTrack<T>(BuildContext context, Track track) {
+  final id = track.id;
+  if (id != null && id.isNotEmpty && GoRouter.maybeOf(context) != null) {
+    return context.push<T>(
+      trackRoutePath(id, platformId: track.platformId),
+      extra: track,
+    );
+  }
+  return Navigator.of(
+    context,
+  ).push<T>(MaterialPageRoute(builder: (_) => TrackDetails(track)));
+}
+
+/// Returns a sensible parent route when the user lands directly on a deep link
+/// (or refreshes the browser) and there is no previous route to pop to.
+String? fallbackRouteForLocation(String path) {
+  if (path == AppRoutes.home ||
+      path == AppRoutes.browse ||
+      path == AppRoutes.search ||
+      path == AppRoutes.library ||
+      path == AppRoutes.main) {
+    return null;
+  }
+  if (path.startsWith('${AppRoutes.library}/')) return AppRoutes.library;
+  if (path.startsWith('${AppRoutes.search}/')) return AppRoutes.search;
+  return AppRoutes.home;
+}
+
 class _PlatformScopedPage extends StatelessWidget {
   final WidgetBuilder builder;
 
@@ -97,6 +206,10 @@ final GoRouter appRouter = GoRouter(
   initialLocation: AppRoutes.home,
   debugLogDiagnostics: true,
   routes: [
+    GoRoute(
+      path: AppRoutes.main,
+      redirect: (_, _) => AppRoutes.home,
+    ),
     // Shell route with bottom navigation
     ShellRoute(
       navigatorKey: _shellNavigatorKey,
@@ -228,7 +341,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              return AlbumDetails(Album(id: id));
+              final platformId =
+                  state.uri.queryParameters['platform'] ??
+                  PlatformManager.instance.activePlatformId;
+              return AlbumDetails(
+                Album(id: Uri.decodeComponent(id), platformId: platformId),
+              );
             }
             return const ErrorScreen();
           },
@@ -243,7 +361,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              return ArtistDetails(Artist(id: Uri.decodeComponent(id)));
+              final platformId =
+                  state.uri.queryParameters['platform'] ??
+                  PlatformManager.instance.activePlatformId;
+              return ArtistDetails(
+                Artist(id: Uri.decodeComponent(id), platformId: platformId),
+              );
             }
             return const ErrorScreen();
           },
@@ -258,7 +381,15 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              return PlaylistDetails(Playlist(id: id));
+              final decodedId = Uri.decodeComponent(id);
+              final platformId =
+                  state.uri.queryParameters['platform'] ??
+                  (decodedId.startsWith('local_')
+                      ? 'local'
+                      : PlatformManager.instance.activePlatformId);
+              return PlaylistDetails(
+                Playlist(id: decodedId, platformId: platformId),
+              );
             }
             return const ErrorScreen();
           },
@@ -273,7 +404,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              return ShowScreen(Show(id: id));
+              final platformId =
+                  state.uri.queryParameters['platform'] ??
+                  PlatformManager.instance.activePlatformId;
+              return ShowScreen(
+                Show(id: Uri.decodeComponent(id), platformId: platformId),
+              );
             }
             return const ErrorScreen();
           },

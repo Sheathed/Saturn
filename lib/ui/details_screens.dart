@@ -9,6 +9,7 @@ import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/cache.dart';
+import '../router/app_router.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../platform/music_platform.dart';
@@ -1309,14 +1310,8 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                           ArtistHighlightType.ALBUM)
                         AlbumTile(
                           artist.highlight?.data,
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    AlbumDetails(artist.highlight?.data),
-                              ),
-                            );
-                          },
+                          onTap: () =>
+                              pushAlbum(context, artist.highlight!.data),
                         ),
                       Container(height: 8.0),
                     ],
@@ -1433,13 +1428,7 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                       Album a = artist.albums[i];
                       return AlbumTile(
                         a,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => AlbumDetails(a),
-                            ),
-                          );
-                        },
+                        onTap: () => pushAlbum(context, a),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultAlbumMenu(a, context: context);
@@ -1756,9 +1745,7 @@ class _DiscographyScreenState extends State<DiscographyScreen> {
   //Get album tile
   Widget _tile(Album a) => AlbumTile(
     a,
-    onTap: () => Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => AlbumDetails(a))),
+    onTap: () => pushAlbum(context, a),
     onHold: () {
       MenuSheet m = MenuSheet();
       m.defaultAlbumMenu(a, context: context);

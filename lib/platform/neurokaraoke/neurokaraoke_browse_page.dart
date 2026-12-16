@@ -4,7 +4,7 @@ import '../../api/definitions.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/tiles.dart';
 import '../../platform/platform_manager.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/menu.dart';
 import 'neurokaraoke_api.dart';
 
@@ -165,11 +165,7 @@ class _NeuroKaraokeArtistsGridState extends State<NeuroKaraokeArtistsGrid> {
         final artist = _artists[index];
         return MediaCardTile(
           item: artist,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => ArtistDetails(artist)),
-            );
-          },
+          onTap: () => pushArtist(context, artist),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultArtistMenu(artist, context: context);

@@ -14,7 +14,7 @@ import 'package:saturn/platform/youtube_music/youtube_music_speed_dial.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../translations.i18n.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
@@ -720,11 +720,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
             final playlist = item as Playlist;
             return PlaylistTile(
               playlist,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PlaylistDetails(playlist),
-                ),
-              ),
+              onTap: () => pushPlaylist(context, playlist),
             );
           },
         ),
@@ -741,9 +737,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
             final similar = item as Artist;
             return ArtistHorizontalTile(
               similar,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => ArtistDetails(similar)),
-              ),
+              onTap: () => pushArtist(context, similar),
             );
           },
         ),
@@ -1096,13 +1090,9 @@ class YouTubeMusicPlatform extends MusicPlatform {
     }
 
     if (cleanBrowseId.startsWith('VL') || cleanBrowseId.startsWith('PL')) {
-      Navigator.push(
+      pushPlaylist(
         context,
-        MaterialPageRoute(
-          builder: (_) => PlaylistDetails(
-            Playlist(id: cleanBrowseId, title: title, platformId: platformId),
-          ),
-        ),
+        Playlist(id: cleanBrowseId, title: title, platformId: platformId),
       );
       return true;
     }

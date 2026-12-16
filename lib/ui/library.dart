@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:logging/logging.dart';
 import 'package:saturn/settings.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -159,25 +160,13 @@ class LibraryScreen extends StatelessWidget {
                 Icons.audiotrack,
                 color: Color(0xffbe3266),
               ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const LibraryTracks(),
-                  ),
-                );
-              },
+              onTap: () => context.push(AppRoutes.libraryTracks),
             ),
           if (PlatformManager.instance.active.capabilities.supportsAlbums)
             ListTile(
               title: Text('Albums'.i18n),
               leading: const LeadingIcon(Icons.album, color: Color(0xff4b2e7e)),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const LibraryAlbums(),
-                  ),
-                );
-              },
+              onTap: () => context.push(AppRoutes.libraryAlbums),
             ),
           if (PlatformManager.instance.active.capabilities.supportsArtists)
             ListTile(
@@ -186,13 +175,7 @@ class LibraryScreen extends StatelessWidget {
                 Icons.recent_actors,
                 color: Color(0xff384697),
               ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const LibraryArtists(),
-                  ),
-                );
-              },
+              onTap: () => context.push(AppRoutes.libraryArtists),
             ),
           ListTile(
             title: Text('Playlists'.i18n),
@@ -200,13 +183,7 @@ class LibraryScreen extends StatelessWidget {
               Icons.playlist_play,
               color: Color(0xff0880b5),
             ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => const LibraryPlaylists(),
-                ),
-              );
-            },
+            onTap: () => context.push(AppRoutes.libraryPlaylists),
           ),
           if (PlatformManager.instance.active.capabilities.supportsShows)
             ListTile(
@@ -215,21 +192,13 @@ class LibraryScreen extends StatelessWidget {
                 Icons.podcasts,
                 color: Color.fromARGB(255, 181, 8, 172),
               ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (context) => const LibraryShows()),
-                );
-              },
+              onTap: () => context.push(AppRoutes.libraryPodcasts),
             ),
           const FreezerDivider(),
           ListTile(
             title: Text('History'.i18n),
             leading: const LeadingIcon(Icons.history, color: Color(0xff009a85)),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => const HistoryScreen()),
-              );
-            },
+            onTap: () => context.push(AppRoutes.libraryHistory),
           ),
           if (!kIsWeb) ...[
             const FreezerDivider(),
@@ -953,11 +922,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                           builder: (context, constraints) => AlbumCard(
                             album,
                             width: constraints.maxWidth,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => AlbumDetails(album),
-                              ),
-                            ),
+                            onTap: () => pushAlbum(context, album),
                             onHold: () => MenuSheet().defaultAlbumMenu(
                               album,
                               context: context,
@@ -975,13 +940,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                       Album a = sortedAlbums[i];
                       return AlbumTile(
                         a,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => AlbumDetails(a),
-                            ),
-                          );
-                        },
+                        onTap: () => pushAlbum(context, a),
                         onHold: () async {
                           MenuSheet m = MenuSheet();
                           m.defaultAlbumMenu(
@@ -1042,11 +1001,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                               album,
                               width: constraints.maxWidth,
                               showPlatformBadge: true,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (context) => AlbumDetails(album),
-                                ),
-                              ),
+                              onTap: () => pushAlbum(context, album),
                               onHold: () => MenuSheet().defaultAlbumMenu(
                                 album,
                                 context: context,
@@ -1065,11 +1020,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                         return AlbumTile(
                           album,
                           showPlatformBadge: true,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => AlbumDetails(album),
-                            ),
-                          ),
+                          onTap: () => pushAlbum(context, album),
                           onHold: () => MenuSheet().defaultAlbumMenu(
                             album,
                             context: context,
@@ -1698,11 +1649,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                           builder: (context, constraints) => PlaylistCardTile(
                             playlist,
                             width: constraints.maxWidth,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => PlaylistDetails(playlist),
-                              ),
-                            ),
+                            onTap: () => pushPlaylist(context, playlist),
                             onHold: () => MenuSheet().defaultPlaylistMenu(
                               playlist,
                               context: context,
@@ -1722,11 +1669,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                       Playlist p = sortedPlaylists[i];
                       return PlaylistTile(
                         p,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => PlaylistDetails(p),
-                          ),
-                        ),
+                        onTap: () => pushPlaylist(context, p),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultPlaylistMenu(
@@ -1808,12 +1751,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                               subtitleOverride:
                                   '${playlist.trackCount ?? playlist.tracks?.length ?? 0} ${'Tracks'.i18n}',
                               width: constraints.maxWidth,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      PlaylistDetails(playlist),
-                                ),
-                              ),
+                              onTap: () => pushPlaylist(context, playlist),
                               onHold: () => MenuSheet().defaultPlaylistMenu(
                                 playlist,
                                 context: context,
@@ -1834,11 +1772,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                           showPlatformBadge: true,
                           subtitleOverride:
                               '${playlist.trackCount ?? playlist.tracks?.length ?? 0} ${'Tracks'.i18n}',
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => PlaylistDetails(playlist),
-                            ),
-                          ),
+                          onTap: () => pushPlaylist(context, playlist),
                           onHold: () => MenuSheet().defaultPlaylistMenu(
                             playlist,
                             context: context,
@@ -2063,11 +1997,7 @@ class _LibraryShowsState extends State<LibraryShows> {
                           builder: (context, constraints) => ShowCard(
                             show,
                             width: constraints.maxWidth,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => ShowScreen(show),
-                              ),
-                            ),
+                            onTap: () => pushShow(context, show),
                             onHold: () => MenuSheet().defaultShowMenu(
                               show,
                               context: context,
@@ -2086,11 +2016,7 @@ class _LibraryShowsState extends State<LibraryShows> {
                       Show s = sortedShows[i];
                       return ShowTile(
                         s,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => ShowScreen(s),
-                          ),
-                        ),
+                        onTap: () => pushShow(context, s),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultShowMenu(

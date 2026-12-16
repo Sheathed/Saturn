@@ -10,13 +10,13 @@ import 'package:saturn/ui/smooth_scroll_config.dart';
 import '../platform/platform_manager.dart';
 import '../platform/platform_registry.dart';
 import '../api/definitions.dart';
+import '../router/app_router.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/error.dart';
 import '../ui/menu.dart';
-import 'details_screens.dart';
 import 'tiles.dart';
 import 'cached_image.dart';
 import '../utils/logging.dart';
@@ -816,11 +816,7 @@ class HomePageItemWidget extends StatelessWidget {
         return AlbumCard(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => AlbumDetails(item.value)),
-            );
-          },
+          onTap: () => pushAlbum(context, item.value),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultAlbumMenu(item.value, context: context);
@@ -830,13 +826,7 @@ class HomePageItemWidget extends StatelessWidget {
         return ArtistTile(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => ArtistDetails(item.value),
-              ),
-            );
-          },
+          onTap: () => pushArtist(context, item.value),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultArtistMenu(item.value, context: context);
@@ -846,13 +836,7 @@ class HomePageItemWidget extends StatelessWidget {
         return PlaylistCardTile(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => PlaylistDetails(item.value),
-              ),
-            );
-          },
+          onTap: () => pushPlaylist(context, item.value),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultPlaylistMenu(item.value, context: context);
@@ -862,11 +846,7 @@ class HomePageItemWidget extends StatelessWidget {
         return ShowCard(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => ShowScreen(item.value)),
-            );
-          },
+          onTap: () => pushShow(context, item.value),
           onHold: () {
             MenuSheet().defaultShowMenu(item.value, context: context);
           },

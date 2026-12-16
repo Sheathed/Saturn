@@ -7,8 +7,8 @@ import 'package:file_picker/file_picker.dart';
 
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../router/app_router.dart';
 import '../translations.i18n.dart';
-import 'details_screens.dart';
 import 'menu.dart';
 
 class LocalPlaylistsSection extends StatefulWidget {
@@ -343,11 +343,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
                   width: constraints.maxWidth,
                   subtitleOverride:
                       '${playlist.trackIds.length} ${'Tracks'.i18n}',
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => PlaylistDetails(item),
-                    ),
-                  ),
+                  onTap: () => pushPlaylist(context, item),
                   onHold: () => _showPlaylistMenu(context, playlist),
                 ),
               );
@@ -379,11 +375,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
           return PlaylistTile(
             p,
             subtitleOverride: '${playlist.trackIds.length} ${'Tracks'.i18n}',
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => PlaylistDetails(p)),
-              );
-            },
+            onTap: () => pushPlaylist(context, p),
             onHold: () {
               _showPlaylistMenu(context, playlist);
             },

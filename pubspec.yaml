@@ -16,6 +16,8 @@ dependencies:
 
   flutter_localizations:
     sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
   app_links: ^7.2.1
   animations: ^3.0.0
   async: ^2.13.1

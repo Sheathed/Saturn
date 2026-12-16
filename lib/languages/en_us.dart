@@ -563,6 +563,10 @@ const language_en_US = {
     'Log copied to clipboard': 'Log copied to clipboard',
     'Save logs as text file': 'Save logs as text file',
     'Save application log': 'Save application log',
+    'Save download log': 'Save download log',
+    'Are you sure you want to clear the application log?':
+        'Are you sure you want to clear the application log?',
+    'Scroll to bottom': 'Scroll to bottom',
     'An unexpected error occurred.': 'An unexpected error occurred.',
     'Please check the logs for more details.':
         'Please check the logs for more details.',

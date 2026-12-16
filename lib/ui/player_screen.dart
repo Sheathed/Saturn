@@ -2329,23 +2329,21 @@ class _DesktopInfoTab extends StatelessWidget {
           shadowColor: Colors.transparent,
           color: cardColor,
           shape: sectionShape,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 2, bottom: 6),
-                  child: Text(
-                    title.i18n,
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                child: Text(
+                  title.i18n,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                content,
-              ],
-            ),
+              ),
+              content,
+            ],
           ),
         );
 
@@ -2417,6 +2415,17 @@ class _DesktopInfoTab extends StatelessWidget {
                               color: Theme.of(context).colorScheme.primary,
                             ),
                           ),
+                          if (releaseDate != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              releaseDate,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -2430,12 +2439,15 @@ class _DesktopInfoTab extends StatelessWidget {
                 'Album',
                 AlbumTile(
                   albumForTile,
-                  contentPadding: const EdgeInsets.only(left: 2),
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
                   onTap: albumId == null
                       ? null
                       : () => _popPlayerThenOpen(
                           context,
-                          '/album/${Uri.encodeComponent(albumId)}',
+                          albumRoutePath(
+                            albumId,
+                            platformId: albumForTile.platformId,
+                          ),
                           albumForTile,
                         ),
                 ),
@@ -2453,7 +2465,7 @@ class _DesktopInfoTab extends StatelessWidget {
                       ? null
                       : () => _popPlayerThenOpen(
                           context,
-                          '/show/${Uri.encodeComponent(show.id!)}',
+                          showRoutePath(show.id!, platformId: show.platformId),
                           show,
                         ),
                 ),
@@ -2462,25 +2474,35 @@ class _DesktopInfoTab extends StatelessWidget {
               section(
                 'Artists',
                 Column(
-                  children: artists
-                      .map(
-                        (artist) => ArtistHorizontalTile(
-                          artist,
-                          contentPadding: const EdgeInsets.only(left: 2),
-                          onTap: radioWithoutNowPlayingTrack
-                              ? null
-                              : () => unawaited(
-                                  _openPlayerArtistPage(context, artist),
-                                ),
+                  children: [
+                    for (var i = 0; i < artists.length; i++)
+                      ArtistHorizontalTile(
+                        artists[i],
+                        contentPadding: EdgeInsets.fromLTRB(
+                          16,
+                          4,
+                          16,
+                          i == artists.length - 1 ? 10 : 4,
                         ),
-                      )
-                      .toList(),
+                        onTap: radioWithoutNowPlayingTrack
+                            ? null
+                            : () => unawaited(
+                                _openPlayerArtistPage(context, artists[i]),
+                              ),
+                      ),
+                  ],
                 ),
               ),
             if (!isPodcastEpisode &&
                 artists.isEmpty &&
                 track.artistString != null)
-              section('Artists', Text(track.artistString!)),
+              section(
+                'Artists',
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(track.artistString!),
+                ),
+              ),
             if (metadata.isNotEmpty) ...[
               const SizedBox(height: 18),
               Text(

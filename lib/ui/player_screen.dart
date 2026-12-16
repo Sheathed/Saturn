@@ -2347,17 +2347,24 @@ class _DesktopInfoTab extends StatelessWidget {
           ),
         );
 
-        final rawReleaseDate = album?.releaseDate?.trim();
-        final releaseDate =
-            rawReleaseDate != null && rawReleaseDate.isNotEmpty
-            ? (rawReleaseDate.contains('T')
-                  ? rawReleaseDate.split('T').first
-                  : rawReleaseDate)
-            : null;
+        final canOpenTrackPage =
+            !radioWithoutNowPlayingTrack &&
+            !isPodcastEpisode &&
+            track.id != null &&
+            track.id!.isNotEmpty &&
+            PlatformRegistry.instance
+                    .get(track.platformId)
+                    ?.capabilities
+                    .supportsTrackPage ==
+                true;
+        final hasArtistsOrShow =
+            show != null ||
+            artists.isNotEmpty ||
+            (!isPodcastEpisode && track.artistString != null);
+        final hasAlbumSection = !isPodcastEpisode && albumTitle.trim().isNotEmpty;
         final metadata = <(String, String?)>[
           ('Quality'.i18n, _qualityDescription(item)),
           ('Duration'.i18n, track.durationString),
-          ('Release date'.i18n, releaseDate),
           ('Disc number'.i18n, track.diskNumber?.toString()),
           ('Track number'.i18n, track.trackNumber?.toString()),
           (
@@ -2367,6 +2374,13 @@ class _DesktopInfoTab extends StatelessWidget {
           ('Source'.i18n, _playbackSourceLabel(item)),
           ('ID'.i18n, item.id),
         ].where((entry) => entry.$2?.trim().isNotEmpty == true).toList();
+
+        final titleText = Text(
+          item.displayTitle ?? item.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+        );
 
         return ListView(
           padding: const EdgeInsets.all(20),
@@ -2394,14 +2408,21 @@ class _DesktopInfoTab extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            item.displayTitle ?? item.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                          if (canOpenTrackPage)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () => _popPlayerThenOpen(
+                                context,
+                                trackRoutePath(
+                                  track.id!,
+                                  platformId: track.platformId,
+                                ),
+                                track,
+                              ),
+                              child: titleText,
+                            )
+                          else
+                            titleText,
                           const SizedBox(height: 6),
                           _ClickablePlayerArtist(
                             item: radioWithoutNowPlayingTrack ? null : item,
@@ -2415,17 +2436,6 @@ class _DesktopInfoTab extends StatelessWidget {
                               color: Theme.of(context).colorScheme.primary,
                             ),
                           ),
-                          if (releaseDate != null) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              releaseDate,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),
@@ -2434,28 +2444,6 @@ class _DesktopInfoTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            if (!isPodcastEpisode && albumTitle.trim().isNotEmpty)
-              section(
-                'Album',
-                AlbumTile(
-                  albumForTile,
-                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  onTap: albumId == null
-                      ? null
-                      : () => _popPlayerThenOpen(
-                          context,
-                          albumRoutePath(
-                            albumId,
-                            platformId: albumForTile.platformId,
-                          ),
-                          albumForTile,
-                        ),
-                ),
-              ),
-            if (!isPodcastEpisode &&
-                albumTitle.trim().isNotEmpty &&
-                artists.isNotEmpty)
-              const SizedBox(height: 14),
             if (show != null)
               section(
                 'Podcast',
@@ -2492,15 +2480,32 @@ class _DesktopInfoTab extends StatelessWidget {
                       ),
                   ],
                 ),
-              ),
-            if (!isPodcastEpisode &&
-                artists.isEmpty &&
-                track.artistString != null)
+              )
+            else if (!isPodcastEpisode && track.artistString != null)
               section(
                 'Artists',
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: Text(track.artistString!),
+                ),
+              ),
+            if (hasArtistsOrShow && hasAlbumSection) const SizedBox(height: 14),
+            if (hasAlbumSection)
+              section(
+                'Album',
+                AlbumTile(
+                  albumForTile,
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  onTap: albumId == null
+                      ? null
+                      : () => _popPlayerThenOpen(
+                          context,
+                          albumRoutePath(
+                            albumId,
+                            platformId: albumForTile.platformId,
+                          ),
+                          albumForTile,
+                        ),
                 ),
               ),
             if (metadata.isNotEmpty) ...[

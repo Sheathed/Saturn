@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:saturn/api/definitions.dart';
 import 'package:saturn/lyrics/providers/genius.dart';
+import 'package:saturn/lyrics/providers/genius_cloudflare.dart';
 
 void main() {
   group('GeniusLyricsProvider', () {
@@ -119,5 +121,56 @@ void main() {
         );
       },
     );
+  });
+
+  group('GeniusCloudflare', () {
+    test('detects Cloudflare challenges via header and error body markers', () {
+      expect(
+        GeniusCloudflare.isChallengeForTest(
+          http.Response(
+            '<html><body>ok</body></html>',
+            403,
+            headers: {'cf-mitigated': 'challenge'},
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        GeniusCloudflare.isChallengeForTest(
+          http.Response('<html><script>window._cf_chl_opt={};</script></html>', 403),
+        ),
+        isTrue,
+      );
+      expect(
+        GeniusCloudflare.isChallengeForTest(
+          http.Response('<title>Attention Required! | Cloudflare</title>', 403),
+        ),
+        isTrue,
+      );
+      expect(
+        GeniusCloudflare.isChallengeForTest(
+          http.Response(
+            '<html><script>challenge-platform</script></html>',
+            200,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        GeniusCloudflare.isChallengeForTest(http.Response('Not Found', 404)),
+        isFalse,
+      );
+    });
+
+    test('decodes JS string results across platform encodings', () {
+      expect(GeniusCloudflare.decodeJsStringForTest('"clear"'), 'clear');
+      expect(GeniusCloudflare.decodeJsStringForTest('clear'), 'clear');
+      expect(GeniusCloudflare.decodeJsStringForTest('null'), isNull);
+      expect(GeniusCloudflare.decodeJsStringForTest('undefined'), isNull);
+      expect(
+        GeniusCloudflare.decodeJsStringForTest(r'"{\"meta\":{\"status\":200}}"'),
+        '{"meta":{"status":200}}',
+      );
+    });
   });
 }

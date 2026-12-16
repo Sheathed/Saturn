@@ -19,6 +19,8 @@ class _Player implements SaturnPlaylistPlayer {
   @override
   Stream<Duration?> get durationStream => const Stream.empty();
   @override
+  Stream<double> get volumeStream => const Stream.empty();
+  @override
   double get volume => 0.2;
   @override
   Duration get position => Duration.zero;
@@ -40,6 +42,22 @@ class _Handler implements AudioPlayerHandler {
   @override
   Duration? get effectiveDuration => null;
 
+  List<Track>? lastRestoredTracks;
+  QueueSource? lastRestoredSource;
+  MediaItem? lastRemoteItem;
+
+  @override
+  Future<void> restoreQueueFromTrackList(
+    List<Track> tracks,
+    int index,
+    QueueSource trackQueueSource, {
+    Duration position = Duration.zero,
+  }) async {
+    lastRestoredTracks = tracks;
+    lastRestoredSource = trackQueueSource;
+    queue.add(tracks.map((t) => t.toMediaItem()).toList());
+  }
+
   @override
   void applyRemoteConnectState({
     required bool playing,
@@ -51,6 +69,10 @@ class _Handler implements AudioPlayerHandler {
     required int queueIndex,
     MediaItem? currentItem,
   }) {
+    lastRemoteItem = currentItem;
+    if (currentItem != null) {
+      mediaItem.add(currentItem);
+    }
     playbackState.add(
       playbackState.value.copyWith(
         playing: playing,
@@ -171,6 +193,66 @@ void main() {
       expect(connect.isRemoteOutputSelected, isTrue);
       await Future<void>.delayed(Duration.zero);
       expect(messages.where((m) => m['type'] == 'playback_update'), isEmpty);
+
+      // Radio queue_state replaces the old queue with the singular radio item
+      // and live radio metadata updates propagate updated title & album art.
+      ws.add(
+        jsonEncode({
+          'type': 'queue_state',
+          'queue': {
+            'queueRev': 2,
+            'currentIndex': 0,
+            'queueSource': {
+              'id': 'neurokaraoke',
+              'text': 'Neuro Karaoke',
+              'source': 'radio',
+            },
+            'items': [
+              {
+                'id': 'radio:neurokaraoke',
+                'platformId': 'neurokaraoke',
+                'title': 'Song A',
+                'artist': 'Neuro Karaoke',
+                'artUrl': 'https://cdn.example.com/song-a.jpg',
+              },
+            ],
+          },
+        }),
+      );
+      await handler.queue
+          .firstWhere((q) => q.isNotEmpty)
+          .timeout(const Duration(seconds: 3));
+      expect(handler.lastRestoredTracks, hasLength(1));
+      expect(handler.lastRestoredTracks!.first.id, 'radio:neurokaraoke');
+      expect(handler.lastRestoredSource?.source, 'radio');
+
+      ws.add(
+        jsonEncode({
+          'type': 'playback_state',
+          'playback': {
+            'activeDeviceId': 'output',
+            'playing': true,
+            'buffering': false,
+            'queueRev': 3,
+            'currentIndex': 0,
+            'volume': 0.8,
+            'serverTimestampMs': DateTime.now().millisecondsSinceEpoch,
+            'currentTrack': {
+              'id': 'radio:neurokaraoke',
+              'platformId': 'neurokaraoke',
+              'title': 'Song B',
+              'artist': 'Neuro Karaoke',
+              'artUrl': 'https://cdn.example.com/song-b.jpg',
+            },
+          },
+        }),
+      );
+      await waitFor(() => handler.lastRemoteItem?.title == 'Song B');
+      expect(handler.lastRemoteItem?.extras?['isRadio'], isTrue);
+      expect(
+        handler.lastRemoteItem?.artUri?.toString(),
+        'https://cdn.example.com/song-b.jpg',
+      );
     },
   );
 }

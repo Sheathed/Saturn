@@ -803,8 +803,34 @@ class AudioPlayerHandler {
     String? description,
     String? artUrl,
     String? platformId,
+    bool fromConnect = false,
   }) async {
     final pId = platformId ?? PlatformManager.instance.active.platformId;
+    final connect = SaturnConnectService.instance;
+    if (!fromConnect && connect.isControllingRemoteDevice) {
+      final subtitle = 'Live Radio'.i18n;
+      final radioItem = MediaItem(
+        id: 'radio:$id',
+        title: title,
+        artist: subtitle,
+        displayTitle: title,
+        displaySubtitle: subtitle,
+        displayDescription: description,
+        artUri: artUrl != null ? Uri.tryParse(artUrl) : null,
+        extras: {
+          'platformId': pId,
+          'isRadio': true,
+          'radioId': id,
+          'radioTitle': title,
+        },
+      );
+      connect.sendRemotePlayQueue(
+        [radioItem],
+        0,
+        queueSource: QueueSource(id: id, text: title, source: 'radio'),
+      );
+      return;
+    }
     final platform =
         PlatformRegistry.instance.get(pId) ?? PlatformManager.instance.active;
     final url = await platform.getRadioStreamUrl(id);
@@ -1585,15 +1611,73 @@ class AudioPlayerHandler {
     MediaItem? currentItem,
   }) {
     MediaItem? targetItem;
-    if (currentQueue.isNotEmpty &&
+    var queueMutated = false;
+    if (currentItem != null && isRadioItem(currentItem)) {
+      final radioItem = currentItem.copyWith(
+        displayTitle: currentItem.displayTitle ?? currentItem.title,
+        displaySubtitle: currentItem.displaySubtitle ?? currentItem.artist,
+        extras: {
+          ...?currentItem.extras,
+          'isRadio': true,
+          if (currentItem.id.startsWith('radio:'))
+            'radioId': currentItem.id.substring('radio:'.length),
+        },
+      );
+      if (currentQueue.length != 1 || currentQueue.first.id != radioItem.id) {
+        currentQueue = [radioItem];
+        currentIndex = 0;
+        queueSource = QueueSource(
+          id: radioItem.extras?['radioId']?.toString() ?? radioItem.id,
+          text: radioItem.artist ?? radioItem.title,
+          source: 'radio',
+        );
+        queueMutated = true;
+        targetItem = radioItem;
+      } else {
+        currentIndex = 0;
+        final existing = currentQueue.first;
+        final changed =
+            existing.title != radioItem.title ||
+            existing.artist != radioItem.artist ||
+            existing.album != radioItem.album ||
+            existing.artUri != radioItem.artUri ||
+            existing.displayTitle != radioItem.displayTitle ||
+            existing.displaySubtitle != radioItem.displaySubtitle ||
+            existing.duration != radioItem.duration ||
+            existing.extras?['qualityFormat'] !=
+                radioItem.extras?['qualityFormat'] ||
+            existing.extras?['qualityBitrate'] !=
+                radioItem.extras?['qualityBitrate'];
+        if (changed) {
+          final merged = existing.copyWith(
+            title: radioItem.title,
+            artist: radioItem.artist,
+            album: radioItem.album,
+            artUri: radioItem.artUri,
+            duration: radioItem.duration,
+            displayTitle: radioItem.displayTitle,
+            displaySubtitle: radioItem.displaySubtitle,
+            displayDescription: radioItem.displayDescription,
+            extras: {
+              ...?existing.extras,
+              ...?radioItem.extras,
+              'isRadio': true,
+            },
+          );
+          currentQueue[0] = merged;
+          queueMutated = true;
+          targetItem = merged;
+        } else {
+          targetItem = existing;
+        }
+      }
+    } else if (currentQueue.isNotEmpty &&
         queueIndex >= 0 &&
         queueIndex < currentQueue.length) {
       currentIndex = queueIndex;
       var qItem = currentQueue[queueIndex];
       if (currentItem == null || currentItem.id == qItem.id) {
         if (currentItem != null) {
-          final isRadioStation =
-              qItem.extras?['isRadio'] == true || qItem.id.startsWith('radio:');
           final remoteFormat = currentItem.extras?['qualityFormat'];
           final remoteBitrate = currentItem.extras?['qualityBitrate'];
           final remoteDuration = currentItem.duration;
@@ -1604,16 +1688,7 @@ class AudioPlayerHandler {
           final qualityUpdated =
               remoteFormat != qItem.extras?['qualityFormat'] ||
               remoteBitrate != qItem.extras?['qualityBitrate'];
-          final radioMetadataUpdated =
-              isRadioStation &&
-              (currentItem.title != qItem.title ||
-                  currentItem.artist != qItem.artist ||
-                  currentItem.album != qItem.album ||
-                  currentItem.artUri != qItem.artUri ||
-                  currentItem.displayTitle != qItem.displayTitle ||
-                  currentItem.displaySubtitle != qItem.displaySubtitle ||
-                  currentItem.duration != qItem.duration);
-          if (durationUpdated || qualityUpdated || radioMetadataUpdated) {
+          if (durationUpdated || qualityUpdated) {
             final mergedExtras = <String, dynamic>{
               ...?qItem.extras,
               ...?currentItem.extras,
@@ -1624,23 +1699,12 @@ class AudioPlayerHandler {
             if (remoteBitrate != null) {
               mergedExtras['qualityBitrate'] = remoteBitrate;
             }
-            qItem = isRadioStation
-                ? qItem.copyWith(
-                    title: currentItem.title,
-                    artist: currentItem.artist,
-                    album: currentItem.album,
-                    artUri: currentItem.artUri,
-                    duration: remoteDuration,
-                    displayTitle: currentItem.displayTitle,
-                    displaySubtitle: currentItem.displaySubtitle,
-                    displayDescription: currentItem.displayDescription,
-                    extras: {...mergedExtras, 'isRadio': true},
-                  )
-                : qItem.copyWith(
-                    duration: durationUpdated ? remoteDuration : qItem.duration,
-                    extras: mergedExtras,
-                  );
+            qItem = qItem.copyWith(
+              duration: durationUpdated ? remoteDuration : qItem.duration,
+              extras: mergedExtras,
+            );
             currentQueue[queueIndex] = qItem;
+            queueMutated = true;
           }
         }
         targetItem = qItem;
@@ -1649,6 +1713,10 @@ class AudioPlayerHandler {
       }
     } else if (currentItem != null) {
       targetItem = currentItem;
+    }
+
+    if (queueMutated) {
+      queue.add(List.unmodifiable(currentQueue));
     }
 
     if (targetItem != null) {
@@ -5077,10 +5145,34 @@ class AudioPlayerHandler {
     Duration position = Duration.zero,
   }) async {
     _stopRadioPolling();
-    final mediaItems = tracks
-        .where((track) => !_isExcludedQueueLivestream(track))
-        .map<MediaItem>((track) => track.toMediaItem())
-        .toList();
+    final isRadioQueue =
+        (tracks.length == 1 && tracks.first.id?.startsWith('radio:') == true) ||
+        (trackQueueSource.source == 'radio' &&
+            tracks.isNotEmpty &&
+            tracks.first.id?.startsWith('radio:') == true);
+    final List<MediaItem> mediaItems;
+    if (isRadioQueue) {
+      final radioTrack = tracks.first;
+      final base = radioTrack.toMediaItem();
+      final radioId = radioTrack.id!.substring('radio:'.length);
+      mediaItems = [
+        base.copyWith(
+          displayTitle: base.displayTitle ?? base.title,
+          displaySubtitle: base.displaySubtitle ?? base.artist,
+          extras: {
+            ...?base.extras,
+            'isRadio': true,
+            'radioId': radioId,
+            'radioTitle': trackQueueSource.text ?? base.artist ?? base.title,
+          },
+        ),
+      ];
+    } else {
+      mediaItems = tracks
+          .where((track) => !_isExcludedQueueLivestream(track))
+          .map<MediaItem>((track) => track.toMediaItem())
+          .toList();
+    }
     if (mediaItems.isEmpty) return;
     if (!_queueReadyCompleter.isCompleted) {
       _queueReadyCompleter.complete();
@@ -5122,6 +5214,7 @@ class AudioPlayerHandler {
             selectedLiveTrack.albumArt?.full ??
             selectedLiveTrack.albumArt?.thumb,
         platformId: selectedLiveTrack.platformId,
+        fromConnect: fromConnect,
       );
       return;
     }

@@ -1548,7 +1548,12 @@ class SaturnConnectService extends ChangeNotifier {
         'buffering': buffering,
         'positionMs': queueCleared
             ? 0
-            : (overridePositionMs ?? handler.player.position.inMilliseconds),
+            : (overridePositionMs ??
+                  (handler.isRadio
+                      ? (handler.hasRadioClock
+                            ? handler.syncedPosition.inMilliseconds
+                            : 0)
+                      : handler.player.position.inMilliseconds)),
         'serverTimestampMs': serverNow,
         'pausedAtServerMs': (playing || queueCleared) ? null : serverNow,
         'speed': state.speed,
@@ -1828,7 +1833,7 @@ class SaturnConnectService extends ChangeNotifier {
     final localArt = art == null || art.isEmpty
         ? null
         : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
-    return Track(
+    final base = Track(
       id: id,
       platformId: platformId,
       title: raw['title']?.toString() ?? 'Unknown',
@@ -1851,6 +1856,18 @@ class SaturnConnectService extends ChangeNotifier {
       unavailableReason: raw['unavailableReason']?.toString(),
       skipPlaybackAttempt: raw['skipPlaybackAttempt'] == true,
     ).toMediaItem();
+    if (id.startsWith('radio:')) {
+      return base.copyWith(
+        displayTitle: base.title,
+        displaySubtitle: base.artist,
+        extras: {
+          ...?base.extras,
+          'isRadio': true,
+          'radioId': id.substring('radio:'.length),
+        },
+      );
+    }
+    return base;
   }
 
   void _syncRemotePlaybackToHandler() {

@@ -606,12 +606,15 @@ impl AudioMixer {
     }
 }
 
-/// Perceptual cubic volume curve matching mpv (`gain = v^3` for `v` in `0.0..=1.0`).
-/// At 50% this yields -18 dB (~half perceived loudness), at 10% -60 dB, and at 1% -120 dB.
+/// Perceptual quadratic volume curve (`gain = v^2` for `v` in `0.0..=1.0`).
+/// At 50% this yields -12 dB, at 10% -40 dB, and at 1% -80 dB — much quieter
+/// at low percentages than linear (-40 dB at 1%) without dropping into total
+/// silence like cubic (-120 dB at 1%), especially when loudness normalization
+/// is active.
 #[inline]
 pub fn perceptual_volume_gain(volume: f32) -> f32 {
     let v = volume.clamp(0.0, 1.0);
-    v * v * v
+    v * v
 }
 
 /// Equal-power crossfade gains (`cos(t * pi/2)`, `sin(t * pi/2)`), maintaining
@@ -628,12 +631,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn perceptual_volume_matches_mpv_cubic_curve() {
+    fn perceptual_volume_uses_quadratic_curve() {
         assert_eq!(perceptual_volume_gain(0.0), 0.0);
         assert_eq!(perceptual_volume_gain(1.0), 1.0);
-        assert!((perceptual_volume_gain(0.5) - 0.125).abs() < 1e-6);
-        assert!((perceptual_volume_gain(0.1) - 0.001).abs() < 1e-7);
-        assert!((perceptual_volume_gain(0.01) - 1e-6).abs() < 1e-9);
+        assert!((perceptual_volume_gain(0.5) - 0.25).abs() < 1e-6);
+        assert!((perceptual_volume_gain(0.1) - 0.01).abs() < 1e-6);
+        assert!((perceptual_volume_gain(0.01) - 1e-4).abs() < 1e-7);
         assert_eq!(perceptual_volume_gain(-0.5), 0.0);
         assert_eq!(perceptual_volume_gain(1.5), 1.0);
     }

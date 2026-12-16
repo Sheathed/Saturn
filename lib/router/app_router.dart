@@ -74,12 +74,68 @@ void resetNavigationToHome() {
   appRouter.go(AppRoutes.home);
 }
 
-String _entityRoutePath(String prefix, String id, {String? platformId}) {
-  final encodedId = Uri.encodeComponent(id);
-  final platform = platformId?.trim();
-  if (platform != null && platform.isNotEmpty) {
-    return '/$prefix/$encodedId?platform=${Uri.encodeQueryComponent(platform)}';
+const Map<String, String> _platformRoutePrefixes = {
+  'deezer': 'D',
+  'youtube_music': 'Y',
+  'soundcloud': 'S',
+  'neurokaraoke': 'N',
+  'local': 'L',
+};
+
+const Map<String, String> _prefixToPlatformId = {
+  'D': 'deezer',
+  'Y': 'youtube_music',
+  'S': 'soundcloud',
+  'N': 'neurokaraoke',
+  'L': 'local',
+};
+
+String encodeEntityRouteId(String id, {String? platformId}) {
+  final effectivePlatform =
+      (platformId == null || platformId.isEmpty) && id.startsWith('local_')
+      ? 'local'
+      : platformId?.trim();
+  final prefix = effectivePlatform == null
+      ? null
+      : _platformRoutePrefixes[effectivePlatform];
+  if (prefix == 'L') {
+    final cleanId = id.startsWith('local_') ? id.substring(6) : id;
+    return 'L-$cleanId';
   }
+  if (prefix != null) {
+    return '$prefix-$id';
+  }
+  return id;
+}
+
+({String id, String platformId}) decodeEntityRouteId(
+  String rawParam, {
+  String? queryPlatform,
+  bool isPlaylist = false,
+}) {
+  final decoded = Uri.decodeComponent(rawParam);
+  if (decoded.length > 2 && decoded[1] == '-') {
+    final platform = _prefixToPlatformId[decoded[0]];
+    if (platform != null) {
+      final rawId = decoded.substring(2);
+      final id = platform == 'local' && isPlaylist && !rawId.startsWith('local_')
+          ? 'local_$rawId'
+          : rawId;
+      return (id: id, platformId: platform);
+    }
+  }
+  final fallbackPlatform =
+      queryPlatform ??
+      (isPlaylist && decoded.startsWith('local_')
+          ? 'local'
+          : PlatformManager.instance.activePlatformId);
+  return (id: decoded, platformId: fallbackPlatform);
+}
+
+String _entityRoutePath(String prefix, String id, {String? platformId}) {
+  final encodedId = Uri.encodeComponent(
+    encodeEntityRouteId(id, platformId: platformId),
+  );
   return '/$prefix/$encodedId';
 }
 
@@ -89,13 +145,8 @@ String albumRoutePath(String id, {String? platformId}) =>
 String artistRoutePath(String id, {String? platformId}) =>
     _entityRoutePath('artist', id, platformId: platformId);
 
-String playlistRoutePath(String id, {String? platformId}) {
-  final effectivePlatform =
-      (platformId == null || platformId.isEmpty) && id.startsWith('local_')
-      ? 'local'
-      : platformId;
-  return _entityRoutePath('playlist', id, platformId: effectivePlatform);
-}
+String playlistRoutePath(String id, {String? platformId}) =>
+    _entityRoutePath('playlist', id, platformId: platformId);
 
 String showRoutePath(String id, {String? platformId}) =>
     _entityRoutePath('show', id, platformId: platformId);
@@ -341,11 +392,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              final platformId =
-                  state.uri.queryParameters['platform'] ??
-                  PlatformManager.instance.activePlatformId;
+              final resolved = decodeEntityRouteId(
+                id,
+                queryPlatform: state.uri.queryParameters['platform'],
+              );
               return AlbumDetails(
-                Album(id: Uri.decodeComponent(id), platformId: platformId),
+                Album(id: resolved.id, platformId: resolved.platformId),
               );
             }
             return const ErrorScreen();
@@ -361,11 +413,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              final platformId =
-                  state.uri.queryParameters['platform'] ??
-                  PlatformManager.instance.activePlatformId;
+              final resolved = decodeEntityRouteId(
+                id,
+                queryPlatform: state.uri.queryParameters['platform'],
+              );
               return ArtistDetails(
-                Artist(id: Uri.decodeComponent(id), platformId: platformId),
+                Artist(id: resolved.id, platformId: resolved.platformId),
               );
             }
             return const ErrorScreen();
@@ -381,14 +434,13 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              final decodedId = Uri.decodeComponent(id);
-              final platformId =
-                  state.uri.queryParameters['platform'] ??
-                  (decodedId.startsWith('local_')
-                      ? 'local'
-                      : PlatformManager.instance.activePlatformId);
+              final resolved = decodeEntityRouteId(
+                id,
+                queryPlatform: state.uri.queryParameters['platform'],
+                isPlaylist: true,
+              );
               return PlaylistDetails(
-                Playlist(id: decodedId, platformId: platformId),
+                Playlist(id: resolved.id, platformId: resolved.platformId),
               );
             }
             return const ErrorScreen();
@@ -404,11 +456,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              final platformId =
-                  state.uri.queryParameters['platform'] ??
-                  PlatformManager.instance.activePlatformId;
+              final resolved = decodeEntityRouteId(
+                id,
+                queryPlatform: state.uri.queryParameters['platform'],
+              );
               return ShowScreen(
-                Show(id: Uri.decodeComponent(id), platformId: platformId),
+                Show(id: resolved.id, platformId: resolved.platformId),
               );
             }
             return const ErrorScreen();
@@ -424,11 +477,12 @@ final GoRouter appRouter = GoRouter(
             }
             final id = state.pathParameters['id'];
             if (id != null && id.isNotEmpty) {
-              final platformId =
-                  state.uri.queryParameters['platform'] ??
-                  PlatformManager.instance.activePlatformId;
+              final resolved = decodeEntityRouteId(
+                id,
+                queryPlatform: state.uri.queryParameters['platform'],
+              );
               return TrackDetails(
-                Track(id: Uri.decodeComponent(id), platformId: platformId),
+                Track(id: resolved.id, platformId: resolved.platformId),
               );
             }
             return const ErrorScreen();

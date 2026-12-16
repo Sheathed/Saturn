@@ -791,22 +791,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                           );
                                       break;
                                     case SearchHistoryItemType.ALBUM:
-                                      context.push(
-                                        '/album/${data.id}',
-                                        extra: data,
-                                      );
+                                      pushAlbum(context, data);
                                       break;
                                     case SearchHistoryItemType.ARTIST:
-                                      context.push(
-                                        '/artist/${data.id}',
-                                        extra: data,
-                                      );
+                                      pushArtist(context, data);
                                       break;
                                     case SearchHistoryItemType.PLAYLIST:
-                                      context.push(
-                                        '/playlist/${data.id}',
-                                        extra: data,
-                                      );
+                                      pushPlaylist(context, data);
                                       break;
                                     case SearchHistoryItemType.RADIO:
                                       GetIt.I<AudioPlayerHandler>().playRadio(

@@ -1242,10 +1242,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
                             width: constraints.maxWidth,
                             onTap: () {
                               if (artist.id != null) {
-                                context.push(
-                                  '/artist/${Uri.encodeComponent(artist.id!)}',
-                                  extra: artist,
-                                );
+                                pushArtist(context, artist);
                               }
                             },
                             onHold: () => MenuSheet().defaultArtistMenu(
@@ -1267,10 +1264,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
                         a,
                         onTap: () {
                           if (a.id != null) {
-                            context.push(
-                              '/artist/${Uri.encodeComponent(a.id!)}',
-                              extra: a,
-                            );
+                            pushArtist(context, a);
                           }
                         },
                         onHold: () {

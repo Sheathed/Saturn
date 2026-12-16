@@ -5,7 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/octicons_icons.dart';
 import 'package:get_it/get_it.dart';
-import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:saturn/api/cache.dart';
 import 'package:saturn/ui/menu.dart';
 import 'package:saturn/ui/toast.dart';
@@ -205,7 +205,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
       if (id == null || id.isEmpty) return null;
       return TapGestureRecognizer()
         ..onTap = () =>
-            context.push('/artist/${Uri.encodeComponent(id)}', extra: artist);
+            pushArtist(context, artist);
     }).toList();
   }
 

@@ -38,7 +38,10 @@ Future<void> openScreenByURL(String url) async {
       cache.addToSearchHistory(track);
       if (platform.capabilities.supportsTrackPage && context.mounted) {
         context.push(
-          '/track/${Uri.encodeComponent(track.id ?? response.id)}?platform=${platform.platformId}',
+          trackRoutePath(
+            track.id ?? response.id,
+            platformId: platform.platformId,
+          ),
           extra: track,
         );
       } else {
@@ -53,7 +56,10 @@ Future<void> openScreenByURL(String url) async {
       final album = await platform.getAlbum(response.id);
       if (context.mounted) {
         context.push(
-          '/album/${Uri.encodeComponent(album.id ?? response.id)}',
+          albumRoutePath(
+            album.id ?? response.id,
+            platformId: platform.platformId,
+          ),
           extra: album,
         );
       }
@@ -62,7 +68,10 @@ Future<void> openScreenByURL(String url) async {
       final artist = await platform.getArtist(response.id);
       if (context.mounted) {
         context.push(
-          '/artist/${Uri.encodeComponent(artist.id ?? response.id)}',
+          artistRoutePath(
+            artist.id ?? response.id,
+            platformId: platform.platformId,
+          ),
           extra: artist,
         );
       }
@@ -71,7 +80,10 @@ Future<void> openScreenByURL(String url) async {
       final playlist = await platform.getPlaylist(response.id);
       if (context.mounted) {
         context.push(
-          '/playlist/${Uri.encodeComponent(playlist.id ?? response.id)}',
+          playlistRoutePath(
+            playlist.id ?? response.id,
+            platformId: platform.platformId,
+          ),
           extra: playlist,
         );
       }

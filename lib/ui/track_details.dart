@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
-import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:intl/intl.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
@@ -836,10 +836,7 @@ class _TrackDetailsState extends State<TrackDetails> {
           displayAlbum,
           onTap: () {
             if (displayAlbum.id != null && displayAlbum.id!.isNotEmpty) {
-              context.push(
-                '/album/${Uri.encodeComponent(displayAlbum.id!)}',
-                extra: displayAlbum,
-              );
+              pushAlbum(context, displayAlbum);
             }
           },
         ),

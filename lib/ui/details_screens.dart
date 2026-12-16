@@ -24,6 +24,7 @@ import '../ui/search.dart';
 import 'cached_image.dart';
 import 'mosaic_image.dart';
 import 'menu.dart';
+import 'playlist_add_tracks_screen.dart';
 import 'tiles.dart';
 import 'toast.dart';
 import 'mobile_scrollbar.dart';
@@ -1938,6 +1939,112 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
   late Sorting _sort;
   final ScrollController _scrollController = ScrollController();
 
+  bool _isPlatformFavoritesPlaylist(MusicPlatform platform) {
+    final favId = platform.favoritesPlaylistId;
+    final pid = playlist.id;
+    if (favId == null || favId.isEmpty || pid == null || pid.isEmpty) {
+      return false;
+    }
+    return pid == favId || pid == 'VL$favId';
+  }
+
+  bool get _canEditPlaylist {
+    if (playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false)) {
+      return true;
+    }
+    final platform = PlatformManager.instance.getPlatform(playlist.platformId);
+    if (_isPlatformFavoritesPlaylist(platform)) {
+      return platform.capabilities.supportsLibrarySync;
+    }
+    if (!platform.capabilities.supportsPlaylistEdit) return false;
+    if (playlist.editable != null) {
+      return playlist.editable!;
+    }
+    final currentUserId = platform.currentUserId;
+    return currentUserId != null &&
+        currentUserId.isNotEmpty &&
+        playlist.user?.id == currentUserId;
+  }
+
+  void _openAddTracksScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (context) => PlaylistAddTracksScreen(
+          playlist: playlist,
+          onTrackAdded: (track) {
+            if (!mounted) return;
+            setState(() {
+              playlist.tracks ??= <Track>[];
+              final alreadyPresent = playlist.tracks!.any(
+                (t) => t.id == track.id && t.platformId == track.platformId,
+              );
+              if (!alreadyPresent) {
+                playlist.tracks!.add(track);
+                playlist.trackCount =
+                    (playlist.trackCount ?? (playlist.tracks!.length - 1)) + 1;
+                if (playlist.duration != null) {
+                  playlist.duration =
+                      playlist.duration! + (track.duration ?? Duration.zero);
+                }
+                _cachedSortedTracks = null;
+              }
+            });
+          },
+          onTrackRemoved: (track) {
+            if (!mounted) return;
+            setState(() {
+              final before = playlist.tracks?.length ?? 0;
+              playlist.tracks?.removeWhere(
+                (t) => t.id == track.id && t.platformId == track.platformId,
+              );
+              final removed = before - (playlist.tracks?.length ?? 0);
+              if (removed > 0) {
+                if (playlist.trackCount != null && playlist.trackCount! > 0) {
+                  playlist.trackCount = playlist.trackCount! - removed;
+                }
+                if (playlist.duration != null) {
+                  final next =
+                      playlist.duration! - (track.duration ?? Duration.zero);
+                  playlist.duration = next.isNegative ? Duration.zero : next;
+                }
+                _cachedSortedTracks = null;
+              }
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAddTracksRow(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.55,
+          ),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Icon(
+          Icons.add,
+          size: 26,
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.85),
+        ),
+      ),
+      title: Text(
+        'Add tracks'.i18n,
+        style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500),
+      ),
+      onTap: _openAddTracksScreen,
+    );
+  }
+
   //Get sorted playlist
   List<Track>? _cachedSortedTracks;
   Sorting? _lastAppliedSort;
@@ -2259,7 +2366,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 }
                 p.description ??= playlist.description;
                 p.image ??= playlist.image;
-                p.editable = p.editable == true || playlist.editable == true;
+                p.editable ??= playlist.editable;
                 if (_fullLoaded) {
                   p.tracks = playlist.tracks;
                   p.trackCount = playlist.trackCount;
@@ -2327,10 +2434,19 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         childBuilder: (scrollController, scrollPhysics) => ListView.builder(
           controller: scrollController,
           physics: scrollPhysics,
-          itemCount: 1 + sortedTracks.length + (hasFooter ? 1 : 0),
+          itemCount:
+              (_canEditPlaylist ? 2 : 1) +
+              sortedTracks.length +
+              (hasFooter ? 1 : 0),
           itemBuilder: (context, index) {
-            if (index > 0 && index <= sortedTracks.length) {
-              final trackIndex = index - 1;
+            final showAddTracks = _canEditPlaylist;
+            final leadingItems = showAddTracks ? 2 : 1;
+            if (showAddTracks && index == 1) {
+              return _buildAddTracksRow(context);
+            }
+            if (index >= leadingItems &&
+                index < leadingItems + sortedTracks.length) {
+              final trackIndex = index - leadingItems;
               Track t = sortedTracks[trackIndex];
               return TrackTile(
                 t,
@@ -2382,7 +2498,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 },
               );
             }
-            if (index > sortedTracks.length) {
+            if (index >= leadingItems + sortedTracks.length) {
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

@@ -1026,6 +1026,11 @@ class YouTubeMusicPlatform extends MusicPlatform {
   }
 
   @override
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) => _api.getPlaylistSuggestions(playlistId);
+
+  @override
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
     await _api.removeFromPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);

@@ -1564,6 +1564,36 @@ class YouTubeMusicApi {
     _checkEditResponse(response);
   }
 
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) async {
+    final normalizedId = _playlistId(playlistId);
+    if (normalizedId.isEmpty) return const [];
+    final data = await ytmusicapi.playlists.getPlaylistSuggestions(normalizedId);
+    final tracks = _tracksFromParsedItems(data['tracks']);
+    if (tracks.isEmpty) return const [];
+    String? refreshToken = data['refreshToken'] as String?;
+    return [
+      PlaylistSuggestionSource(
+        id: 'ytm-suggestions',
+        title: 'Suggested tracks',
+        tracks: tracks,
+        onRefresh: () async {
+          final next = await ytmusicapi.playlists.getPlaylistSuggestions(
+            normalizedId,
+            continuationToken: refreshToken,
+          );
+          final nextToken = next['refreshToken'] as String?;
+          if (nextToken != null && nextToken.isNotEmpty) {
+            refreshToken = nextToken;
+          }
+          final refreshedTracks = _tracksFromParsedItems(next['tracks']);
+          return refreshedTracks.isNotEmpty ? refreshedTracks : tracks;
+        },
+      ),
+    ];
+  }
+
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
     _requireAuthentication();
     final browseId = 'VL${_playlistId(playlistId)}';

@@ -834,5 +834,14 @@ const language_en_US = {
     'Failed to switch Deezer profile': 'Failed to switch Deezer profile',
     'Admin': 'Admin',
     'Kids': 'Kids',
+    'Add tracks': 'Add tracks',
+    'Recently played': 'Recently played',
+    'Favourite tracks': 'Favourite tracks',
+    'Refresh suggestions': 'Refresh suggestions',
+    'Artists, tracks, albums...': 'Artists, tracks, albums...',
+    'No tracks found': 'No tracks found',
+    'Search above to find tracks to add.':
+        'Search above to find tracks to add.',
+    'tracks': 'tracks',
   },
 };

@@ -427,6 +427,184 @@ class DeezerAPI {
     }
   }
 
+  static const String _playlistAssistantQuery = r'''
+query PlaylistAssistantRecommendedTracks($playlistId: String!) {
+  playlist(playlistId: $playlistId) {
+    id
+    playlistAssistant {
+      sources {
+        id
+        title
+        tracks {
+          id
+          title
+          duration
+          isExplicit
+          album {
+            id
+            displayTitle
+            cover {
+              id
+              small: urls(pictureRequest: {width: 264, height: 264})
+              large: urls(pictureRequest: {width: 500, height: 500})
+            }
+          }
+          contributors {
+            edges {
+              node {
+                ... on Artist {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+''';
+
+  static Track? _parsePipeAssistantTrack(Map<dynamic, dynamic> json) {
+    final id = json['id']?.toString().trim() ?? '';
+    if (id.isEmpty) return null;
+    final title = (json['title']?.toString() ?? '').trim();
+    final durationSecs = int.tryParse(json['duration']?.toString() ?? '') ?? 0;
+
+    ImageDetails? art;
+    Album? album;
+    final albumJson = json['album'];
+    if (albumJson is Map) {
+      final coverJson = albumJson['cover'];
+      if (coverJson is Map) {
+        final coverId = coverJson['id']?.toString();
+        final largeUrls = coverJson['large'];
+        final smallUrls = coverJson['small'];
+        final largeUrl = largeUrls is List && largeUrls.isNotEmpty
+            ? largeUrls.first?.toString()
+            : null;
+        final thumbUrl = smallUrls is List && smallUrls.isNotEmpty
+            ? smallUrls.first?.toString()
+            : largeUrl;
+        if ((largeUrl != null && largeUrl.isNotEmpty) ||
+            (coverId != null && coverId.isNotEmpty)) {
+          art = ImageDetails(
+            type: 'cover',
+            imageHash: coverId,
+            fullUrl: largeUrl,
+            thumbUrl: thumbUrl,
+          );
+        }
+      }
+      album = Album(
+        id: albumJson['id']?.toString(),
+        title: albumJson['displayTitle']?.toString(),
+        art: art,
+        platformId: 'deezer',
+      );
+    }
+
+    final artists = <Artist>[];
+    final contributors = json['contributors'];
+    final edges = contributors is Map ? contributors['edges'] : null;
+    if (edges is List) {
+      for (final edge in edges) {
+        if (edge is! Map) continue;
+        final node = edge['node'];
+        if (node is! Map) continue;
+        final artistId = node['id']?.toString();
+        final artistName = node['name']?.toString();
+        if (artistName != null && artistName.isNotEmpty) {
+          artists.add(
+            Artist(id: artistId, name: artistName, platformId: 'deezer'),
+          );
+        }
+      }
+    }
+
+    return Track(
+      id: id,
+      title: title,
+      album: album,
+      artists: artists,
+      duration: Duration(seconds: durationSecs),
+      albumArt: art,
+      explicit: json['isExplicit'] == true,
+      platformId: 'deezer',
+    );
+  }
+
+  /// Fetches Deezer Playlist Assistant suggested track sources for [playlistId].
+  Future<List<PlaylistSuggestionSource>> getPlaylistAssistantSources(
+    String playlistId,
+  ) async {
+    final normalizedId = playlistId.trim();
+    if (normalizedId.isEmpty || arl == null || arl!.isEmpty) return const [];
+    try {
+      final response = await callPipeApi(
+        params: {
+          'operationName': 'PlaylistAssistantRecommendedTracks',
+          'variables': {'playlistId': normalizedId},
+          'query': _playlistAssistantQuery,
+        },
+      );
+      if (response['errors'] is List && (response['errors'] as List).isNotEmpty) {
+        Logger.root.warning(
+          'Deezer PlaylistAssistantRecommendedTracks returned errors: '
+          '${response['errors']}',
+        );
+      }
+      final data = response['data'];
+      final playlist = data is Map ? data['playlist'] : null;
+      final assistant = playlist is Map ? playlist['playlistAssistant'] : null;
+      final rawSources = assistant is Map ? assistant['sources'] : null;
+      if (rawSources is! List) return const [];
+
+      final sources = <PlaylistSuggestionSource>[];
+      for (final rawSource in rawSources) {
+        if (rawSource is! Map) continue;
+        final id = rawSource['id']?.toString() ?? '';
+        final title = (rawSource['title']?.toString() ?? '').trim();
+        final rawTracks = rawSource['tracks'];
+        if (id.isEmpty || title.isEmpty || rawTracks is! List) continue;
+        final tracks = <Track>[];
+        for (final rawTrack in rawTracks) {
+          if (rawTrack is! Map) continue;
+          final track = _parsePipeAssistantTrack(rawTrack);
+          if (track != null) tracks.add(track);
+        }
+        if (tracks.isEmpty) continue;
+        sources.add(
+          PlaylistSuggestionSource(
+            id: id,
+            title: title,
+            tracks: tracks,
+            onRefresh: id.startsWith('suggested')
+                ? () async {
+                    final refreshed = await getPlaylistAssistantSources(
+                      normalizedId,
+                    );
+                    for (final s in refreshed) {
+                      if (s.id == id) return s.tracks;
+                    }
+                    return tracks;
+                  }
+                : null,
+          ),
+        );
+      }
+      return sources;
+    } catch (e, st) {
+      Logger.root.warning(
+        'Failed to load Deezer playlist assistant suggestions',
+        e,
+        st,
+      );
+      return const [];
+    }
+  }
+
   //URL/Link parser
   Future<DeezerLinkResponse?> parseLink(String url) async {
     Uri uri = Uri.parse(url);
@@ -861,7 +1039,8 @@ query TrackFull($trackId: String!) {
                 ),
           library: node['isFavorite'] as bool?,
           editable:
-              node['isPrivate'] == true || node['isCollaborative'] == true,
+              (owner != null && owner['id']?.toString() == userId) ||
+              node['isCollaborative'] == true,
           platformId: 'deezer',
         );
         playlists.add(playlist);
@@ -981,13 +1160,19 @@ query TrackFull($trackId: String!) {
         'start': 0,
       },
     );
+    final rawData = data['results']['DATA'];
     final p = Playlist.fromPrivateJson(
-      data['results']['DATA'],
+      rawData,
       songsJson: data['results']['SONGS'],
     );
-    if (p.user?.id == userId) {
-      p.editable = true;
-    }
+    final isCollaborative = rawData is Map && rawData['STATUS'] == 2;
+    final isFavorites =
+        favoritesPlaylistId != null &&
+        favoritesPlaylistId!.isNotEmpty &&
+        p.id == favoritesPlaylistId;
+    p.editable =
+        !isFavorites &&
+        ((p.user?.id != null && p.user?.id == userId) || isCollaborative);
     return p;
   }
 
@@ -1078,7 +1263,14 @@ query TrackFull($trackId: String!) {
 
     return rawPlaylists.whereType<Map>().map<Playlist>((json) {
       final p = Playlist.fromPrivateJson(json, library: true);
-      p.editable = true;
+      final isCollaborative = json['STATUS'] == 2;
+      final isFavorites =
+          favoritesPlaylistId != null &&
+          favoritesPlaylistId!.isNotEmpty &&
+          p.id == favoritesPlaylistId;
+      p.editable =
+          !isFavorites &&
+          ((p.user?.id != null && p.user?.id == userId) || isCollaborative);
       return p;
     }).toList();
   }

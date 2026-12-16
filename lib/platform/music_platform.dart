@@ -22,6 +22,22 @@ class PlatformLinkResponse {
 
 enum PlatformLinkType { track, album, artist, playlist }
 
+/// A named collection of suggested tracks for adding to a playlist (e.g.
+/// "Suggested tracks", "Favourite tracks", "Top tracks", or another playlist).
+class PlaylistSuggestionSource {
+  final String id;
+  final String title;
+  final List<Track> tracks;
+  final Future<List<Track>> Function()? onRefresh;
+
+  const PlaylistSuggestionSource({
+    required this.id,
+    required this.title,
+    required this.tracks,
+    this.onRefresh,
+  });
+}
+
 /// A page from the tracks library. Unlike playlist pages, this carries the
 /// provider's authoritative total when one is available.
 class TrackPageResponse {
@@ -592,6 +608,14 @@ abstract class MusicPlatform {
   Future<void> deletePlaylist(String id);
   Future<void> addToPlaylist(String trackId, String playlistId);
   Future<void> removeFromPlaylist(String trackId, String playlistId);
+
+  /// Returns platform-native suggested track sources for adding tracks to
+  /// [playlistId] (e.g. Deezer's Playlist Assistant or YouTube Music's
+  /// playlist suggestions). Platforms without a native endpoint return empty
+  /// and the UI falls back to listening history, favorites, and user playlists.
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) async => const [];
 
   // ---------------------------------------------------------------------------
   // Discovery

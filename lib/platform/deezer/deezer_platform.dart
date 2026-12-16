@@ -1006,6 +1006,11 @@ class DeezerPlatform extends MusicPlatform {
   }
 
   @override
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) => _api.getPlaylistAssistantSources(playlistId);
+
+  @override
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
     await _api.removeFromPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);

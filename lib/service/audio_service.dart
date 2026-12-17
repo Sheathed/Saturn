@@ -1127,13 +1127,19 @@ class AudioPlayerHandler {
       final audibleTime = _radioAudibleTime;
       final measuredOffset =
           _measuredRadioOffsets[currentState.stationId] ?? Duration.zero;
+      final adjustment =
+          PlatformRegistry.instance
+              .get(currentState.platformId)
+              ?.radioPositionAdjustment(currentState.stationId) ??
+          Duration.zero;
       if (info.startedAt != null && audibleTime != null) {
         delay = info.startedAt!
             .toUtc()
             .add(measuredOffset)
+            .subtract(adjustment)
             .difference(audibleTime);
       } else {
-        delay = _liveBufferedLatency() + measuredOffset;
+        delay = _liveBufferedLatency() + measuredOffset - adjustment;
       }
       if (delay > const Duration(seconds: 15)) {
         delay = const Duration(seconds: 15);

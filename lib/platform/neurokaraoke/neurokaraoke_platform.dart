@@ -625,6 +625,10 @@ class NeuroKaraokePlatform extends MusicPlatform {
   bool get supportsRadioTiming => true;
 
   @override
+  Duration radioPositionAdjustment(String stationId) =>
+      const Duration(milliseconds: -1750);
+
+  @override
   Future<String?> getRadioStreamUrl(String id) => radio.fetchStreamUrl();
 
   @override

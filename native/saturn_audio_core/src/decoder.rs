@@ -221,6 +221,28 @@ impl DecodedDeck {
         Some(dur.saturating_sub(pos))
     }
 
+    /// True if this deck reads from an HTTP/HTTPS network stream.
+    pub fn is_network_stream(&self) -> bool {
+        self.spec.uri.starts_with("http://") || self.spec.uri.starts_with("https://")
+    }
+
+    /// True for HTTP/HTTPS streams with unknown duration (Icecast, AzuraCast,
+    /// live HLS radio).
+    pub fn is_live_stream(&self) -> bool {
+        self.is_network_stream() && self.duration_ms.load(Ordering::Relaxed) == 0
+    }
+
+    /// Milliseconds of decoded PCM currently sitting ahead of the playhead.
+    pub fn buffered_ahead_ms(&self) -> u64 {
+        let (lock, _) = &*self.buffer;
+        if let Ok(guard) = lock.try_lock() {
+            let sr = guard.pcm_sample_rate.max(8000) as u64;
+            let frames = (guard.samples.len() / 2) as u64;
+            return (frames * 1000) / sr;
+        }
+        0
+    }
+
     /// Pop one stereo frame `(l, r)` for the audio mixer. Returns `None` if buffering or EOF.
     pub fn pop_stereo_frame(&self) -> Option<(f32, f32)> {
         let (lock, cvar) = &*self.buffer;
@@ -522,11 +544,12 @@ fn decode_loop(
             }
             Err(e) => {
                 // Only treat trailing errors as normal EOF if we are actually near
-                // the end of the track (or duration is unknown). Mid-track errors
-                // should surface so Dart can re-resolve a fresh URL.
+                // the end of a finite track. On livestreams (is_http && dur_ms == 0),
+                // surface the error so the player can reconnect instead of stopping
+                // as "Completed".
                 let dur_ms = duration_ms_out.load(Ordering::Relaxed);
                 let buf_ms = buffered_ms_out.load(Ordering::Relaxed);
-                let near_end = dur_ms == 0 || buf_ms + 3000 >= dur_ms;
+                let near_end = (!is_http && dur_ms == 0) || (dur_ms > 0 && buf_ms + 3000 >= dur_ms);
                 if has_decoded_any && near_end {
                     eof_out.store(true, Ordering::Release);
                     if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
@@ -671,10 +694,11 @@ fn decode_hls_playlist(
     bit_perfect_atomic: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     let agent = build_http_agent_for(&spec.uri);
-    let playlist_text = fetch_text(&agent, &spec.uri, &spec.headers)?;
-    let (segments, init_segment, total_dur_ms) =
+    let mut playlist_text = fetch_text(&agent, &spec.uri, &spec.headers)?;
+    let is_live_hls = !playlist_text.contains("#EXT-X-ENDLIST");
+    let (mut segments, init_segment, total_dur_ms) =
         parse_m3u8_segments(&agent, &spec.uri, &playlist_text, &spec.headers)?;
-    if total_dur_ms > 0 {
+    if !is_live_hls && total_dur_ms > 0 {
         duration_ms_out.store(total_dur_ms, Ordering::Relaxed);
     }
 
@@ -686,116 +710,168 @@ fn decode_hls_playlist(
 
     let mut resampler = LinearStereoResampler::new();
     let mut mp3_decoder: Option<Box<dyn Decoder>> = None;
-    let seek_ms = spec.initial_position_ms;
+    let seek_ms = if is_live_hls { 0 } else { spec.initial_position_ms };
     let target_segment = segments.iter().position(|s|
         s.start_ms.saturating_add(s.duration_ms) > seek_ms
     ).unwrap_or(segments.len().saturating_sub(1));
     // Decode the previous segment for MP3 reservoir warmup, but do not emit it.
     let start_segment = if seek_ms > 0 { target_segment.saturating_sub(1) } else { 0 };
-    for segment in segments.into_iter().skip(start_segment) {
-        let seg_url = segment.url;
-        if cancel.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let seg_bytes = match fetch_bytes(&agent, &seg_url, &spec.headers) {
-            Ok(b) => b,
-            Err(_) => continue,
-        };
-        let combined = if let Some(ref init) = init_bytes {
-            let mut v = Vec::with_capacity(init.len() + seg_bytes.len());
-            v.extend_from_slice(init);
-            v.extend_from_slice(&seg_bytes);
-            v
+    let mut seen_urls: VecDeque<String> = VecDeque::with_capacity(64);
+    let mut first_pass = true;
+
+    loop {
+        let iter_segments: Vec<HlsSegment> = if first_pass {
+            first_pass = false;
+            segments.drain(start_segment..).collect()
         } else {
-            seg_bytes
+            segments.drain(..).collect()
         };
 
-        let cursor = Cursor::new(combined);
-        let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = guess_ext_from_uri(&seg_url) {
-            hint.with_extension(&ext);
-        }
-        let probed = match symphonia::default::get_probe().format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        ) {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        let mut format = probed.format;
-        let Some(track) = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        else {
-            continue;
-        };
-        let track_id = track.id;
-        // MP3 frames can reference the previous segment's bit reservoir.
-        // Recreating the decoder at each HLS boundary loses those frames.
-        let Ok(mut decoder) = hls_segment_decoder(&track.codec_params, &mut mp3_decoder)
-        else {
-            continue;
-        };
-        let keep_mp3_state = track.codec_params.codec == CODEC_TYPE_MP3;
+        let mut decoded_any_in_pass = false;
+        for segment in iter_segments {
+            let seg_url = segment.url;
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if is_live_hls {
+                if seen_urls.iter().any(|u| u == &seg_url) {
+                    continue;
+                }
+                if seen_urls.len() >= 64 {
+                    seen_urls.pop_front();
+                }
+                seen_urls.push_back(seg_url.clone());
+            }
+            let seg_bytes = match fetch_bytes(&agent, &seg_url, &spec.headers) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let combined = if let Some(ref init) = init_bytes {
+                let mut v = Vec::with_capacity(init.len() + seg_bytes.len());
+                v.extend_from_slice(init);
+                v.extend_from_slice(&seg_bytes);
+                v
+            } else {
+                seg_bytes
+            };
 
-        let mut sample_buf: Option<SampleBuffer<f32>> = None;
-        let mut segment_output_frames = 0_u64;
-        while !cancel.load(Ordering::Acquire) {
-            let packet = match format.next_packet() {
+            let cursor = Cursor::new(combined);
+            let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
+            let mut hint = Hint::new();
+            if let Some(ext) = guess_ext_from_uri(&seg_url) {
+                hint.with_extension(&ext);
+            }
+            let probed = match symphonia::default::get_probe().format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            ) {
                 Ok(p) => p,
-                Err(_) => break,
+                Err(_) => continue,
             };
-            if packet.track_id() != track_id {
-                continue;
-            }
-            let Ok(decoded) = decoder.decode(&packet) else {
+            let mut format = probed.format;
+            let Some(track) = format
+                .tracks()
+                .iter()
+                .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            else {
                 continue;
             };
-            let pkt_sr = decoded.spec().rate;
-            let channels = decoded.spec().channels.count().max(1);
-            sample_rate_out.store(pkt_sr, Ordering::Relaxed);
+            let track_id = track.id;
+            // MP3 frames can reference the previous segment's bit reservoir.
+            // Recreating the decoder at each HLS boundary loses those frames.
+            let Ok(mut decoder) = hls_segment_decoder(&track.codec_params, &mut mp3_decoder)
+            else {
+                continue;
+            };
+            let keep_mp3_state = track.codec_params.codec == CODEC_TYPE_MP3;
 
-            let buf = sample_buf.get_or_insert_with(|| {
-                SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
-            });
-            if buf.capacity() < decoded.frames() * channels {
-                *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
-            }
-            buf.copy_interleaved_ref(decoded);
-            let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
-            let stereo_out = resampler.process(buf.samples(), channels, pkt_sr, out_sr);
-            let output_frames = (stereo_out.len() / 2) as u64;
-            let seek_frames = seek_ms.saturating_sub(segment.start_ms) * out_sr as u64 / 1000;
-            let trim_frames = seek_frames.saturating_sub(segment_output_frames).min(output_frames);
-            segment_output_frames += output_frames;
-            let samples = &stereo_out[(trim_frames * 2) as usize..];
-            if samples.is_empty() { continue; }
+            let mut sample_buf: Option<SampleBuffer<f32>> = None;
+            let mut segment_output_frames = 0_u64;
+            while !cancel.load(Ordering::Acquire) {
+                let packet = match format.next_packet() {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
+                if packet.track_id() != track_id {
+                    continue;
+                }
+                let Ok(decoded) = decoder.decode(&packet) else {
+                    continue;
+                };
+                decoded_any_in_pass = true;
+                let pkt_sr = decoded.spec().rate;
+                let channels = decoded.spec().channels.count().max(1);
+                sample_rate_out.store(pkt_sr, Ordering::Relaxed);
 
-            let (lock, cvar) = &**buffer;
-            let mut guard = lock.lock().unwrap();
-            while guard.samples.len() >= MAX_BUFFER_FRAMES * 2 && !cancel.load(Ordering::Acquire) {
-                let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
-                guard = g;
+                let buf = sample_buf.get_or_insert_with(|| {
+                    SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
+                });
+                if buf.capacity() < decoded.frames() * channels {
+                    *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+                }
+                buf.copy_interleaved_ref(decoded);
+                let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
+                let stereo_out = resampler.process(buf.samples(), channels, pkt_sr, out_sr);
+                let output_frames = (stereo_out.len() / 2) as u64;
+                let seek_frames = seek_ms.saturating_sub(segment.start_ms) * out_sr as u64 / 1000;
+                let trim_frames = seek_frames.saturating_sub(segment_output_frames).min(output_frames);
+                segment_output_frames += output_frames;
+                let samples = &stereo_out[(trim_frames * 2) as usize..];
+                if samples.is_empty() { continue; }
+
+                let (lock, cvar) = &**buffer;
+                let mut guard = lock.lock().unwrap();
+                while guard.samples.len() >= MAX_BUFFER_FRAMES * 2 && !cancel.load(Ordering::Acquire) {
+                    let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
+                    guard = g;
+                }
+                guard.pcm_sample_rate = out_sr;
+                if !ready_out.load(Ordering::Acquire) {
+                    guard.front_frame = seek_ms * out_sr as u64 / 1000;
+                    guard.decoded_frames = guard.front_frame;
+                }
+                guard.samples.extend(samples.iter().copied());
+                guard.decoded_frames += (samples.len() / 2) as u64;
+                buffered_ms_out.store(
+                    (guard.decoded_frames * 1000) / out_sr.max(8000) as u64,
+                    Ordering::Relaxed,
+                );
+                ready_out.store(true, Ordering::Release);
             }
-            guard.pcm_sample_rate = out_sr;
-            if !ready_out.load(Ordering::Acquire) {
-                guard.front_frame = seek_ms * out_sr as u64 / 1000;
-                guard.decoded_frames = guard.front_frame;
+            if keep_mp3_state {
+                mp3_decoder = Some(decoder);
             }
-            guard.samples.extend(samples.iter().copied());
-            guard.decoded_frames += (samples.len() / 2) as u64;
-            buffered_ms_out.store(
-                (guard.decoded_frames * 1000) / out_sr.max(8000) as u64,
-                Ordering::Relaxed,
-            );
-            ready_out.store(true, Ordering::Release);
         }
-        if keep_mp3_state {
-            mp3_decoder = Some(decoder);
+
+        if !is_live_hls || cancel.load(Ordering::Acquire) {
+            break;
+        }
+        // Live HLS: wait briefly before polling the media playlist for new segments.
+        let poll_ms = if decoded_any_in_pass { 1000 } else { 1500 };
+        for _ in 0..(poll_ms / 100) {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        match fetch_text(&agent, &spec.uri, &spec.headers) {
+            Ok(refreshed) => {
+                playlist_text = refreshed;
+                if let Ok((next_segs, _, _)) =
+                    parse_m3u8_segments(&agent, &spec.uri, &playlist_text, &spec.headers)
+                {
+                    segments = next_segs;
+                }
+                if playlist_text.contains("#EXT-X-ENDLIST") {
+                    break;
+                }
+            }
+            Err(_) => {
+                // Transient poll failure on a live HLS stream; retry on next tick.
+                continue;
+            }
         }
     }
 
@@ -1994,6 +2070,7 @@ impl Read for HttpMediaSource {
                     .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
             }
         }
+        let is_live_continuous = self.total_len.is_none() && !self.range_supported;
         for attempt in 0..2 {
             let read_res = self.reader.as_mut().unwrap().read(buf);
             match read_res {
@@ -2002,12 +2079,16 @@ impl Read for HttpMediaSource {
                         .total_len
                         .map(|len| self.pos < len)
                         .unwrap_or(false);
-                    if premature_eof && attempt == 0 {
-                        // Idle TCP connection closed by remote CDN before EOF:
-                        // transparently reconnect with HTTP Range at `self.pos`.
+                    if (premature_eof || is_live_continuous) && attempt == 0 {
+                        // Idle TCP connection closed by remote CDN/Icecast before EOF:
+                        // reconnect at 0 for continuous livestreams or at `self.pos` for Range.
                         self.reader = None;
-                        self.connect_at(self.pos)
+                        let reconnect_offset = if is_live_continuous { 0 } else { self.pos };
+                        self.connect_at(reconnect_offset)
                             .map_err(|e| io::Error::new(io::ErrorKind::ConnectionAborted, e))?;
+                        if is_live_continuous {
+                            self.stream_pos = self.pos;
+                        }
                         continue;
                     }
                     if premature_eof {
@@ -2031,14 +2112,18 @@ impl Read for HttpMediaSource {
                 }
                 Err(e) if attempt == 0 => {
                     // Socket reset / broken pipe / timeout after idle pause:
-                    // transparently reconnect with HTTP Range at `self.pos`.
+                    // reconnect cleanly (offset 0 for continuous livestreams, `self.pos` for Range).
                     self.reader = None;
-                    self.connect_at(self.pos).map_err(|conn_err| {
+                    let reconnect_offset = if is_live_continuous { 0 } else { self.pos };
+                    self.connect_at(reconnect_offset).map_err(|conn_err| {
                         io::Error::new(
                             io::ErrorKind::ConnectionAborted,
                             format!("{e} (reconnect failed: {conn_err})"),
                         )
                     })?;
+                    if is_live_continuous {
+                        self.stream_pos = self.pos;
+                    }
                 }
                 Err(e) => {
                     return Err(io::Error::new(io::ErrorKind::ConnectionAborted, e));

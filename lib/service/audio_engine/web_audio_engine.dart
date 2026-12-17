@@ -118,9 +118,6 @@ class WebAudioEngine implements SaturnAudioEngine {
       _osControlController.stream;
 
   @override
-  Stream<IcyMetadataEvent> get icyMetadataStream => const Stream.empty();
-
-  @override
   Future<void> initialize({required String appTitle, String? appId}) async {
     if (_initialized) return;
     _initialized = true;

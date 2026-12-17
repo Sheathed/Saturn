@@ -124,7 +124,6 @@ class AudioPlayerHandler {
       BehaviorSubject<MediaItem?>.seeded(null);
   final BehaviorSubject<String> queueTitle = BehaviorSubject<String>.seeded('');
   StreamSubscription<OsMediaControlEvent>? _osControlSub;
-  StreamSubscription<IcyMetadataEvent>? _icyMetadataSub;
 
   AudioPlayerHandler() {
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
@@ -369,14 +368,6 @@ class AudioPlayerHandler {
   Duration _radioPlayoutBase = Duration.zero;
   final Stopwatch _radioPlayoutClock = Stopwatch();
   bool _radioReanchorAfterBuffering = false;
-  Timer? _radioMetadataDelayTimer;
-  String? _pendingRadioTrackId;
-  MediaItem? _pendingRadioStation;
-  RadioNowPlaying? _pendingRadioInfo;
-  DateTime? _unmatchedIcyTransitionAudibleTime;
-  DateTime? _unmatchedIcyTransitionAt;
-  DateTime? _lastRadioTrackCommittedAt;
-  final Map<String, Duration> _measuredRadioOffsets = {};
 
   static bool isRadioItem(MediaItem? item) =>
       item?.extras?['isRadio'] == true ||
@@ -393,20 +384,10 @@ class AudioPlayerHandler {
     return streamZero.add(_radioPlayoutBase + _radioPlayoutClock.elapsed);
   }
 
-  Duration _liveBufferedLatency() {
-    final queuedAudio = _player.bufferedPosition - _player.position;
-    if (queuedAudio > Duration.zero &&
-        queuedAudio <= const Duration(seconds: 30)) {
-      return queuedAudio;
-    }
-    return Duration.zero;
-  }
-
   void _reanchorRadioClockToLive() {
     if (_radioStreamPositionZero == null) return;
-    final latency = _liveBufferedLatency();
     _radioStreamPositionZero = DateTime.now().toUtc().subtract(
-      _radioPlayoutBase + _radioPlayoutClock.elapsed + latency,
+      _radioPlayoutBase + _radioPlayoutClock.elapsed,
     );
     final state = radioState;
     if (state != null) _radioStateSubject.add(state);
@@ -457,11 +438,7 @@ class AudioPlayerHandler {
                   .get(station.platformId)
                   ?.radioPositionAdjustment(station.stationId) ??
               Duration.zero;
-    final measuredOffset = station == null
-        ? Duration.zero
-        : (_measuredRadioOffsets[station.stationId] ?? Duration.zero);
-    final elapsed =
-        playoutTime.difference(start.toUtc()) - measuredOffset + adjustment;
+    final elapsed = playoutTime.difference(start.toUtc()) + adjustment;
     if (elapsed.isNegative) return Duration.zero;
     final length = mediaItem.value?.duration;
     if (length != null && length > Duration.zero && elapsed > length) {
@@ -478,9 +455,14 @@ class AudioPlayerHandler {
     }
     if (_radioStreamPositionZero != null) return false;
     final position = _player.position;
-    final initialDelay = _liveBufferedLatency();
-    // Anchor position zero using the exact decoded PCM latency reported by the
-    // engine so the radio song clock matches what is currently audible.
+    final queuedAudio = _player.bufferedPosition - position;
+    final initialDelay =
+        queuedAudio > Duration.zero &&
+            queuedAudio <= const Duration(seconds: 30)
+        ? queuedAudio
+        : Duration.zero;
+    // Some live decoders report no meaningful buffered position. In that case
+    // start at the live point rather than leave the song clock uninitialized.
     _radioStreamPositionZero = DateTime.now().toUtc().subtract(
       position + initialDelay,
     );
@@ -516,90 +498,6 @@ class AudioPlayerHandler {
       ..reset();
     _radioPlayoutBase = Duration.zero;
     _radioReanchorAfterBuffering = false;
-    _unmatchedIcyTransitionAudibleTime = null;
-    _unmatchedIcyTransitionAt = null;
-    _lastRadioTrackCommittedAt = null;
-  }
-
-  void _recordMeasuredRadioOffset(
-    String stationId,
-    DateTime audibleTime,
-    DateTime startedAt,
-  ) {
-    final rawOffset = audibleTime.difference(startedAt.toUtc());
-    // Guard against bogus station timestamps or extreme clock jumps.
-    if (rawOffset < const Duration(seconds: -15) ||
-        rawOffset > const Duration(seconds: 25)) {
-      Logger.root.info(
-        'Radio ICY ignoring out-of-range offset for $stationId: '
-        '${rawOffset.inMilliseconds} ms',
-      );
-      return;
-    }
-    final previous = _measuredRadioOffsets[stationId];
-    _measuredRadioOffsets[stationId] = rawOffset;
-    Logger.root.info(
-      'Radio ICY calibrated station offset for $stationId: '
-      '${rawOffset.inMilliseconds} ms'
-      '${previous != null ? ' (was ${previous.inMilliseconds} ms)' : ''}',
-    );
-  }
-
-  void _onIcyMetadata(IcyMetadataEvent event) {
-    if (!isRadio) return;
-    final currentState = radioState;
-    if (currentState == null) return;
-    if (!event.isTransition) return;
-
-    final now = DateTime.now().toUtc();
-    final audibleTime =
-        _radioAudibleTime ?? now.subtract(_liveBufferedLatency());
-
-    final pendingStation = _pendingRadioStation;
-    final pendingInfo = _pendingRadioInfo;
-    if (pendingStation != null &&
-        pendingInfo != null &&
-        pendingStation.id == _radioStationItem?.id) {
-      _cancelPendingRadioMetadata();
-      if (pendingInfo.startedAt != null) {
-        _recordMeasuredRadioOffset(
-          currentState.stationId,
-          audibleTime,
-          pendingInfo.startedAt!,
-        );
-      }
-      _commitRadioNowPlaying(pendingStation, pendingInfo);
-      return;
-    }
-
-    // If the fallback metadata timer already fired slightly early before the
-    // audible ICY transition arrived (common on the first song change before
-    // any offset has been measured), calibrate against the committed song's
-    // start time right now so the clock snaps to exact audible 0:00.
-    final committedStart = _radioSongStart;
-    final committedAt = _lastRadioTrackCommittedAt;
-    if (committedStart != null &&
-        committedAt != null &&
-        now.difference(committedAt) < const Duration(seconds: 25)) {
-      _lastRadioTrackCommittedAt = null;
-      _recordMeasuredRadioOffset(
-        currentState.stationId,
-        audibleTime,
-        committedStart,
-      );
-      _radioStateSubject.add(currentState);
-      unawaited(_broadcastState(_player.playerEvent));
-      return;
-    }
-
-    // If the ICY audio transition arrived slightly before the station's API/WS
-    // pushed the new track, remember this exact audible timestamp so
-    // _applyRadioNowPlaying can calibrate against it as soon as it arrives.
-    Logger.root.info(
-      'Radio ICY transition "${event.title}" awaiting API metadata',
-    );
-    _unmatchedIcyTransitionAudibleTime = audibleTime;
-    _unmatchedIcyTransitionAt = now;
   }
 
   static bool _isExcludedQueueLivestream(Track track) =>
@@ -1069,14 +967,6 @@ class AudioPlayerHandler {
     }
   }
 
-  void _cancelPendingRadioMetadata() {
-    _radioMetadataDelayTimer?.cancel();
-    _radioMetadataDelayTimer = null;
-    _pendingRadioTrackId = null;
-    _pendingRadioStation = null;
-    _pendingRadioInfo = null;
-  }
-
   void _applyRadioNowPlaying(MediaItem station, RadioNowPlaying info) {
     if (_radioStationItem?.id != station.id) return;
     final currentState = radioState;
@@ -1084,7 +974,6 @@ class AudioPlayerHandler {
 
     final track = info.track;
     if (track == null) {
-      _cancelPendingRadioMetadata();
       _radioSongStart = null;
       if (currentState.nowPlaying != null) {
         _radioStateSubject.add(currentState.copyWith(clearNowPlaying: true));
@@ -1095,91 +984,20 @@ class AudioPlayerHandler {
 
     final previousTrackId = currentState.nowPlaying?.id;
     final isNewTrack = previousTrackId != track.id;
-
-    // Delay song-change metadata updates so title/artwork/lyrics switch when
-    // the new song actually reaches the listener's ears through the live audio
-    // buffer, instead of jumping early while the previous song is still playing.
-    if (isNewTrack &&
-        previousTrackId != null &&
-        _player.playing &&
-        _player.processingState == AudioProcessingState.ready) {
-      final unmatchedAudible = _unmatchedIcyTransitionAudibleTime;
-      final unmatchedAt = _unmatchedIcyTransitionAt;
-      if (unmatchedAudible != null &&
-          unmatchedAt != null &&
-          DateTime.now().toUtc().difference(unmatchedAt) <
-              const Duration(seconds: 15)) {
-        _unmatchedIcyTransitionAudibleTime = null;
-        _unmatchedIcyTransitionAt = null;
-        if (info.startedAt != null) {
-          _recordMeasuredRadioOffset(
-            currentState.stationId,
-            unmatchedAudible,
-            info.startedAt!,
-          );
-        }
-        _cancelPendingRadioMetadata();
-        _commitRadioNowPlaying(station, info);
-        return;
-      }
-
-      Duration delay = Duration.zero;
-      final audibleTime = _radioAudibleTime;
-      final measuredOffset =
-          _measuredRadioOffsets[currentState.stationId] ?? Duration.zero;
-      final adjustment =
-          PlatformRegistry.instance
-              .get(currentState.platformId)
-              ?.radioPositionAdjustment(currentState.stationId) ??
-          Duration.zero;
-      if (info.startedAt != null && audibleTime != null) {
-        delay = info.startedAt!
-            .toUtc()
-            .add(measuredOffset)
-            .subtract(adjustment)
-            .difference(audibleTime);
-      } else {
-        delay = _liveBufferedLatency() + measuredOffset - adjustment;
-      }
-      if (delay > const Duration(seconds: 15)) {
-        delay = const Duration(seconds: 15);
-      }
-      if (delay > const Duration(milliseconds: 150)) {
-        _radioMetadataDelayTimer?.cancel();
-        _pendingRadioTrackId = track.id;
-        _pendingRadioStation = station;
-        _pendingRadioInfo = info;
-        _radioMetadataDelayTimer = Timer(delay, () {
-          _radioMetadataDelayTimer = null;
-          _pendingRadioTrackId = null;
-          _pendingRadioStation = null;
-          _pendingRadioInfo = null;
-          _commitRadioNowPlaying(station, info);
-        });
-        return;
-      }
-    }
-
-    if (!isNewTrack && _pendingRadioTrackId != null) {
-      // Current track metadata refreshed while a next track is queued to
-      // appear; keep the pending transition timer intact.
-    } else {
-      _cancelPendingRadioMetadata();
-    }
-    _commitRadioNowPlaying(station, info);
-  }
-
-  void _commitRadioNowPlaying(MediaItem station, RadioNowPlaying info) {
-    if (_radioStationItem?.id != station.id) return;
-    final currentState = radioState;
-    if (currentState == null) return;
-    final track = info.track;
-    if (track == null) return;
-
-    final previousTrackId = currentState.nowPlaying?.id;
-    final isNewTrack = previousTrackId != track.id;
     final previousStart = _radioSongStart;
     if (info.startedAt != null) {
+      final start = info.startedAt!.toUtc();
+      final audibleTime = _radioAudibleTime;
+      if (currentState.nowPlaying?.id != track.id &&
+          _player.playing &&
+          _player.processingState == AudioProcessingState.ready &&
+          audibleTime != null &&
+          audibleTime.isBefore(start) &&
+          !start.isAfter(DateTime.now().toUtc())) {
+        // A confirmed new song has passed the playout clock. Move to live
+        // instead of leaving its progress pinned at zero.
+        _reanchorRadioClockToLive();
+      }
       if (previousStart != null &&
           currentState.nowPlaying?.id == track.id &&
           previousStart != info.startedAt) {
@@ -1236,16 +1054,12 @@ class AudioPlayerHandler {
       currentQueue[currentIndex] = updatedStation;
     }
     setMetadata(updatedStation);
-    if (isNewTrack) {
-      _lastRadioTrackCommittedAt = DateTime.now().toUtc();
-      unawaited(_addToHistory(updatedStation));
-    }
+    if (isNewTrack) unawaited(_addToHistory(updatedStation));
     // Playback state carries the position shown by notifications and MPRIS.
     unawaited(_broadcastState(_player.playerEvent));
   }
 
   void _stopRadioPolling() {
-    _cancelPendingRadioMetadata();
     _resetRadioStreamClock();
     _radioSubscription?.cancel();
     _radioSubscription = null;
@@ -1359,11 +1173,6 @@ class AudioPlayerHandler {
       PlatformManager.instance.removeListener(_onPlatformChangedForAndroidAuto);
       PlatformManager.instance.addListener(_onPlatformChangedForAndroidAuto);
     }
-
-    // Subscribe to in-band Icecast ICY metadata transitions so live radio song
-    // transitions & dynamic station-to-audio clock offsets lock to audible PCM.
-    _icyMetadataSub?.cancel();
-    _icyMetadataSub = _player.engine.icyMetadataStream.listen(_onIcyMetadata);
 
     // Subscribe to unified OS media control events (souvlaki on Desktop, Media3 on Android)
     _osControlSub?.cancel();
@@ -2216,8 +2025,6 @@ class AudioPlayerHandler {
     if (isRadioActive) {
       _resetRadioStreamClock();
       _radioSubscription?.cancel();
-      _cancelPendingRadioMetadata();
-      _resetRadioStreamClock();
       _radioSubscription = null;
       _radioFallbackTimer?.cancel();
       _radioFallbackTimer = null;
@@ -3379,7 +3186,9 @@ class AudioPlayerHandler {
         try {
           url = await platform.getRadioStreamUrl(stationId);
         } catch (e) {
-          Logger.root.warning('Failed to resolve radio stream URL for $stationId: $e');
+          Logger.root.warning(
+            'Failed to resolve radio stream URL for $stationId: $e',
+          );
         }
       }
       if (url == null || url.isEmpty) {
@@ -5027,8 +4836,6 @@ class AudioPlayerHandler {
     await _connectivitySub.cancel();
     await _osControlSub?.cancel();
     _osControlSub = null;
-    await _icyMetadataSub?.cancel();
-    _icyMetadataSub = null;
     await _playerVolumeSub?.cancel();
     _playerVolumeSaveTimer?.cancel();
     if (_playerVolumeSavePending) await settings.save();

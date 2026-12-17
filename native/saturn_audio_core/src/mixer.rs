@@ -76,10 +76,6 @@ pub struct AudioMixer {
 
     /// 5ms linear de-click fade-in gain (`0.0..=1.0`) reset on play/seek/track start.
     fade_gain: f32,
-    /// When true, hold silence until Deck A has built up enough jitter buffer
-    /// (`rebuffer_target_ms`, or `1500ms` for livestreams) before resuming cleanly.
-    rebuffering: bool,
-    rebuffer_target_ms: u64,
 
     pub track_completed_seq: u64,
     pub next_transition_seq: u64,
@@ -114,8 +110,6 @@ impl AudioMixer {
             callback_seq: Arc::new(AtomicU64::new(0)),
             sink_needs_reopen: Arc::new(AtomicBool::new(false)),
             fade_gain: 0.0,
-            rebuffering: false,
-            rebuffer_target_ms: 300,
             track_completed_seq: 0,
             next_transition_seq: 0,
             error_seq: 0,
@@ -145,8 +139,6 @@ impl AudioMixer {
         self.normalizer.reset_for_new_track();
         self.eq.reset();
         self.fade_gain = 0.0;
-        self.rebuffering = true;
-        self.rebuffer_target_ms = 300;
         self.playing = auto_play;
         self.processing_state = ProcessingState::Loading;
         self.last_error = None;
@@ -203,8 +195,6 @@ impl AudioMixer {
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.fade_gain = 0.0;
-        self.rebuffering = true;
-        self.rebuffer_target_ms = 300;
         if let Some(ref a) = self.deck_a {
             a.request_seek(position_ms);
             self.processing_state = ProcessingState::Buffering;
@@ -215,26 +205,6 @@ impl AudioMixer {
         self.deck_a
             .as_ref()
             .map(|a| a.sample_rate.load(Ordering::Relaxed))
-    }
-
-    pub fn active_icy_seqs(&self) -> (u64, u64, u64) {
-        self.deck_a
-            .as_ref()
-            .map(|a| {
-                (
-                    a.icy_title_seq.load(Ordering::Acquire),
-                    a.icy_transition_seq.load(Ordering::Acquire),
-                    a.icy_transition_pos_ms.load(Ordering::Relaxed),
-                )
-            })
-            .unwrap_or((0, 0, 0))
-    }
-
-    pub fn active_icy_state(&self) -> (Option<String>, u64, u64, u64) {
-        self.deck_a
-            .as_ref()
-            .map(|a| a.icy_state())
-            .unwrap_or((None, 0, 0, 0))
     }
 
     pub fn set_active_track_loudness(&mut self, loudness_db: Option<f32>) {
@@ -324,30 +294,6 @@ impl AudioMixer {
                     out.fill(0.0);
                     return;
                 }
-            }
-        }
-
-        // Pre-roll / rebuffer hysteresis gate: hold silence until Deck A has
-        // accumulated a safe jitter buffer (2500ms initial / 3000ms underrun
-        // for livestreams, 300ms initial / 1000ms underrun for on-demand HTTP
-        // tracks; 0ms for local files or once EOF is reached).
-        if self.rebuffering {
-            if let Some(ref a) = self.deck_a {
-                let eof = a.eof.load(Ordering::Acquire);
-                let target_ms = if eof || !a.is_network_stream() {
-                    0
-                } else if a.is_live_stream() {
-                    self.rebuffer_target_ms.max(2500)
-                } else {
-                    self.rebuffer_target_ms
-                };
-                if target_ms > 0 && a.buffered_ahead_ms() < target_ms {
-                    self.processing_state = ProcessingState::Buffering;
-                    self.fade_gain = 0.0;
-                    out.fill(0.0);
-                    return;
-                }
-                self.rebuffering = false;
             }
         }
 
@@ -489,33 +435,8 @@ impl AudioMixer {
                                 break;
                             }
                         } else {
-                            // Underrun on an active stream: fade out the last few
-                            // rendered frames to avoid a click, then enter rebuffer
-                            // hysteresis so we don't micro-stutter on 24ms chunks.
-                            let fade_frames = f.min(64);
-                            if fade_frames > 1 {
-                                let start_f = f - fade_frames;
-                                for i in 0..fade_frames {
-                                    let scale = 1.0 - (i as f32 / fade_frames as f32);
-                                    out[(start_f + i) * 2] *= scale;
-                                    out[(start_f + i) * 2 + 1] *= scale;
-                                }
-                            }
-                            self.rebuffering = true;
-                            self.rebuffer_target_ms = if self
-                                .deck_a
-                                .as_ref()
-                                .map(|a| a.is_live_stream())
-                                .unwrap_or(false)
-                            {
-                                3000
-                            } else {
-                                1000
-                            };
-                            self.fade_gain = 0.0;
                             self.processing_state = ProcessingState::Buffering;
-                            out[f * 2..].fill(0.0);
-                            break;
+                            (0.0, 0.0)
                         }
                     }
                 };

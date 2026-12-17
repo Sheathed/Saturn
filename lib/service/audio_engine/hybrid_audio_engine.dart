@@ -27,8 +27,6 @@ class HybridAudioEngine implements SaturnAudioEngine {
   final _errorController = StreamController<String>.broadcast();
   final _osControlController =
       StreamController<OsMediaControlEvent>.broadcast();
-  final _icyMetadataController =
-      StreamController<IcyMetadataEvent>.broadcast();
 
   @override
   bool get playing =>
@@ -79,10 +77,6 @@ class HybridAudioEngine implements SaturnAudioEngine {
       _osControlController.stream;
 
   @override
-  Stream<IcyMetadataEvent> get icyMetadataStream =>
-      _icyMetadataController.stream;
-
-  @override
   Future<void> initialize({required String appTitle, String? appId}) async {
     await _rust.initialize(appTitle: appTitle, appId: appId);
     if (Platform.isAndroid) {
@@ -122,13 +116,6 @@ class HybridAudioEngine implements SaturnAudioEngine {
     _subs.add(
       _rust.osControlEvents.listen((ev) {
         if (!_osControlController.isClosed) _osControlController.add(ev);
-      }),
-    );
-    _subs.add(
-      _rust.icyMetadataStream.listen((ev) {
-        if (!_usingDrm && !_icyMetadataController.isClosed) {
-          _icyMetadataController.add(ev);
-        }
       }),
     );
 
@@ -424,6 +411,5 @@ class HybridAudioEngine implements SaturnAudioEngine {
     await _nextTransitionController.close();
     await _errorController.close();
     await _osControlController.close();
-    await _icyMetadataController.close();
   }
 }

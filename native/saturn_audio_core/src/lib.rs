@@ -144,8 +144,6 @@ pub struct SaturnEngineHandle {
     sink_exclusive_active: Arc<AtomicBool>,
     os_controls: Option<OsMediaControls>,
     last_error_cache: Mutex<Option<CString>>,
-    last_icy_title_cache: Mutex<Option<CString>>,
-    last_icy_title_seq: AtomicU64,
     last_rate_switch_attempt: u32,
     idle_since: Option<std::time::Instant>,
     last_callback_seq: u64,
@@ -270,8 +268,6 @@ pub extern "C" fn saturn_engine_create() -> *mut SaturnEngineHandle {
         sink_exclusive_active,
         os_controls: None,
         last_error_cache: Mutex::new(None),
-        last_icy_title_cache: Mutex::new(None),
-        last_icy_title_seq: AtomicU64::new(0),
         last_rate_switch_attempt: 0,
         idle_since: None,
         last_callback_seq: 0,
@@ -459,7 +455,6 @@ pub unsafe extern "C" fn saturn_engine_set_track(
     } else {
         return 0;
     };
-    engine.last_icy_title_seq.store(0, Ordering::Relaxed);
     drop(old_deck);
     if auto_play != 0 {
         let _ = engine.sink_tx.send(SinkCmd::EnsurePlaying {
@@ -905,48 +900,6 @@ pub unsafe extern "C" fn saturn_engine_get_last_error(
     };
     let guard = engine.last_error_cache.lock().unwrap();
     guard.as_ref().map(|c| c.as_ptr()).unwrap_or(ptr::null())
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn saturn_engine_get_icy_state(
-    handle: *mut SaturnEngineHandle,
-    out_title_seq: *mut u64,
-    out_transition_seq: *mut u64,
-    out_transition_pos_ms: *mut u64,
-) -> *const c_char {
-    let Some(engine) = handle.as_ref() else {
-        return ptr::null();
-    };
-    let Ok(guard) = engine.mixer.try_lock() else {
-        return ptr::null();
-    };
-    let (title_seq, transition_seq, transition_pos_ms) = guard.active_icy_seqs();
-    if !out_title_seq.is_null() {
-        *out_title_seq = title_seq;
-    }
-    if !out_transition_seq.is_null() {
-        *out_transition_seq = transition_seq;
-    }
-    if !out_transition_pos_ms.is_null() {
-        *out_transition_pos_ms = transition_pos_ms;
-    }
-    // Fast path: avoid locking/cloning/allocating when the ICY title hasn't changed.
-    let prev_seq = engine.last_icy_title_seq.load(Ordering::Relaxed);
-    if title_seq == 0 || title_seq == prev_seq {
-        return ptr::null();
-    }
-    let (title, _, _, _) = guard.active_icy_state();
-    drop(guard);
-    engine.last_icy_title_seq.store(title_seq, Ordering::Relaxed);
-    let mut cache = engine.last_icy_title_cache.lock().unwrap();
-    if let Some(t) = title {
-        if let Ok(cs) = CString::new(t) {
-            *cache = Some(cs);
-        }
-    } else {
-        *cache = None;
-    }
-    cache.as_ref().map(|c| c.as_ptr()).unwrap_or(ptr::null())
 }
 
 #[no_mangle]

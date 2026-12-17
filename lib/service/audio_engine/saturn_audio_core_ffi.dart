@@ -117,12 +117,6 @@ class SaturnAudioCoreFfi {
   // State & visualizer
   late final int Function(Pointer<Void>, Pointer<SaturnEngineStateC>) getState;
   late final Pointer<Utf8> Function(Pointer<Void>) getLastError;
-  Pointer<Utf8> Function(
-    Pointer<Void>,
-    Pointer<Uint64>,
-    Pointer<Uint64>,
-    Pointer<Uint64>,
-  )? getIcyState;
   late final int Function(Pointer<Void>, Pointer<Float>, int)
       getVisualizerBands;
 
@@ -349,23 +343,6 @@ class SaturnAudioCoreFfi {
           Pointer<Utf8> Function(Pointer<Void>),
           Pointer<Utf8> Function(Pointer<Void>)
         >('saturn_engine_get_last_error');
-    if (_lib.providesSymbol('saturn_engine_get_icy_state')) {
-      getIcyState = _lib
-          .lookupFunction<
-            Pointer<Utf8> Function(
-              Pointer<Void>,
-              Pointer<Uint64>,
-              Pointer<Uint64>,
-              Pointer<Uint64>,
-            ),
-            Pointer<Utf8> Function(
-              Pointer<Void>,
-              Pointer<Uint64>,
-              Pointer<Uint64>,
-              Pointer<Uint64>,
-            )
-          >('saturn_engine_get_icy_state');
-    }
     if (_lib.providesSymbol('saturn_engine_set_visualizer_active')) {
       setVisualizerActive = _lib.lookupFunction<
           Void Function(Pointer<Void>, Uint8),

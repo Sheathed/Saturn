@@ -49,8 +49,6 @@ class _FakeAudioEngine implements SaturnAudioEngine {
   Stream<String> get errorStream => _errCtrl.stream;
   @override
   Stream<OsMediaControlEvent> get osControlEvents => _osCtrl.stream;
-  @override
-  Stream<IcyMetadataEvent> get icyMetadataStream => const Stream.empty();
 
   @override
   Future<void> initialize({required String appTitle, String? appId}) async {}

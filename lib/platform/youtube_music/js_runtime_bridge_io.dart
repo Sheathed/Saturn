@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:webview_all/webview_all.dart';
+import 'package:youtube_explode_dart/js_challenge.dart';
 
 import '../../service/audio_engine/saturn_audio_core_ffi.dart';
 import '../../settings.dart';
@@ -46,31 +48,119 @@ void _jsWorkerEntry(SendPort mainPort) {
   mainPort.send(commandPort.sendPort);
   SaturnAudioCoreFfi? ffi;
 
+  SaturnAudioCoreFfi requireFfi() {
+    ffi ??= SaturnAudioCoreFfi.tryLoad();
+    if (ffi == null) {
+      throw StateError('saturn_audio_core native library is unavailable');
+    }
+    return ffi!;
+  }
+
   commandPort.listen((message) {
     if (message == null) {
       commandPort.close();
       return;
     }
-    final (int handleAddress, String code, SendPort replyPort) =
-        message as (int, String, SendPort);
+    final (String op, Object? payload, SendPort replyPort) =
+        message as (String, Object?, SendPort);
     try {
-      ffi ??= SaturnAudioCoreFfi.tryLoad();
-      if (ffi == null) {
-        replyPort.send((false, 'saturn_audio_core native library is unavailable'));
-        return;
+      switch (op) {
+        case 'eval':
+          final (int handleAddress, String code) = payload as (int, String);
+          final result = requireFfi().evalJs(
+            Pointer<Void>.fromAddress(handleAddress),
+            code,
+          );
+          replyPort.send((true, result));
+        case 'evalWrapped':
+          final (int handleAddress, String jsCode) = payload as (int, String);
+          final encoded = jsonEncode(jsCode);
+          final wrapped =
+              '(function(source) { return (function(jsc) { return eval(source); })(globalThis.saturnSolveYouTube); })($encoded);';
+          final result = requireFfi().evalJs(
+            Pointer<Void>.fromAddress(handleAddress),
+            wrapped,
+          );
+          replyPort.send((true, result));
+        case 'initModules':
+          final (int handleAddress, String modules) = payload as (int, String);
+          final encodedModules = jsonEncode(modules);
+          final initCode = '''
+(function(source) {
+  const NativeFunction = globalThis.Function;
+  const realGlobal = globalThis;
+  const globals = new Proxy(Object.create(null), {
+    get(target, key) {
+      if (key in target) return target[key];
+      const value = realGlobal[key];
+      return typeof value === 'function' &&
+          !Object.prototype.hasOwnProperty.call(value, 'prototype')
+        ? value.bind(realGlobal) : value;
+    },
+    set(target, key, value) { target[key] = value; return true; }
+  });
+  globals.document = Object.create(null);
+  globals.navigator = Object.create(null);
+  globals.location = new URL('https://www.youtube.com/watch?v=yt-dlp-wins');
+  globals.XMLHttpRequest = {prototype: {}};
+  globals.window = globals.self = globals.globalThis = globals;
+  function PlayerFunction(...parts) {
+    const compiled = NativeFunction(
+      'globalThis', 'window', 'self', 'document', 'navigator', 'location',
+      'XMLHttpRequest', 'Function', ...parts);
+    return function(...args) {
+      return compiled.call(globals, globals, globals, globals,
+        globals.document, globals.navigator, globals.location,
+        globals.XMLHttpRequest, PlayerFunction, ...args);
+    };
+  }
+  globals.Function = PlayerFunction;
+  globalThis.saturnSolveYouTube = NativeFunction(
+    'Function', source + '\\nreturn jsc;')(PlayerFunction);
+  return typeof globalThis.saturnSolveYouTube === 'function' ? 'true' : 'false';
+})($encodedModules);
+''';
+          final result = requireFfi().evalJs(
+            Pointer<Void>.fromAddress(handleAddress),
+            initCode,
+          );
+          replyPort.send((true, result));
+        case 'buildCall':
+          final (
+            String playerScript,
+            Map<String, List<String>> sendableRequests,
+            bool isPreprocessed,
+          ) = payload as (String, Map<String, List<String>>, bool);
+          final workerRequests = <JSChallengeType, List<String>>{
+            for (final entry in sendableRequests.entries)
+              JSChallengeType.values.byName(entry.key): entry.value,
+          };
+          final built = EJSBuilder.buildJSCall(
+            playerScript,
+            workerRequests,
+            isPreprocessed: isPreprocessed,
+          );
+          replyPort.send((true, built));
+        case 'decodeJson':
+          final raw = payload as String;
+          final decoded = jsonDecode(raw) as Map<String, dynamic>;
+          replyPort.send((true, decoded));
+        case 'decodeUtf8':
+          final bytes = payload as Uint8List;
+          replyPort.send((true, utf8.decode(bytes)));
+        default:
+          replyPort.send((false, 'Unknown JS worker op: $op'));
       }
-      final result = ffi!.evalJs(Pointer<Void>.fromAddress(handleAddress), code);
-      replyPort.send((true, result));
     } catch (e) {
       replyPort.send((false, e.toString()));
     }
   });
 }
 
-/// Single reusable worker isolate for QuickJS-NG FFI calls so each YouTube
-/// Music challenge solve doesn't spawn a new isolate and re-lookup ~40 FFI
-/// symbols from scratch. Shut down automatically when [PlatformJsRuntime]
-/// resets or goes idle.
+/// Single reusable worker isolate for QuickJS-NG FFI calls and heavy JS/JSON
+/// prep so YouTube Music challenge solves never block the UI isolate or spawn
+/// throwaway isolates per track. Shut down automatically when
+/// [PlatformJsRuntime] resets or goes idle.
 class _JsEvalWorker {
   Isolate? _isolate;
   SendPort? _sendPort;
@@ -101,15 +191,15 @@ class _JsEvalWorker {
     }
   }
 
-  Future<String> eval(int handleAddress, String code, Duration timeout) async {
+  Future<T> call<T>(String op, Object? payload, Duration timeout) async {
     final port = await _ensureStarted();
     final replyPort = ReceivePort();
     try {
-      port.send((handleAddress, code, replyPort.sendPort));
-      final (bool ok, String payload) =
-          await replyPort.first.timeout(timeout) as (bool, String);
-      if (!ok) throw StateError(payload);
-      return payload;
+      port.send((op, payload, replyPort.sendPort));
+      final (bool ok, Object? result) =
+          await replyPort.first.timeout(timeout) as (bool, Object?);
+      if (!ok) throw StateError(result?.toString() ?? 'JS worker error');
+      return result as T;
     } on TimeoutException {
       dispose();
       rethrow;
@@ -117,6 +207,9 @@ class _JsEvalWorker {
       replyPort.close();
     }
   }
+
+  Future<String> eval(int handleAddress, String code, Duration timeout) =>
+      call<String>('eval', (handleAddress, code), timeout);
 
   void dispose() {
     _sendPort?.send(null);
@@ -169,6 +262,59 @@ class PlatformJsRuntime {
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
   }
+
+  Future<String> initModules(String modules) {
+    final result = _tail.then((_) async {
+      if (_closed) throw StateError('JavaScript runtime is closed');
+      final handle = _ensureHandle();
+      return _worker.call<String>(
+        'initModules',
+        (handle.address, modules),
+        const Duration(seconds: 22),
+      );
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<String> evalWrapped(String jsCode) {
+    final result = _tail.then((_) async {
+      if (_closed) throw StateError('JavaScript runtime is closed');
+      final handle = _ensureHandle();
+      return _worker.call<String>(
+        'evalWrapped',
+        (handle.address, jsCode),
+        const Duration(seconds: 22),
+      );
+    });
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<String> buildJSCall(
+    String playerScript,
+    Map<JSChallengeType, List<String>> requests, {
+    required bool isPreprocessed,
+  }) {
+    final sendableRequests = <String, List<String>>{
+      for (final entry in requests.entries) entry.key.name: entry.value,
+    };
+    return _worker.call<String>(
+      'buildCall',
+      (playerScript, sendableRequests, isPreprocessed),
+      const Duration(seconds: 20),
+    );
+  }
+
+  Future<Map<String, dynamic>> decodeJsonObject(String raw) =>
+      _worker.call<Map<String, dynamic>>(
+        'decodeJson',
+        raw,
+        const Duration(seconds: 15),
+      );
+
+  Future<String> decodeUtf8(Uint8List bytes) =>
+      _worker.call<String>('decodeUtf8', bytes, const Duration(seconds: 15));
 
   /// Runs a one-shot JIT pass for heavy 3 MB `base.js` AST preprocessing.
   /// Closes any temporary process/WebView immediately after extracting the

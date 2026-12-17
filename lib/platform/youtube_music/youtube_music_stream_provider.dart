@@ -238,6 +238,13 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     }
   }
 
+  YouTubeMusicSignatureSolver? _sharedSolver;
+
+  YouTubeMusicSignatureSolver _getOrCreateSolver() =>
+      _sharedSolver ??= YouTubeMusicSignatureSolver(
+        executeOnRootIsolate: _executeJavaScriptOnRootIsolate,
+      );
+
   Future<YoutubeExplode> _createYoutube({
     required bool authenticated,
     required bool solveChallenges,
@@ -250,11 +257,7 @@ class YouTubeMusicStreamProvider extends StreamProvider {
           authenticated ? _visitorDataGetter : null,
         ),
       ),
-      jsSolver: solveChallenges
-          ? YouTubeMusicSignatureSolver(
-              executeOnRootIsolate: _executeJavaScriptOnRootIsolate,
-            )
-          : null,
+      jsSolver: solveChallenges ? _getOrCreateSolver() : null,
     );
   }
 

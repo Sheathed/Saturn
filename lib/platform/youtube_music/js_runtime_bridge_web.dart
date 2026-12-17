@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
+import 'package:youtube_explode_dart/js_challenge.dart';
 
 import '../../utils/web_backend.dart';
 
@@ -120,6 +122,67 @@ self.onmessage = function(event) {
       },
     );
   }
+
+  Future<String> initModules(String modules) {
+    final encodedModules = jsonEncode(modules);
+    return eval('''
+(function(source) {
+  const NativeFunction = globalThis.Function;
+  const realGlobal = globalThis;
+  const globals = new Proxy(Object.create(null), {
+    get(target, key) {
+      if (key in target) return target[key];
+      const value = realGlobal[key];
+      return typeof value === 'function' &&
+          !Object.prototype.hasOwnProperty.call(value, 'prototype')
+        ? value.bind(realGlobal) : value;
+    },
+    set(target, key, value) { target[key] = value; return true; }
+  });
+  globals.document = Object.create(null);
+  globals.navigator = Object.create(null);
+  globals.location = new URL('https://www.youtube.com/watch?v=yt-dlp-wins');
+  globals.XMLHttpRequest = {prototype: {}};
+  globals.window = globals.self = globals.globalThis = globals;
+  function PlayerFunction(...parts) {
+    const compiled = NativeFunction(
+      'globalThis', 'window', 'self', 'document', 'navigator', 'location',
+      'XMLHttpRequest', 'Function', ...parts);
+    return function(...args) {
+      return compiled.call(globals, globals, globals, globals,
+        globals.document, globals.navigator, globals.location,
+        globals.XMLHttpRequest, PlayerFunction, ...args);
+    };
+  }
+  globals.Function = PlayerFunction;
+  globalThis.saturnSolveYouTube = NativeFunction(
+    'Function', source + '\\nreturn jsc;')(PlayerFunction);
+  return typeof globalThis.saturnSolveYouTube === 'function' ? 'true' : 'false';
+})($encodedModules);
+''');
+  }
+
+  Future<String> evalWrapped(String jsCode) {
+    final encoded = jsonEncode(jsCode);
+    return eval(
+      '(function(source) { return (function(jsc) { return eval(source); })(globalThis.saturnSolveYouTube); })($encoded);',
+    );
+  }
+
+  Future<String> buildJSCall(
+    String playerScript,
+    Map<JSChallengeType, List<String>> requests, {
+    required bool isPreprocessed,
+  }) async => EJSBuilder.buildJSCall(
+    playerScript,
+    requests,
+    isPreprocessed: isPreprocessed,
+  );
+
+  Future<Map<String, dynamic>> decodeJsonObject(String raw) async =>
+      jsonDecode(raw) as Map<String, dynamic>;
+
+  Future<String> decodeUtf8(Uint8List bytes) async => utf8.decode(bytes);
 
   /// On Web, the Worker itself already runs at full browser JIT speed.
   Future<String?> evalHeavyJit(String modules, String jsCode) async => null;

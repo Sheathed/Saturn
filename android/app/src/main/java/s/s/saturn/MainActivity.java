@@ -65,11 +65,12 @@ public class MainActivity extends FlutterActivity {
         // orientation is enforced immediately even with a cached FlutterEngine,
         // while tablets and unfolded foldables rotate freely to landscape.
         boolean isPhone = getResources().getConfiguration().smallestScreenWidthDp < 600;
-        setRequestedOrientation(
-                isPhone
-                        ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        );
+        int desiredOrientation = isPhone
+                ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        if (getRequestedOrientation() != desiredOrientation) {
+            setRequestedOrientation(desiredOrientation);
+        }
         SaturnMediaSessionService.setAppContext(getApplicationContext());
         try {
             Class<?> initCls = Class.forName("com.discord.socialsdk.DiscordSocialSdkInit");
@@ -143,6 +144,13 @@ public class MainActivity extends FlutterActivity {
     protected void onResume() {
         super.onResume();
         ensureMediaSessionServiceStarted(getApplicationContext());
+        FlutterEngine engine = getFlutterEngine();
+        if (engine != null && engine.getDartExecutor().isExecutingDart()) {
+            // Wake up a cached FlutterEngine that was previously detached (e.g.
+            // after swipe-from-recents or headless Media3/Android Auto boot) so
+            // Flutter schedules a fresh frame on the newly attached surface.
+            engine.getLifecycleChannel().appIsResumed();
+        }
     }
 
     private static void ensureMediaSessionServiceStarted(Context appContext) {
@@ -165,9 +173,26 @@ public class MainActivity extends FlutterActivity {
      * boots headlessly in-process without violating Android 10+ Background
      * Activity Launch restrictions.
      */
-    @NonNull
+    @Nullable
     public static FlutterEngine ensureBackgroundFlutterEngine(
             @NonNull Context context,
+            boolean autoResume
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            // FlutterEngine must only be created on the Android main thread.
+            // Media3/Binder callbacks (Android Auto / Media Resumption) can run
+            // on worker threads, so hop onto mainHandler safely.
+            Context appCtx = context.getApplicationContext();
+            mainHandler.post(() -> ensureBackgroundFlutterEngine(appCtx, autoResume));
+            return FlutterEngineCache.getInstance().get(ENGINE_ID);
+        }
+        return getOrCreateCachedEngine(context, /* startDartImmediately */ true, autoResume);
+    }
+
+    @NonNull
+    private static FlutterEngine getOrCreateCachedEngine(
+            @NonNull Context context,
+            boolean startDartImmediately,
             boolean autoResume
     ) {
         Context appContext = context.getApplicationContext();
@@ -187,21 +212,30 @@ public class MainActivity extends FlutterActivity {
             engine = new FlutterEngine(appContext);
             GeneratedPluginRegistrant.registerWith(engine);
             registerSaturnChannels(appContext, engine);
-            engine.getDartExecutor().executeDartEntrypoint(
-                    DartExecutor.DartEntrypoint.createDefault()
-            );
+            if (startDartImmediately) {
+                engine.getDartExecutor().executeDartEntrypoint(
+                        DartExecutor.DartEntrypoint.createDefault()
+                );
+            }
             cache.put(ENGINE_ID, engine);
-        } else if (autoResume) {
-            MethodChannel bridge = sharedAudioBridge;
-            if (bridge != null) {
-                mainHandler.post(() -> {
-                    Map<String, Object> payload = new HashMap<>();
-                    payload.put("action", "play");
-                    payload.put("seekMs", 0L);
-                    bridge.invokeMethod("onMediaControl", payload);
-                });
-            } else {
-                pendingAutoResume = true;
+        } else {
+            if (startDartImmediately && !engine.getDartExecutor().isExecutingDart()) {
+                engine.getDartExecutor().executeDartEntrypoint(
+                        DartExecutor.DartEntrypoint.createDefault()
+                );
+            }
+            if (autoResume) {
+                MethodChannel bridge = sharedAudioBridge;
+                if (bridge != null) {
+                    mainHandler.post(() -> {
+                        Map<String, Object> payload = new HashMap<>();
+                        payload.put("action", "play");
+                        payload.put("seekMs", 0L);
+                        bridge.invokeMethod("onMediaControl", payload);
+                    });
+                } else {
+                    pendingAutoResume = true;
+                }
             }
         }
         return engine;
@@ -210,7 +244,10 @@ public class MainActivity extends FlutterActivity {
     @Nullable
     @Override
     public FlutterEngine provideFlutterEngine(@NonNull Context context) {
-        return ensureBackgroundFlutterEngine(context, false);
+        // When launching MainActivity normally, let FlutterActivity attach the
+        // Activity & FlutterSurfaceView BEFORE executing the Dart entrypoint so
+        // the first frame never races Vulkan/Impeller surface creation.
+        return getOrCreateCachedEngine(context, /* startDartImmediately */ false, false);
     }
 
     @Override

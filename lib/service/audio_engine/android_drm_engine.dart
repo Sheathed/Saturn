@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
@@ -14,6 +14,68 @@ import 'saturn_audio_engine.dart';
 class AndroidMediaBridge {
   static final _log = Logger('AndroidMediaBridge');
   static const _channel = MethodChannel('s.s.saturn/audio_bridge');
+
+  static Future<List<MediaItem>> Function(String parentId)? _onGetChildren;
+  static Future<void> Function(String mediaId)? _onPlayFromMediaId;
+  static Future<List<MediaItem>> Function(String query)? _onSearchMedia;
+
+  static void setBrowseHandlers({
+    required Future<List<MediaItem>> Function(String parentId) onGetChildren,
+    required Future<void> Function(String mediaId) onPlayFromMediaId,
+    Future<List<MediaItem>> Function(String query)? onSearchMedia,
+  }) {
+    _onGetChildren = onGetChildren;
+    _onPlayFromMediaId = onPlayFromMediaId;
+    _onSearchMedia = onSearchMedia;
+    if (Platform.isAndroid) {
+      unawaited(
+        _channel.invokeMethod('setBrowseReady').catchError((Object e) {
+          _log.warning('setBrowseReady warning: $e');
+        }),
+      );
+    }
+  }
+
+  static Future<void> notifyChildrenChanged(String parentMediaId) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('notifyChildrenChanged', {
+        'parentMediaId': parentMediaId,
+      });
+    } catch (e) {
+      _log.fine('notifyChildrenChanged warning: $e');
+    }
+  }
+
+  static List<Map<String, dynamic>> _serializeMediaItems(
+    List<MediaItem> items,
+  ) {
+    return items.map((item) {
+      Map<String, dynamic>? safeExtras;
+      final extras = item.extras;
+      if (extras != null && extras.isNotEmpty) {
+        final filtered = <String, dynamic>{};
+        for (final entry in extras.entries) {
+          final v = entry.value;
+          if (v is int || v is bool || v is String || v is double) {
+            filtered[entry.key] = v;
+          }
+        }
+        if (filtered.isNotEmpty) safeExtras = filtered;
+      }
+      return <String, dynamic>{
+        'id': item.id,
+        'title': item.title,
+        'displayTitle': ?item.displayTitle,
+        'displaySubtitle': ?item.displaySubtitle,
+        'artist': ?item.artist,
+        'album': ?item.album,
+        if (item.artUri != null) 'artUri': item.artUri.toString(),
+        'playable': item.playable ?? true,
+        'extras': ?safeExtras,
+      };
+    }).toList();
+  }
 
   final _osControlController =
       StreamController<OsMediaControlEvent>.broadcast();
@@ -111,6 +173,44 @@ class AndroidMediaBridge {
         final msg = call.arguments?.toString() ?? 'Android DRM playback error';
         _drmErrorController.add(msg);
         return null;
+      case 'getChildren':
+        final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? {};
+        final parentId = args['parentMediaId'] as String? ?? 'root';
+        final handler = _onGetChildren;
+        if (handler == null) return const <Map<String, dynamic>>[];
+        try {
+          final items = await handler(parentId);
+          return _serializeMediaItems(items);
+        } catch (e, st) {
+          _log.warning('Android Auto getChildren($parentId) error', e, st);
+          return const <Map<String, dynamic>>[];
+        }
+      case 'playFromMediaId':
+        final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? {};
+        final mediaId = args['mediaId'] as String? ?? '';
+        final handler = _onPlayFromMediaId;
+        if (handler != null && mediaId.isNotEmpty) {
+          unawaited(
+            handler(mediaId).catchError((Object e, StackTrace st) {
+              _log.warning('Android Auto playFromMediaId($mediaId) error', e, st);
+            }),
+          );
+        }
+        return null;
+      case 'searchMedia':
+        final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? {};
+        final query = (args['query'] as String? ?? '').trim();
+        final handler = _onSearchMedia;
+        if (handler == null || query.isEmpty) {
+          return const <Map<String, dynamic>>[];
+        }
+        try {
+          final items = await handler(query);
+          return _serializeMediaItems(items);
+        } catch (e, st) {
+          _log.warning('Android Auto searchMedia($query) error', e, st);
+          return const <Map<String, dynamic>>[];
+        }
     }
     return null;
   }

@@ -24,6 +24,7 @@ import 'package:scrobblenaut/scrobblenaut.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:saturn/utils/rpc_service.dart';
 
+import 'audio_engine/android_drm_engine.dart';
 import 'audio_engine/saturn_audio_engine.dart';
 import 'audio_engine/saturn_playlist_player.dart';
 import 'saturn_audio_models.dart';
@@ -1158,6 +1159,15 @@ class AudioPlayerHandler {
         ),
       );
     });
+
+    // Wire Android Auto browse / playFromMediaId / search callbacks to Media3
+    if (!kIsWeb && Platform.isAndroid) {
+      AndroidMediaBridge.setBrowseHandlers(
+        onGetChildren: (parentId) => getChildren(parentId),
+        onPlayFromMediaId: (mediaId) => playFromMediaId(mediaId),
+        onSearchMedia: _searchAndroidAutoMedia,
+      );
+    }
 
     // Subscribe to unified OS media control events (souvlaki on Desktop, Media3 on Android)
     _osControlSub?.cancel();
@@ -2540,8 +2550,31 @@ class AudioPlayerHandler {
     );
   }
 
+  Future<List<MediaItem>> _searchAndroidAutoMedia(String query) async {
+    try {
+      final platform = PlatformManager.instance.isInitialized
+          ? PlatformManager.instance.active
+          : PlatformRegistry.instance.allPlatforms.first;
+      final results = await platform.search(query);
+      final tracks = results.tracks ?? const <Track>[];
+      return tracks.take(20).map((t) {
+        final item = t.toMediaItem();
+        return item.copyWith(
+          id: '${AndroidAuto.prefix}track_${t.platformId}_${t.id}',
+          playable: true,
+        );
+      }).toList();
+    } catch (e, st) {
+      Logger.root.warning('Android Auto search failed for "$query"', e, st);
+      return const [];
+    }
+  }
+
   void notifyChildrenChanged([String parentMediaId = 'root']) {
     _childrenSubjects[parentMediaId]?.add(<String, dynamic>{});
+    if (!kIsWeb && Platform.isAndroid) {
+      unawaited(AndroidMediaBridge.notifyChildrenChanged(parentMediaId));
+    }
   }
 
   //----------------------------------------------

@@ -436,6 +436,92 @@ public class MainActivity extends FlutterActivity {
                     result.success(null);
                     break;
                 }
+                case "setBrowseReady": {
+                    SaturnMediaSessionService.setBrowseCallback(new SaturnMediaSessionService.BrowseCallback() {
+                        @Override
+                        public void onGetChildren(
+                                @NonNull String parentId,
+                                @NonNull SaturnMediaSessionService.ChildrenResultCallback callback
+                        ) {
+                            mainHandler.post(() -> {
+                                Map<String, Object> args = new HashMap<>();
+                                args.put("parentMediaId", parentId);
+                                audioBridge.invokeMethod("getChildren", args, new MethodChannel.Result() {
+                                    @Override
+                                    @SuppressWarnings("unchecked")
+                                    public void success(@Nullable Object res) {
+                                        if (res instanceof java.util.List) {
+                                            callback.onResult((java.util.List<Map<String, Object>>) res);
+                                        } else {
+                                            callback.onResult(null);
+                                        }
+                                    }
+
+                                    @Override
+                                    public void error(@NonNull String code, @Nullable String msg, @Nullable Object details) {
+                                        android.util.Log.w("SaturnAudio", "getChildren(" + parentId + ") failed: " + code + " " + msg);
+                                        callback.onResult(null);
+                                    }
+
+                                    @Override
+                                    public void notImplemented() {
+                                        callback.onResult(null);
+                                    }
+                                });
+                            });
+                        }
+
+                        @Override
+                        public void onPlayFromMediaId(@NonNull String mediaId) {
+                            mainHandler.post(() -> {
+                                Map<String, Object> args = new HashMap<>();
+                                args.put("mediaId", mediaId);
+                                audioBridge.invokeMethod("playFromMediaId", args);
+                            });
+                        }
+
+                        @Override
+                        public void onSearch(
+                                @NonNull String query,
+                                @NonNull SaturnMediaSessionService.ChildrenResultCallback callback
+                        ) {
+                            mainHandler.post(() -> {
+                                Map<String, Object> args = new HashMap<>();
+                                args.put("query", query);
+                                audioBridge.invokeMethod("searchMedia", args, new MethodChannel.Result() {
+                                    @Override
+                                    @SuppressWarnings("unchecked")
+                                    public void success(@Nullable Object res) {
+                                        if (res instanceof java.util.List) {
+                                            callback.onResult((java.util.List<Map<String, Object>>) res);
+                                        } else {
+                                            callback.onResult(null);
+                                        }
+                                    }
+
+                                    @Override
+                                    public void error(@NonNull String code, @Nullable String msg, @Nullable Object details) {
+                                        android.util.Log.w("SaturnAudio", "searchMedia(" + query + ") failed: " + code + " " + msg);
+                                        callback.onResult(null);
+                                    }
+
+                                    @Override
+                                    public void notImplemented() {
+                                        callback.onResult(null);
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    result.success(null);
+                    break;
+                }
+                case "notifyChildrenChanged": {
+                    String parentId = call.argument("parentMediaId");
+                    SaturnMediaSessionService.notifyChildrenChanged(parentId);
+                    result.success(null);
+                    break;
+                }
                 case "updateQueueIndex": {
                     ensureMediaSessionServiceStarted(appContext);
                     Number curIdx = call.argument("currentIndex");

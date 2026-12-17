@@ -13,6 +13,7 @@ import android.media.AudioManager;
 import android.media.audiofx.AudioEffect;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -31,10 +32,12 @@ import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
+import androidx.media3.session.SessionResult;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.SettableFuture;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -47,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -62,7 +66,15 @@ import java.util.concurrent.Executors;
 public class SaturnMediaSessionService extends MediaLibraryService {
     public static final String EXTRA_AUTO_RESUME = "saturn_auto_resume";
     private static final String RECENT_ROOT_ID = "saturn_recent_root";
-    private static final String BROWSE_ROOT_ID = "saturn_browse_root";
+    private static final String BROWSE_ROOT_ID = "root";
+    private static final String CONTENT_STYLE_SUPPORTED =
+            "android.media.browse.CONTENT_STYLE_SUPPORTED";
+    private static final String CONTENT_STYLE_BROWSABLE_HINT =
+            "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT";
+    private static final String CONTENT_STYLE_PLAYABLE_HINT =
+            "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT";
+    private static final int CONTENT_STYLE_LIST_ITEM_HINT_VALUE = 1;
+    private static final long BROWSE_COLD_START_TIMEOUT_MS = 12_000L;
 
     private static volatile SaturnMediaSessionService instance;
     private static volatile Context appContext;
@@ -249,10 +261,218 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         void onControl(String action, long value);
     }
 
+    public interface ChildrenResultCallback {
+        void onResult(@Nullable List<Map<String, Object>> items);
+    }
+
+    public interface BrowseCallback {
+        void onGetChildren(@NonNull String parentId, @NonNull ChildrenResultCallback callback);
+        void onPlayFromMediaId(@NonNull String mediaId);
+        void onSearch(@NonNull String query, @NonNull ChildrenResultCallback callback);
+    }
+
     private static volatile ControlCallback controlCallback;
+    private static volatile BrowseCallback browseCallback;
+    private static final List<Runnable> pendingBrowseTasks = new ArrayList<>();
+    private static final ConcurrentHashMap<String, ImmutableList<MediaItem>> searchResultsCache =
+            new ConcurrentHashMap<>();
 
     public static void setControlCallback(@Nullable ControlCallback cb) {
         controlCallback = cb;
+    }
+
+    public static void setBrowseCallback(@Nullable BrowseCallback cb) {
+        List<Runnable> toRun = null;
+        synchronized (pendingBrowseTasks) {
+            browseCallback = cb;
+            if (cb != null && !pendingBrowseTasks.isEmpty()) {
+                toRun = new ArrayList<>(pendingBrowseTasks);
+                pendingBrowseTasks.clear();
+            }
+        }
+        if (toRun != null) {
+            for (Runnable task : toRun) {
+                mainHandler.post(task);
+            }
+        }
+    }
+
+    public static void notifyChildrenChanged(@Nullable String parentId) {
+        SaturnMediaSessionService svc = instance;
+        if (svc == null || svc.mediaSession == null) return;
+        final String target = (parentId == null || parentId.isEmpty()) ? BROWSE_ROOT_ID : parentId;
+        mainHandler.post(() -> {
+            SaturnMediaSessionService s = instance;
+            if (s != null && s.mediaSession != null) {
+                try {
+                    s.mediaSession.notifyChildrenChanged(target, Integer.MAX_VALUE, null);
+                } catch (Throwable t) {
+                    android.util.Log.w("SaturnAudio", "notifyChildrenChanged failed: " + t.getMessage());
+                }
+            }
+        });
+    }
+
+    private static void runWhenBrowseReady(@NonNull Runnable task, @Nullable Runnable onTimeout) {
+        BrowseCallback cb = browseCallback;
+        if (cb != null) {
+            task.run();
+            return;
+        }
+        final boolean[] completed = new boolean[] { false };
+        final Runnable wrapped = () -> {
+            synchronized (completed) {
+                if (completed[0]) return;
+                completed[0] = true;
+            }
+            task.run();
+        };
+        synchronized (pendingBrowseTasks) {
+            if (browseCallback != null) {
+                wrapped.run();
+                return;
+            }
+            pendingBrowseTasks.add(wrapped);
+        }
+        Context ctx = appContext != null ? appContext : instance;
+        if (ctx != null) {
+            try {
+                MainActivity.ensureBackgroundFlutterEngine(ctx, false);
+            } catch (Throwable err) {
+                android.util.Log.w("SaturnAudio", "Android Auto cold engine boot failed: " + err.getMessage());
+            }
+        }
+        if (onTimeout != null) {
+            mainHandler.postDelayed(() -> {
+                synchronized (completed) {
+                    if (completed[0]) return;
+                    completed[0] = true;
+                }
+                synchronized (pendingBrowseTasks) {
+                    pendingBrowseTasks.remove(wrapped);
+                }
+                onTimeout.run();
+            }, BROWSE_COLD_START_TIMEOUT_MS);
+        }
+    }
+
+    private static ImmutableList<MediaItem> convertBrowseItems(
+            @Nullable List<Map<String, Object>> rawItems
+    ) {
+        if (rawItems == null || rawItems.isEmpty()) {
+            return ImmutableList.of();
+        }
+        ImmutableList.Builder<MediaItem> builder = ImmutableList.builder();
+        for (Map<String, Object> m : rawItems) {
+            if (m == null) continue;
+            Object idObj = m.get("id");
+            if (idObj == null) continue;
+            String id = String.valueOf(idObj);
+            if (id.isEmpty()) continue;
+
+            String title = m.get("displayTitle") != null
+                    ? String.valueOf(m.get("displayTitle"))
+                    : (m.get("title") != null ? String.valueOf(m.get("title")) : "");
+            String subtitle = m.get("displaySubtitle") != null
+                    ? String.valueOf(m.get("displaySubtitle"))
+                    : null;
+            String artist = m.get("artist") != null ? String.valueOf(m.get("artist")) : null;
+            String album = m.get("album") != null ? String.valueOf(m.get("album")) : null;
+            String artUri = m.get("artUri") != null ? String.valueOf(m.get("artUri")) : null;
+            boolean playable = !Boolean.FALSE.equals(m.get("playable"));
+            boolean browsable = !playable;
+
+            MediaMetadata.Builder md = new MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setDisplayTitle(title)
+                    .setIsBrowsable(browsable)
+                    .setIsPlayable(playable)
+                    .setMediaType(browsable
+                            ? MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
+                            : MediaMetadata.MEDIA_TYPE_MUSIC);
+
+            if (subtitle != null && !subtitle.isEmpty()) {
+                md.setSubtitle(subtitle);
+            } else if (artist != null && !artist.isEmpty()) {
+                md.setSubtitle(artist);
+            }
+            if (artist != null && !artist.isEmpty()) {
+                md.setArtist(artist);
+            }
+            if (album != null && !album.isEmpty()) {
+                md.setAlbumTitle(album);
+            }
+            if (artUri != null && !artUri.isEmpty()) {
+                try {
+                    md.setArtworkUri(Uri.parse(artUri));
+                } catch (Throwable ignored) {
+                }
+            }
+
+            Object rawExtras = m.get("extras");
+            if (rawExtras instanceof Map) {
+                Bundle extrasBundle = new Bundle();
+                @SuppressWarnings("unchecked")
+                Map<Object, Object> extrasMap = (Map<Object, Object>) rawExtras;
+                for (Map.Entry<Object, Object> entry : extrasMap.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) continue;
+                    String key = String.valueOf(entry.getKey());
+                    Object val = entry.getValue();
+                    if (val instanceof Integer) {
+                        extrasBundle.putInt(key, (Integer) val);
+                    } else if (val instanceof Long) {
+                        extrasBundle.putLong(key, (Long) val);
+                    } else if (val instanceof Number) {
+                        extrasBundle.putInt(key, ((Number) val).intValue());
+                    } else if (val instanceof Boolean) {
+                        extrasBundle.putBoolean(key, (Boolean) val);
+                    } else if (val instanceof String) {
+                        extrasBundle.putString(key, (String) val);
+                    }
+                }
+                if (!extrasBundle.isEmpty()) {
+                    md.setExtras(extrasBundle);
+                }
+            }
+
+            builder.add(new MediaItem.Builder()
+                    .setMediaId(id)
+                    .setMediaMetadata(md.build())
+                    .build());
+        }
+        return builder.build();
+    }
+
+    private static ImmutableList<MediaItem> slicePage(
+            ImmutableList<MediaItem> items,
+            int page,
+            int pageSize
+    ) {
+        if (items.isEmpty() || pageSize <= 0 || pageSize == Integer.MAX_VALUE) {
+            return items;
+        }
+        int start = Math.max(0, page) * pageSize;
+        if (start >= items.size()) {
+            return ImmutableList.of();
+        }
+        int end = Math.min(items.size(), start + pageSize);
+        return items.subList(start, end);
+    }
+
+    private static void dispatchPlayFromMediaId(@NonNull String mediaId) {
+        if (mediaId.isEmpty() || "saturn-resume".equals(mediaId)) {
+            dispatchControl("play", 0);
+            return;
+        }
+        runWhenBrowseReady(
+                () -> {
+                    BrowseCallback cb = browseCallback;
+                    if (cb != null) {
+                        cb.onPlayFromMediaId(mediaId);
+                    }
+                },
+                null
+        );
     }
 
     public static void setAppContext(@Nullable Context ctx) {
@@ -639,6 +859,14 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     ) {
                         boolean isRecent = params != null && params.isRecent;
                         String rootId = isRecent ? RECENT_ROOT_ID : BROWSE_ROOT_ID;
+                        Bundle rootExtras = new Bundle();
+                        rootExtras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
+                        rootExtras.putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST_ITEM_HINT_VALUE);
+                        rootExtras.putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST_ITEM_HINT_VALUE);
+                        LibraryParams rootParams = new LibraryParams.Builder()
+                                .setExtras(rootExtras)
+                                .setRecent(isRecent)
+                                .build();
                         MediaItem root = new MediaItem.Builder()
                                 .setMediaId(rootId)
                                 .setMediaMetadata(
@@ -646,10 +874,11 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                                                 .setTitle("Saturn")
                                                 .setIsBrowsable(true)
                                                 .setIsPlayable(false)
+                                                .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                                                 .build()
                                 )
                                 .build();
-                        return Futures.immediateFuture(LibraryResult.ofItem(root, params));
+                        return Futures.immediateFuture(LibraryResult.ofItem(root, rootParams));
                     }
 
                     @NonNull
@@ -662,16 +891,142 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                             int pageSize,
                             @Nullable LibraryParams params
                     ) {
-                        if (RECENT_ROOT_ID.equals(parentId) || BROWSE_ROOT_ID.equals(parentId)) {
+                        if (RECENT_ROOT_ID.equals(parentId)) {
                             MediaItem recent = buildRecentResumptionItem();
                             if (recent != null) {
                                 return Futures.immediateFuture(
                                         LibraryResult.ofItemList(ImmutableList.of(recent), params)
                                 );
                             }
+                            return Futures.immediateFuture(
+                                    LibraryResult.ofItemList(ImmutableList.of(), params)
+                            );
+                        }
+
+                        SettableFuture<LibraryResult<ImmutableList<MediaItem>>> future =
+                                SettableFuture.create();
+                        runWhenBrowseReady(
+                                () -> {
+                                    BrowseCallback cb = browseCallback;
+                                    if (cb == null) {
+                                        future.set(LibraryResult.ofItemList(ImmutableList.of(), params));
+                                        return;
+                                    }
+                                    cb.onGetChildren(parentId, rawItems -> {
+                                        ImmutableList<MediaItem> converted = convertBrowseItems(rawItems);
+                                        future.set(LibraryResult.ofItemList(
+                                                slicePage(converted, page, pageSize),
+                                                params
+                                        ));
+                                    });
+                                },
+                                () -> future.set(LibraryResult.ofItemList(ImmutableList.of(), params))
+                        );
+                        return future;
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<MediaItem>> onGetItem(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @NonNull String mediaId
+                    ) {
+                        MediaItem item = new MediaItem.Builder()
+                                .setMediaId(mediaId)
+                                .setMediaMetadata(
+                                        new MediaMetadata.Builder()
+                                                .setTitle(mediaId)
+                                                .setIsBrowsable(false)
+                                                .setIsPlayable(true)
+                                                .build()
+                                )
+                                .build();
+                        return Futures.immediateFuture(LibraryResult.ofItem(item, null));
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<Void>> onSearch(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @NonNull String query,
+                            @Nullable LibraryParams params
+                    ) {
+                        SettableFuture<LibraryResult<Void>> future = SettableFuture.create();
+                        runWhenBrowseReady(
+                                () -> {
+                                    BrowseCallback cb = browseCallback;
+                                    if (cb == null) {
+                                        future.set(LibraryResult.ofVoid(params));
+                                        return;
+                                    }
+                                    cb.onSearch(query, rawItems -> {
+                                        ImmutableList<MediaItem> items = convertBrowseItems(rawItems);
+                                        searchResultsCache.put(query, items);
+                                        session.notifySearchResultChanged(
+                                                browser,
+                                                query,
+                                                items.size(),
+                                                params
+                                        );
+                                        future.set(LibraryResult.ofVoid(params));
+                                    });
+                                },
+                                () -> future.set(LibraryResult.ofVoid(params))
+                        );
+                        return future;
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> onGetSearchResult(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @NonNull String query,
+                            int page,
+                            int pageSize,
+                            @Nullable LibraryParams params
+                    ) {
+                        ImmutableList<MediaItem> cached = searchResultsCache.get(query);
+                        if (cached != null) {
+                            return Futures.immediateFuture(
+                                    LibraryResult.ofItemList(slicePage(cached, page, pageSize), params)
+                            );
                         }
                         return Futures.immediateFuture(
                                 LibraryResult.ofItemList(ImmutableList.of(), params)
+                        );
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<List<MediaItem>> onAddMediaItems(
+                            @NonNull MediaSession session,
+                            @NonNull MediaSession.ControllerInfo controller,
+                            @NonNull List<MediaItem> mediaItems
+                    ) {
+                        return Futures.immediateFuture(mediaItems);
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
+                            @NonNull MediaSession session,
+                            @NonNull MediaSession.ControllerInfo controller,
+                            @NonNull List<MediaItem> mediaItems,
+                            int startIndex,
+                            long startPositionMs
+                    ) {
+                        int safeIndex = (startIndex >= 0 && startIndex < mediaItems.size())
+                                ? startIndex
+                                : 0;
+                        return Futures.immediateFuture(
+                                new MediaSession.MediaItemsWithStartPosition(
+                                        mediaItems,
+                                        safeIndex,
+                                        startPositionMs
+                                )
                         );
                     }
 
@@ -1057,6 +1412,8 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .add(Player.COMMAND_PREPARE)
                     .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_STOP)
+                    .add(Player.COMMAND_SET_MEDIA_ITEM)
+                    .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
@@ -1089,6 +1446,23 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .setCurrentMediaItemIndex(activeIdx)
                     .setContentPositionMs(posSupplier)
                     .build();
+        }
+
+        @NonNull
+        @Override
+        protected ListenableFuture<?> handleSetMediaItems(
+                @NonNull List<MediaItem> mediaItems,
+                int startIndex,
+                long startPositionMs
+        ) {
+            if (!mediaItems.isEmpty()) {
+                int idx = (startIndex >= 0 && startIndex < mediaItems.size()) ? startIndex : 0;
+                MediaItem target = mediaItems.get(idx);
+                if (target != null && target.mediaId != null && !target.mediaId.isEmpty()) {
+                    dispatchPlayFromMediaId(target.mediaId);
+                }
+            }
+            return Futures.immediateVoidFuture();
         }
 
         @NonNull

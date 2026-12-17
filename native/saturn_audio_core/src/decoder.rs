@@ -189,8 +189,11 @@ impl DecodedDeck {
     }
 
     pub fn request_seek(&self, position_ms: u64) {
-        self.seek_gen.fetch_add(1, Ordering::AcqRel);
-        *self.seek_request_ms.lock().unwrap() = Some(position_ms);
+        {
+            let mut req = self.seek_request_ms.lock().unwrap();
+            *req = Some(position_ms);
+            self.seek_gen.fetch_add(1, Ordering::AcqRel);
+        }
         self.eof.store(false, Ordering::Release);
         self.ready.store(false, Ordering::Release);
         let (lock, cvar) = &*self.buffer;
@@ -419,17 +422,23 @@ fn decode_loop(
     let mut resampler = LinearStereoResampler::new();
     let mut sample_buf: Option<(symphonia::core::audio::SignalSpec, SampleBuffer<f32>)> = None;
     let mut has_decoded_any = false;
+    let mut consecutive_resets: u32 = 0;
+    let mut consecutive_decode_errors: u32 = 0;
 
     loop {
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
 
-        // Handle pending seek request: use Coarse first on HTTP streams so
-        // seeking/rewinding MP3/Opus/WebM doesn't linearly download & decode
-        // megabytes from the start/keyframe over the network.
-        if let Some(seek_ms) = seek_request_ms.lock().unwrap().take() {
-            let gen = seek_gen.load(Ordering::Acquire);
+        // Handle pending seek request: read seek_request_ms and seek_gen under
+        // the same lock as request_seek() so active_seek_gen can never lag
+        // behind seek_gen with seek_request_ms == None (which would spin on
+        // ErrorKind::Interrupted).
+        let pending_seek = {
+            let mut req = seek_request_ms.lock().unwrap();
+            req.take().map(|ms| (ms, seek_gen.load(Ordering::Acquire)))
+        };
+        if let Some((seek_ms, gen)) = pending_seek {
             active_seek_gen.store(gen, Ordering::Release);
             let secs = seek_ms / 1000;
             let frac = (seek_ms % 1000) as f64 / 1000.0;
@@ -500,9 +509,7 @@ fn decode_loop(
         // Backpressure: wait if ring buffer already has enough decoded PCM,
         // while continuing to pump compressed HTTP read-ahead blocks in RAM.
         loop {
-            if let Some(ref ra) = readahead {
-                ra.pump();
-            }
+            let prefetch_active = readahead.as_ref().map(|ra| ra.pump()).unwrap_or(false);
             let (lock, cvar) = &**buffer;
             let guard = lock.lock().unwrap();
             if guard.samples.len() < MAX_BUFFER_FRAMES * 2
@@ -511,14 +518,18 @@ fn decode_loop(
             {
                 break;
             }
-            let _ = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
+            let wait_ms = if prefetch_active { 50 } else { 250 };
+            let _ = cvar.wait_timeout(guard, Duration::from_millis(wait_ms)).unwrap();
         }
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
 
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(p) => {
+                consecutive_resets = 0;
+                p
+            }
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
                 eof_out.store(true, Ordering::Release);
                 if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
@@ -527,11 +538,23 @@ fn decode_loop(
                 continue;
             }
             Err(SymphoniaError::ResetRequired) => {
+                consecutive_resets += 1;
+                if consecutive_resets > 64 {
+                    return Err("Decoder stuck in repeated reset loop".to_string());
+                }
                 decoder.reset();
                 continue;
             }
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::Interrupted => {
-                // Superseded by a newer seek or cancellation; loop immediately.
+                if cancel.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                // Sync active_seek_gen if no seek is queued so we can never
+                // busy-spin on a stale seek_gen mismatch.
+                let req = seek_request_ms.lock().unwrap();
+                if req.is_none() {
+                    active_seek_gen.store(seek_gen.load(Ordering::Acquire), Ordering::Release);
+                }
                 continue;
             }
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::ConnectionAborted => {
@@ -563,8 +586,17 @@ fn decode_loop(
         }
 
         let decoded = match decoder.decode(&packet) {
-            Ok(d) => d,
-            Err(SymphoniaError::DecodeError(_)) => continue,
+            Ok(d) => {
+                consecutive_decode_errors = 0;
+                d
+            }
+            Err(SymphoniaError::DecodeError(_)) => {
+                consecutive_decode_errors += 1;
+                if consecutive_decode_errors > 256 {
+                    return Err("Too many consecutive audio decode errors".to_string());
+                }
+                continue;
+            }
             Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
                 eof_out.store(true, Ordering::Release);
                 if wait_for_seek_or_cancel(buffer, cancel, seek_request_ms) {
@@ -627,7 +659,7 @@ fn wait_for_seek_or_cancel(
         if seek_request_ms.lock().unwrap().is_some() {
             return false;
         }
-        let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(80)).unwrap();
+        let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(500)).unwrap();
         guard = g;
     }
     true
@@ -1331,20 +1363,20 @@ struct HttpReadaheadHandle {
 }
 
 impl HttpReadaheadHandle {
-    fn pump(&self) {
+    fn pump(&self) -> bool {
         let interrupted = self.cancel.load(Ordering::Acquire)
             || self.seek_gen.load(Ordering::Acquire) != self.active_seek_gen.load(Ordering::Acquire);
         if interrupted {
-            return;
+            return false;
         }
         let current_gen = self.seek_gen.load(Ordering::Acquire);
         let Ok(mut cache) = self.cache.lock() else {
-            return;
+            return false;
         };
         cache.poll_prefetch(current_gen, false);
         let anchor = cache.last_read_block;
         let Some((next, start, end)) = cache.next_prefetch_block(anchor) else {
-            return;
+            return cache.prefetch.is_some();
         };
         let (result_tx, result_rx) = std::sync::mpsc::channel();
         let task = RangePrefetchTask {
@@ -1362,7 +1394,9 @@ impl HttpReadaheadHandle {
         };
         if range_prefetch_workers().try_send(task).is_ok() {
             cache.prefetch = Some((next, current_gen, Mutex::new(result_rx)));
+            return true;
         }
+        cache.prefetch.is_some()
     }
 }
 

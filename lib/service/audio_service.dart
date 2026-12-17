@@ -375,6 +375,7 @@ class AudioPlayerHandler {
   RadioNowPlaying? _pendingRadioInfo;
   DateTime? _unmatchedIcyTransitionAudibleTime;
   DateTime? _unmatchedIcyTransitionAt;
+  DateTime? _lastRadioTrackCommittedAt;
   final Map<String, Duration> _measuredRadioOffsets = {};
 
   static bool isRadioItem(MediaItem? item) =>
@@ -517,6 +518,7 @@ class AudioPlayerHandler {
     _radioReanchorAfterBuffering = false;
     _unmatchedIcyTransitionAudibleTime = null;
     _unmatchedIcyTransitionAt = null;
+    _lastRadioTrackCommittedAt = null;
   }
 
   void _recordMeasuredRadioOffset(
@@ -526,8 +528,12 @@ class AudioPlayerHandler {
   ) {
     final rawOffset = audibleTime.difference(startedAt.toUtc());
     // Guard against bogus station timestamps or extreme clock jumps.
-    if (rawOffset < const Duration(seconds: -5) ||
+    if (rawOffset < const Duration(seconds: -15) ||
         rawOffset > const Duration(seconds: 25)) {
+      Logger.root.info(
+        'Radio ICY ignoring out-of-range offset for $stationId: '
+        '${rawOffset.inMilliseconds} ms',
+      );
       return;
     }
     final previous = _measuredRadioOffsets[stationId];
@@ -545,9 +551,9 @@ class AudioPlayerHandler {
     if (currentState == null) return;
     if (!event.isTransition) return;
 
+    final now = DateTime.now().toUtc();
     final audibleTime =
-        _radioAudibleTime ??
-        DateTime.now().toUtc().subtract(_liveBufferedLatency());
+        _radioAudibleTime ?? now.subtract(_liveBufferedLatency());
 
     final pendingStation = _pendingRadioStation;
     final pendingInfo = _pendingRadioInfo;
@@ -566,11 +572,34 @@ class AudioPlayerHandler {
       return;
     }
 
+    // If the fallback metadata timer already fired slightly early before the
+    // audible ICY transition arrived (common on the first song change before
+    // any offset has been measured), calibrate against the committed song's
+    // start time right now so the clock snaps to exact audible 0:00.
+    final committedStart = _radioSongStart;
+    final committedAt = _lastRadioTrackCommittedAt;
+    if (committedStart != null &&
+        committedAt != null &&
+        now.difference(committedAt) < const Duration(seconds: 25)) {
+      _lastRadioTrackCommittedAt = null;
+      _recordMeasuredRadioOffset(
+        currentState.stationId,
+        audibleTime,
+        committedStart,
+      );
+      _radioStateSubject.add(currentState);
+      unawaited(_broadcastState(_player.playerEvent));
+      return;
+    }
+
     // If the ICY audio transition arrived slightly before the station's API/WS
     // pushed the new track, remember this exact audible timestamp so
     // _applyRadioNowPlaying can calibrate against it as soon as it arrives.
+    Logger.root.info(
+      'Radio ICY transition "${event.title}" awaiting API metadata',
+    );
     _unmatchedIcyTransitionAudibleTime = audibleTime;
-    _unmatchedIcyTransitionAt = DateTime.now().toUtc();
+    _unmatchedIcyTransitionAt = now;
   }
 
   static bool _isExcludedQueueLivestream(Track track) =>
@@ -1201,7 +1230,10 @@ class AudioPlayerHandler {
       currentQueue[currentIndex] = updatedStation;
     }
     setMetadata(updatedStation);
-    if (isNewTrack) unawaited(_addToHistory(updatedStation));
+    if (isNewTrack) {
+      _lastRadioTrackCommittedAt = DateTime.now().toUtc();
+      unawaited(_addToHistory(updatedStation));
+    }
     // Playback state carries the position shown by notifications and MPRIS.
     unawaited(_broadcastState(_player.playerEvent));
   }

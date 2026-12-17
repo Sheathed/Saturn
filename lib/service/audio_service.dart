@@ -384,10 +384,20 @@ class AudioPlayerHandler {
     return streamZero.add(_radioPlayoutBase + _radioPlayoutClock.elapsed);
   }
 
+  Duration _liveBufferedLatency() {
+    final queuedAudio = _player.bufferedPosition - _player.position;
+    if (queuedAudio > Duration.zero &&
+        queuedAudio <= const Duration(seconds: 30)) {
+      return queuedAudio;
+    }
+    return Duration.zero;
+  }
+
   void _reanchorRadioClockToLive() {
     if (_radioStreamPositionZero == null) return;
+    final latency = _liveBufferedLatency();
     _radioStreamPositionZero = DateTime.now().toUtc().subtract(
-      _radioPlayoutBase + _radioPlayoutClock.elapsed,
+      _radioPlayoutBase + _radioPlayoutClock.elapsed + latency,
     );
     final state = radioState;
     if (state != null) _radioStateSubject.add(state);
@@ -455,14 +465,9 @@ class AudioPlayerHandler {
     }
     if (_radioStreamPositionZero != null) return false;
     final position = _player.position;
-    final queuedAudio = _player.bufferedPosition - position;
-    final initialDelay =
-        queuedAudio > Duration.zero &&
-            queuedAudio <= const Duration(seconds: 30)
-        ? queuedAudio
-        : Duration.zero;
-    // Some live decoders report no meaningful buffered position. In that case
-    // start at the live point rather than leave the song clock uninitialized.
+    final initialDelay = _liveBufferedLatency();
+    // Anchor position zero using the exact decoded PCM latency reported by the
+    // engine so the radio song clock matches what is currently audible.
     _radioStreamPositionZero = DateTime.now().toUtc().subtract(
       position + initialDelay,
     );

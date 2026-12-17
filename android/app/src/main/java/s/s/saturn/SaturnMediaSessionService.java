@@ -85,7 +85,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
-    private static final long PAUSE_FOREGROUND_GRACE_MS = 180_000L;
+    private static final long PAUSE_FOREGROUND_GRACE_MS = 600_000L;
 
     private boolean hasAudioFocus = false;
     private boolean resumeOnFocusGain = false;

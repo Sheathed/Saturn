@@ -339,8 +339,11 @@ class SaturnConnectService extends ChangeNotifier {
     if (_replacedByNewerConnection) return false;
     final disconnectedAt = _disconnectedAt;
     if (disconnectedAt == null) return false;
+    // Match the remote pause grace window so waking from Android background
+    // (>30s after the OS froze the WebSocket) still routes notification/headset
+    // Play taps to the active remote device instead of hijacking local playback.
     return DateTime.now().difference(disconnectedAt) <
-        const Duration(seconds: 30);
+        Duration(seconds: _pauseGraceWindowSec);
   }
 
   /// True when another online Saturn Connect device is the active output device

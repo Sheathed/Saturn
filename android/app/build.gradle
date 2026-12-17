@@ -134,11 +134,49 @@ flutter {
 }
 
 // Automatically cross-compile `native/saturn_audio_core` into `src/main/jniLibs`
-// before Gradle packages native libraries. Pass `-PsaturnAndroidAbis="arm64-v8a"`
-// or set `SATURN_ANDROID_ABIS` for faster single-ABI dev builds.
+// before Gradle packages native libraries. Automatically respects Flutter's
+// `--target-platform` (`-Ptarget-platform=android-arm64,...`) and Android Studio's
+// `-Pandroid.injected.build.abi`, or override explicitly with
+// `-PsaturnAndroidAbis="arm64-v8a"` / `SATURN_ANDROID_ABIS`.
+def resolveSaturnAndroidAbis = {
+    def explicit = project.findProperty('saturnAndroidAbis') ?: System.getenv('SATURN_ANDROID_ABIS')
+    if (explicit != null && !explicit.toString().trim().isEmpty()) {
+        return explicit.toString().trim()
+    }
+    def supportedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64'] as Set
+    def flutterTargetMap = [
+        'android-arm64': 'arm64-v8a',
+        'android-arm'  : 'armeabi-v7a',
+        'android-x64'  : 'x86_64',
+    ]
+    def targetPlatforms = project.findProperty('target-platform')
+    if (targetPlatforms != null && !targetPlatforms.toString().trim().isEmpty()) {
+        def mapped = targetPlatforms.toString()
+            .split(',')
+            .collect { flutterTargetMap[it.trim()] }
+            .findAll { it != null }
+            .unique()
+        if (!mapped.isEmpty()) {
+            return mapped.join(' ')
+        }
+    }
+    def injectedAbi = project.findProperty('android.injected.build.abi')
+    if (injectedAbi != null && !injectedAbi.toString().trim().isEmpty()) {
+        def mapped = injectedAbi.toString()
+            .split(',')
+            .collect { it.trim() }
+            .findAll { supportedAbis.contains(it) }
+            .unique()
+        if (!mapped.isEmpty()) {
+            return mapped.join(' ')
+        }
+    }
+    return 'arm64-v8a armeabi-v7a x86_64'
+}
+
 tasks.register('buildRustAudioCore', Exec) {
     workingDir rootProject.projectDir.parentFile
-    def abis = project.findProperty('saturnAndroidAbis') ?: System.getenv('SATURN_ANDROID_ABIS') ?: 'arm64-v8a armeabi-v7a x86_64'
+    def abis = resolveSaturnAndroidAbis()
     environment 'SATURN_ANDROID_ABIS', abis
     if (android.ndkDirectory != null && android.ndkDirectory.exists()) {
         environment 'ANDROID_NDK_HOME', android.ndkDirectory.absolutePath

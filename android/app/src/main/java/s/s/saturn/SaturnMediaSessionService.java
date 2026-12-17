@@ -113,19 +113,30 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         pausedForegroundGraceActive = false;
     }
 
-    private void safeUpdateNotification(boolean startInForegroundRequired) {
-        if (mediaSession == null) return;
+    @Override
+    public void onUpdateNotification(@NonNull MediaSession session, boolean startInForegroundRequired) {
+        // Media3's internal Player.Listener invokes onUpdateNotification(session, false)
+        // immediately on pause (EVENT_PLAY_WHEN_READY_CHANGED), which would drop the
+        // foreground service immediately and let Android's Cached App Freezer freeze
+        // the process before Saturn Connect can send a remote resume. Keep foreground
+        // active throughout pausedForegroundGraceActive.
+        boolean keepForeground = startInForegroundRequired || pausedForegroundGraceActive;
         try {
-            onUpdateNotification(mediaSession, startInForegroundRequired);
+            super.onUpdateNotification(session, keepForeground);
         } catch (Throwable t) {
-            android.util.Log.w("SaturnAudio", "onUpdateNotification(" + startInForegroundRequired + ") failed: " + t.getMessage());
-            if (startInForegroundRequired) {
+            android.util.Log.w("SaturnAudio", "onUpdateNotification(" + keepForeground + ") failed: " + t.getMessage());
+            if (keepForeground) {
                 try {
-                    onUpdateNotification(mediaSession, false);
+                    super.onUpdateNotification(session, false);
                 } catch (Throwable ignored) {
                 }
             }
         }
+    }
+
+    private void safeUpdateNotification(boolean startInForegroundRequired) {
+        if (mediaSession == null) return;
+        onUpdateNotification(mediaSession, startInForegroundRequired);
     }
 
     private final BroadcastReceiver becomingNoisyReceiver = new BroadcastReceiver() {

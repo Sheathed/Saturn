@@ -1740,13 +1740,21 @@ impl HttpMediaSource {
             .map_err(|e| format!("HTTP stream open failed: {e}"))?;
 
         let status = resp.status().as_u16();
+        let has_icy_headers = resp.headers().keys().any(|k| {
+            let name = k.as_str();
+            name.len() >= 4
+                && (name[..4].eq_ignore_ascii_case("icy-")
+                    || name[..4].eq_ignore_ascii_case("ice-"))
+        });
+
+        let mut parsed_total_len: Option<u64> = None;
         if let Some(cr) = resp
             .headers()
             .get("Content-Range")
             .and_then(|v| v.to_str().ok())
         {
             if let Some(total) = cr.split('/').nth(1).and_then(|s| s.parse::<u64>().ok()) {
-                self.total_len = Some(total);
+                parsed_total_len = Some(total);
             }
         } else if let Some(cl) = resp
             .headers()
@@ -1755,8 +1763,35 @@ impl HttpMediaSource {
             .and_then(|s| s.parse::<u64>().ok())
         {
             if status == 200 {
-                self.total_len = Some(cl);
+                parsed_total_len = Some(cl);
             }
+        }
+
+        // Icecast / AzuraCast / Shoutcast servers fake `206 Partial Content` with
+        // a dummy 1 GiB / 2 GiB Content-Range total (for Safari compatibility) and
+        // ignore byte offsets — serving a fresh ~4s live burst on every Range
+        // request. Detect them via `icy-*`/`ice-*` headers or dummy totals and
+        // immediately switch to a single continuous un-ranged HTTP stream.
+        let is_fake_range_live = has_icy_headers
+            || matches!(parsed_total_len, Some(1_073_741_823) | Some(2_147_483_647));
+
+        if is_fake_range_live {
+            self.total_len = None;
+            self.range_supported = false;
+            {
+                let mut cache = self.cache.lock().unwrap();
+                cache.range_supported = false;
+                cache.total_len = None;
+            }
+            if status == 206 {
+                // Drop the 256 KB capped 206 response and open an unbounded 200 stream.
+                drop(resp);
+                self.connect_at(0)?;
+                self.total_len = None;
+                return Ok(());
+            }
+        } else {
+            self.total_len = parsed_total_len;
         }
 
         let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());

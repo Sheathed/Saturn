@@ -1273,7 +1273,6 @@ public class SaturnMediaSessionService extends MediaLibraryService {
         private long positionMs = 0;
         private long positionUpdateElapsedMs = SystemClock.elapsedRealtime();
         private long durationMs = 0;
-        private final Runnable previousThresholdFlipRunnable = this::invalidateState;
         private String title = "Saturn";
         private String artist = "";
         private String album = "";
@@ -1305,6 +1304,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             return new MediaItemData.Builder(uid)
                     .setMediaItem(new MediaItem.Builder().setMediaId(q.id).setMediaMetadata(md).build())
                     .setDurationUs(dur > 0 ? dur * 1000L : C.TIME_UNSET)
+                    .setIsSeekable(dur > 0)
                     .build();
         }
 
@@ -1403,22 +1403,11 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             return Math.max(0L, est);
         }
 
-        private void schedulePreviousThresholdFlip() {
-            mainHandler.removeCallbacks(previousThresholdFlipRunnable);
-            if (!this.playing || this.buffering) return;
-            long est = getEstimatedPositionMs();
-            if (est <= SKIP_TO_PREVIOUS_THRESHOLD_MS) {
-                long delayMs = (SKIP_TO_PREVIOUS_THRESHOLD_MS - est) + 80L;
-                mainHandler.postDelayed(previousThresholdFlipRunnable, delayMs);
-            }
-        }
-
         void updatePlayback(boolean playing, long positionMs, boolean buffering) {
             this.playing = playing;
             this.buffering = buffering;
             this.positionMs = Math.max(0, positionMs);
             this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
-            schedulePreviousThresholdFlip();
             invalidateState();
         }
 
@@ -1456,14 +1445,20 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                         new MediaItemData.Builder("saturn-current")
                                 .setMediaItem(new MediaItem.Builder().setMediaId("saturn-current").setMediaMetadata(md).build())
                                 .setDurationUs(durationMs > 0 ? durationMs * 1000L : C.TIME_UNSET)
+                                .setIsSeekable(durationMs > 0)
                                 .build()
                 );
             }
 
             long estPosMs = getEstimatedPositionMs();
-            boolean willSkipToPreviousItem = estPosMs <= SKIP_TO_PREVIOUS_THRESHOLD_MS;
 
-            Player.Commands.Builder commandsBuilder = new Player.Commands.Builder()
+            // Always advertise both COMMAND_SEEK_TO_PREVIOUS and
+            // COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM: Media3's DefaultMediaNotificationProvider
+            // hardcodes COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM on its previous action, so
+            // removing it past 5s caused watch/notification taps to be silently dropped by
+            // SimpleBasePlayer.shouldHandleCommand(). handleSeek() checks estPosMs against
+            // SKIP_TO_PREVIOUS_THRESHOLD_MS to either seek to 0:00 or skip to previous.
+            Player.Commands commands = new Player.Commands.Builder()
                     .add(Player.COMMAND_PREPARE)
                     .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_STOP)
@@ -1472,17 +1467,15 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_BACK)
                     .add(Player.COMMAND_SEEK_FORWARD)
                     .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_GET_TIMELINE)
-                    .add(Player.COMMAND_GET_METADATA);
-            if (willSkipToPreviousItem) {
-                commandsBuilder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM);
-            }
-            Player.Commands commands = commandsBuilder.build();
+                    .add(Player.COMMAND_GET_METADATA)
+                    .build();
 
             androidx.media3.common.AudioAttributes media3AudioAttrs =
                     new androidx.media3.common.AudioAttributes.Builder()
@@ -1562,7 +1555,6 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     currentWindowIndex++;
                     this.positionMs = 0;
                     this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
-                    schedulePreviousThresholdFlip();
                     invalidateState();
                 }
                 dispatchControl("next", 0);
@@ -1575,14 +1567,12 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     if (!queueEntries.isEmpty() && currentWindowIndex > 0) {
                         currentWindowIndex--;
                     }
-                    schedulePreviousThresholdFlip();
                     invalidateState();
                     dispatchControl("previous", 0);
                 } else {
                     // Past threshold: seek current track to 0:00 without optimistically
                     // decrementing currentWindowIndex (prevents OEM media notifications
                     // from flashing the previous track and jumping back forward).
-                    schedulePreviousThresholdFlip();
                     invalidateState();
                     dispatchControl("seek", 0);
                 }
@@ -1590,7 +1580,6 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 long estPos = getEstimatedPositionMs();
                 this.positionMs = 0;
                 this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
-                schedulePreviousThresholdFlip();
                 invalidateState();
                 dispatchControl(estPos > SKIP_TO_PREVIOUS_THRESHOLD_MS ? "seek" : "previous", 0);
             } else if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM
@@ -1599,14 +1588,12 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 currentWindowIndex = mediaItemIndex;
                 this.positionMs = 0;
                 this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
-                schedulePreviousThresholdFlip();
                 invalidateState();
                 dispatchControl("skipToQueueItem", queueBaseOffset + mediaItemIndex);
             } else {
                 long target = positionMs == C.TIME_UNSET ? 0 : Math.max(0, positionMs);
                 this.positionMs = target;
                 this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
-                schedulePreviousThresholdFlip();
                 invalidateState();
                 dispatchControl("seek", target);
             }

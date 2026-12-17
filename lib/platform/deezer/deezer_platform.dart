@@ -778,7 +778,11 @@ class DeezerPlatform extends MusicPlatform {
       final res = await _api.getPersonalSongs(start: 0, nb: limit);
       return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
     }
-    return _api.playlist(id, nb: limit);
+    final p = await _api.playlist(id, nb: limit);
+    if (id == _api.favoritesPlaylistId?.toString()) {
+      p.coverIcon = Icons.favorite_rounded;
+    }
+    return p;
   }
 
   @override
@@ -787,7 +791,11 @@ class DeezerPlatform extends MusicPlatform {
       final res = await _api.getPersonalSongs(start: 0, nb: 2000);
       return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
     }
-    return _api.fullPlaylist(id);
+    final p = await _api.fullPlaylist(id);
+    if (id == _api.favoritesPlaylistId?.toString()) {
+      p.coverIcon = Icons.favorite_rounded;
+    }
+    return p;
   }
 
   @override
@@ -833,11 +841,7 @@ class DeezerPlatform extends MusicPlatform {
           id: favId,
           title: 'Loved tracks'.i18n,
           user: User(name: _api.userName ?? 'Unavailable'),
-          image: ImageDetails(
-            thumbUrl: 'assets/favorites_thumb.jpg',
-            fullUrl:
-                'https://e-cdns-images.dzcdn.net/images/cover/d41d8cd98f00b204e9800998ecf8427e/500x500-000000-80-0-0.jpg',
-          ),
+          coverIcon: Icons.favorite_rounded,
           trackCount: favCount,
           library: true,
         ),

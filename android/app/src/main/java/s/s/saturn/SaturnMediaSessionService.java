@@ -32,7 +32,6 @@ import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.SessionResult;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
@@ -101,11 +100,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             pausedForegroundGraceActive = false;
             if (proxyPlayer != null && !proxyPlayer.playing) {
                 try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        stopForeground(STOP_FOREGROUND_DETACH);
-                    } else {
-                        stopForeground(false);
-                    }
+                    stopForeground(STOP_FOREGROUND_DETACH);
                 } catch (Throwable ignored) {
                 }
                 safeUpdateNotification(false);
@@ -213,27 +208,18 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     private void requestAudioFocus() {
         if (ignoreInterruptions || pendingRemote || audioManager == null || hasAudioFocus) return;
         try {
-            int res;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest == null) {
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build();
-                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                            .setAudioAttributes(attrs)
-                            .setWillPauseWhenDucked(false)
-                            .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
-                            .build();
-                }
-                res = audioManager.requestAudioFocus(audioFocusRequest);
-            } else {
-                res = audioManager.requestAudioFocus(
-                        audioFocusChangeListener,
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN
-                );
+            if (audioFocusRequest == null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(false)
+                        .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                        .build();
             }
+            int res = audioManager.requestAudioFocus(audioFocusRequest);
             hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
         } catch (Throwable t) {
             android.util.Log.w("SaturnAudio", "requestAudioFocus failed: " + t.getMessage());
@@ -243,10 +229,8 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     private void abandonAudioFocus() {
         if (audioManager == null || !hasAudioFocus) return;
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+            if (audioFocusRequest != null) {
                 audioManager.abandonAudioFocusRequest(audioFocusRequest);
-            } else {
-                audioManager.abandonAudioFocus(audioFocusChangeListener);
             }
         } catch (Throwable ignored) {
         }
@@ -1162,11 +1146,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             cancelPauseForegroundGrace();
             abandonAudioFocus();
             updateWakeLock(false);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_DETACH);
-            } else {
-                stopForeground(false);
-            }
+            stopForeground(STOP_FOREGROUND_DETACH);
             safeUpdateNotification(false);
         }
     }
@@ -1424,7 +1404,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .add(Player.COMMAND_SEEK_FORWARD)
                     .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_GET_TIMELINE)
-                    .add(Player.COMMAND_GET_MEDIA_ITEMS_METADATA)
+                    .add(Player.COMMAND_GET_METADATA)
                     .build();
 
             androidx.media3.common.AudioAttributes media3AudioAttrs =

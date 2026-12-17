@@ -41,18 +41,90 @@ String _updatedPreprocessedCache(
   return jsonEncode(map);
 }
 
-String _evalInWorkerIsolate(int handleAddress, String code) {
-  final ffi = SaturnAudioCoreFfi.tryLoad();
-  if (ffi == null) {
-    throw StateError('saturn_audio_core native library is unavailable');
-  }
-  return ffi.evalJs(Pointer<Void>.fromAddress(handleAddress), code);
+void _jsWorkerEntry(SendPort mainPort) {
+  final commandPort = ReceivePort();
+  mainPort.send(commandPort.sendPort);
+  SaturnAudioCoreFfi? ffi;
+
+  commandPort.listen((message) {
+    if (message == null) {
+      commandPort.close();
+      return;
+    }
+    final (int handleAddress, String code, SendPort replyPort) =
+        message as (int, String, SendPort);
+    try {
+      ffi ??= SaturnAudioCoreFfi.tryLoad();
+      if (ffi == null) {
+        replyPort.send((false, 'saturn_audio_core native library is unavailable'));
+        return;
+      }
+      final result = ffi!.evalJs(Pointer<Void>.fromAddress(handleAddress), code);
+      replyPort.send((true, result));
+    } catch (e) {
+      replyPort.send((false, e.toString()));
+    }
+  });
 }
 
-/// Top-level helper so the closure passed to [Isolate.run] captures only
-/// sendable primitives (`int` and `String`), never `this`.
-Future<String> _runEvalInIsolate(int handleAddress, String code) {
-  return Isolate.run(() => _evalInWorkerIsolate(handleAddress, code));
+/// Single reusable worker isolate for QuickJS-NG FFI calls so each YouTube
+/// Music challenge solve doesn't spawn a new isolate and re-lookup ~40 FFI
+/// symbols from scratch. Shut down automatically when [PlatformJsRuntime]
+/// resets or goes idle.
+class _JsEvalWorker {
+  Isolate? _isolate;
+  SendPort? _sendPort;
+  Future<SendPort>? _starting;
+
+  Future<SendPort> _ensureStarted() {
+    final existing = _sendPort;
+    if (existing != null) return Future.value(existing);
+    return _starting ??= _start();
+  }
+
+  Future<SendPort> _start() async {
+    final readyPort = ReceivePort();
+    try {
+      _isolate = await Isolate.spawn(
+        _jsWorkerEntry,
+        readyPort.sendPort,
+        debugName: 'saturn-js-worker',
+      );
+      final port = await readyPort.first as SendPort;
+      _sendPort = port;
+      return port;
+    } catch (_) {
+      _starting = null;
+      rethrow;
+    } finally {
+      readyPort.close();
+    }
+  }
+
+  Future<String> eval(int handleAddress, String code, Duration timeout) async {
+    final port = await _ensureStarted();
+    final replyPort = ReceivePort();
+    try {
+      port.send((handleAddress, code, replyPort.sendPort));
+      final (bool ok, String payload) =
+          await replyPort.first.timeout(timeout) as (bool, String);
+      if (!ok) throw StateError(payload);
+      return payload;
+    } on TimeoutException {
+      dispose();
+      rethrow;
+    } finally {
+      replyPort.close();
+    }
+  }
+
+  void dispose() {
+    _sendPort?.send(null);
+    _sendPort = null;
+    _starting = null;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+  }
 }
 
 /// Embedded ES2023 JavaScript runtime backed by QuickJS-NG in `saturn_audio_core`.
@@ -65,6 +137,7 @@ Future<String> _runEvalInIsolate(int handleAddress, String code) {
 ///   persist the extracted `preprocessed_player` for subsequent solves.
 class PlatformJsRuntime {
   Pointer<Void>? _handle;
+  final _worker = _JsEvalWorker();
   Future<void> _tail = Future.value();
   bool _closed = false;
 
@@ -91,10 +164,7 @@ class PlatformJsRuntime {
       if (_closed) throw StateError('JavaScript runtime is closed');
       final handle = _ensureHandle();
       final address = handle.address;
-      return _runEvalInIsolate(
-        address,
-        code,
-      ).timeout(const Duration(seconds: 22));
+      return _worker.eval(address, code, const Duration(seconds: 22));
     });
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
@@ -287,6 +357,7 @@ class PlatformJsRuntime {
 
   Future<void> reset() {
     final result = _tail.then((_) async {
+      _worker.dispose();
       final handle = _handle;
       _handle = null;
       if (handle != null && handle != nullptr) {

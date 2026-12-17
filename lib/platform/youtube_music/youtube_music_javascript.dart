@@ -308,6 +308,8 @@ class YouTubeMusicSignatureSolver extends BaseEJSSolver {
     final extracted = data['preprocessed_player'];
     if (extracted is String && extracted.isNotEmpty) {
       _memPreprocessed[playerUrl] = extracted;
+      // Release the ~3 MB raw base.js string once preprocessed_player is cached.
+      _memPlayer.remove(playerUrl);
       unawaited(_runtime.saveCachedPreprocessedPlayer(playerUrl, extracted));
     }
 

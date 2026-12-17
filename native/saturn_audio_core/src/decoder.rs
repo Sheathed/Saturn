@@ -68,11 +68,12 @@ struct DeckBuffer {
     pcm_sample_rate: u32,
 }
 
-// Keep a lean 15s decoded stereo PCM ring buffer (~5.7 MiB at 48 kHz f32)
-// ahead of the audio sink while `HttpMediaSource` proactively prefetches up to
-// 48–64 MiB of compressed bytes in RAM (enough for an entire FLAC or MP3/AAC
-// track on mobile or desktop with minimal RAM footprint).
-const MAX_BUFFER_FRAMES: usize = 48_000 * 15;
+// Keep a lean decoded stereo PCM ring buffer ahead of the audio sink while
+// `HttpMediaSource` proactively prefetches compressed bytes in RAM.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_BUFFER_FRAMES: usize = 48_000 * 8; // ~3.0 MiB at 48 kHz f32 per deck
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_BUFFER_FRAMES: usize = 48_000 * 15; // ~5.7 MiB at 48 kHz f32 per deck
 
 impl DecodedDeck {
     pub fn spawn(spec: TrackSpec, target_sample_rate: u32, bit_perfect: bool) -> Self {
@@ -1183,11 +1184,11 @@ const HEADER_CACHE_LIMIT: usize = 256 * 1024; // 256 KB in-RAM header cache
 const MAX_FORWARD_SKIP: u64 = 64 * 1024; // Skip small forward seeks in-place without reconnecting
 const RANGE_BLOCK_SIZE: u64 = 256 * 1024; // 256 KB (128 x 2048B Blowfish stripes)
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const MAX_CACHED_BLOCKS: usize = 192; // Up to 48 MiB compressed block cache on mobile (full FLAC / long MP3)
+const MAX_CACHED_BLOCKS: usize = 128; // Up to 32 MiB compressed block cache on mobile (full FLAC / long MP3)
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_CACHED_BLOCKS: usize = 256; // Up to 64 MiB compressed block cache on desktop
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const MAX_PREFETCH_AHEAD_BLOCKS: u64 = 160; // 40 MiB forward read-ahead (keeps 8 MiB back-seek headroom)
+const MAX_PREFETCH_AHEAD_BLOCKS: u64 = 96; // 24 MiB forward read-ahead (keeps 8 MiB back-seek headroom)
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_PREFETCH_AHEAD_BLOCKS: u64 = 224; // 56 MiB forward read-ahead (keeps 8 MiB back-seek headroom)
 
@@ -1436,7 +1437,11 @@ fn range_prefetch_workers() -> &'static std::sync::mpsc::SyncSender<RangePrefetc
     WORKERS.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::sync_channel::<RangePrefetchTask>(4);
         let rx = Arc::new(Mutex::new(rx));
-        for index in 0..2 {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        const PREFETCH_WORKER_COUNT: usize = 1;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        const PREFETCH_WORKER_COUNT: usize = 2;
+        for index in 0..PREFETCH_WORKER_COUNT {
             let rx = Arc::clone(&rx);
             thread::Builder::new()
                 .name(format!("saturn-range-prefetch-{index}"))

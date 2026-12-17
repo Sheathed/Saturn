@@ -214,7 +214,7 @@ impl SaturnJsRuntime {
                     let mut ticks: u32 = 0;
                     rt.set_interrupt_handler(Some(Box::new(move || {
                         ticks = ticks.wrapping_add(1);
-                        if (ticks & 0xFF) != 0 {
+                        if (ticks & 0x3FFF) != 0 {
                             return false;
                         }
                         if cancelled_cb.load(Ordering::Relaxed) {
@@ -262,8 +262,11 @@ impl SaturnJsRuntime {
                                 }
                             });
                             deadline_ms.store(0, Ordering::Relaxed);
-                            // Reclaim temporary AST allocations immediately after each solve.
-                            rt.run_gc();
+                            // Reclaim temporary AST allocations immediately after large parses
+                            // without paying a full mark-sweep GC on tiny preprocessed solves.
+                            if code.len() > 32 * 1024 {
+                                rt.run_gc();
+                            }
                             let _ = reply.send(result);
                         }
                         JsCmd::Shutdown => {

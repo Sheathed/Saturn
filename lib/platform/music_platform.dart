@@ -197,16 +197,33 @@ class TrackCommunityRating {
   });
 }
 
-class TrackPageSection {
-  final String? title;
-  final Widget Function(BuildContext context) builder;
-  final bool afterSimilarTracks;
+enum TrackPageSectionType {
+  featuredAlbum,
+  bio,
+  tags,
+  rating,
+  details,
+  credits,
+  disclaimer,
+  lyrics,
+  similarTracks,
+}
 
+class TrackPageSection {
+  final TrackPageSectionType? type;
+  final String? title;
+  final Widget Function(BuildContext context)? builder;
+
+  /// A custom platform-provided section widget.
   const TrackPageSection({
     this.title,
-    required this.builder,
-    this.afterSimilarTracks = false,
-  });
+    required Widget Function(BuildContext context) this.builder,
+  }) : type = null;
+
+  /// A built-in [TrackDetails] section rendered from [TrackPageData].
+  const TrackPageSection.standard(TrackPageSectionType this.type)
+    : title = null,
+      builder = null;
 }
 
 /// Result of a login attempt.
@@ -320,16 +337,10 @@ abstract class MusicPlatform {
     Artist artist,
   ) => const [];
 
-  /// Optional custom track page body widget. Return non-null to replace the
-  /// default [TrackDetails] body sections entirely for this platform.
-  Widget? buildTrackPageBody(
-    BuildContext context,
-    Track track,
-    TrackPageData? data,
-  ) => null;
-
-  /// Optional platform-specific sections rendered on the track details page
-  /// alongside the standard sections (before or after Similar Songs).
+  /// Optional ordered list of sections to render on the track details page.
+  /// Platforms can mix built-in [TrackPageSection.standard] entries with custom
+  /// [TrackPageSection] widgets in any order. When empty, [TrackDetails] uses
+  /// its default section order from [TrackPageData].
   List<TrackPageSection> buildTrackPageSections(
     BuildContext context,
     Track track,

@@ -720,97 +720,104 @@ class _TrackDetailsState extends State<TrackDetails> {
     );
   }
 
+  static const List<TrackPageSection> _defaultSections = [
+    TrackPageSection.standard(TrackPageSectionType.featuredAlbum),
+    TrackPageSection.standard(TrackPageSectionType.bio),
+    TrackPageSection.standard(TrackPageSectionType.tags),
+    TrackPageSection.standard(TrackPageSectionType.rating),
+    TrackPageSection.standard(TrackPageSectionType.details),
+    TrackPageSection.standard(TrackPageSectionType.credits),
+    TrackPageSection.standard(TrackPageSectionType.disclaimer),
+    TrackPageSection.standard(TrackPageSectionType.lyrics),
+    TrackPageSection.standard(TrackPageSectionType.similarTracks),
+  ];
+
+  Widget? _buildStandardSection(
+    BuildContext context,
+    TrackPageSectionType type,
+    TrackPageData data,
+  ) {
+    switch (type) {
+      case TrackPageSectionType.featuredAlbum:
+        if (data.album != null && data.album!.title?.isNotEmpty == true) {
+          return _buildFeaturedAlbumSection(context, data.album!);
+        }
+        return null;
+      case TrackPageSectionType.bio:
+        if (data.bio != null && data.bio!.isNotEmpty) {
+          return _buildSongBioSection(context, data.bio!);
+        }
+        return null;
+      case TrackPageSectionType.tags:
+        if (data.chipGroups != null && data.chipGroups!.isNotEmpty) {
+          return _buildTagsSection(context, data.chipGroups!);
+        }
+        return null;
+      case TrackPageSectionType.rating:
+        if (data.rating != null && data.rating!.totalVotes > 0) {
+          return _buildRatingSection(context, data.rating!);
+        }
+        return null;
+      case TrackPageSectionType.details:
+        if (data.details != null && data.details!.isNotEmpty) {
+          return _buildDetailsSection(context, data.details!);
+        }
+        return null;
+      case TrackPageSectionType.credits:
+        if (data.credits != null && data.credits!.isNotEmpty) {
+          return _buildCreditsSection(context, data.credits!);
+        }
+        return null;
+      case TrackPageSectionType.disclaimer:
+        if (data.disclaimer != null && data.disclaimer!.isNotEmpty) {
+          return _buildDisclaimerSection(
+            context,
+            data.disclaimer!,
+            data.disclaimerUpdatedBy,
+            data.disclaimerUpdatedDate,
+          );
+        }
+        return null;
+      case TrackPageSectionType.lyrics:
+        if (data.lyrics != null &&
+            ((data.lyrics!.syncedLyrics?.isNotEmpty ?? false) ||
+                (data.lyrics!.unsyncedLyrics?.isNotEmpty ?? false))) {
+          return _buildLyricsSection(
+            context,
+            data.lyrics!,
+            data.lyricsWriters,
+            data.lyricsCopyright,
+          );
+        }
+        return null;
+      case TrackPageSectionType.similarTracks:
+        if (data.similarTracks != null && data.similarTracks!.isNotEmpty) {
+          return _buildSimilarTracksSection(context, data.similarTracks!);
+        }
+        return null;
+    }
+  }
+
   List<Widget> _buildBodySections(BuildContext context) {
     final platform = PlatformManager.instance.getPlatform(_track.platformId);
-    final customBody = platform.buildTrackPageBody(context, _track, _pageData);
-    if (customBody != null) {
-      return [customBody];
-    }
-
-    final customSections = platform.buildTrackPageSections(
+    final configured = platform.buildTrackPageSections(
       context,
       _track,
       _pageData,
     );
-
+    final sections = configured.isNotEmpty ? configured : _defaultSections;
     final data = _pageData;
-    if (data == null) {
-      return customSections.map((s) => s.builder(context)).toList();
-    }
 
     final widgets = <Widget>[];
-
-    // 1. Featured in Album
-    if (data.album != null && data.album!.title?.isNotEmpty == true) {
-      widgets.add(_buildFeaturedAlbumSection(context, data.album!));
+    for (final section in sections) {
+      if (section.type != null) {
+        if (data == null) continue;
+        final built = _buildStandardSection(context, section.type!, data);
+        if (built != null) widgets.add(built);
+      } else if (section.builder != null) {
+        widgets.add(section.builder!(context));
+      }
     }
-
-    // 2. Song Bio
-    if (data.bio != null && data.bio!.isNotEmpty) {
-      widgets.add(_buildSongBioSection(context, data.bio!));
-    }
-
-    // 3. Tags (Genres, Moods, Themes)
-    if (data.chipGroups != null && data.chipGroups!.isNotEmpty) {
-      widgets.add(_buildTagsSection(context, data.chipGroups!));
-    }
-
-    // 4. Community Rating
-    if (data.rating != null && data.rating!.totalVotes > 0) {
-      widgets.add(_buildRatingSection(context, data.rating!));
-    }
-
-    // 5. Details (Tempo, Key, Energy, Language, Occasion, platform metadata)
-    if (data.details != null && data.details!.isNotEmpty) {
-      widgets.add(_buildDetailsSection(context, data.details!));
-    }
-
-    // 6. Credits (Publishers, Writers, Composers)
-    if (data.credits != null && data.credits!.isNotEmpty) {
-      widgets.add(_buildCreditsSection(context, data.credits!));
-    }
-
-    // 7. Disclaimer
-    if (data.disclaimer != null && data.disclaimer!.isNotEmpty) {
-      widgets.add(
-        _buildDisclaimerSection(
-          context,
-          data.disclaimer!,
-          data.disclaimerUpdatedBy,
-          data.disclaimerUpdatedDate,
-        ),
-      );
-    }
-
-    // 8. Lyrics
-    if (data.lyrics != null &&
-        ((data.lyrics!.syncedLyrics?.isNotEmpty ?? false) ||
-            (data.lyrics!.unsyncedLyrics?.isNotEmpty ?? false))) {
-      widgets.add(
-        _buildLyricsSection(
-          context,
-          data.lyrics!,
-          data.lyricsWriters,
-          data.lyricsCopyright,
-        ),
-      );
-    }
-
-    // 8b. Platform-specific sections placed before Similar Songs
-    for (final section in customSections.where((s) => !s.afterSimilarTracks)) {
-      widgets.add(section.builder(context));
-    }
-
-    // 9. Similar Songs
-    if (data.similarTracks != null && data.similarTracks!.isNotEmpty) {
-      widgets.add(_buildSimilarTracksSection(context, data.similarTracks!));
-    }
-
-    // 10. Platform-specific sections placed at the very bottom (e.g. Comments)
-    for (final section in customSections.where((s) => s.afterSimilarTracks)) {
-      widgets.add(section.builder(context));
-    }
-
     return widgets;
   }
 

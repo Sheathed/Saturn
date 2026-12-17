@@ -596,64 +596,60 @@ class SoundCloudPlatform extends MusicPlatform {
     Track track,
     TrackPageData? data,
   ) {
-    final custom = data?.custom;
-    if (custom == null || custom.isEmpty) return const [];
-
-    final sections = <TrackPageSection>[];
+    final custom = data?.custom ?? const <String, dynamic>{};
 
     final topFans = custom['topFans'];
-    if (topFans is List && topFans.isNotEmpty) {
-      final fans = topFans.whereType<Map<String, dynamic>>().toList();
-      if (fans.isNotEmpty) {
-        sections.add(
-          TrackPageSection(
-            title: 'Top Fans'.i18n,
-            builder: (ctx) => _buildTopFansSection(ctx, fans),
-          ),
-        );
-      }
-    }
+    final fans =
+        topFans is List
+            ? topFans.whereType<Map<String, dynamic>>().toList()
+            : const <Map<String, dynamic>>[];
 
     final featuredPlaylists = custom['featuredPlaylists'];
-    if (featuredPlaylists is List && featuredPlaylists.isNotEmpty) {
-      final playlists = featuredPlaylists.whereType<Playlist>().toList();
-      if (playlists.isNotEmpty) {
-        sections.add(
-          TrackPageSection(
-            title: 'In Playlists'.i18n,
-            builder: (ctx) => _buildFeaturedPlaylistsSection(ctx, playlists),
-          ),
-        );
-      }
-    }
+    final playlists =
+        featuredPlaylists is List
+            ? featuredPlaylists.whereType<Playlist>().toList()
+            : const <Playlist>[];
 
     final comments = custom['comments'];
-    if (comments is List && comments.isNotEmpty) {
-      final commentList = comments.whereType<Map<String, dynamic>>().toList();
-      final totalCount = (custom['commentsTotalCount'] as num?)?.toInt();
-      final nextCursor = custom['commentsNextCursor']?.toString();
-      if (commentList.isNotEmpty) {
-        sections.add(
-          TrackPageSection(
-            title: 'Comments'.i18n,
-            afterSimilarTracks: true,
-            builder: (ctx) => _SoundCloudCommentsSection(
-              trackId: track.id ?? '',
-              initialComments: commentList,
-              totalCount: totalCount,
-              initialNextCursor: nextCursor,
-              onLoadMore: (cursor) => _api.getTrackCommentsPage(
-                track.id ?? '',
-                cursor: cursor,
-                limit: 50,
-              ),
+    final commentList =
+        comments is List
+            ? comments.whereType<Map<String, dynamic>>().toList()
+            : const <Map<String, dynamic>>[];
+    final totalCount = (custom['commentsTotalCount'] as num?)?.toInt();
+    final nextCursor = custom['commentsNextCursor']?.toString();
+
+    return [
+      const TrackPageSection.standard(TrackPageSectionType.featuredAlbum),
+      const TrackPageSection.standard(TrackPageSectionType.bio),
+      const TrackPageSection.standard(TrackPageSectionType.tags),
+      const TrackPageSection.standard(TrackPageSectionType.details),
+      if (fans.isNotEmpty)
+        TrackPageSection(
+          title: 'Top Fans'.i18n,
+          builder: (ctx) => _buildTopFansSection(ctx, fans),
+        ),
+      if (playlists.isNotEmpty)
+        TrackPageSection(
+          title: 'In Playlists'.i18n,
+          builder: (ctx) => _buildFeaturedPlaylistsSection(ctx, playlists),
+        ),
+      const TrackPageSection.standard(TrackPageSectionType.similarTracks),
+      if (commentList.isNotEmpty)
+        TrackPageSection(
+          title: 'Comments'.i18n,
+          builder: (ctx) => _SoundCloudCommentsSection(
+            trackId: track.id ?? '',
+            initialComments: commentList,
+            totalCount: totalCount,
+            initialNextCursor: nextCursor,
+            onLoadMore: (cursor) => _api.getTrackCommentsPage(
+              track.id ?? '',
+              cursor: cursor,
+              limit: 50,
             ),
           ),
-        );
-      }
-    }
-
-    return sections;
+        ),
+    ];
   }
 
   static int? _readSoundCloudStat(Map<String, dynamic> raw, String key) {

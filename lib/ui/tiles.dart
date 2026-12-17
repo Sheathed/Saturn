@@ -1,9 +1,7 @@
 import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
-import 'package:universal_io/io.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/octicons_icons.dart';
 import 'package:get_it/get_it.dart';
@@ -382,18 +380,6 @@ class _TrackTileState extends State<TrackTile> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWideScreen = constraints.maxWidth >= 668;
-        final isDesktop =
-            !kIsWeb &&
-            (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
-        final allowDefaultActions =
-            !widget.minimal &&
-            (widget.trailing == null || widget.trailingBypass == true);
-        final showOptionsButton =
-            allowDefaultActions && (isDesktop || isWideScreen);
-        final showFavoriteButton =
-            showOptionsButton && constraints.maxWidth >= 480;
-        final showAddToPlaylistButton =
-            showOptionsButton && constraints.maxWidth >= 560;
         final capabilities = PlatformRegistry.instance
             .get(widget.track.platformId)
             ?.capabilities;
@@ -606,9 +592,10 @@ class _TrackTileState extends State<TrackTile> {
               ],
               if (!widget.minimal)
                 widget.trailing ?? const SizedBox(width: 0, height: 0),
-              if (showOptionsButton) ...[
-                if (showFavoriteButton &&
-                    !isDeezerRadioStation &&
+              if (!widget.minimal &&
+                  ((widget.trailing == null && isWideScreen) ||
+                      (widget.trailingBypass == true && isWideScreen))) ...[
+                if (!isDeezerRadioStation &&
                     capabilities?.supportsLibrarySync == true)
                   ValueListenableBuilder<int>(
                     valueListenable: cache.trackFavoriteRevision,
@@ -661,8 +648,7 @@ class _TrackTileState extends State<TrackTile> {
                       },
                     ),
                   ),
-                if (showAddToPlaylistButton &&
-                    !isDeezerRadioStation &&
+                if (!isDeezerRadioStation &&
                     capabilities?.supportsPlaylistEdit == true)
                   IconButton(
                     tooltip: 'Add to playlist'.i18n,

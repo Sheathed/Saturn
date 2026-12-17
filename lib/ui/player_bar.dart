@@ -462,13 +462,16 @@ class PlayerBarState extends State<PlayerBar> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       // At compact widths, keep the title group leading and
-                      // move all playback controls together to the trailing
-                      // edge. Wider bars retain the centered transport row.
+                      // tuck all playback controls, metadata, Connect, and
+                      // volume into a single naturally-sized trailing group so
+                      // the title area absorbs width changes cleanly without
+                      // stretching the volume slider.
                       final compact = constraints.maxWidth < 1380;
-                      final compactControlsWidth = math.min(
-                        780.0,
-                        math.max(0.0, constraints.maxWidth - 220),
-                      );
+                      final showCompactMetadata = constraints.maxWidth >= 780;
+                      final compactVolumeWidth = constraints.maxWidth < 920
+                          ? (230.0 - (920.0 - constraints.maxWidth) * 0.5)
+                              .clamp(140.0, 230.0)
+                          : 230.0;
                       final transportButtons = Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -566,35 +569,21 @@ class PlayerBarState extends State<PlayerBar> {
                             ),
                           ),
                           if (compact)
-                            SizedBox(
-                              width: compactControlsWidth,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                transportButtons,
+                                if (showCompactMetadata) ...[
+                                  const SizedBox(width: 12),
+                                  metadata,
+                                ],
+                                const SizedBox(width: 12),
+                                const ConnectDevicesButton(),
+                                const SizedBox(width: 8),
+                                DesktopVolumeControl(
+                                  width: compactVolumeWidth,
                                 ),
-                                child: Row(
-                                  children: [
-                                    transportButtons,
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Center(
-                                        child: SingleChildScrollView(
-                                          scrollDirection: Axis.horizontal,
-                                          child: metadata,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const ConnectDevicesButton(),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: DesktopVolumeControl(
-                                        compact: true,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              ],
                             )
                           else ...[
                             Row(
@@ -1200,9 +1189,9 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
 }
 
 class DesktopVolumeControl extends StatelessWidget {
-  final bool compact;
+  final double width;
 
-  const DesktopVolumeControl({super.key, this.compact = false});
+  const DesktopVolumeControl({super.key, this.width = 230.0});
 
   @override
   Widget build(BuildContext context) {
@@ -1229,14 +1218,9 @@ class DesktopVolumeControl extends StatelessWidget {
               }
             }
 
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final width = compact
-                    ? math.min(230.0, constraints.maxWidth)
-                    : 230.0;
-                return SizedBox(
-                  width: width,
-                  child: Row(
+            return SizedBox(
+              width: width,
+              child: Row(
                     children: [
                       IconButton(
                         tooltip: volume == 0 ? 'Unmute' : 'Mute',
@@ -1267,7 +1251,7 @@ class DesktopVolumeControl extends StatelessWidget {
                           child: Slider(value: volume, onChanged: setVol),
                         ),
                       ),
-                      if (!compact || width >= 140)
+                      if (width >= 140)
                         SizedBox(
                           width: 42,
                           child: Text(
@@ -1285,10 +1269,8 @@ class DesktopVolumeControl extends StatelessWidget {
             );
           },
         );
-      },
-    );
-  }
-}
+      }
+    }
 
 class PrevNextButton extends StatelessWidget {
   final double size;

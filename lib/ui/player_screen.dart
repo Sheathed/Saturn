@@ -2117,7 +2117,13 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           final canReorder = state.shuffleMode != AudioServiceShuffleMode.all;
           return LayoutBuilder(
             builder: (context, constraints) {
-              final isCompact = constraints.maxWidth < 668;
+              // Gradually shed queue row actions as the panel narrows:
+              // 1) Favorite (< 560), 2) Remove/Close (< 500), 3) Add to playlist (< 440).
+              // Options (⋮) is always kept right before the drag handle (=).
+              final queueWidth = constraints.maxWidth - 28;
+              final showFavorite = queueWidth >= 560;
+              final showRemove = queueWidth >= 500;
+              final showAddToPlaylist = queueWidth >= 440;
               return SilkyScroll.fromConfig(
                 config: silkyScrollConfig,
                 controller: _scrollController,
@@ -2133,79 +2139,161 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                     final item = state.queue[queueIndex];
                     final track = _sharedQueueTrackCache[item] ??=
                         Track.fromMediaItem(item);
+                    final capabilities = PlatformRegistry.instance
+                        .get(track.platformId)
+                        ?.capabilities;
+                    final isDeezerRadioStation =
+                        track.platformId == 'deezer' &&
+                        track.id?.startsWith('radio:') == true;
                     final removeFromQueueOption = ListTile(
                       title: Text('Remove from queue'.i18n),
                       leading: const Icon(Icons.remove_circle_outline),
                       onTap: () => _handler.removeQueueItemAt(queueIndex),
                     );
-                    final trailing = isCompact
-                        ? Builder(
-                            builder: (buttonContext) => IconButton(
-                              tooltip: 'Options'.i18n,
-                              icon: const Icon(Icons.more_vert),
-                              onPressed: () {
-                                final button =
-                                    buttonContext.findRenderObject()
-                                        as RenderBox;
-                                final overlay =
-                                    Overlay.of(
-                                          buttonContext,
-                                        ).context.findRenderObject()
-                                        as RenderBox;
-                                final position = RelativeRect.fromRect(
-                                  Rect.fromPoints(
-                                    button.localToGlobal(
-                                      Offset.zero,
-                                      ancestor: overlay,
-                                    ),
-                                    button.localToGlobal(
-                                      button.size.bottomRight(Offset.zero),
-                                      ancestor: overlay,
-                                    ),
-                                  ),
-                                  Offset.zero & overlay.size,
-                                );
-                                MenuSheet().defaultTrackPopup(
-                                  track,
-                                  context: context,
-                                  position: position,
-                                  leadingOptions: [removeFromQueueOption],
-                                );
-                              },
+                    final optionsButton = Builder(
+                      builder: (buttonContext) => IconButton(
+                        tooltip: 'Options'.i18n,
+                        icon: const Icon(Icons.more_vert),
+                        onPressed: () {
+                          final button =
+                              buttonContext.findRenderObject() as RenderBox;
+                          final overlay =
+                              Overlay.of(buttonContext)
+                                      .context
+                                      .findRenderObject()
+                                  as RenderBox;
+                          final position = RelativeRect.fromRect(
+                            Rect.fromPoints(
+                              button.localToGlobal(
+                                Offset.zero,
+                                ancestor: overlay,
+                              ),
+                              button.localToGlobal(
+                                button.size.bottomRight(Offset.zero),
+                                ancestor: overlay,
+                              ),
                             ),
-                          )
-                        : IconButton(
+                            Offset.zero & overlay.size,
+                          );
+                          MenuSheet().defaultTrackPopup(
+                            track,
+                            context: context,
+                            position: position,
+                            leadingOptions: [removeFromQueueOption],
+                          );
+                        },
+                      ),
+                    );
+                    final trailing = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showFavorite &&
+                            !isDeezerRadioStation &&
+                            capabilities?.supportsLibrarySync == true)
+                          ValueListenableBuilder<int>(
+                            valueListenable: cache.trackFavoriteRevision,
+                            builder: (context, _, _) {
+                              final isFavorite = cache.checkTrackFavorite(
+                                track,
+                              );
+                              return IconButton(
+                                tooltip: isFavorite
+                                    ? 'Remove from favorites'.i18n
+                                    : 'Add to favorites'.i18n,
+                                icon: isFavorite
+                                    ? const Icon(Icons.favorite)
+                                    : const Icon(Icons.favorite_border),
+                                onPressed: () async {
+                                  final pId = track.platformId;
+                                  final trackId = track.id ?? '';
+                                  final platform = PlatformManager.instance
+                                      .getPlatform(pId);
+                                  cache.updateTrackFavorite(
+                                    track,
+                                    favorite: !isFavorite,
+                                  );
+                                  try {
+                                    if (isFavorite) {
+                                      await platform.removeFavoriteTrack(
+                                        trackId,
+                                      );
+                                    } else {
+                                      await platform.addFavoriteTrack(trackId);
+                                    }
+                                  } catch (error, stackTrace) {
+                                    appLogger.warning(
+                                      '[UI] Could not update queue favorite: trackId=$trackId',
+                                      error,
+                                      stackTrace,
+                                    );
+                                    cache.updateTrackFavorite(
+                                      track,
+                                      favorite: isFavorite,
+                                    );
+                                    Fluttertoast.showToast(
+                                      msg: 'Could not update favorite: $error',
+                                    );
+                                    return;
+                                  }
+                                  await cache.save();
+                                },
+                              );
+                            },
+                          ),
+                        if (showRemove)
+                          IconButton(
                             tooltip: 'Remove from queue'.i18n,
                             icon: const Icon(Icons.close),
-                            onPressed: () => _handler.removeQueueItemAt(queueIndex),
-                          );
+                            onPressed: () =>
+                                _handler.removeQueueItemAt(queueIndex),
+                          ),
+                        if (showAddToPlaylist &&
+                            !isDeezerRadioStation &&
+                            capabilities?.supportsPlaylistEdit == true)
+                          IconButton(
+                            tooltip: 'Add to playlist'.i18n,
+                            icon: const Icon(Icons.playlist_add_outlined),
+                            onPressed: () async {
+                              await showDialog(
+                                context: context,
+                                builder: (context) => SelectPlaylistDialog(
+                                  track: track,
+                                  callback: (Playlist p) async {
+                                    final platform = PlatformManager.instance
+                                        .getPlatform(track.platformId);
+                                    await platform.addToPlaylist(
+                                      track.id!,
+                                      p.id!,
+                                    );
+                                    Fluttertoast.showToast(
+                                      msg: 'Added to playlist'.i18n,
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                        optionsButton,
+                        if (canReorder)
+                          ReorderableDragStartListener(
+                            index: localIndex,
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 8),
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.grab,
+                                child: Icon(Icons.drag_handle),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
                     return TrackTile(
                       track,
                       key: ValueKey('${item.id}:$queueIndex'),
                       minTileHeight: _desktopQueueItemExtent,
                       showPlatformBadge: showPlatformBadges,
                       onTap: () => _handler.skipToQueueItem(queueIndex),
-                      trailing: canReorder
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                trailing,
-                                ReorderableDragStartListener(
-                                  index: localIndex,
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.grab,
-                                      child: Icon(Icons.drag_handle),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : trailing,
-                      trailingBypass: true,
+                      trailing: trailing,
                       popupLeadingOptions: [removeFromQueueOption],
                     );
                   }

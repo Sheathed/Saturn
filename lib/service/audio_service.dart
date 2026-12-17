@@ -660,13 +660,15 @@ class AudioPlayerHandler {
       await Future<void>.delayed(const Duration(milliseconds: 450));
       if (generation != _publishedMediaGeneration) return;
       final sourceUri = item.artUri!;
-      final cacheKey = sourceUri.toString();
+      final cropToSquare = settings.cropMediaArtwork;
+      final cacheKey = '${cropToSquare ? 'crop' : 'raw'}:$sourceUri';
       final cropRequest = _croppedArtworkUris.putIfAbsent(
         cacheKey,
         () => _createSquareArtwork(
           sourceUri,
           item.artHeaders ?? SoundCloudRelay.headersForRelayUri(sourceUri),
           forceLocal: SoundCloudRelay.isRelayUri(sourceUri),
+          cropToSquare: cropToSquare,
         ),
       );
       final croppedUri = await cropRequest;
@@ -689,7 +691,8 @@ class AudioPlayerHandler {
         ),
       );
     } catch (error, stackTrace) {
-      _croppedArtworkUris.remove(item.artUri!.toString());
+      final keyPrefix = settings.cropMediaArtwork ? 'crop' : 'raw';
+      _croppedArtworkUris.remove('$keyPrefix:${item.artUri}');
       Logger.root.warning(
         'Could not crop artwork for media controls; using the original image.',
         error,
@@ -701,10 +704,21 @@ class AudioPlayerHandler {
 
   Future<Uri> _createSquareArtwork(
     Uri sourceUri,
-    Map<String, String>? headers,
-    {bool forceLocal = false}
-  ) async {
+    Map<String, String>? headers, {
+    bool forceLocal = false,
+    bool cropToSquare = true,
+  }) async {
     if (kIsWeb) return sourceUri;
+    if (!cropToSquare) {
+      if (!forceLocal) return sourceUri;
+      final sourceFile = sourceUri.scheme == 'file'
+          ? File.fromUri(sourceUri)
+          : await DefaultCacheManager().getSingleFile(
+              sourceUri.toString(),
+              headers: headers,
+            );
+      return sourceFile.uri;
+    }
     final appDirectory = await getTemporaryDirectory();
     final cacheDirectory = Directory(
       p.join(appDirectory.path, 'media_artwork'),

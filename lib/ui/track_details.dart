@@ -755,17 +755,16 @@ class _TrackDetailsState extends State<TrackDetails> {
       widgets.add(_buildRatingSection(context, data.rating!));
     }
 
-    // 5. Details (Tempo, Key, Energy, Language, Occasion)
-    if (data.details != null && data.details!.isNotEmpty) {
-      widgets.add(_buildDetailsSection(context, data.details!));
+    // 5. Details (merged with Credits so metadata stays in one clean section)
+    final mergedDetails = <String, dynamic>{
+      if (data.details != null) ...data.details!,
+      if (data.credits != null) ...data.credits!,
+    };
+    if (mergedDetails.isNotEmpty) {
+      widgets.add(_buildDetailsSection(context, mergedDetails));
     }
 
-    // 6. Credits (Publishers, Writers, Composers)
-    if (data.credits != null && data.credits!.isNotEmpty) {
-      widgets.add(_buildCreditsSection(context, data.credits!));
-    }
-
-    // 7. Disclaimer
+    // 6. Disclaimer
     if (data.disclaimer != null && data.disclaimer!.isNotEmpty) {
       widgets.add(
         _buildDisclaimerSection(
@@ -791,14 +790,19 @@ class _TrackDetailsState extends State<TrackDetails> {
       );
     }
 
-    // 8b. Platform-specific sections (e.g. SoundCloud Top Fans, In Playlists, Comments)
-    for (final section in customSections) {
+    // 8b. Platform-specific sections placed before Similar Songs
+    for (final section in customSections.where((s) => !s.afterSimilarTracks)) {
       widgets.add(section.builder(context));
     }
 
     // 9. Similar Songs
     if (data.similarTracks != null && data.similarTracks!.isNotEmpty) {
       widgets.add(_buildSimilarTracksSection(context, data.similarTracks!));
+    }
+
+    // 10. Platform-specific sections placed at the very bottom (e.g. Comments)
+    for (final section in customSections.where((s) => s.afterSimilarTracks)) {
+      widgets.add(section.builder(context));
     }
 
     return widgets;
@@ -1057,12 +1061,21 @@ class _TrackDetailsState extends State<TrackDetails> {
     BuildContext context,
     Map<String, dynamic> details,
   ) {
+    final labelColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.72);
+    final valueColor = Theme.of(context).colorScheme.onSurface;
+
     Widget buildRow(IconData icon, String label, dynamic value) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 18.0, color: Theme.of(context).disabledColor),
+            Padding(
+              padding: const EdgeInsets.only(top: 1.0),
+              child: Icon(icon, size: 18.0, color: labelColor),
+            ),
             const SizedBox(width: 12.0),
             Expanded(
               flex: 2,
@@ -1070,7 +1083,8 @@ class _TrackDetailsState extends State<TrackDetails> {
                 label.i18n,
                 style: TextStyle(
                   fontSize: 13.5,
-                  color: Theme.of(context).disabledColor,
+                  fontWeight: FontWeight.w500,
+                  color: labelColor,
                 ),
               ),
             ),
@@ -1097,18 +1111,20 @@ class _TrackDetailsState extends State<TrackDetails> {
                         const SizedBox(width: 8.0),
                         Text(
                           '$value/10',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.0,
                             fontWeight: FontWeight.w600,
+                            color: valueColor,
                           ),
                         ),
                       ],
                     )
                   : Text(
                       value.toString(),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
+                        color: valueColor,
                       ),
                     ),
             ),
@@ -1138,7 +1154,24 @@ class _TrackDetailsState extends State<TrackDetails> {
         case 'Uploaded':
           return Icons.calendar_today_outlined;
         case 'License':
+        case 'P-Line':
+        case 'C-Line':
           return Icons.copyright_outlined;
+        case 'Artist':
+          return Icons.person_outline;
+        case 'Artwork':
+          return Icons.palette_outlined;
+        case 'Publishers':
+        case 'Publisher':
+          return Icons.business;
+        case 'Writers':
+        case 'Composers':
+        case 'Writer / Composer':
+          return Icons.edit_note;
+        case 'Release':
+          return Icons.album_outlined;
+        case 'ISRC':
+          return Icons.qr_code;
         default:
           return Icons.info_outline;
       }
@@ -1151,58 +1184,6 @@ class _TrackDetailsState extends State<TrackDetails> {
         _buildSectionTitle('Details'.i18n),
         for (final entry in details.entries)
           buildRow(iconForDetail(entry.key), entry.key, entry.value),
-      ],
-    );
-  }
-
-  Widget _buildCreditsSection(
-    BuildContext context,
-    Map<String, String> credits,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const FreezerDivider(),
-        _buildSectionTitle('Credits'.i18n),
-        ...credits.entries.map((entry) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 16.0,
-              vertical: 4.0,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.business,
-                  size: 18.0,
-                  color: Theme.of(context).disabledColor,
-                ),
-                const SizedBox(width: 12.0),
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    entry.key.i18n,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: Theme.of(context).disabledColor,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    entry.value,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }),
       ],
     );
   }

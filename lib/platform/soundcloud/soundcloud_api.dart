@@ -16,6 +16,16 @@ typedef SoundCloudBrowserChallenge =
       Future<bool> Function() verify,
     );
 
+class SoundCloudCommentsPage {
+  final List<Map<String, dynamic>> comments;
+  final String? nextCursor;
+
+  const SoundCloudCommentsPage({
+    this.comments = const [],
+    this.nextCursor,
+  });
+}
+
 class SoundCloudTrackPageBundle {
   final Map<String, dynamic> rawTrack;
   final Track track;
@@ -24,6 +34,7 @@ class SoundCloudTrackPageBundle {
   final List<Playlist> featuredPlaylists;
   final List<Map<String, dynamic>> topFans;
   final List<Map<String, dynamic>> comments;
+  final String? commentsNextCursor;
 
   const SoundCloudTrackPageBundle({
     required this.rawTrack,
@@ -33,6 +44,7 @@ class SoundCloudTrackPageBundle {
     this.featuredPlaylists = const [],
     this.topFans = const [],
     this.comments = const [],
+    this.commentsNextCursor,
   });
 }
 
@@ -659,6 +671,70 @@ class SoundCloudApi {
     return trackFromSoundCloud(resp);
   }
 
+  Future<SoundCloudCommentsPage> getTrackCommentsPage(
+    String id, {
+    String? cursor,
+    int limit = 50,
+  }) async {
+    final cleanId = id.replaceFirst(
+      RegExp(r'^(?:soundcloud:tracks:|soundcloud_)'),
+      '',
+    );
+    if (client is SoundCloudMobileClient) {
+      final page = await (client as SoundCloudMobileClient)
+          .fetchTrackCommentsPage(cleanId, cursor: cursor, limit: limit);
+      final comments =
+          (page['comments'] as List?)?.whereType<Map<String, dynamic>>().toList() ??
+          const <Map<String, dynamic>>[];
+      return SoundCloudCommentsPage(
+        comments: comments,
+        nextCursor: page['nextCursor']?.toString(),
+      );
+    }
+
+    final raw = cursor != null && cursor.isNotEmpty
+        ? await client.getNext(cursor)
+        : await client.get(
+            '/tracks/$cleanId/comments',
+            queryParameters: {
+              'threaded': '1',
+              'filter_replies': '0',
+              'limit': '$limit',
+            },
+          );
+    if (raw is! Map || raw['collection'] is! List) {
+      return const SoundCloudCommentsPage();
+    }
+    final comments = <Map<String, dynamic>>[];
+    for (final entry in (raw['collection'] as List).whereType<Map>()) {
+      final body = entry['body']?.toString().trim() ?? '';
+      if (body.isEmpty) continue;
+      final user = entry['user'] is Map ? entry['user'] as Map : const {};
+      final parentId = entry['parent_id']?.toString();
+      comments.add({
+        'id': entry['id']?.toString() ?? '',
+        'urn': entry['urn']?.toString() ?? '',
+        'parentId':
+            parentId != null && parentId.isNotEmpty && parentId != '0'
+                ? parentId
+                : null,
+        'body': body,
+        'trackTimeMs': (entry['timestamp'] as num?)?.toInt(),
+        'createdAt': entry['created_at']?.toString(),
+        'userId': user['id']?.toString(),
+        'username': user['username']?.toString(),
+        'verified': user['verified'] == true,
+        'avatarUrl': user['avatar_url']?.toString(),
+      });
+    }
+    final nextHref = raw['next_href']?.toString();
+    return SoundCloudCommentsPage(
+      comments: comments,
+      nextCursor:
+          nextHref != null && nextHref.trim().isNotEmpty ? nextHref : null,
+    );
+  }
+
   Future<SoundCloudTrackPageBundle> getTrackPageBundle(String id) async {
     final cleanId = id.replaceFirst(
       RegExp(r'^(?:soundcloud:tracks:|soundcloud_)'),
@@ -690,11 +766,8 @@ class SoundCloudApi {
               )
               .catchError((_) => const <Map<String, dynamic>>[])
         : Future.value(const <Map<String, dynamic>>[]);
-    final commentsFuture = mobileClient != null
-        ? mobileClient
-              .fetchTrackComments(cleanId, limit: 50)
-              .catchError((_) => const <Map<String, dynamic>>[])
-        : Future.value(const <Map<String, dynamic>>[]);
+    final commentsFuture = getTrackCommentsPage(cleanId, limit: 50)
+        .catchError((_) => const SoundCloudCommentsPage());
 
     final rawResp = await trackFuture;
     final rawTrack = rawResp is Map
@@ -714,7 +787,7 @@ class SoundCloudApi {
     final topFans = results[1] as List<Map<String, dynamic>>;
     final rawAlbums = results[2] as List<Map<String, dynamic>>;
     final rawPlaylists = results[3] as List<Map<String, dynamic>>;
-    final comments = results[4] as List<Map<String, dynamic>>;
+    final commentsPage = results[4] as SoundCloudCommentsPage;
 
     final featuredAlbums = rawAlbums
         .map((m) => albumFromSoundCloud(m))
@@ -732,7 +805,8 @@ class SoundCloudApi {
       featuredAlbums: featuredAlbums,
       featuredPlaylists: featuredPlaylists,
       topFans: topFans,
-      comments: comments,
+      comments: commentsPage.comments,
+      commentsNextCursor: commentsPage.nextCursor,
     );
   }
 

@@ -200,8 +200,13 @@ class TrackCommunityRating {
 class TrackPageSection {
   final String? title;
   final Widget Function(BuildContext context) builder;
+  final bool afterSimilarTracks;
 
-  const TrackPageSection({this.title, required this.builder});
+  const TrackPageSection({
+    this.title,
+    required this.builder,
+    this.afterSimilarTracks = false,
+  });
 }
 
 /// Result of a login attempt.

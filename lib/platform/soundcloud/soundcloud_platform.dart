@@ -9,6 +9,7 @@ import 'package:fluttericon/typicons_icons.dart';
 import 'package:get_it/get_it.dart';
 import 'package:saturn/platform/platform_settings.dart';
 import 'package:silky_scroll/silky_scroll.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
@@ -572,6 +573,10 @@ class SoundCloudPlatform extends MusicPlatform {
           if (bundle.featuredPlaylists.isNotEmpty)
             'featuredPlaylists': bundle.featuredPlaylists,
           if (bundle.comments.isNotEmpty) 'comments': bundle.comments,
+          if (commentsCount != null && commentsCount > 0)
+            'commentsTotalCount': commentsCount,
+          if (bundle.commentsNextCursor != null)
+            'commentsNextCursor': bundle.commentsNextCursor,
         },
       );
     } catch (e, st) {
@@ -624,11 +629,24 @@ class SoundCloudPlatform extends MusicPlatform {
     final comments = custom['comments'];
     if (comments is List && comments.isNotEmpty) {
       final commentList = comments.whereType<Map<String, dynamic>>().toList();
+      final totalCount = (custom['commentsTotalCount'] as num?)?.toInt();
+      final nextCursor = custom['commentsNextCursor']?.toString();
       if (commentList.isNotEmpty) {
         sections.add(
           TrackPageSection(
             title: 'Comments'.i18n,
-            builder: (ctx) => _SoundCloudCommentsSection(comments: commentList),
+            afterSimilarTracks: true,
+            builder: (ctx) => _SoundCloudCommentsSection(
+              trackId: track.id ?? '',
+              initialComments: commentList,
+              totalCount: totalCount,
+              initialNextCursor: nextCursor,
+              onLoadMore: (cursor) => _api.getTrackCommentsPage(
+                track.id ?? '',
+                cursor: cursor,
+                limit: 50,
+              ),
+            ),
           ),
         );
       }
@@ -2154,18 +2172,134 @@ class _SoundCloudHorizontalStripState
 }
 
 class _SoundCloudCommentsSection extends StatefulWidget {
-  final List<Map<String, dynamic>> comments;
-  const _SoundCloudCommentsSection({required this.comments});
+  final String trackId;
+  final List<Map<String, dynamic>> initialComments;
+  final int? totalCount;
+  final String? initialNextCursor;
+  final Future<SoundCloudCommentsPage> Function(String cursor) onLoadMore;
+
+  const _SoundCloudCommentsSection({
+    required this.trackId,
+    required this.initialComments,
+    this.totalCount,
+    this.initialNextCursor,
+    required this.onLoadMore,
+  });
 
   @override
   State<_SoundCloudCommentsSection> createState() =>
       _SoundCloudCommentsSectionState();
 }
 
+class _CommentThread {
+  final Map<String, dynamic> comment;
+  final List<Map<String, dynamic>> replies;
+
+  _CommentThread(this.comment, this.replies);
+}
+
 class _SoundCloudCommentsSectionState
     extends State<_SoundCloudCommentsSection> {
-  static const int _initialCount = 6;
-  bool _expanded = false;
+  static const int _initialVisibleThreads = 15;
+  static const int _pageVisibleStep = 25;
+
+  late final List<Map<String, dynamic>> _comments;
+  final Set<String> _seenKeys = <String>{};
+  final Set<String> _expandedReplyIds = <String>{};
+  String? _nextCursor;
+  bool _loadingMore = false;
+  int _visibleThreadLimit = _initialVisibleThreads;
+
+  @override
+  void initState() {
+    super.initState();
+    _comments = <Map<String, dynamic>>[];
+    _appendUnique(widget.initialComments);
+    _nextCursor = widget.initialNextCursor;
+  }
+
+  void _appendUnique(List<Map<String, dynamic>> incoming) {
+    for (final c in incoming) {
+      final key =
+          (c['id']?.toString().isNotEmpty == true
+                  ? c['id'].toString()
+                  : c['urn']?.toString()) ??
+              '${c['userId']}:${c['trackTimeMs']}:${c['body']}';
+      if (_seenKeys.add(key)) {
+        _comments.add(c);
+      }
+    }
+  }
+
+  List<_CommentThread> _buildThreads() {
+    final byId = <String, _CommentThread>{};
+    final topLevel = <_CommentThread>[];
+    final pendingReplies = <Map<String, dynamic>>[];
+
+    for (final c in _comments) {
+      final parentId = c['parentId']?.toString();
+      if (parentId != null && parentId.isNotEmpty) {
+        pendingReplies.add(c);
+        continue;
+      }
+      final nested = <Map<String, dynamic>>[];
+      final rawReplies = c['replies'];
+      if (rawReplies is List) {
+        nested.addAll(rawReplies.whereType<Map<String, dynamic>>());
+      }
+      final thread = _CommentThread(c, nested);
+      topLevel.add(thread);
+      final id = c['id']?.toString() ?? '';
+      if (id.isNotEmpty) byId[id] = thread;
+    }
+
+    for (final reply in pendingReplies) {
+      final parentId = reply['parentId']?.toString() ?? '';
+      final parent = byId[parentId];
+      if (parent != null) {
+        parent.replies.add(reply);
+      } else {
+        // Parent wasn't on an earlier page; render as its own entry so it isn't lost.
+        topLevel.add(_CommentThread(reply, <Map<String, dynamic>>[]));
+      }
+    }
+
+    return topLevel;
+  }
+
+  Future<void> _loadMoreIfNeeded() async {
+    final threads = _buildThreads();
+    if (_visibleThreadLimit < threads.length) {
+      setState(() {
+        _visibleThreadLimit = (_visibleThreadLimit + _pageVisibleStep).clamp(
+          0,
+          threads.length,
+        );
+      });
+      return;
+    }
+    if (_loadingMore || _nextCursor == null || _nextCursor!.isEmpty) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.onLoadMore(_nextCursor!);
+      if (!mounted) return;
+      setState(() {
+        _appendUnique(page.comments);
+        _nextCursor =
+            page.nextCursor != null &&
+                    page.nextCursor!.isNotEmpty &&
+                    page.nextCursor != _nextCursor
+                ? page.nextCursor
+                : null;
+        _visibleThreadLimit += _pageVisibleStep;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
 
   static String _formatTimestamp(int ms) {
     final totalSeconds = (ms / 1000).floor().clamp(0, 86400);
@@ -2190,13 +2324,156 @@ class _SoundCloudCommentsSectionState
     return DateFormat.yMMMd().format(dt);
   }
 
+  Widget _buildCommentRow(
+    BuildContext context,
+    Map<String, dynamic> comment, {
+    bool isReply = false,
+  }) {
+    final primary = Theme.of(context).primaryColor;
+    final mutedColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.65);
+    final body = comment['body']?.toString() ?? '';
+    final trackTimeMs = (comment['trackTimeMs'] as num?)?.toInt();
+    final avatarUrl = comment['avatarUrl']?.toString();
+    final userId = comment['userId']?.toString();
+    final username = comment['username']?.toString();
+    final verified = comment['verified'] == true;
+    final dateLabel = _formatCommentDate(comment['createdAt']?.toString());
+    final avatarSize = isReply ? 26.0 : 34.0;
+
+    void openProfile() {
+      if (userId == null || userId.isEmpty) return;
+      pushArtist(
+        context,
+        Artist(
+          id: userId,
+          name: username ?? '',
+          picture: avatarUrl != null && avatarUrl.isNotEmpty
+              ? ImageDetails(fullUrl: avatarUrl, thumbUrl: avatarUrl)
+              : null,
+          platformId: 'soundcloud',
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: userId != null && userId.isNotEmpty ? openProfile : null,
+          child: ClipOval(
+            child:
+                avatarUrl != null && avatarUrl.isNotEmpty
+                    ? CachedImage(
+                        url: avatarUrl,
+                        width: avatarSize,
+                        height: avatarSize,
+                      )
+                    : Container(
+                        width: avatarSize,
+                        height: avatarSize,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: Icon(
+                          Icons.person,
+                          size: isReply ? 14.0 : 18.0,
+                        ),
+                      ),
+          ),
+        ),
+        const SizedBox(width: 10.0),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6.0,
+                runSpacing: 2.0,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (username != null && username.isNotEmpty)
+                    GestureDetector(
+                      onTap: userId != null && userId.isNotEmpty
+                          ? openProfile
+                          : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            username,
+                            style: TextStyle(
+                              fontSize: isReply ? 12.5 : 13.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (verified) ...[
+                            const SizedBox(width: 3.0),
+                            Icon(Icons.verified, size: 13.0, color: primary),
+                          ],
+                        ],
+                      ),
+                    ),
+                  if (!isReply && trackTimeMs != null && trackTimeMs >= 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6.0,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(4.0),
+                      ),
+                      child: Text(
+                        _formatTimestamp(trackTimeMs),
+                        style: TextStyle(
+                          fontSize: 11.0,
+                          fontWeight: FontWeight.w600,
+                          color: primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  if (dateLabel != null)
+                    Text(
+                      dateLabel,
+                      style: TextStyle(fontSize: 11.5, color: mutedColor),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 3.0),
+              Text(
+                body,
+                style: TextStyle(
+                  fontSize: isReply ? 13.5 : 14.0,
+                  height: 1.35,
+                  color: Theme.of(context).textTheme.bodyMedium?.color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final total = widget.comments.length;
-    final visible = _expanded
-        ? widget.comments
-        : widget.comments.take(_initialCount).toList();
-    final primary = Theme.of(context).primaryColor;
+    final threads = _buildThreads();
+    final visibleThreads = threads.take(_visibleThreadLimit).toList();
+    final hasMoreLocal = _visibleThreadLimit < threads.length;
+    final hasMoreRemote = _nextCursor != null && _nextCursor!.isNotEmpty;
+    final hasMore = hasMoreLocal || hasMoreRemote;
+
+    final displayTotal = (widget.totalCount != null &&
+            widget.totalCount! > _comments.length)
+        ? widget.totalCount!
+        : _comments.length;
+    final formattedTotal = NumberFormat.decimalPattern().format(displayTotal);
+    final mutedColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.65);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2215,167 +2492,124 @@ class _SoundCloudCommentsSectionState
               ),
               const SizedBox(width: 8.0),
               Text(
-                '($total)',
-                style: TextStyle(
-                  fontSize: 15.0,
-                  color: Theme.of(context).disabledColor,
-                ),
+                '($formattedTotal)',
+                style: TextStyle(fontSize: 15.0, color: mutedColor),
               ),
             ],
           ),
         ),
-        ...visible.map((comment) {
-          final body = comment['body']?.toString() ?? '';
-          final trackTimeMs = (comment['trackTimeMs'] as num?)?.toInt();
-          final avatarUrl = comment['avatarUrl']?.toString();
-          final userId = comment['userId']?.toString();
-          final username = comment['username']?.toString();
-          final verified = comment['verified'] == true;
-          final dateLabel = _formatCommentDate(
-            comment['createdAt']?.toString(),
-          );
-
-          void openProfile() {
-            if (userId == null || userId.isEmpty) return;
-            pushArtist(
-              context,
-              Artist(
-                id: userId,
-                name: username ?? '',
-                picture: avatarUrl != null && avatarUrl.isNotEmpty
-                    ? ImageDetails(fullUrl: avatarUrl, thumbUrl: avatarUrl)
-                    : null,
-                platformId: 'soundcloud',
-              ),
-            );
-          }
+        ...visibleThreads.map((thread) {
+          final threadId =
+              thread.comment['id']?.toString() ??
+              thread.comment['urn']?.toString() ??
+              '';
+          final replies = thread.replies;
+          final repliesExpanded =
+              replies.length <= 2 || _expandedReplyIds.contains(threadId);
+          final shownReplies =
+              repliesExpanded ? replies : replies.take(2).toList();
 
           return Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: 16.0,
               vertical: 6.0,
             ),
-            child: Row(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GestureDetector(
-                  onTap: userId != null && userId.isNotEmpty
-                      ? openProfile
-                      : null,
-                  child: ClipOval(
-                    child:
-                        avatarUrl != null && avatarUrl.isNotEmpty
-                            ? CachedImage(
-                                url: avatarUrl,
-                                width: 34.0,
-                                height: 34.0,
-                              )
-                            : Container(
-                                width: 34.0,
-                                height: 34.0,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                                child: const Icon(Icons.person, size: 18.0),
-                              ),
-                  ),
-                ),
-                const SizedBox(width: 12.0),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 6.0,
-                        runSpacing: 2.0,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                _buildCommentRow(context, thread.comment),
+                if (replies.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 24.0, top: 6.0),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurface.withValues(alpha: 0.16),
+                            width: 2.0,
+                          ),
+                        ),
+                      ),
+                      padding: const EdgeInsets.only(left: 12.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (username != null && username.isNotEmpty)
-                            GestureDetector(
-                              onTap: userId != null && userId.isNotEmpty
-                                  ? openProfile
-                                  : null,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    username,
-                                    style: const TextStyle(
-                                      fontSize: 13.0,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  if (verified) ...[
-                                    const SizedBox(width: 3.0),
-                                    Icon(
-                                      Icons.verified,
-                                      size: 13.0,
-                                      color: primary,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          if (trackTimeMs != null && trackTimeMs >= 0)
-                            Container(
+                          for (final reply in shownReplies)
+                            Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6.0,
-                                vertical: 1.5,
+                                vertical: 4.0,
                               ),
-                              decoration: BoxDecoration(
-                                color: primary.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(4.0),
-                              ),
-                              child: Text(
-                                _formatTimestamp(trackTimeMs),
-                                style: TextStyle(
-                                  fontSize: 11.0,
-                                  fontWeight: FontWeight.w600,
-                                  color: primary,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
+                              child: _buildCommentRow(
+                                context,
+                                reply,
+                                isReply: true,
                               ),
                             ),
-                          if (dateLabel != null)
-                            Text(
-                              dateLabel,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: Theme.of(context).disabledColor,
+                          if (replies.length > 2)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4.0,
+                                  vertical: 2.0,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  if (_expandedReplyIds.contains(threadId)) {
+                                    _expandedReplyIds.remove(threadId);
+                                  } else {
+                                    _expandedReplyIds.add(threadId);
+                                  }
+                                });
+                              },
+                              child: Text(
+                                repliesExpanded
+                                    ? 'Hide replies'.i18n
+                                    : 'View ${replies.length - 2} more replies',
+                                style: const TextStyle(fontSize: 12.5),
                               ),
                             ),
                         ],
                       ),
-                      const SizedBox(height: 3.0),
-                      Text(
-                        body,
-                        style: TextStyle(
-                          fontSize: 14.0,
-                          height: 1.35,
-                          color: Theme.of(context).textTheme.bodyMedium?.color,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
               ],
             ),
           );
         }),
-        if (total > _initialCount)
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 12.0,
-              vertical: 4.0,
+        if (hasMore)
+          VisibilityDetector(
+            key: ValueKey(
+              'sc-comments-loader-${widget.trackId}-${_comments.length}-$_visibleThreadLimit',
             ),
-            child: TextButton(
-              onPressed: () => setState(() => _expanded = !_expanded),
-              child: Text(
-                _expanded
-                    ? 'Show less'.i18n
-                    : 'Show all'.i18n + ' ($total)',
+            onVisibilityChanged: (info) {
+              if (info.visibleFraction > 0 && !_loadingMore) {
+                _loadMoreIfNeeded();
+              }
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16.0,
+                vertical: 12.0,
+              ),
+              child: Center(
+                child: _loadingMore
+                    ? SizedBox(
+                        width: 22.0,
+                        height: 22.0,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Theme.of(context).primaryColor,
+                        ),
+                      )
+                    : TextButton(
+                        onPressed: _loadMoreIfNeeded,
+                        child: Text('Load more comments'.i18n),
+                      ),
               ),
             ),
           ),

@@ -396,6 +396,49 @@ query FeaturedPlaylists($input: FeaturedPlaylistsInput!) {
 }
 ''';
 
+const soundCloudTrackCommentsRichQuery = r'''
+query CommentsForWaveform(
+  $trackUrn: ID!
+  $options: TrackCommentsOptionsInput
+) {
+  trackComments(trackUrn: $trackUrn, options: $options) {
+    comments {
+      urn
+      body
+      trackTime
+      createdAt
+      user {
+        urn
+        username
+        verified
+        userAvatarUrlTemplate
+      }
+    }
+  }
+}
+''';
+
+const soundCloudTrackCommentsWithUserQuery = r'''
+query CommentsForWaveform(
+  $trackUrn: ID!
+  $options: TrackCommentsOptionsInput
+) {
+  trackComments(trackUrn: $trackUrn, options: $options) {
+    comments {
+      urn
+      body
+      trackTime
+      user {
+        urn
+        username
+        verified
+        userAvatarUrlTemplate
+      }
+    }
+  }
+}
+''';
+
 const soundCloudTrackCommentsQuery = r'''
 query CommentsForWaveform(
   $trackUrn: ID!

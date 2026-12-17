@@ -2166,45 +2166,69 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
         .toList();
   }
 
-  /// Fetches timestamped waveform comments for a track via GraphQL.
+  /// Fetches timestamped waveform comments for a track via GraphQL, trying
+  /// richer user/timestamp fields first and falling back cleanly if the schema
+  /// rejects an optional field.
   Future<List<Map<String, dynamic>>> fetchTrackComments(
     String trackId, {
     int limit = 50,
   }) async {
     final trackUrn = _urn('tracks', _id(trackId));
-    final response = await _request(
-      'POST',
-      '/graphql',
-      host: 'graph.soundcloud.com',
-      body: {
-        'query': soundCloudTrackCommentsQuery,
-        'variables': {
-          'trackUrn': trackUrn,
-          'options': {
-            'sort': 'NEWEST',
-            'first': limit,
-            'after': null,
-            'token': null,
-          },
-        },
+    final variables = {
+      'trackUrn': trackUrn,
+      'options': {
+        'sort': 'NEWEST',
+        'first': limit,
+        'after': null,
+        'token': null,
       },
-    );
-    final raw = await decodeJsonAsync(response.body);
-    final trackComments = raw is Map && raw['data'] is Map
-        ? (raw['data'] as Map)['trackComments']
-        : null;
-    final comments = trackComments is Map ? trackComments['comments'] : null;
-    if (comments is! List) return const [];
+    };
+
+    List<dynamic>? comments;
+    for (final query in const [
+      soundCloudTrackCommentsRichQuery,
+      soundCloudTrackCommentsWithUserQuery,
+      soundCloudTrackCommentsQuery,
+    ]) {
+      try {
+        final response = await _request(
+          'POST',
+          '/graphql',
+          host: 'graph.soundcloud.com',
+          body: {'query': query, 'variables': variables},
+        );
+        final raw = await decodeJsonAsync(response.body);
+        final trackComments = raw is Map && raw['data'] is Map
+            ? (raw['data'] as Map)['trackComments']
+            : null;
+        final list = trackComments is Map ? trackComments['comments'] : null;
+        if (list is List) {
+          comments = list;
+          break;
+        }
+      } catch (_) {
+        // Try next simpler query variant.
+      }
+    }
+
+    if (comments == null) return const [];
     final result = <Map<String, dynamic>>[];
     for (final entry in comments.whereType<Map>()) {
       final body = entry['body']?.toString().trim() ?? '';
       if (body.isEmpty) continue;
       final user = entry['user'] is Map ? entry['user'] as Map : const {};
+      final userUrn = user['urn']?.toString() ?? '';
+      final username = user['username']?.toString().trim();
       final avatarTemplate = user['userAvatarUrlTemplate']?.toString();
       result.add({
         'urn': entry['urn']?.toString() ?? '',
         'body': body,
         'trackTimeMs': (entry['trackTime'] as num?)?.toInt(),
+        'createdAt': entry['createdAt']?.toString(),
+        'userId': userUrn.isNotEmpty ? _id(userUrn) : null,
+        'username':
+            username != null && username.isNotEmpty ? username : null,
+        'verified': user['verified'] == true,
         'avatarUrl':
             avatarTemplate != null && avatarTemplate.isNotEmpty
                 ? formatArtworkUrl(avatarTemplate, fallbackSize: 't200x200')

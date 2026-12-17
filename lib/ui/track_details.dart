@@ -1117,21 +1117,40 @@ class _TrackDetailsState extends State<TrackDetails> {
       );
     }
 
+    IconData iconForDetail(String key) {
+      switch (key) {
+        case 'Tempo':
+          return Icons.speed;
+        case 'Key':
+          return Icons.music_note;
+        case 'Energy':
+          return Icons.bolt;
+        case 'Language':
+          return Icons.language;
+        case 'Occasion':
+          return Icons.celebration;
+        case 'Likes':
+          return Icons.favorite_outline;
+        case 'Reposts':
+          return Icons.repeat;
+        case 'Comments':
+          return Icons.chat_bubble_outline;
+        case 'Uploaded':
+          return Icons.calendar_today_outlined;
+        case 'License':
+          return Icons.copyright_outlined;
+        default:
+          return Icons.info_outline;
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const FreezerDivider(),
         _buildSectionTitle('Details'.i18n),
-        if (details.containsKey('Tempo'))
-          buildRow(Icons.speed, 'Tempo', details['Tempo']),
-        if (details.containsKey('Key'))
-          buildRow(Icons.music_note, 'Key', details['Key']),
-        if (details.containsKey('Energy'))
-          buildRow(Icons.bolt, 'Energy', details['Energy']),
-        if (details.containsKey('Language'))
-          buildRow(Icons.language, 'Language', details['Language']),
-        if (details.containsKey('Occasion'))
-          buildRow(Icons.celebration, 'Occasion', details['Occasion']),
+        for (final entry in details.entries)
+          buildRow(iconForDetail(entry.key), entry.key, entry.value),
       ],
     );
   }

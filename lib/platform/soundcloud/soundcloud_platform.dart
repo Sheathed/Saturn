@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +8,7 @@ import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:fluttericon/typicons_icons.dart';
 import 'package:get_it/get_it.dart';
 import 'package:saturn/platform/platform_settings.dart';
+import 'package:silky_scroll/silky_scroll.dart';
 
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
@@ -16,6 +19,7 @@ import '../../ui/cached_image.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
+import '../../ui/smooth_scroll_config.dart';
 import '../../ui/tiles.dart';
 import '../../utils/logging.dart';
 import '../deezer/deezer_widgets.dart';
@@ -505,25 +509,25 @@ class SoundCloudPlatform extends MusicPlatform {
       final playCount = _readSoundCloudStat(raw, 'playback_count');
 
       if (likesCount != null && likesCount > 0) {
-        details['Likes'.i18n] = numberFmt.format(likesCount);
+        details['Likes'] = numberFmt.format(likesCount);
       }
       if (repostsCount != null && repostsCount > 0) {
-        details['Reposts'.i18n] = numberFmt.format(repostsCount);
+        details['Reposts'] = numberFmt.format(repostsCount);
       }
       if (commentsCount != null && commentsCount > 0) {
-        details['Comments'.i18n] = numberFmt.format(commentsCount);
+        details['Comments'] = numberFmt.format(commentsCount);
       }
 
       final uploadedDate = _formatSoundCloudDate(
         raw['published_at'] ?? raw['release_date'] ?? raw['created_at'],
       );
       if (uploadedDate != null) {
-        details['Uploaded'.i18n] = uploadedDate;
+        details['Uploaded'] = uploadedDate;
       }
 
       final license = _formatSoundCloudLicense(raw['license']?.toString());
       if (license != null) {
-        details['License'.i18n] = license;
+        details['License'] = license;
       }
 
       final credits = <String, String>{};
@@ -536,7 +540,12 @@ class SoundCloudPlatform extends MusicPlatform {
           }
         }
 
-        addCredit('Artist'.i18n, pub['artist']);
+        final pubArtist = pub['artist']?.toString().trim() ?? '';
+        final primaryArtist = (track.artistString ?? '').trim();
+        if (pubArtist.isNotEmpty &&
+            pubArtist.toLowerCase() != primaryArtist.toLowerCase()) {
+          addCredit('Artist'.i18n, pubArtist);
+        }
         addCredit('Writer / Composer'.i18n, pub['writer_composer']);
         addCredit('Publisher'.i18n, pub['publisher']);
         addCredit('Release'.i18n, pub['release_title'] ?? pub['album_title']);
@@ -716,14 +725,12 @@ class SoundCloudPlatform extends MusicPlatform {
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20.0),
           ),
         ),
-        SizedBox(
-          height: 132.0,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            itemCount: fans.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14.0),
-            itemBuilder: (context, index) {
+        _SoundCloudHorizontalStrip(
+          height: 140.0,
+          padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 8.0),
+          separatorWidth: 14.0,
+          itemCount: fans.length,
+          itemBuilder: (context, index) {
               final fan = fans[index];
               final id = fan['id']?.toString() ?? '';
               final username = fan['username']?.toString() ?? '';
@@ -815,7 +822,6 @@ class SoundCloudPlatform extends MusicPlatform {
               );
             },
           ),
-        ),
       ],
     );
   }
@@ -835,25 +841,22 @@ class SoundCloudPlatform extends MusicPlatform {
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20.0),
           ),
         ),
-        SizedBox(
-          height: 214.0,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12.0),
-            itemCount: playlists.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 4.0),
-            itemBuilder: (context, index) {
-              final playlist = playlists[index];
-              return PlaylistCardTile(
+        _SoundCloudHorizontalStrip(
+          height: 222.0,
+          padding: const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 8.0),
+          separatorWidth: 4.0,
+          itemCount: playlists.length,
+          itemBuilder: (context, index) {
+            final playlist = playlists[index];
+            return PlaylistCardTile(
+              playlist,
+              onTap: () => pushPlaylist(context, playlist),
+              onHold: () => MenuSheet().defaultPlaylistMenu(
                 playlist,
-                onTap: () => pushPlaylist(context, playlist),
-                onHold: () => MenuSheet().defaultPlaylistMenu(
-                  playlist,
-                  context: context,
-                ),
-              );
-            },
-          ),
+                context: context,
+              ),
+            );
+          },
         ),
       ],
     );
@@ -2089,6 +2092,67 @@ class SoundCloudPlatform extends MusicPlatform {
   ];
 }
 
+class _SoundCloudHorizontalStrip extends StatefulWidget {
+  final double height;
+  final EdgeInsetsGeometry padding;
+  final double separatorWidth;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  const _SoundCloudHorizontalStrip({
+    required this.height,
+    required this.padding,
+    required this.separatorWidth,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  @override
+  State<_SoundCloudHorizontalStrip> createState() =>
+      _SoundCloudHorizontalStripState();
+}
+
+class _SoundCloudHorizontalStripState
+    extends State<_SoundCloudHorizontalStrip> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: const {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.trackpad,
+            PointerDeviceKind.stylus,
+          },
+        ),
+        child: Scrollbar(
+          controller: _controller,
+          interactive: true,
+          child: SilkyListView.separated(
+            silkyConfig: silkyHorizontalScrollConfig,
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            padding: widget.padding,
+            itemCount: widget.itemCount,
+            separatorBuilder: (_, _) => SizedBox(width: widget.separatorWidth),
+            itemBuilder: widget.itemBuilder,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SoundCloudCommentsSection extends StatefulWidget {
   final List<Map<String, dynamic>> comments;
   const _SoundCloudCommentsSection({required this.comments});
@@ -2108,6 +2172,22 @@ class _SoundCloudCommentsSectionState
     final minutes = totalSeconds ~/ 60;
     final seconds = totalSeconds % 60;
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  static String? _formatCommentDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final normalized = raw.trim().replaceFirstMapped(
+      RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
+      (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
+    );
+    final dt = DateTime.tryParse(normalized)?.toLocal();
+    if (dt == null) return null;
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'Just now'.i18n;
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inDays < 1) return '${diff.inHours}h ago';
+    if (diff.inDays < 30) return '${diff.inDays}d ago';
+    return DateFormat.yMMMd().format(dt);
   }
 
   @override
@@ -2148,6 +2228,27 @@ class _SoundCloudCommentsSectionState
           final body = comment['body']?.toString() ?? '';
           final trackTimeMs = (comment['trackTimeMs'] as num?)?.toInt();
           final avatarUrl = comment['avatarUrl']?.toString();
+          final userId = comment['userId']?.toString();
+          final username = comment['username']?.toString();
+          final verified = comment['verified'] == true;
+          final dateLabel = _formatCommentDate(
+            comment['createdAt']?.toString(),
+          );
+
+          void openProfile() {
+            if (userId == null || userId.isEmpty) return;
+            pushArtist(
+              context,
+              Artist(
+                id: userId,
+                name: username ?? '',
+                picture: avatarUrl != null && avatarUrl.isNotEmpty
+                    ? ImageDetails(fullUrl: avatarUrl, thumbUrl: avatarUrl)
+                    : null,
+                platformId: 'soundcloud',
+              ),
+            );
+          }
 
           return Padding(
             padding: const EdgeInsets.symmetric(
@@ -2157,53 +2258,97 @@ class _SoundCloudCommentsSectionState
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ClipOval(
-                  child:
-                      avatarUrl != null && avatarUrl.isNotEmpty
-                          ? CachedImage(
-                              url: avatarUrl,
-                              width: 34.0,
-                              height: 34.0,
-                            )
-                          : Container(
-                              width: 34.0,
-                              height: 34.0,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.surfaceContainerHighest,
-                              child: const Icon(Icons.person, size: 18.0),
-                            ),
+                GestureDetector(
+                  onTap: userId != null && userId.isNotEmpty
+                      ? openProfile
+                      : null,
+                  child: ClipOval(
+                    child:
+                        avatarUrl != null && avatarUrl.isNotEmpty
+                            ? CachedImage(
+                                url: avatarUrl,
+                                width: 34.0,
+                                height: 34.0,
+                              )
+                            : Container(
+                                width: 34.0,
+                                height: 34.0,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                                child: const Icon(Icons.person, size: 18.0),
+                              ),
+                  ),
                 ),
                 const SizedBox(width: 12.0),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (trackTimeMs != null && trackTimeMs >= 0)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 3.0),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6.0,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: primary.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(4.0),
-                            ),
-                            child: Text(
-                              _formatTimestamp(trackTimeMs),
-                              style: TextStyle(
-                                fontSize: 11.0,
-                                fontWeight: FontWeight.w600,
-                                color: primary,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
+                      Wrap(
+                        spacing: 6.0,
+                        runSpacing: 2.0,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (username != null && username.isNotEmpty)
+                            GestureDetector(
+                              onTap: userId != null && userId.isNotEmpty
+                                  ? openProfile
+                                  : null,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    username,
+                                    style: const TextStyle(
+                                      fontSize: 13.0,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (verified) ...[
+                                    const SizedBox(width: 3.0),
+                                    Icon(
+                                      Icons.verified,
+                                      size: 13.0,
+                                      color: primary,
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
-                          ),
-                        ),
+                          if (trackTimeMs != null && trackTimeMs >= 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6.0,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(4.0),
+                              ),
+                              child: Text(
+                                _formatTimestamp(trackTimeMs),
+                                style: TextStyle(
+                                  fontSize: 11.0,
+                                  fontWeight: FontWeight.w600,
+                                  color: primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (dateLabel != null)
+                            Text(
+                              dateLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Theme.of(context).disabledColor,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 3.0),
                       Text(
                         body,
                         style: TextStyle(

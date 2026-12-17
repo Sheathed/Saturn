@@ -695,7 +695,9 @@ class SaturnPlaylistPlayer {
             engine.processingState == AudioProcessingState.idle ||
             engine.processingState == AudioProcessingState.error)) {
       final gen = ++_loadGeneration;
-      final startPos = staleHttpResume ? engine.position : _pendingInitialPosition;
+      final startPos = _deckLoaded && engine.position > Duration.zero
+          ? engine.position
+          : _pendingInitialPosition;
       _deckLoaded = true;
       _loadingTrack = true;
       _streamRecoveryAttempts = 0;

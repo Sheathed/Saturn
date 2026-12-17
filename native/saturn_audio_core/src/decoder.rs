@@ -285,6 +285,27 @@ impl Drop for DecodedDeck {
     }
 }
 
+/// Compute track duration in milliseconds using `codec_params.time_base` when
+/// available (e.g. Matroska/WebM stores `n_frames` in `timestamp_scale` ticks,
+/// typically 1 ms, rather than audio samples at `sample_rate`).
+fn duration_ms_from_codec_params(
+    codec_params: &symphonia::core::codecs::CodecParameters,
+) -> u64 {
+    if let (Some(n_frames), Some(tb)) = (codec_params.n_frames, codec_params.time_base) {
+        let t = tb.calc_time(n_frames);
+        return t
+            .seconds
+            .saturating_mul(1000)
+            .saturating_add((t.frac * 1000.0).round() as u64);
+    }
+    if let (Some(n_frames), Some(sr)) = (codec_params.n_frames, codec_params.sample_rate) {
+        if sr > 0 {
+            return (n_frames.saturating_mul(1000)) / sr as u64;
+        }
+    }
+    0
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decode_loop(
     spec: &TrackSpec,
@@ -365,11 +386,9 @@ fn decode_loop(
     let src_sr = codec_params.sample_rate.unwrap_or(44100);
     sample_rate_out.store(src_sr, Ordering::Relaxed);
 
-    if let (Some(n_frames), Some(sr)) = (codec_params.n_frames, codec_params.sample_rate) {
-        if sr > 0 {
-            let dur_ms = (n_frames * 1000) / sr as u64;
-            duration_ms_out.store(dur_ms, Ordering::Relaxed);
-        }
+    let dur_ms = duration_ms_from_codec_params(&codec_params);
+    if dur_ms > 0 {
+        duration_ms_out.store(dur_ms, Ordering::Relaxed);
     }
 
     let codec_registry = crate::opus_decoder::build_codec_registry();
@@ -2398,5 +2417,24 @@ mod tests {
             captured_req.contains(&expected_header),
             "expected `{expected_header}` in CONNECT request:\n{captured_req}"
         );
+    }
+
+    #[test]
+    fn duration_ms_respects_matroska_millisecond_time_base() {
+        let mut mkv_params = symphonia::core::codecs::CodecParameters::new();
+        mkv_params
+            .with_sample_rate(48_000)
+            .with_time_base(symphonia::core::units::TimeBase::new(
+                1_000_000,
+                1_000_000_000,
+            ))
+            .with_n_frames(180_500);
+        assert_eq!(duration_ms_from_codec_params(&mkv_params), 180_500);
+
+        let mut pcm_params = symphonia::core::codecs::CodecParameters::new();
+        pcm_params
+            .with_sample_rate(44_100)
+            .with_n_frames(44_100 * 180);
+        assert_eq!(duration_ms_from_codec_params(&pcm_params), 180_000);
     }
 }

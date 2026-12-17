@@ -9,7 +9,6 @@ WORKDIR /src
 COPY pubspec.yaml pubspec.lock ./
 RUN flutter pub get
 COPY . .
-RUN dart run build_runner build --delete-conflicting-outputs
 RUN flutter build web --release
 
 FROM rust:1-bookworm AS server-builder

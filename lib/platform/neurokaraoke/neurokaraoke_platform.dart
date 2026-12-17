@@ -625,16 +625,6 @@ class NeuroKaraokePlatform extends MusicPlatform {
   bool get supportsRadioTiming => true;
 
   @override
-  Duration radioPositionAdjustment(String stationId) {
-    if (stationId != kNeuroRadioStationId) return Duration.zero;
-    // if (Platform.isAndroid) return const Duration(seconds: 5);
-    if (Platform.isLinux || Platform.isWindows) {
-      return const Duration(seconds: 3);
-    }
-    return Duration.zero;
-  }
-
-  @override
   Future<String?> getRadioStreamUrl(String id) => radio.fetchStreamUrl();
 
   @override

@@ -927,6 +927,8 @@ class Playlist {
   List<String>? mosaicImages;
   List<String?>? mosaicImageCaptions;
   bool? disableDownload;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  IconData? coverIcon;
 
   /// The platform this playlist originated from, e.g. 'deezer', 'soundcloud'.
   @JsonKey(defaultValue: 'deezer')
@@ -948,6 +950,7 @@ class Playlist {
     this.mosaicImages,
     this.mosaicImageCaptions,
     this.disableDownload,
+    this.coverIcon,
     this.platformId = 'deezer',
   });
 

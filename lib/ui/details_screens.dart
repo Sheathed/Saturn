@@ -2450,6 +2450,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 }
                 p.description ??= playlist.description;
                 p.image ??= playlist.image;
+                p.coverIcon ??= playlist.coverIcon;
                 p.editable ??= playlist.editable;
                 if (_fullLoaded) {
                   p.tracks = playlist.tracks;
@@ -2622,7 +2623,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          (playlist.mosaicImages?.isNotEmpty == true)
+                          playlist.coverIcon != null
+                              ? PlaylistIconCover(
+                                  icon: playlist.coverIcon!,
+                                  size: imageSize,
+                                  rounded: true,
+                                )
+                              : (playlist.mosaicImages?.isNotEmpty == true)
                               ? MosaicImage(
                                   urls: playlist.mosaicImages!,
                                   captions: playlist.mosaicImageCaptions,
@@ -2984,7 +2991,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Container(height: 4.0),
-                        (playlist.mosaicImages?.isNotEmpty == true)
+                        playlist.coverIcon != null
+                            ? PlaylistIconCover(
+                                icon: playlist.coverIcon!,
+                                size: imageSize,
+                                rounded: true,
+                              )
+                            : (playlist.mosaicImages?.isNotEmpty == true)
                             ? MosaicImage(
                                 urls: playlist.mosaicImages!,
                                 captions: playlist.mosaicImageCaptions,

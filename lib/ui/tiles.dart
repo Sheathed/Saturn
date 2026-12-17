@@ -870,6 +870,44 @@ class ArtistTile extends StatelessWidget {
   }
 }
 
+class PlaylistIconCover extends StatelessWidget {
+  final IconData icon;
+  final double size;
+  final bool rounded;
+
+  const PlaylistIconCover({
+    super.key,
+    required this.icon,
+    required this.size,
+    this.rounded = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: rounded ? BorderRadius.circular(8.0) : null,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            primary.withValues(alpha: 0.85),
+            primary.withValues(alpha: 0.45),
+          ],
+        ),
+      ),
+      child: Icon(
+        icon,
+        size: size * 0.48,
+        color: Theme.of(context).colorScheme.onPrimary,
+      ),
+    );
+  }
+}
+
 class PlaylistTile extends StatefulWidget {
   final Playlist playlist;
   final VoidCallback? onTap;
@@ -960,9 +998,11 @@ class _PlaylistTileState extends State<PlaylistTile> {
         ],
       ),
       leading: _pinnedImage(
-        ((playlist.image?.thumb ?? '').isEmpty &&
-                playlist.mosaicImages != null &&
-                playlist.mosaicImages!.isNotEmpty)
+        playlist.coverIcon != null
+            ? PlaylistIconCover(icon: playlist.coverIcon!, size: 48)
+            : ((playlist.image?.thumb ?? '').isEmpty &&
+                  playlist.mosaicImages != null &&
+                  playlist.mosaicImages!.isNotEmpty)
             ? MosaicImage(urls: playlist.mosaicImages!, width: 48, height: 48)
             : CachedImage(url: playlist.image?.thumb ?? '', width: 48),
         playlist.pinned,
@@ -1205,9 +1245,15 @@ class _PlaylistCardTileState extends State<PlaylistCardTile> {
               padding: const EdgeInsets.all(8),
               child: Stack(
                 children: [
-                  ((playlist.image?.thumb ?? '').isEmpty &&
-                          playlist.mosaicImages != null &&
-                          playlist.mosaicImages!.isNotEmpty)
+                  playlist.coverIcon != null
+                      ? PlaylistIconCover(
+                          icon: playlist.coverIcon!,
+                          size: imageSize,
+                          rounded: true,
+                        )
+                      : ((playlist.image?.thumb ?? '').isEmpty &&
+                            playlist.mosaicImages != null &&
+                            playlist.mosaicImages!.isNotEmpty)
                       ? MosaicImage(
                           urls: playlist.mosaicImages!,
                           width: imageSize,

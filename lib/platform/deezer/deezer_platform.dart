@@ -748,20 +748,12 @@ class DeezerPlatform extends MusicPlatform {
     int? trackCount,
   }) {
     Duration? totalDuration;
-    List<String>? mosaic;
     if (tracks != null && tracks.isNotEmpty) {
       var sum = Duration.zero;
       for (final t in tracks) {
         sum += t.duration ?? Duration.zero;
       }
       totalDuration = sum;
-      final urls = tracks
-          .map((t) => t.albumArt?.fullUrl ?? t.albumArt?.thumb ?? '')
-          .where((u) => u.isNotEmpty)
-          .toSet()
-          .take(4)
-          .toList();
-      if (urls.isNotEmpty) mosaic = urls;
     }
     return Playlist(
       id: myMp3sPlaylistId,
@@ -773,7 +765,7 @@ class DeezerPlatform extends MusicPlatform {
       tracks: tracks,
       trackCount: trackCount,
       duration: totalDuration,
-      mosaicImages: mosaic,
+      coverIcon: Icons.audio_file_rounded,
       editable: true,
       library: true,
       platformId: 'deezer',
@@ -851,8 +843,7 @@ class DeezerPlatform extends MusicPlatform {
         ),
       );
     }
-    final mp3InsertIndex = favId != null ? 1 : 0;
-    playlists.insert(mp3InsertIndex, _buildMyMp3sPlaylist());
+    playlists.add(_buildMyMp3sPlaylist());
     return playlists;
   }
 

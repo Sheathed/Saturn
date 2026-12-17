@@ -1319,7 +1319,7 @@ query TrackFull($trackId: String!) {
       'resize': '1',
       'directory': 'user',
       'type': 'audio',
-      'referer': _deezerCountry,
+      'referer': 'FR',
       'file': safeFilename,
     });
 
@@ -1338,6 +1338,9 @@ query TrackFull($trackId: String!) {
 
     final requestHeaders = <String, String>{
       ...headers,
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       'Content-Type': 'multipart/form-data; boundary=$boundary',
       'Origin': 'https://www.deezer.com',
       'Referer': 'https://www.deezer.com/',
@@ -1371,10 +1374,16 @@ query TrackFull($trackId: String!) {
             error: null,
           );
         }
+        String errorMessage = 'Upload rejected by Deezer';
+        if (error is Map && error['message'] != null) {
+          errorMessage = error['message'].toString();
+        } else if (hasError) {
+          errorMessage = error.toString();
+        }
         return (
           success: false,
           uploadId: null,
-          error: hasError ? error.toString() : 'Upload rejected by Deezer',
+          error: errorMessage,
         );
       }
       return (

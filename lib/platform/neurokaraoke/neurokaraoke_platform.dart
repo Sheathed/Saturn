@@ -628,10 +628,10 @@ class NeuroKaraokePlatform extends MusicPlatform {
   Duration radioPositionAdjustment(String stationId) {
     if (stationId != kNeuroRadioStationId) return Duration.zero;
     if (Platform.isAndroid || Platform.isIOS) {
-      return const Duration(seconds: 4);
+      return const Duration(seconds: 8);
     }
-    if (Platform.isLinux || Platform.isWindows) {
-      return const Duration(seconds: 3);
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      return const Duration(seconds: 7);
     }
     return Duration.zero;
   }

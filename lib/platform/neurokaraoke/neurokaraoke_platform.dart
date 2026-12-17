@@ -631,7 +631,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
       return const Duration(seconds: 8);
     }
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
-      return const Duration(seconds: 7);
+      return const Duration(seconds: 5);
     }
     return Duration.zero;
   }

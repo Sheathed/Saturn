@@ -1016,6 +1016,16 @@ class AudioPlayerHandler {
         (trackInfo.artist != null
             ? '${trackInfo.artist} - ${trackInfo.title}'
             : trackInfo.title);
+    final nextExtras = <String, dynamic>{
+      ...?station.extras,
+      'thumb': trackInfo.extras?['thumb'],
+      'albumId': trackInfo.extras?['albumId'],
+      'artists': trackInfo.extras?['artists'],
+      'navigableArtists': trackInfo.extras?['navigableArtists'],
+      'contributors': trackInfo.extras?['contributors'],
+      'caption': trackInfo.extras?['caption'],
+      'radioTrackId': track.id,
+    }..remove('saturnOriginalArtUri');
     final updatedStation = station.copyWith(
       title: title,
       album: trackInfo.album,
@@ -1024,16 +1034,7 @@ class AudioPlayerHandler {
       displaySubtitle: currentState.stationName,
       artUri: trackInfo.artUri ?? station.artUri,
       duration: hasRadioClock && _player.playing ? track.duration : null,
-      extras: {
-        ...?station.extras,
-        'thumb': trackInfo.extras?['thumb'],
-        'albumId': trackInfo.extras?['albumId'],
-        'artists': trackInfo.extras?['artists'],
-        'navigableArtists': trackInfo.extras?['navigableArtists'],
-        'contributors': trackInfo.extras?['contributors'],
-        'caption': trackInfo.extras?['caption'],
-        'radioTrackId': track.id,
-      },
+      extras: nextExtras,
     );
     final previousStation = _radioStationItem;
     if (currentState.nowPlaying?.id == track.id &&
@@ -1666,6 +1667,14 @@ class AudioPlayerHandler {
                 radioItem.extras?['qualityBitrate'] ||
             existing.extras?['caption'] != radioItem.extras?['caption'];
         if (changed) {
+          final mergedExtras = <String, dynamic>{
+            ...?existing.extras,
+            ...?radioItem.extras,
+            'isRadio': true,
+          };
+          if (existing.artUri != radioItem.artUri) {
+            mergedExtras.remove('saturnOriginalArtUri');
+          }
           final merged = existing.copyWith(
             title: radioItem.title,
             artist: radioItem.artist,
@@ -1675,11 +1684,7 @@ class AudioPlayerHandler {
             displayTitle: radioItem.displayTitle,
             displaySubtitle: radioItem.displaySubtitle,
             displayDescription: radioItem.displayDescription,
-            extras: {
-              ...?existing.extras,
-              ...?radioItem.extras,
-              'isRadio': true,
-            },
+            extras: mergedExtras,
           );
           currentQueue[0] = merged;
           queueMutated = true;

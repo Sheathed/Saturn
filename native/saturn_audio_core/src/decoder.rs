@@ -501,13 +501,21 @@ fn decode_loop(
 
         // Backpressure: wait if ring buffer already has enough decoded PCM,
         // while continuing to pump compressed HTTP read-ahead blocks in RAM.
+        // For livestreams, cap at 6s (instead of 15s) via backpressure — never
+        // draining the front of actively playing audio.
         loop {
             if let Some(ref ra) = readahead {
                 ra.pump();
             }
             let (lock, cvar) = &**buffer;
             let guard = lock.lock().unwrap();
-            if guard.samples.len() < MAX_BUFFER_FRAMES * 2
+            let is_live = is_http && duration_ms_out.load(Ordering::Relaxed) == 0;
+            let cap_frames = if is_live {
+                (guard.pcm_sample_rate.max(8000) as usize) * 6
+            } else {
+                MAX_BUFFER_FRAMES
+            };
+            if guard.samples.len() < cap_frames * 2
                 || cancel.load(Ordering::Acquire)
                 || seek_request_ms.lock().unwrap().is_some()
             {
@@ -608,21 +616,6 @@ fn decode_loop(
             guard.pcm_sample_rate = out_sr;
             guard.samples.extend(stereo_out.iter().copied());
             guard.decoded_frames += (stereo_out.len() / 2) as u64;
-            // On continuous livestreams (Icecast/AzuraCast), the server blasts a
-            // ~4-8s historical burst on connect. Keep only the freshest ~2.0s
-            // in the PCM ring buffer so we stay close to live while preserving
-            // a solid jitter cushion and an exact `buffered_ms - position_ms`
-            // latency readout.
-            let is_live = is_http && duration_ms_out.load(Ordering::Relaxed) == 0;
-            if is_live {
-                let live_max_frames = (out_sr as usize) * 2;
-                let cur_frames = guard.samples.len() / 2;
-                if cur_frames > live_max_frames {
-                    let drop_frames = cur_frames - live_max_frames;
-                    guard.samples.drain(..(drop_frames * 2));
-                    guard.front_frame += drop_frames as u64;
-                }
-            }
             let buffered = (guard.decoded_frames * 1000) / out_sr.max(8000) as u64;
             buffered_ms_out.store(buffered, Ordering::Relaxed);
         }

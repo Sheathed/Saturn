@@ -368,6 +368,8 @@ class AudioPlayerHandler {
   Duration _radioPlayoutBase = Duration.zero;
   final Stopwatch _radioPlayoutClock = Stopwatch();
   bool _radioReanchorAfterBuffering = false;
+  Timer? _radioMetadataDelayTimer;
+  String? _pendingRadioTrackId;
 
   static bool isRadioItem(MediaItem? item) =>
       item?.extras?['isRadio'] == true ||
@@ -972,6 +974,12 @@ class AudioPlayerHandler {
     }
   }
 
+  void _cancelPendingRadioMetadata() {
+    _radioMetadataDelayTimer?.cancel();
+    _radioMetadataDelayTimer = null;
+    _pendingRadioTrackId = null;
+  }
+
   void _applyRadioNowPlaying(MediaItem station, RadioNowPlaying info) {
     if (_radioStationItem?.id != station.id) return;
     final currentState = radioState;
@@ -979,6 +987,7 @@ class AudioPlayerHandler {
 
     final track = info.track;
     if (track == null) {
+      _cancelPendingRadioMetadata();
       _radioSongStart = null;
       if (currentState.nowPlaying != null) {
         _radioStateSubject.add(currentState.copyWith(clearNowPlaying: true));
@@ -989,20 +998,56 @@ class AudioPlayerHandler {
 
     final previousTrackId = currentState.nowPlaying?.id;
     final isNewTrack = previousTrackId != track.id;
+
+    // Delay song-change metadata updates so title/artwork/lyrics switch when
+    // the new song actually reaches the listener's ears through the live audio
+    // buffer, instead of jumping early while the previous song is still playing.
+    if (isNewTrack &&
+        previousTrackId != null &&
+        _player.playing &&
+        _player.processingState == AudioProcessingState.ready) {
+      Duration delay = Duration.zero;
+      final audibleTime = _radioAudibleTime;
+      if (info.startedAt != null && audibleTime != null) {
+        delay = info.startedAt!.toUtc().difference(audibleTime);
+      } else {
+        delay = _liveBufferedLatency();
+      }
+      if (delay > const Duration(seconds: 12)) {
+        delay = const Duration(seconds: 12);
+      }
+      if (delay > const Duration(milliseconds: 150)) {
+        _radioMetadataDelayTimer?.cancel();
+        _pendingRadioTrackId = track.id;
+        _radioMetadataDelayTimer = Timer(delay, () {
+          _radioMetadataDelayTimer = null;
+          _pendingRadioTrackId = null;
+          _commitRadioNowPlaying(station, info);
+        });
+        return;
+      }
+    }
+
+    if (!isNewTrack && _pendingRadioTrackId != null) {
+      // Current track metadata refreshed while a next track is queued to
+      // appear; keep the pending transition timer intact.
+    } else {
+      _cancelPendingRadioMetadata();
+    }
+    _commitRadioNowPlaying(station, info);
+  }
+
+  void _commitRadioNowPlaying(MediaItem station, RadioNowPlaying info) {
+    if (_radioStationItem?.id != station.id) return;
+    final currentState = radioState;
+    if (currentState == null) return;
+    final track = info.track;
+    if (track == null) return;
+
+    final previousTrackId = currentState.nowPlaying?.id;
+    final isNewTrack = previousTrackId != track.id;
     final previousStart = _radioSongStart;
     if (info.startedAt != null) {
-      final start = info.startedAt!.toUtc();
-      final audibleTime = _radioAudibleTime;
-      if (currentState.nowPlaying?.id != track.id &&
-          _player.playing &&
-          _player.processingState == AudioProcessingState.ready &&
-          audibleTime != null &&
-          audibleTime.isBefore(start) &&
-          !start.isAfter(DateTime.now().toUtc())) {
-        // A confirmed new song has passed the playout clock. Move to live
-        // instead of leaving its progress pinned at zero.
-        _reanchorRadioClockToLive();
-      }
       if (previousStart != null &&
           currentState.nowPlaying?.id == track.id &&
           previousStart != info.startedAt) {
@@ -1065,6 +1110,7 @@ class AudioPlayerHandler {
   }
 
   void _stopRadioPolling() {
+    _cancelPendingRadioMetadata();
     _resetRadioStreamClock();
     _radioSubscription?.cancel();
     _radioSubscription = null;
@@ -2004,6 +2050,8 @@ class AudioPlayerHandler {
     if (isRadioActive) {
       _resetRadioStreamClock();
       _radioSubscription?.cancel();
+      _cancelPendingRadioMetadata();
+      _resetRadioStreamClock();
       _radioSubscription = null;
       _radioFallbackTimer?.cancel();
       _radioFallbackTimer = null;

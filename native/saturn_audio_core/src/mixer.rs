@@ -308,7 +308,7 @@ impl AudioMixer {
         }
 
         // Pre-roll / rebuffer hysteresis gate: hold silence until Deck A has
-        // accumulated a safe jitter buffer (1000ms initial / 1500ms underrun
+        // accumulated a safe jitter buffer (2500ms initial / 3000ms underrun
         // for livestreams, 300ms initial / 1000ms underrun for on-demand HTTP
         // tracks; 0ms for local files or once EOF is reached).
         if self.rebuffering {
@@ -317,7 +317,7 @@ impl AudioMixer {
                 let target_ms = if eof || !a.is_network_stream() {
                     0
                 } else if a.is_live_stream() {
-                    self.rebuffer_target_ms.max(1000)
+                    self.rebuffer_target_ms.max(2500)
                 } else {
                     self.rebuffer_target_ms
                 };
@@ -488,7 +488,7 @@ impl AudioMixer {
                                 .map(|a| a.is_live_stream())
                                 .unwrap_or(false)
                             {
-                                1500
+                                3000
                             } else {
                                 1000
                             };

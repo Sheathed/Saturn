@@ -617,6 +617,30 @@ abstract class MusicPlatform {
     String playlistId,
   ) async => const [];
 
+  /// Optional custom screen for adding tracks to [playlist] (e.g., Deezer's
+  /// "My MP3s" uploader). Returning `null` uses the default
+  /// `PlaylistAddTracksScreen`.
+  ///
+  /// The returned screen may invoke [onTrackAdded]/[onTrackRemoved] and/or pop
+  /// with `true` to signal that the playlist should reload.
+  Widget? buildPlaylistAddTracksScreen(
+    BuildContext context,
+    Playlist playlist, {
+    ValueChanged<Track>? onTrackAdded,
+    ValueChanged<Track>? onTrackRemoved,
+  }) => null;
+
+  /// Optional custom label for the top "Add tracks" row in editable playlists.
+  String? playlistAddTracksLabel(Playlist playlist) => null;
+
+  /// Optional custom icon for the top "Add tracks" row in editable playlists.
+  IconData? playlistAddTracksIcon(Playlist playlist) => null;
+
+  /// Whether normal catalog tracks can be added to [playlist] from the track
+  /// context menu. Override to return `false` for special playlists like
+  /// Deezer's "My MP3s" (which only accepts uploaded MP3 files).
+  bool supportsAddingCatalogTracks(Playlist playlist) => true;
+
   // ---------------------------------------------------------------------------
   // Discovery
   // ---------------------------------------------------------------------------

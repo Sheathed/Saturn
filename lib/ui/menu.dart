@@ -1960,7 +1960,9 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
 
   Future<List<dynamic>> _loadPlaylists() async {
     final platformPlaylists =
-        await _platform.getUserPlaylists() as List<Playlist>;
+        (await _platform.getUserPlaylists() as List<Playlist>)
+            .where((p) => _platform.supportsAddingCatalogTracks(p))
+            .toList();
     List<LocalPlaylist> localPlaylists = [];
     try {
       localPlaylists = await downloadManager.localPlaylistManager

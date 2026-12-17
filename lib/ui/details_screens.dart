@@ -2019,63 +2019,91 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
 
   Future<void> _openAddTracksScreen() async {
     bool mutated = false;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
+    void handleTrackAdded(Track track) {
+      mutated = true;
+      if (!mounted) return;
+      setState(() {
+        playlist.tracks ??= <Track>[];
+        final alreadyPresent = playlist.tracks!.any(
+          (t) => t.id == track.id && t.platformId == track.platformId,
+        );
+        if (!alreadyPresent) {
+          playlist.tracks!.add(track);
+          playlist.trackCount =
+              (playlist.trackCount ?? (playlist.tracks!.length - 1)) + 1;
+          if (playlist.duration != null) {
+            playlist.duration =
+                playlist.duration! + (track.duration ?? Duration.zero);
+          }
+          _cachedSortedTracks = null;
+        }
+      });
+    }
+
+    void handleTrackRemoved(Track track) {
+      mutated = true;
+      if (!mounted) return;
+      setState(() {
+        final before = playlist.tracks?.length ?? 0;
+        playlist.tracks?.removeWhere(
+          (t) => t.id == track.id && t.platformId == track.platformId,
+        );
+        final removed = before - (playlist.tracks?.length ?? 0);
+        if (removed > 0) {
+          if (playlist.trackCount != null && playlist.trackCount! > 0) {
+            playlist.trackCount = playlist.trackCount! - removed;
+          }
+          if (playlist.duration != null) {
+            final next =
+                playlist.duration! - (track.duration ?? Duration.zero);
+            playlist.duration = next.isNegative ? Duration.zero : next;
+          }
+          _cachedSortedTracks = null;
+        }
+      });
+    }
+
+    final isLocal =
+        playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false);
+    final customScreen = isLocal
+        ? null
+        : PlatformManager.instance
+              .getPlatform(playlist.platformId)
+              .buildPlaylistAddTracksScreen(
+                context,
+                playlist,
+                onTrackAdded: handleTrackAdded,
+                onTrackRemoved: handleTrackRemoved,
+              );
+
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
         fullscreenDialog: true,
-        builder: (context) => PlaylistAddTracksScreen(
-          playlist: playlist,
-          onTrackAdded: (track) {
-            mutated = true;
-            if (!mounted) return;
-            setState(() {
-              playlist.tracks ??= <Track>[];
-              final alreadyPresent = playlist.tracks!.any(
-                (t) => t.id == track.id && t.platformId == track.platformId,
-              );
-              if (!alreadyPresent) {
-                playlist.tracks!.add(track);
-                playlist.trackCount =
-                    (playlist.trackCount ?? (playlist.tracks!.length - 1)) + 1;
-                if (playlist.duration != null) {
-                  playlist.duration =
-                      playlist.duration! + (track.duration ?? Duration.zero);
-                }
-                _cachedSortedTracks = null;
-              }
-            });
-          },
-          onTrackRemoved: (track) {
-            mutated = true;
-            if (!mounted) return;
-            setState(() {
-              final before = playlist.tracks?.length ?? 0;
-              playlist.tracks?.removeWhere(
-                (t) => t.id == track.id && t.platformId == track.platformId,
-              );
-              final removed = before - (playlist.tracks?.length ?? 0);
-              if (removed > 0) {
-                if (playlist.trackCount != null && playlist.trackCount! > 0) {
-                  playlist.trackCount = playlist.trackCount! - removed;
-                }
-                if (playlist.duration != null) {
-                  final next =
-                      playlist.duration! - (track.duration ?? Duration.zero);
-                  playlist.duration = next.isNegative ? Duration.zero : next;
-                }
-                _cachedSortedTracks = null;
-              }
-            });
-          },
-        ),
+        builder: (context) =>
+            customScreen ??
+            PlaylistAddTracksScreen(
+              playlist: playlist,
+              onTrackAdded: handleTrackAdded,
+              onTrackRemoved: handleTrackRemoved,
+            ),
       ),
     );
-    if (mutated && mounted) {
+    if ((mutated || result == true) && mounted) {
       await _reloadTracksAfterEdit();
     }
   }
 
   Widget _buildAddTracksRow(BuildContext context) {
     final theme = Theme.of(context);
+    final isLocal =
+        playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false);
+    final platform = isLocal
+        ? null
+        : PlatformManager.instance.getPlatform(playlist.platformId);
+    final label = platform?.playlistAddTracksLabel(playlist) ?? 'Add tracks'.i18n;
+    final icon = platform?.playlistAddTracksIcon(playlist) ?? Icons.add;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: Container(
@@ -2088,13 +2116,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Icon(
-          Icons.add,
+          icon,
           size: 26,
           color: theme.colorScheme.onSurface.withValues(alpha: 0.85),
         ),
       ),
       title: Text(
-        'Add tracks'.i18n,
+        label,
         style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500),
       ),
       onTap: _openAddTracksScreen,

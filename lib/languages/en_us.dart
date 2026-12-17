@@ -843,5 +843,13 @@ const language_en_US = {
     'Search above to find tracks to add.':
         'Search above to find tracks to add.',
     'tracks': 'tracks',
+    'My MP3s': 'My MP3s',
+    'Upload MP3s': 'Upload MP3s',
+    'Upload MP3 files to your Deezer library':
+        'Upload MP3 files to your Deezer library',
+    'Select MP3 files': 'Select MP3 files',
+    'Only .mp3 files are supported by Deezer My MP3s.':
+        'Only .mp3 files are supported by Deezer My MP3s.',
+    'Upload failed': 'Upload failed',
   },
 };

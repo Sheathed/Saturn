@@ -6,6 +6,7 @@ import 'package:saturn/platform/platform_registry.dart';
 
 import 'deezer_family_profile_ui.dart';
 import 'deezer_login_widget.dart';
+import 'deezer_mp3_upload_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../platform/deezer/deezer_api.dart';
@@ -46,6 +47,8 @@ import 'package:country_currency_pickers/utils/utils.dart';
 /// app can talk to Deezer through the abstract [MusicPlatform] interface without
 /// any direct DeezerAPI references outside this directory.
 class DeezerPlatform extends MusicPlatform {
+  static const String myMp3sPlaylistId = 'my_mp3s';
+
   static DeezerPlatform get instance =>
       PlatformRegistry.instance.get('deezer') as DeezerPlatform? ??
       DeezerPlatform();
@@ -726,12 +729,74 @@ class DeezerPlatform extends MusicPlatform {
     return sections;
   }
 
-  @override
-  Future<Playlist> getPlaylist(String id, {int limit = 100}) =>
-      _api.playlist(id, nb: limit);
+  Future<({bool success, String? uploadId, String? error})> uploadPersonalMp3({
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    final result = await _api.uploadPersonalMp3(
+      filename: filename,
+      bytes: bytes,
+    );
+    if (result.success) {
+      invalidatePlaylistTracksCache(myMp3sPlaylistId);
+    }
+    return result;
+  }
+
+  Playlist _buildMyMp3sPlaylist({
+    List<Track>? tracks,
+    int? trackCount,
+  }) {
+    Duration? totalDuration;
+    List<String>? mosaic;
+    if (tracks != null && tracks.isNotEmpty) {
+      var sum = Duration.zero;
+      for (final t in tracks) {
+        sum += t.duration ?? Duration.zero;
+      }
+      totalDuration = sum;
+      final urls = tracks
+          .map((t) => t.albumArt?.fullUrl ?? t.albumArt?.thumb ?? '')
+          .where((u) => u.isNotEmpty)
+          .toSet()
+          .take(4)
+          .toList();
+      if (urls.isNotEmpty) mosaic = urls;
+    }
+    return Playlist(
+      id: myMp3sPlaylistId,
+      title: 'My MP3s'.i18n,
+      user: User(
+        id: _api.userId,
+        name: _api.userName ?? 'Unavailable',
+      ),
+      tracks: tracks,
+      trackCount: trackCount,
+      duration: totalDuration,
+      mosaicImages: mosaic,
+      editable: true,
+      library: true,
+      platformId: 'deezer',
+    );
+  }
 
   @override
-  Future<Playlist> getFullPlaylist(String id) => _api.fullPlaylist(id);
+  Future<Playlist> getPlaylist(String id, {int limit = 100}) async {
+    if (id == myMp3sPlaylistId) {
+      final res = await _api.getPersonalSongs(start: 0, nb: limit);
+      return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    return _api.playlist(id, nb: limit);
+  }
+
+  @override
+  Future<Playlist> getFullPlaylist(String id) async {
+    if (id == myMp3sPlaylistId) {
+      final res = await _api.getPersonalSongs(start: 0, nb: 2000);
+      return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    return _api.fullPlaylist(id);
+  }
 
   @override
   Future<Lyrics> getLyrics(String trackId) => _api.lyrics(trackId);
@@ -786,6 +851,8 @@ class DeezerPlatform extends MusicPlatform {
         ),
       );
     }
+    final mp3InsertIndex = favId != null ? 1 : 0;
+    playlists.insert(mp3InsertIndex, _buildMyMp3sPlaylist());
     return playlists;
   }
 
@@ -1001,6 +1068,11 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   Future<void> addToPlaylist(String trackId, String playlistId) async {
+    if (playlistId == myMp3sPlaylistId) {
+      throw UnsupportedError(
+        'Cannot add streaming tracks to My MP3s. Use Upload MP3s instead.',
+      );
+    }
     await _api.addToPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);
   }
@@ -1008,10 +1080,42 @@ class DeezerPlatform extends MusicPlatform {
   @override
   Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
     String playlistId,
-  ) => _api.getPlaylistAssistantSources(playlistId);
+  ) => playlistId == myMp3sPlaylistId
+      ? Future.value(const [])
+      : _api.getPlaylistAssistantSources(playlistId);
+
+  @override
+  Widget? buildPlaylistAddTracksScreen(
+    BuildContext context,
+    Playlist playlist, {
+    ValueChanged<Track>? onTrackAdded,
+    ValueChanged<Track>? onTrackRemoved,
+  }) {
+    if (playlist.id == myMp3sPlaylistId) {
+      return DeezerMp3UploadScreen(playlist: playlist);
+    }
+    return null;
+  }
+
+  @override
+  String? playlistAddTracksLabel(Playlist playlist) =>
+      playlist.id == myMp3sPlaylistId ? 'Upload MP3s'.i18n : null;
+
+  @override
+  IconData? playlistAddTracksIcon(Playlist playlist) =>
+      playlist.id == myMp3sPlaylistId ? Icons.upload_file : null;
+
+  @override
+  bool supportsAddingCatalogTracks(Playlist playlist) =>
+      playlist.id != myMp3sPlaylistId;
 
   @override
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
+    if (playlistId == myMp3sPlaylistId) {
+      await _api.deletePersonalSong(trackId);
+      invalidatePlaylistTracksCache(playlistId);
+      return;
+    }
     await _api.removeFromPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);
   }
@@ -1473,8 +1577,17 @@ class DeezerPlatform extends MusicPlatform {
   }) => _api.discographyPage(artistId, start: start, nb: nb);
 
   @override
-  Future<List<Track>> getPlaylistTracks(String id, int start, {int nb = 100}) =>
-      _api.playlistTracksPage(id, start, nb: nb);
+  Future<List<Track>> getPlaylistTracks(
+    String id,
+    int start, {
+    int nb = 100,
+  }) async {
+    if (id == myMp3sPlaylistId) {
+      final res = await _api.getPersonalSongs(start: start, nb: nb);
+      return res.tracks;
+    }
+    return _api.playlistTracksPage(id, start, nb: nb);
+  }
 
   @override
   Future<List<MediaItem>?> getAndroidAutoItems(String parentId) async {

@@ -1,6 +1,7 @@
 import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:universal_io/io.dart';
 import 'dart:math';
 
@@ -1245,6 +1246,146 @@ query TrackFull($trackId: String!) {
         ],
       },
     );
+  }
+
+  /// Fetches uploaded personal MP3 tracks (`personal_song.getList`).
+  Future<({List<Track> tracks, int total})> getPersonalSongs({
+    int start = 0,
+    int nb = 40,
+  }) async {
+    if (arl == null || arl!.isEmpty) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    if (token == null && !await authorize()) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final data = await callGwApi(
+      'personal_song.getList',
+      params: {'nb': nb, 'start': start},
+    );
+    final results = data['results'];
+    if (results is! Map) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final rawData = results['data'];
+    final tracks = <Track>[];
+    if (rawData is List) {
+      for (final item in rawData) {
+        if (item is! Map) continue;
+        tracks.add(Track.fromPrivateJson(item));
+      }
+    }
+    final total =
+        int.tryParse(results['total']?.toString() ?? '') ?? tracks.length;
+    return (tracks: tracks, total: total);
+  }
+
+  /// Deletes an uploaded personal MP3 track (`personal_song.delete`).
+  Future<void> deletePersonalSong(String trackId) async {
+    if (token == null && !await authorize()) return;
+    await callGwApi(
+      'personal_song.delete',
+      params: {'sng_id': trackId},
+    );
+  }
+
+  /// Uploads an MP3 file to Deezer "My MP3s" (`https://upload.deezer.com/`).
+  Future<({bool success, String? uploadId, String? error})> uploadPersonalMp3({
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    if (arl == null || arl!.isEmpty) {
+      return (success: false, uploadId: null, error: 'Not signed in to Deezer');
+    }
+    if (sid == null || sid!.isEmpty || token == null) {
+      final authorized = await rawAuthorize();
+      if (!authorized || sid == null || sid!.isEmpty) {
+        return (
+          success: false,
+          uploadId: null,
+          error: 'Could not establish Deezer upload session',
+        );
+      }
+    }
+
+    final safeFilename = filename.trim().isEmpty ? 'upload.mp3' : filename.trim();
+    final sanitizedHeaderFilename = safeFilename.replaceAll(
+      RegExp(r'[\r\n"]'),
+      '_',
+    );
+    final uri = Uri.https('upload.deezer.com', '/', {
+      'sid': sid!,
+      'id': '0',
+      'resize': '1',
+      'directory': 'user',
+      'type': 'audio',
+      'referer': _deezerCountry,
+      'file': safeFilename,
+    });
+
+    final boundary =
+        '----SaturnDeezerMp3Boundary${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(999999)}';
+    final bodyBuilder = BytesBuilder(copy: false)
+      ..add(
+        utf8.encode(
+          '--$boundary\r\n'
+          'Content-Disposition: form-data; name="file"; filename="$sanitizedHeaderFilename"\r\n'
+          'Content-Type: audio/mpeg\r\n\r\n',
+        ),
+      )
+      ..add(bytes)
+      ..add(utf8.encode('\r\n--$boundary--\r\n'));
+
+    final requestHeaders = <String, String>{
+      ...headers,
+      'Content-Type': 'multipart/form-data; boundary=$boundary',
+      'Origin': 'https://www.deezer.com',
+      'Referer': 'https://www.deezer.com/',
+      'Accept': '*/*',
+    };
+
+    try {
+      final res = await http.post(
+        uri,
+        headers: requestHeaders,
+        body: bodyBuilder.takeBytes(),
+      );
+      dynamic parsed;
+      try {
+        parsed = await decodeJsonAsync(res.body);
+      } catch (_) {
+        parsed = null;
+      }
+
+      if (res.statusCode == 200 && parsed is Map) {
+        final error = parsed['error'];
+        final hasError =
+            (error is List && error.isNotEmpty) ||
+            (error is Map && error.isNotEmpty) ||
+            (error is String && error.isNotEmpty);
+        final results = parsed['results'];
+        if (!hasError && results != null && results != false) {
+          return (
+            success: true,
+            uploadId: results.toString(),
+            error: null,
+          );
+        }
+        return (
+          success: false,
+          uploadId: null,
+          error: hasError ? error.toString() : 'Upload rejected by Deezer',
+        );
+      }
+      return (
+        success: false,
+        uploadId: null,
+        error: 'Upload failed (HTTP ${res.statusCode})',
+      );
+    } catch (e, st) {
+      Logger.root.warning('Deezer MP3 upload failed for $safeFilename', e, st);
+      return (success: false, uploadId: null, error: e.toString());
+    }
   }
 
   //Get users playlists

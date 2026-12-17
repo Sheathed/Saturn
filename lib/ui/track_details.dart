@@ -728,12 +728,10 @@ class _TrackDetailsState extends State<TrackDetails> {
       _pageData,
     );
 
-    if (customSections.isNotEmpty) {
+    final data = _pageData;
+    if (data == null) {
       return customSections.map((s) => s.builder(context)).toList();
     }
-
-    final data = _pageData;
-    if (data == null) return const [];
 
     final widgets = <Widget>[];
 
@@ -791,6 +789,11 @@ class _TrackDetailsState extends State<TrackDetails> {
           data.lyricsCopyright,
         ),
       );
+    }
+
+    // 8b. Platform-specific sections (e.g. SoundCloud Top Fans, In Playlists, Comments)
+    for (final section in customSections) {
+      widgets.add(section.builder(context));
     }
 
     // 9. Similar Songs

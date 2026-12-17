@@ -16,6 +16,7 @@ const soundCloudCapabilities = PlatformCapabilities(
   supportsLibraryShuffle: true,
   supportsLibrarySync: true,
   supportsExplorePage: true,
+  supportsTrackPage: true,
   supportsListenLogging: true,
   supportsHistory: true,
   audienceLabel: 'followers',

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:fluttericon/typicons_icons.dart';
@@ -11,6 +12,7 @@ import '../../service/audio_service.dart';
 import '../../settings.dart' as app_settings;
 import '../../translations.i18n.dart';
 import '../../router/app_router.dart';
+import '../../ui/cached_image.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
@@ -472,6 +474,390 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Future<Track> getTrack(String id) => _api.getTrack(id);
+
+  @override
+  Future<TrackPageData?> getTrackPageData(String trackId) async {
+    try {
+      final bundle = await _api.getTrackPageBundle(trackId);
+      final raw = bundle.rawTrack;
+      final track = bundle.track;
+
+      final description = (raw['description'] as String?)?.trim();
+      final bio =
+          (description != null && description.isNotEmpty) ? description : null;
+
+      final chipGroups = <TrackPageChipGroup>[];
+      final genre = (raw['genre'] as String?)?.trim();
+      if (genre != null && genre.isNotEmpty) {
+        chipGroups.add(TrackPageChipGroup(title: 'GENRE'.i18n, chips: [genre]));
+      }
+
+      final tags = _extractSoundCloudTags(raw);
+      if (tags.isNotEmpty) {
+        chipGroups.add(TrackPageChipGroup(title: 'TAGS'.i18n, chips: tags));
+      }
+
+      final numberFmt = NumberFormat.decimalPattern();
+      final details = <String, dynamic>{};
+      final likesCount = _readSoundCloudStat(raw, 'likes_count');
+      final repostsCount = _readSoundCloudStat(raw, 'reposts_count');
+      final commentsCount = _readSoundCloudStat(raw, 'comments_count');
+      final playCount = _readSoundCloudStat(raw, 'playback_count');
+
+      if (likesCount != null && likesCount > 0) {
+        details['Likes'.i18n] = numberFmt.format(likesCount);
+      }
+      if (repostsCount != null && repostsCount > 0) {
+        details['Reposts'.i18n] = numberFmt.format(repostsCount);
+      }
+      if (commentsCount != null && commentsCount > 0) {
+        details['Comments'.i18n] = numberFmt.format(commentsCount);
+      }
+
+      final uploadedDate = _formatSoundCloudDate(
+        raw['published_at'] ?? raw['release_date'] ?? raw['created_at'],
+      );
+      if (uploadedDate != null) {
+        details['Uploaded'.i18n] = uploadedDate;
+      }
+
+      final license = _formatSoundCloudLicense(raw['license']?.toString());
+      if (license != null) {
+        details['License'.i18n] = license;
+      }
+
+      final credits = <String, String>{};
+      final pub = raw['publisher_metadata'];
+      if (pub is Map) {
+        void addCredit(String label, dynamic value) {
+          final text = value?.toString().trim();
+          if (text != null && text.isNotEmpty) {
+            credits[label] = text;
+          }
+        }
+
+        addCredit('Artist'.i18n, pub['artist']);
+        addCredit('Writer / Composer'.i18n, pub['writer_composer']);
+        addCredit('Publisher'.i18n, pub['publisher']);
+        addCredit('Release'.i18n, pub['release_title'] ?? pub['album_title']);
+        addCredit('ISRC', pub['isrc']);
+        addCredit('P-Line', pub['p_line']);
+        addCredit('C-Line', pub['c_line']);
+      }
+
+      return TrackPageData(
+        track: track,
+        album: bundle.featuredAlbums.isNotEmpty
+            ? bundle.featuredAlbums.first
+            : null,
+        bio: bio,
+        chipGroups: chipGroups.isNotEmpty ? chipGroups : null,
+        details: details.isNotEmpty ? details : null,
+        credits: credits.isNotEmpty ? credits : null,
+        similarTracks: bundle.relatedTracks.isNotEmpty
+            ? bundle.relatedTracks
+            : null,
+        custom: {
+          if (playCount != null && playCount > 0) 'playCount': playCount,
+          if (bundle.topFans.isNotEmpty) 'topFans': bundle.topFans,
+          if (bundle.featuredPlaylists.isNotEmpty)
+            'featuredPlaylists': bundle.featuredPlaylists,
+          if (bundle.comments.isNotEmpty) 'comments': bundle.comments,
+        },
+      );
+    } catch (e, st) {
+      appLogger.warning(
+        '[SoundCloud] getTrackPageData failed for $trackId',
+        e,
+        st,
+      );
+      return null;
+    }
+  }
+
+  @override
+  List<TrackPageSection> buildTrackPageSections(
+    BuildContext context,
+    Track track,
+    TrackPageData? data,
+  ) {
+    final custom = data?.custom;
+    if (custom == null || custom.isEmpty) return const [];
+
+    final sections = <TrackPageSection>[];
+
+    final topFans = custom['topFans'];
+    if (topFans is List && topFans.isNotEmpty) {
+      final fans = topFans.whereType<Map<String, dynamic>>().toList();
+      if (fans.isNotEmpty) {
+        sections.add(
+          TrackPageSection(
+            title: 'Top Fans'.i18n,
+            builder: (ctx) => _buildTopFansSection(ctx, fans),
+          ),
+        );
+      }
+    }
+
+    final featuredPlaylists = custom['featuredPlaylists'];
+    if (featuredPlaylists is List && featuredPlaylists.isNotEmpty) {
+      final playlists = featuredPlaylists.whereType<Playlist>().toList();
+      if (playlists.isNotEmpty) {
+        sections.add(
+          TrackPageSection(
+            title: 'In Playlists'.i18n,
+            builder: (ctx) => _buildFeaturedPlaylistsSection(ctx, playlists),
+          ),
+        );
+      }
+    }
+
+    final comments = custom['comments'];
+    if (comments is List && comments.isNotEmpty) {
+      final commentList = comments.whereType<Map<String, dynamic>>().toList();
+      if (commentList.isNotEmpty) {
+        sections.add(
+          TrackPageSection(
+            title: 'Comments'.i18n,
+            builder: (ctx) => _SoundCloudCommentsSection(comments: commentList),
+          ),
+        );
+      }
+    }
+
+    return sections;
+  }
+
+  static int? _readSoundCloudStat(Map<String, dynamic> raw, String key) {
+    final direct = raw[key];
+    if (direct is num) return direct.toInt();
+    final embedded = raw['_embedded'];
+    if (embedded is Map && embedded['stats'] is Map) {
+      final nested = (embedded['stats'] as Map)[key];
+      if (nested is num) return nested.toInt();
+    }
+    return null;
+  }
+
+  static List<String> _extractSoundCloudTags(Map<String, dynamic> raw) {
+    final seen = <String>{};
+    final tags = <String>[];
+    void addTag(String value) {
+      final cleaned = value.trim();
+      if (cleaned.isEmpty) return;
+      final lower = cleaned.toLowerCase();
+      if (seen.add(lower)) tags.add(cleaned);
+    }
+
+    final userTags = raw['user_tags'];
+    if (userTags is List) {
+      for (final item in userTags) {
+        if (item != null) addTag(item.toString());
+      }
+    }
+    final tagList = raw['tag_list']?.toString();
+    if (tagList != null && tagList.trim().isNotEmpty) {
+      for (final match in RegExp(r'"([^"]+)"|(\S+)').allMatches(tagList)) {
+        final token = match.group(1) ?? match.group(2);
+        if (token != null) addTag(token);
+      }
+    }
+    return tags;
+  }
+
+  static String? _formatSoundCloudDate(dynamic rawValue) {
+    final str = rawValue?.toString().trim();
+    if (str == null || str.isEmpty) return null;
+    // SoundCloud mobile returns "2026/01/28 23:26:30 +0000" or ISO-8601.
+    final normalized = str.replaceFirstMapped(
+      RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
+      (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
+    );
+    final dt = DateTime.tryParse(normalized);
+    if (dt == null) return null;
+    return DateFormat.yMMMd().format(dt.toLocal());
+  }
+
+  static String? _formatSoundCloudLicense(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    switch (raw.trim().toLowerCase()) {
+      case 'all-rights-reserved':
+        return 'All Rights Reserved';
+      case 'cc-by':
+        return 'CC BY';
+      case 'cc-by-sa':
+        return 'CC BY-SA';
+      case 'cc-by-nd':
+        return 'CC BY-ND';
+      case 'cc-by-nc':
+        return 'CC BY-NC';
+      case 'cc-by-nc-sa':
+        return 'CC BY-NC-SA';
+      case 'cc-by-nc-nd':
+        return 'CC BY-NC-ND';
+      default:
+        return raw.trim();
+    }
+  }
+
+  Widget _buildTopFansSection(
+    BuildContext context,
+    List<Map<String, dynamic>> fans,
+  ) {
+    final numberFmt = NumberFormat.decimalPattern();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: Text(
+            'Top Fans'.i18n,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20.0),
+          ),
+        ),
+        SizedBox(
+          height: 132.0,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            itemCount: fans.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14.0),
+            itemBuilder: (context, index) {
+              final fan = fans[index];
+              final id = fan['id']?.toString() ?? '';
+              final username = fan['username']?.toString() ?? '';
+              final avatarUrl = fan['avatarUrl']?.toString();
+              final verified = fan['verified'] == true;
+              final plays = (fan['totalPlays'] as num?)?.toInt() ?? 0;
+
+              return InkWell(
+                borderRadius: BorderRadius.circular(12.0),
+                onTap: id.isEmpty
+                    ? null
+                    : () => pushArtist(
+                        context,
+                        Artist(
+                          id: id,
+                          name: username,
+                          picture:
+                              avatarUrl != null && avatarUrl.isNotEmpty
+                                  ? ImageDetails(
+                                      fullUrl: avatarUrl,
+                                      thumbUrl: avatarUrl,
+                                    )
+                                  : null,
+                          platformId: 'soundcloud',
+                        ),
+                      ),
+                child: SizedBox(
+                  width: 92.0,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipOval(
+                        child:
+                            avatarUrl != null && avatarUrl.isNotEmpty
+                                ? CachedImage(
+                                    url: avatarUrl,
+                                    width: 68.0,
+                                    height: 68.0,
+                                  )
+                                : Container(
+                                    width: 68.0,
+                                    height: 68.0,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerHighest,
+                                    child: const Icon(Icons.person, size: 32.0),
+                                  ),
+                      ),
+                      const SizedBox(height: 6.0),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              username,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13.0,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (verified) ...[
+                            const SizedBox(width: 3.0),
+                            Icon(
+                              Icons.verified,
+                              size: 13.0,
+                              color: Theme.of(context).primaryColor,
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (plays > 0)
+                        Text(
+                          '${numberFmt.format(plays)} ' + 'plays'.i18n,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(context).disabledColor,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFeaturedPlaylistsSection(
+    BuildContext context,
+    List<Playlist> playlists,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: Text(
+            'In Playlists'.i18n,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20.0),
+          ),
+        ),
+        SizedBox(
+          height: 214.0,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12.0),
+            itemCount: playlists.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 4.0),
+            itemBuilder: (context, index) {
+              final playlist = playlists[index];
+              return PlaylistCardTile(
+                playlist,
+                onTap: () => pushPlaylist(context, playlist),
+                onHold: () => MenuSheet().defaultPlaylistMenu(
+                  playlist,
+                  context: context,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Future<List<Track>> getTracks(List<String> ids) => _api.getTracks(ids);
@@ -1701,4 +2087,154 @@ class SoundCloudPlatform extends MusicPlatform {
       },
     ),
   ];
+}
+
+class _SoundCloudCommentsSection extends StatefulWidget {
+  final List<Map<String, dynamic>> comments;
+  const _SoundCloudCommentsSection({required this.comments});
+
+  @override
+  State<_SoundCloudCommentsSection> createState() =>
+      _SoundCloudCommentsSectionState();
+}
+
+class _SoundCloudCommentsSectionState
+    extends State<_SoundCloudCommentsSection> {
+  static const int _initialCount = 6;
+  bool _expanded = false;
+
+  static String _formatTimestamp(int ms) {
+    final totalSeconds = (ms / 1000).floor().clamp(0, 86400);
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = widget.comments.length;
+    final visible = _expanded
+        ? widget.comments
+        : widget.comments.take(_initialCount).toList();
+    final primary = Theme.of(context).primaryColor;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: Row(
+            children: [
+              Text(
+                'Comments'.i18n,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 20.0,
+                ),
+              ),
+              const SizedBox(width: 8.0),
+              Text(
+                '($total)',
+                style: TextStyle(
+                  fontSize: 15.0,
+                  color: Theme.of(context).disabledColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+        ...visible.map((comment) {
+          final body = comment['body']?.toString() ?? '';
+          final trackTimeMs = (comment['trackTimeMs'] as num?)?.toInt();
+          final avatarUrl = comment['avatarUrl']?.toString();
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 6.0,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipOval(
+                  child:
+                      avatarUrl != null && avatarUrl.isNotEmpty
+                          ? CachedImage(
+                              url: avatarUrl,
+                              width: 34.0,
+                              height: 34.0,
+                            )
+                          : Container(
+                              width: 34.0,
+                              height: 34.0,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.surfaceContainerHighest,
+                              child: const Icon(Icons.person, size: 18.0),
+                            ),
+                ),
+                const SizedBox(width: 12.0),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (trackTimeMs != null && trackTimeMs >= 0)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3.0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6.0,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(4.0),
+                            ),
+                            child: Text(
+                              _formatTimestamp(trackTimeMs),
+                              style: TextStyle(
+                                fontSize: 11.0,
+                                fontWeight: FontWeight.w600,
+                                color: primary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      Text(
+                        body,
+                        style: TextStyle(
+                          fontSize: 14.0,
+                          height: 1.35,
+                          color: Theme.of(context).textTheme.bodyMedium?.color,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+        if (total > _initialCount)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12.0,
+              vertical: 4.0,
+            ),
+            child: TextButton(
+              onPressed: () => setState(() => _expanded = !_expanded),
+              child: Text(
+                _expanded
+                    ? 'Show less'.i18n
+                    : 'Show all'.i18n + ' ($total)',
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

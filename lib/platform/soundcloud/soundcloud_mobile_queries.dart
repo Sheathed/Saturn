@@ -342,3 +342,74 @@ query DiscoverFeed {
   }
 }
 ''';
+
+const soundCloudTopFansQuery = r'''
+query TopFans($input: TopFansInput!, $trackUrn: ID!) {
+  topFans(input: $input) {
+    sessionUserIsArtist
+    isWithinFirstPeriod
+    hasArtistOptedOut
+    firstPeriodDays
+    allTime {
+      showFanPlaceholder
+      showArtistPlaceholder
+      fans {
+        __typename
+        totalPlays
+        fan {
+          allowedInteractions(trackUrn: $trackUrn) {
+            canRemove
+          }
+          avatarUrlTemplate
+          username
+          verified
+          urn
+        }
+      }
+    }
+    firstPeriod {
+      showFanPlaceholder
+      showArtistPlaceholder
+      fans {
+        __typename
+        totalPlays
+        fan {
+          allowedInteractions(trackUrn: $trackUrn) {
+            canRemove
+          }
+          avatarUrlTemplate
+          username
+          verified
+          urn
+        }
+      }
+    }
+  }
+}
+''';
+
+const soundCloudFeaturedPlaylistsQuery = r'''
+query FeaturedPlaylists($input: FeaturedPlaylistsInput!) {
+  featuredPlaylists(input: $input) {
+    urn
+  }
+}
+''';
+
+const soundCloudTrackCommentsQuery = r'''
+query CommentsForWaveform(
+  $trackUrn: ID!
+  $options: TrackCommentsOptionsInput
+) {
+  trackComments(trackUrn: $trackUrn, options: $options) {
+    comments {
+      urn
+      body
+      trackTime
+      user {
+        userAvatarUrlTemplate
+      }
+    }
+  }
+}
+''';

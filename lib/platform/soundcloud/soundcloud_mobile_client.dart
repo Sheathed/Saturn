@@ -2071,4 +2071,146 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
       clientIdOverride: clientIdOverride,
     );
   }
+
+  /// Fetches Top Fans for a track via SoundCloud's mobile GraphQL endpoint.
+  Future<List<Map<String, dynamic>>> fetchTrackTopFans(String trackId) async {
+    final trackUrn = _urn('tracks', _id(trackId));
+    final response = await _request(
+      'POST',
+      '/graphql',
+      host: 'graph.soundcloud.com',
+      body: {
+        'query': soundCloudTopFansQuery,
+        'variables': {
+          'input': {'trackUrn': trackUrn},
+          'trackUrn': trackUrn,
+        },
+      },
+    );
+    final raw = await decodeJsonAsync(response.body);
+    final topFans = raw is Map && raw['data'] is Map
+        ? (raw['data'] as Map)['topFans']
+        : null;
+    if (topFans is! Map) return const [];
+    final allTimeFans = topFans['allTime'] is Map
+        ? (topFans['allTime'] as Map)['fans']
+        : null;
+    final firstPeriodFans = topFans['firstPeriod'] is Map
+        ? (topFans['firstPeriod'] as Map)['fans']
+        : null;
+    final source =
+        (allTimeFans is List && allTimeFans.isNotEmpty)
+            ? allTimeFans
+            : (firstPeriodFans is List ? firstPeriodFans : const <dynamic>[]);
+    final result = <Map<String, dynamic>>[];
+    for (final entry in source.whereType<Map>()) {
+      final fan = entry['fan'];
+      if (fan is! Map) continue;
+      final urn = fan['urn']?.toString() ?? '';
+      final username = fan['username']?.toString() ?? '';
+      if (username.isEmpty) continue;
+      final avatarTemplate = fan['avatarUrlTemplate']?.toString();
+      result.add({
+        'id': _id(urn),
+        'urn': urn,
+        'username': username,
+        'verified': fan['verified'] == true,
+        'totalPlays': (entry['totalPlays'] as num?)?.toInt() ?? 0,
+        'avatarUrl': formatArtworkUrl(avatarTemplate, fallbackSize: 't200x200'),
+      });
+    }
+    return result;
+  }
+
+  /// Fetches featured albums (`filter: 'ALBUM'`) or playlists (`filter: 'PLAYLIST'`)
+  /// containing a track via GraphQL, then hydrates them via `/playlists/fetch`.
+  Future<List<Map<String, dynamic>>> fetchTrackFeaturedPlaylists(
+    String trackId, {
+    required String filter,
+    int limit = 15,
+  }) async {
+    final trackUrn = _urn('tracks', _id(trackId));
+    final response = await _request(
+      'POST',
+      '/graphql',
+      host: 'graph.soundcloud.com',
+      body: {
+        'query': soundCloudFeaturedPlaylistsQuery,
+        'variables': {
+          'input': {
+            'trackUrn': trackUrn,
+            'filter': filter,
+            'limit': limit,
+          },
+        },
+      },
+    );
+    final raw = await decodeJsonAsync(response.body);
+    final list = raw is Map && raw['data'] is Map
+        ? (raw['data'] as Map)['featuredPlaylists']
+        : null;
+    if (list is! List || list.isEmpty) return const [];
+    final urns = list
+        .whereType<Map>()
+        .map((item) => item['urn']?.toString() ?? '')
+        .where((urn) => urn.isNotEmpty)
+        .take(limit)
+        .toList();
+    if (urns.isEmpty) return const [];
+    final hydrated = await _fetchPlaylists(urns);
+    final collection = hydrated['collection'];
+    if (collection is! List) return const [];
+    return collection
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  }
+
+  /// Fetches timestamped waveform comments for a track via GraphQL.
+  Future<List<Map<String, dynamic>>> fetchTrackComments(
+    String trackId, {
+    int limit = 50,
+  }) async {
+    final trackUrn = _urn('tracks', _id(trackId));
+    final response = await _request(
+      'POST',
+      '/graphql',
+      host: 'graph.soundcloud.com',
+      body: {
+        'query': soundCloudTrackCommentsQuery,
+        'variables': {
+          'trackUrn': trackUrn,
+          'options': {
+            'sort': 'NEWEST',
+            'first': limit,
+            'after': null,
+            'token': null,
+          },
+        },
+      },
+    );
+    final raw = await decodeJsonAsync(response.body);
+    final trackComments = raw is Map && raw['data'] is Map
+        ? (raw['data'] as Map)['trackComments']
+        : null;
+    final comments = trackComments is Map ? trackComments['comments'] : null;
+    if (comments is! List) return const [];
+    final result = <Map<String, dynamic>>[];
+    for (final entry in comments.whereType<Map>()) {
+      final body = entry['body']?.toString().trim() ?? '';
+      if (body.isEmpty) continue;
+      final user = entry['user'] is Map ? entry['user'] as Map : const {};
+      final avatarTemplate = user['userAvatarUrlTemplate']?.toString();
+      result.add({
+        'urn': entry['urn']?.toString() ?? '',
+        'body': body,
+        'trackTimeMs': (entry['trackTime'] as num?)?.toInt(),
+        'avatarUrl':
+            avatarTemplate != null && avatarTemplate.isNotEmpty
+                ? formatArtworkUrl(avatarTemplate, fallbackSize: 't200x200')
+                : null,
+      });
+    }
+    return result;
+  }
 }

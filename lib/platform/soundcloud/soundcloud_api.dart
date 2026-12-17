@@ -16,6 +16,26 @@ typedef SoundCloudBrowserChallenge =
       Future<bool> Function() verify,
     );
 
+class SoundCloudTrackPageBundle {
+  final Map<String, dynamic> rawTrack;
+  final Track track;
+  final List<Track> relatedTracks;
+  final List<Album> featuredAlbums;
+  final List<Playlist> featuredPlaylists;
+  final List<Map<String, dynamic>> topFans;
+  final List<Map<String, dynamic>> comments;
+
+  const SoundCloudTrackPageBundle({
+    required this.rawTrack,
+    required this.track,
+    this.relatedTracks = const [],
+    this.featuredAlbums = const [],
+    this.featuredPlaylists = const [],
+    this.topFans = const [],
+    this.comments = const [],
+  });
+}
+
 class SoundCloudApi {
   SoundCloudApi({
     SoundCloudInternalClient? client,
@@ -637,6 +657,83 @@ class SoundCloudApi {
   Future<Track> getTrack(String id) async {
     final resp = await client.get('/tracks/$id');
     return trackFromSoundCloud(resp);
+  }
+
+  Future<SoundCloudTrackPageBundle> getTrackPageBundle(String id) async {
+    final cleanId = id.replaceFirst(
+      RegExp(r'^(?:soundcloud:tracks:|soundcloud_)'),
+      '',
+    );
+    final mobileClient = client is SoundCloudMobileClient
+        ? client as SoundCloudMobileClient
+        : null;
+
+    final trackFuture = client.get('/tracks/$cleanId');
+    final relatedFuture = getRelatedTracks(cleanId, limit: 15)
+        .catchError((_) => const <Track>[]);
+    final topFansFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackTopFans(cleanId)
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+    final featuredAlbumsFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackFeaturedPlaylists(cleanId, filter: 'ALBUM', limit: 6)
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+    final featuredPlaylistsFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackFeaturedPlaylists(
+                cleanId,
+                filter: 'PLAYLIST',
+                limit: 15,
+              )
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+    final commentsFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackComments(cleanId, limit: 50)
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+
+    final rawResp = await trackFuture;
+    final rawTrack = rawResp is Map
+        ? Map<String, dynamic>.from(rawResp)
+        : <String, dynamic>{};
+    final track = trackFromSoundCloud(rawTrack);
+
+    final results = await Future.wait<dynamic>([
+      relatedFuture,
+      topFansFuture,
+      featuredAlbumsFuture,
+      featuredPlaylistsFuture,
+      commentsFuture,
+    ]);
+
+    final relatedTracks = results[0] as List<Track>;
+    final topFans = results[1] as List<Map<String, dynamic>>;
+    final rawAlbums = results[2] as List<Map<String, dynamic>>;
+    final rawPlaylists = results[3] as List<Map<String, dynamic>>;
+    final comments = results[4] as List<Map<String, dynamic>>;
+
+    final featuredAlbums = rawAlbums
+        .map((m) => albumFromSoundCloud(m))
+        .where((a) => (a.title?.isNotEmpty ?? false))
+        .toList();
+    final featuredPlaylists = rawPlaylists
+        .map((m) => playlistFromSoundCloud(m))
+        .where((p) => (p.title?.isNotEmpty ?? false))
+        .toList();
+
+    return SoundCloudTrackPageBundle(
+      rawTrack: rawTrack,
+      track: track,
+      relatedTracks: relatedTracks,
+      featuredAlbums: featuredAlbums,
+      featuredPlaylists: featuredPlaylists,
+      topFans: topFans,
+      comments: comments,
+    );
   }
 
   Future<List<Track>> getTracks(

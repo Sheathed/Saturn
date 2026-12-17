@@ -722,6 +722,11 @@ class _TrackDetailsState extends State<TrackDetails> {
 
   List<Widget> _buildBodySections(BuildContext context) {
     final platform = PlatformManager.instance.getPlatform(_track.platformId);
+    final customBody = platform.buildTrackPageBody(context, _track, _pageData);
+    if (customBody != null) {
+      return [customBody];
+    }
+
     final customSections = platform.buildTrackPageSections(
       context,
       _track,
@@ -755,16 +760,17 @@ class _TrackDetailsState extends State<TrackDetails> {
       widgets.add(_buildRatingSection(context, data.rating!));
     }
 
-    // 5. Details (merged with Credits so metadata stays in one clean section)
-    final mergedDetails = <String, dynamic>{
-      if (data.details != null) ...data.details!,
-      if (data.credits != null) ...data.credits!,
-    };
-    if (mergedDetails.isNotEmpty) {
-      widgets.add(_buildDetailsSection(context, mergedDetails));
+    // 5. Details (Tempo, Key, Energy, Language, Occasion, platform metadata)
+    if (data.details != null && data.details!.isNotEmpty) {
+      widgets.add(_buildDetailsSection(context, data.details!));
     }
 
-    // 6. Disclaimer
+    // 6. Credits (Publishers, Writers, Composers)
+    if (data.credits != null && data.credits!.isNotEmpty) {
+      widgets.add(_buildCreditsSection(context, data.credits!));
+    }
+
+    // 7. Disclaimer
     if (data.disclaimer != null && data.disclaimer!.isNotEmpty) {
       widgets.add(
         _buildDisclaimerSection(
@@ -1184,6 +1190,68 @@ class _TrackDetailsState extends State<TrackDetails> {
         _buildSectionTitle('Details'.i18n),
         for (final entry in details.entries)
           buildRow(iconForDetail(entry.key), entry.key, entry.value),
+      ],
+    );
+  }
+
+  Widget _buildCreditsSection(
+    BuildContext context,
+    Map<String, String> credits,
+  ) {
+    final labelColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.72);
+    final valueColor = Theme.of(context).colorScheme.onSurface;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        _buildSectionTitle('Credits'.i18n),
+        ...credits.entries.map((entry) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 6.0,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1.0),
+                  child: Icon(
+                    Icons.business,
+                    size: 18.0,
+                    color: labelColor,
+                  ),
+                ),
+                const SizedBox(width: 12.0),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    entry.key.i18n,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: labelColor,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    entry.value,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: valueColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
       ],
     );
   }

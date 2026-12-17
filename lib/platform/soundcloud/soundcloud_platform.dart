@@ -531,13 +531,12 @@ class SoundCloudPlatform extends MusicPlatform {
         details['License'] = license;
       }
 
-      final credits = <String, String>{};
       final pub = raw['publisher_metadata'];
       if (pub is Map) {
-        void addCredit(String label, dynamic value) {
+        void addPublisherDetail(String label, dynamic value) {
           final text = value?.toString().trim();
           if (text != null && text.isNotEmpty) {
-            credits[label] = text;
+            details[label] = text;
           }
         }
 
@@ -545,14 +544,17 @@ class SoundCloudPlatform extends MusicPlatform {
         final primaryArtist = (track.artistString ?? '').trim();
         if (pubArtist.isNotEmpty &&
             pubArtist.toLowerCase() != primaryArtist.toLowerCase()) {
-          addCredit('Artist'.i18n, pubArtist);
+          addPublisherDetail('Artist', pubArtist);
         }
-        addCredit('Writer / Composer'.i18n, pub['writer_composer']);
-        addCredit('Publisher'.i18n, pub['publisher']);
-        addCredit('Release'.i18n, pub['release_title'] ?? pub['album_title']);
-        addCredit('ISRC', pub['isrc']);
-        addCredit('P-Line', pub['p_line']);
-        addCredit('C-Line', pub['c_line']);
+        addPublisherDetail('Writer / Composer', pub['writer_composer']);
+        addPublisherDetail('Publisher', pub['publisher']);
+        addPublisherDetail(
+          'Release',
+          pub['release_title'] ?? pub['album_title'],
+        );
+        addPublisherDetail('ISRC', pub['isrc']);
+        addPublisherDetail('P-Line', pub['p_line']);
+        addPublisherDetail('C-Line', pub['c_line']);
       }
 
       return TrackPageData(
@@ -563,7 +565,6 @@ class SoundCloudPlatform extends MusicPlatform {
         bio: bio,
         chipGroups: chipGroups.isNotEmpty ? chipGroups : null,
         details: details.isNotEmpty ? details : null,
-        credits: credits.isNotEmpty ? credits : null,
         similarTracks: bundle.relatedTracks.isNotEmpty
             ? bundle.relatedTracks
             : null,

@@ -320,8 +320,16 @@ abstract class MusicPlatform {
     Artist artist,
   ) => const [];
 
-  /// Optional platform-specific sections to render on the track details page.
-  /// If empty, the default sections from [TrackPageData] are rendered.
+  /// Optional custom track page body widget. Return non-null to replace the
+  /// default [TrackDetails] body sections entirely for this platform.
+  Widget? buildTrackPageBody(
+    BuildContext context,
+    Track track,
+    TrackPageData? data,
+  ) => null;
+
+  /// Optional platform-specific sections rendered on the track details page
+  /// alongside the standard sections (before or after Similar Songs).
   List<TrackPageSection> buildTrackPageSections(
     BuildContext context,
     Track track,

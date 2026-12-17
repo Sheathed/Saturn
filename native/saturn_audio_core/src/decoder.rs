@@ -1437,11 +1437,7 @@ fn range_prefetch_workers() -> &'static std::sync::mpsc::SyncSender<RangePrefetc
     WORKERS.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::sync_channel::<RangePrefetchTask>(4);
         let rx = Arc::new(Mutex::new(rx));
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        const PREFETCH_WORKER_COUNT: usize = 1;
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        const PREFETCH_WORKER_COUNT: usize = 2;
-        for index in 0..PREFETCH_WORKER_COUNT {
+        for index in 0..2 {
             let rx = Arc::clone(&rx);
             thread::Builder::new()
                 .name(format!("saturn-range-prefetch-{index}"))

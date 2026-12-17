@@ -1747,12 +1747,18 @@ class AudioPlayerHandler {
 
     if (targetItem != null) {
       final prev = mediaItem.value;
+      final prevArt =
+          (prev?.extras?['saturnOriginalArtUri'] as String?) ??
+          prev?.artUri?.toString();
+      final targetArt =
+          (targetItem.extras?['saturnOriginalArtUri'] as String?) ??
+          targetItem.artUri?.toString();
       final itemChanged =
           prev?.id != targetItem.id ||
           prev?.title != targetItem.title ||
           prev?.artist != targetItem.artist ||
           prev?.album != targetItem.album ||
-          prev?.artUri != targetItem.artUri ||
+          prevArt != targetArt ||
           prev?.displayTitle != targetItem.displayTitle ||
           prev?.displaySubtitle != targetItem.displaySubtitle ||
           prev?.duration != targetItem.duration ||

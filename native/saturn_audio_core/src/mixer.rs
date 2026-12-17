@@ -217,6 +217,13 @@ impl AudioMixer {
             .map(|a| a.sample_rate.load(Ordering::Relaxed))
     }
 
+    pub fn active_icy_state(&self) -> (Option<String>, u64, u64, u64) {
+        self.deck_a
+            .as_ref()
+            .map(|a| a.icy_state())
+            .unwrap_or((None, 0, 0, 0))
+    }
+
     pub fn set_active_track_loudness(&mut self, loudness_db: Option<f32>) {
         if let Some(ref mut a) = self.deck_a {
             a.spec.loudness_db = loudness_db;

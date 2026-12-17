@@ -29,6 +29,9 @@ class RustAudioEngine implements SaturnAudioEngine {
   Pointer<SaturnEngineStateC>? _stateBuf;
   Pointer<SaturnOsControlEventC>? _osEventBuf;
   Pointer<Float>? _vizBuf;
+  Pointer<Uint64>? _icyTitleSeqBuf;
+  Pointer<Uint64>? _icyTransitionSeqBuf;
+  Pointer<Uint64>? _icyTransitionPosBuf;
 
   Timer? _pollTimer;
   Duration _pollInterval = const Duration(milliseconds: 350);
@@ -49,6 +52,8 @@ class RustAudioEngine implements SaturnAudioEngine {
   int _lastCompletedSeq = 0;
   int _lastNextTransitionSeq = 0;
   int _lastErrorSeq = 0;
+  int _lastIcyTitleSeq = 0;
+  int _lastIcyTransitionSeq = 0;
 
   final _stateController = StreamController<AudioEngineSnapshot>.broadcast();
   final _completedController = StreamController<void>.broadcast();
@@ -56,6 +61,8 @@ class RustAudioEngine implements SaturnAudioEngine {
   final _errorController = StreamController<String>.broadcast();
   final _osControlController =
       StreamController<OsMediaControlEvent>.broadcast();
+  final _icyMetadataController =
+      StreamController<IcyMetadataEvent>.broadcast();
 
   static const _seekCoalesceWindow = Duration(milliseconds: 80);
   Timer? _pendingSeekTimer;
@@ -100,6 +107,10 @@ class RustAudioEngine implements SaturnAudioEngine {
   Stream<OsMediaControlEvent> get osControlEvents =>
       _osControlController.stream;
 
+  @override
+  Stream<IcyMetadataEvent> get icyMetadataStream =>
+      _icyMetadataController.stream;
+
   bool get isNativeAvailable => _ffi != null && _handle != nullptr;
 
   @override
@@ -122,6 +133,9 @@ class RustAudioEngine implements SaturnAudioEngine {
     _stateBuf = calloc<SaturnEngineStateC>();
     _osEventBuf = calloc<SaturnOsControlEventC>();
     _vizBuf = calloc<Float>(64);
+    _icyTitleSeqBuf = calloc<Uint64>();
+    _icyTransitionSeqBuf = calloc<Uint64>();
+    _icyTransitionPosBuf = calloc<Uint64>();
 
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       final dbusName = (appId ?? 's.s.saturn').toNativeUtf8();
@@ -276,6 +290,39 @@ class RustAudioEngine implements SaturnAudioEngine {
           errPtr == nullptr ? 'Audio playback error' : errPtr.toDartString();
       _errorController.add(msg);
     }
+
+    final getIcyState = ffi.getIcyState;
+    if (getIcyState != null &&
+        _icyTitleSeqBuf != null &&
+        _icyTransitionSeqBuf != null &&
+        _icyTransitionPosBuf != null) {
+      final titlePtr = getIcyState(
+        _handle,
+        _icyTitleSeqBuf!,
+        _icyTransitionSeqBuf!,
+        _icyTransitionPosBuf!,
+      );
+      final titleSeq = _icyTitleSeqBuf!.value;
+      final transitionSeq = _icyTransitionSeqBuf!.value;
+      final transitionPosMs = _icyTransitionPosBuf!.value;
+      if (titleSeq > _lastIcyTitleSeq) {
+        final isTransition = transitionSeq > _lastIcyTransitionSeq;
+        _lastIcyTitleSeq = titleSeq;
+        _lastIcyTransitionSeq = transitionSeq;
+        if (titlePtr != nullptr && !_icyMetadataController.isClosed) {
+          final title = titlePtr.toDartString();
+          if (title.isNotEmpty) {
+            _icyMetadataController.add(
+              IcyMetadataEvent(
+                title: title,
+                isTransition: isTransition,
+                streamPosition: Duration(milliseconds: transitionPosMs),
+              ),
+            );
+          }
+        }
+      }
+    }
   }
 
   void _emitSnapshot() {
@@ -366,6 +413,8 @@ class RustAudioEngine implements SaturnAudioEngine {
     bool autoPlay = false,
   }) async {
     _cancelPendingSeek();
+    _lastIcyTitleSeq = 0;
+    _lastIcyTransitionSeq = 0;
     _duration = source.tag.duration;
     _position = initialPosition;
     _bufferedPosition = initialPosition;
@@ -781,11 +830,24 @@ class RustAudioEngine implements SaturnAudioEngine {
       calloc.free(_vizBuf!);
       _vizBuf = null;
     }
+    if (_icyTitleSeqBuf != null) {
+      calloc.free(_icyTitleSeqBuf!);
+      _icyTitleSeqBuf = null;
+    }
+    if (_icyTransitionSeqBuf != null) {
+      calloc.free(_icyTransitionSeqBuf!);
+      _icyTransitionSeqBuf = null;
+    }
+    if (_icyTransitionPosBuf != null) {
+      calloc.free(_icyTransitionPosBuf!);
+      _icyTransitionPosBuf = null;
+    }
 
     await _stateController.close();
     await _completedController.close();
     await _nextTransitionController.close();
     await _errorController.close();
     await _osControlController.close();
+    await _icyMetadataController.close();
   }
 }

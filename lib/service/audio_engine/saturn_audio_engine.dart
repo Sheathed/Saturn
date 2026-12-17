@@ -31,6 +31,26 @@ class AudioEngineSnapshot {
   });
 }
 
+/// Audible Icecast/Shoutcast in-band ICY `StreamTitle` event emitted at the
+/// exact decoded PCM frame where the title takes effect at the output mixer.
+class IcyMetadataEvent {
+  final String title;
+
+  /// `true` when this event marks a song-to-song transition during continuous
+  /// playback (i.e. audible 0:00 of the new track), `false` for the initial
+  /// title heard when joining a stream mid-song.
+  final bool isTransition;
+
+  /// Stream playback position when this transition became audible.
+  final Duration streamPosition;
+
+  const IcyMetadataEvent({
+    required this.title,
+    required this.isTransition,
+    required this.streamPosition,
+  });
+}
+
 enum OsMediaControlAction {
   play,
   pause,
@@ -93,6 +113,10 @@ abstract class SaturnAudioEngine {
 
   Stream<String> get errorStream;
   Stream<OsMediaControlEvent> get osControlEvents;
+
+  /// Fires when an Icecast/ICY livestream's audible `StreamTitle` updates at
+  /// the exact PCM frame being mixed to the output device.
+  Stream<IcyMetadataEvent> get icyMetadataStream;
 
   /// Load and optionally start playing [source] on the primary deck.
   Future<void> setTrack(

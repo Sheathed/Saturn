@@ -55,6 +55,12 @@ pub struct DecodedDeck {
     thread: Option<JoinHandle<()>>,
     /// Last successfully read position so a contended lock doesn't report 0.
     last_position_ms: AtomicU64,
+    /// Latest audible in-band ICY `StreamTitle` (updated when `front_frame` reaches it).
+    audible_icy_title: Arc<Mutex<Option<String>>>,
+    pub icy_title_seq: Arc<AtomicU64>,
+    pub icy_transition_seq: Arc<AtomicU64>,
+    pub icy_transition_pos_ms: Arc<AtomicU64>,
+    icy_seen_initial: Arc<AtomicBool>,
 }
 
 struct DeckBuffer {
@@ -66,6 +72,8 @@ struct DeckBuffer {
     decoded_frames: u64,
     /// Sample rate of the PCM currently stored in `samples`.
     pcm_sample_rate: u32,
+    /// Frame-locked in-band ICY `StreamTitle` markers `(frame_index, title)`.
+    icy_markers: VecDeque<(u64, String)>,
 }
 
 // Keep a lean 15s decoded stereo PCM ring buffer (~5.7 MiB at 48 kHz f32)
@@ -83,6 +91,7 @@ impl DecodedDeck {
                 front_frame: (spec.initial_position_ms * target_sample_rate.max(8000) as u64) / 1000,
                 decoded_frames: 0,
                 pcm_sample_rate: target_sample_rate.max(8000),
+                icy_markers: VecDeque::new(),
             }),
             Condvar::new(),
         ));
@@ -164,6 +173,41 @@ impl DecodedDeck {
             bit_perfect: bp,
             thread: handle,
             last_position_ms: AtomicU64::new(spec_initial_pos_ms),
+            audible_icy_title: Arc::new(Mutex::new(None)),
+            icy_title_seq: Arc::new(AtomicU64::new(0)),
+            icy_transition_seq: Arc::new(AtomicU64::new(0)),
+            icy_transition_pos_ms: Arc::new(AtomicU64::new(0)),
+            icy_seen_initial: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn icy_state(&self) -> (Option<String>, u64, u64, u64) {
+        let title = self.audible_icy_title.try_lock().ok().and_then(|g| g.clone());
+        (
+            title,
+            self.icy_title_seq.load(Ordering::Acquire),
+            self.icy_transition_seq.load(Ordering::Acquire),
+            self.icy_transition_pos_ms.load(Ordering::Relaxed),
+        )
+    }
+
+    #[inline]
+    fn advance_icy_markers(&self, guard: &mut DeckBuffer) {
+        while let Some((frame, _)) = guard.icy_markers.front() {
+            if *frame > guard.front_frame {
+                break;
+            }
+            let (marker_frame, title) = guard.icy_markers.pop_front().unwrap();
+            if let Ok(mut slot) = self.audible_icy_title.try_lock() {
+                *slot = Some(title);
+            }
+            self.icy_title_seq.fetch_add(1, Ordering::Release);
+            if self.icy_seen_initial.swap(true, Ordering::AcqRel) {
+                let sr = guard.pcm_sample_rate.max(8000) as u64;
+                self.icy_transition_pos_ms
+                    .store((marker_frame * 1000) / sr, Ordering::Relaxed);
+                self.icy_transition_seq.fetch_add(1, Ordering::Release);
+            }
         }
     }
 
@@ -253,6 +297,9 @@ impl DecodedDeck {
         let l = guard.samples.pop_front()?;
         let r = guard.samples.pop_front()?;
         guard.front_frame += 1;
+        if !guard.icy_markers.is_empty() {
+            self.advance_icy_markers(&mut guard);
+        }
         if guard.samples.len() < MAX_BUFFER_FRAMES {
             cvar.notify_one();
         }
@@ -280,6 +327,9 @@ impl DecodedDeck {
             out[i] = guard.samples.pop_front().unwrap_or(0.0);
         }
         guard.front_frame += take_frames as u64;
+        if !guard.icy_markers.is_empty() {
+            self.advance_icy_markers(&mut guard);
+        }
         if guard.samples.len() < MAX_BUFFER_FRAMES {
             cvar.notify_one();
         }
@@ -338,7 +388,14 @@ fn decode_loop(
     }
 
     let active_seek_gen = Arc::new(AtomicU64::new(seek_gen.load(Ordering::Acquire)));
-    let (source, ext_hint, readahead) = open_media_source(spec, cancel, seek_gen, &active_seek_gen)?;
+    let icy_pending_titles: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let (source, ext_hint, readahead) = open_media_source(
+        spec,
+        cancel,
+        seek_gen,
+        &active_seek_gen,
+        Arc::clone(&icy_pending_titles),
+    )?;
     let mss = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext_hint {
@@ -614,8 +671,14 @@ fn decode_loop(
             let (lock, _) = &**buffer;
             let mut guard = lock.lock().unwrap();
             guard.pcm_sample_rate = out_sr;
+            let packet_start_frame = guard.decoded_frames;
             guard.samples.extend(stereo_out.iter().copied());
             guard.decoded_frames += (stereo_out.len() / 2) as u64;
+            if let Ok(mut pending) = icy_pending_titles.try_lock() {
+                while let Some(title) = pending.pop_front() {
+                    guard.icy_markers.push_back((packet_start_frame, title));
+                }
+            }
             let buffered = (guard.decoded_frames * 1000) / out_sr.max(8000) as u64;
             buffered_ms_out.store(buffered, Ordering::Relaxed);
         }
@@ -1189,6 +1252,7 @@ fn open_media_source(
     cancel: &Arc<AtomicBool>,
     seek_gen: &Arc<AtomicU64>,
     active_seek_gen: &Arc<AtomicU64>,
+    icy_pending_titles: Arc<Mutex<VecDeque<String>>>,
 ) -> Result<(Box<dyn MediaSource>, Option<String>, Option<HttpReadaheadHandle>), String> {
     let ext = guess_ext_from_uri(&spec.uri);
     if let Some(path) = spec.uri.strip_prefix("file://") {
@@ -1219,6 +1283,7 @@ fn open_media_source(
         Arc::clone(cancel),
         Arc::clone(seek_gen),
         Arc::clone(active_seek_gen),
+        icy_pending_titles,
     )?;
     Ok((Box::new(http_src), ext, Some(readahead)))
 }
@@ -1453,6 +1518,7 @@ struct HttpMediaSource {
     cancel: Arc<AtomicBool>,
     seek_gen: Arc<AtomicU64>,
     active_seek_gen: Arc<AtomicU64>,
+    icy_pending_titles: Arc<Mutex<VecDeque<String>>>,
 }
 
 struct RangePrefetchTask {
@@ -1467,6 +1533,91 @@ struct RangePrefetchTask {
     cancel: Arc<AtomicBool>,
     seek_gen: Arc<AtomicU64>,
     result_tx: std::sync::mpsc::Sender<(u64, u64, io::Result<Vec<u8>>)>,
+}
+
+/// Strips in-band Icecast/Shoutcast ICY metadata blocks every `metaint` audio
+/// bytes before Symphonia decodes the stream, pushing each changed
+/// `StreamTitle` into `pending_titles` so `decode_loop` can lock it to the
+/// exact PCM frame.
+struct IcyMetadataReader {
+    inner: Box<dyn Read + Send + Sync>,
+    metaint: usize,
+    bytes_until_meta: usize,
+    pending_titles: Arc<Mutex<VecDeque<String>>>,
+    last_title: Option<String>,
+}
+
+impl IcyMetadataReader {
+    fn new(
+        inner: Box<dyn Read + Send + Sync>,
+        metaint: usize,
+        pending_titles: Arc<Mutex<VecDeque<String>>>,
+    ) -> Self {
+        Self {
+            inner,
+            metaint,
+            bytes_until_meta: metaint,
+            pending_titles,
+            last_title: None,
+        }
+    }
+}
+
+fn parse_icy_stream_title(meta: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(meta);
+    let trimmed = text.trim_end_matches('\0');
+    let marker = "StreamTitle='";
+    let start = trimmed.find(marker)? + marker.len();
+    let rest = &trimmed[start..];
+    let end = rest
+        .find("';")
+        .or_else(|| rest.rfind('\''))
+        .unwrap_or(rest.len());
+    let title = rest[..end].trim();
+    if title.is_empty() {
+        None
+    } else {
+        Some(title.to_string())
+    }
+}
+
+impl Read for IcyMetadataReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.bytes_until_meta == 0 {
+            let mut len_byte = [0u8; 1];
+            match self.inner.read_exact(&mut len_byte) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(0),
+                Err(e) => return Err(e),
+            }
+            let meta_len = (len_byte[0] as usize) * 16;
+            if meta_len > 0 {
+                let mut meta_buf = vec![0u8; meta_len];
+                match self.inner.read_exact(&mut meta_buf) {
+                    Ok(()) => {
+                        if let Some(title) = parse_icy_stream_title(&meta_buf) {
+                            if self.last_title.as_deref() != Some(title.as_str()) {
+                                self.last_title = Some(title.clone());
+                                if let Ok(mut q) = self.pending_titles.lock() {
+                                    q.push_back(title);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(0),
+                    Err(e) => return Err(e),
+                }
+            }
+            self.bytes_until_meta = self.metaint;
+        }
+        let want = buf.len().min(self.bytes_until_meta);
+        let n = self.inner.read(&mut buf[..want])?;
+        self.bytes_until_meta -= n;
+        Ok(n)
+    }
 }
 
 /// Checks cancellation between network chunks so an obsolete decoder can stop
@@ -1698,6 +1849,7 @@ impl HttpMediaSource {
         cancel: Arc<AtomicBool>,
         seek_gen: Arc<AtomicU64>,
         active_seek_gen: Arc<AtomicU64>,
+        icy_pending_titles: Arc<Mutex<VecDeque<String>>>,
     ) -> Result<(Self, HttpReadaheadHandle), String> {
         let agent = build_http_agent_for(&url);
         let cache = Arc::new(Mutex::new(HttpBlockCache::new()));
@@ -1726,6 +1878,7 @@ impl HttpMediaSource {
             cancel,
             seek_gen,
             active_seek_gen,
+            icy_pending_titles,
         };
         src.open_initial()?;
         Ok((src, handle))
@@ -1791,13 +1944,12 @@ impl HttpMediaSource {
                 cache.range_supported = false;
                 cache.total_len = None;
             }
-            if status == 206 {
-                // Drop the 256 KB capped 206 response and open an unbounded 200 stream.
-                drop(resp);
-                self.connect_at(0)?;
-                self.total_len = None;
-                return Ok(());
-            }
+            // Drop the initial Range probe response and open an unbounded 200
+            // stream with `Icy-MetaData: 1` for frame-locked song transitions.
+            drop(resp);
+            self.connect_at(0)?;
+            self.total_len = None;
+            return Ok(());
         } else {
             self.total_len = parsed_total_len;
         }
@@ -1971,10 +2123,21 @@ impl HttpMediaSource {
         }
         if aligned_offset > 0 {
             req = req.header("Range", &format!("bytes={aligned_offset}-"));
+        } else if !self.range_supported && self.total_len.is_none() {
+            // Request in-band ICY StreamTitle metadata on continuous live streams
+            // so song transitions can be locked to the exact audible PCM frame.
+            req = req.header("Icy-MetaData", "1");
         }
         let resp = req
             .call()
             .map_err(|e| format!("HTTP stream open failed: {e}"))?;
+
+        let icy_metaint = resp
+            .headers()
+            .get("icy-metaint")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0);
 
         if self.total_len.is_none() {
             if let Some(cr) = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()) {
@@ -1992,6 +2155,15 @@ impl HttpMediaSource {
         }
 
         let raw_reader: Box<dyn Read + Send + Sync> = Box::new(resp.into_body().into_reader());
+        let raw_reader: Box<dyn Read + Send + Sync> = if let Some(metaint) = icy_metaint {
+            Box::new(IcyMetadataReader::new(
+                raw_reader,
+                metaint,
+                Arc::clone(&self.icy_pending_titles),
+            ))
+        } else {
+            raw_reader
+        };
         let reader: Box<dyn Read + Send + Sync> = if let Some(ref key) = self.blowfish_stripe_key {
             Box::new(BlowfishStripeDecryptingReader::new(
                 raw_reader,
@@ -2496,6 +2668,78 @@ mod tests {
         assert!(
             captured_req.contains(&expected_header),
             "expected `{expected_header}` in CONNECT request:\n{captured_req}"
+        );
+    }
+
+    #[test]
+    fn icy_stream_title_parsing_handles_apostrophes_and_padding() {
+        assert_eq!(
+            parse_icy_stream_title(b"StreamTitle='Neuro - Don't Stop';\0\0\0"),
+            Some("Neuro - Don't Stop".to_string())
+        );
+        assert_eq!(
+            parse_icy_stream_title(b"StreamTitle='Artist - Song';StreamUrl='https://x';\0"),
+            Some("Artist - Song".to_string())
+        );
+        assert_eq!(parse_icy_stream_title(b"StreamTitle='';\0\0"), None);
+        assert_eq!(parse_icy_stream_title(b"\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn icy_metadata_reader_strips_blocks_across_arbitrary_chunk_sizes() {
+        fn encode_meta(text: &str) -> Vec<u8> {
+            if text.is_empty() {
+                return vec![0];
+            }
+            let bytes = text.as_bytes();
+            let blocks = (bytes.len() + 15) / 16;
+            let mut out = Vec::with_capacity(1 + blocks * 16);
+            out.push(blocks as u8);
+            out.extend_from_slice(bytes);
+            out.resize(1 + blocks * 16, 0);
+            out
+        }
+
+        let metaint = 10usize;
+        let audio_chunks: Vec<Vec<u8>> = vec![
+            (0u8..10).collect(),
+            (10u8..20).collect(),
+            (20u8..30).collect(),
+            (30u8..37).collect(),
+        ];
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&audio_chunks[0]);
+        wire.extend_from_slice(&encode_meta("StreamTitle='Neuro - Song A';"));
+        wire.extend_from_slice(&audio_chunks[1]);
+        wire.extend_from_slice(&encode_meta("")); // empty keep-alive block
+        wire.extend_from_slice(&audio_chunks[2]);
+        wire.extend_from_slice(&encode_meta("StreamTitle='Evil - Song B';"));
+        wire.extend_from_slice(&audio_chunks[3]);
+
+        let expected_audio: Vec<u8> = (0u8..37).collect();
+        let pending = Arc::new(Mutex::new(VecDeque::new()));
+        let mut reader = IcyMetadataReader::new(
+            Box::new(std::io::Cursor::new(wire)),
+            metaint,
+            Arc::clone(&pending),
+        );
+
+        // Read with an odd chunk size (3 bytes) that crosses metaint boundaries.
+        let mut decoded = Vec::new();
+        let mut buf = [0u8; 3];
+        loop {
+            let n = reader.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            decoded.extend_from_slice(&buf[..n]);
+        }
+
+        assert_eq!(decoded, expected_audio);
+        let titles: Vec<String> = pending.lock().unwrap().iter().cloned().collect();
+        assert_eq!(
+            titles,
+            vec!["Neuro - Song A".to_string(), "Evil - Song B".to_string()]
         );
     }
 }

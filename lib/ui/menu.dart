@@ -1667,7 +1667,7 @@ class MenuSheet {
   );
 
   void _close(BuildContext context) {
-    if (!closeOnAction) return;
+    if (!closeOnAction || _activeMenuSheetCount == 0) return;
     // Menu sheets in the main shell are hosted by the unconstrained overlay
     // navigator. Menu item callbacks capture the page's (width-constrained)
     // context, so popping Navigator.of(context) would dismiss that page instead

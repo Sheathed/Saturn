@@ -1,7 +1,9 @@
 import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
+import 'package:universal_io/io.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/octicons_icons.dart';
 import 'package:get_it/get_it.dart';
@@ -268,6 +270,9 @@ class TrackTile extends StatefulWidget {
   final Widget? trailing;
   final bool? trailingBypass;
   final List<Widget> popupLeadingOptions;
+  final List<Widget> Function(BuildContext context, MenuSheet menu)?
+  popupOptionsBuilder;
+  final VoidCallback? onRemoveFavorite;
   final bool showPlatformBadge;
   final bool hidePlatformBadge;
   final bool hideDuration;
@@ -289,6 +294,8 @@ class TrackTile extends StatefulWidget {
     this.trailing,
     this.trailingBypass,
     this.popupLeadingOptions = const [],
+    this.popupOptionsBuilder,
+    this.onRemoveFavorite,
     this.showPlatformBadge = false,
     this.hidePlatformBadge = false,
     this.hideDuration = false,
@@ -375,6 +382,18 @@ class _TrackTileState extends State<TrackTile> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWideScreen = constraints.maxWidth >= 668;
+        final isDesktop =
+            !kIsWeb &&
+            (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+        final allowDefaultActions =
+            !widget.minimal &&
+            (widget.trailing == null || widget.trailingBypass == true);
+        final showOptionsButton =
+            allowDefaultActions && (isDesktop || isWideScreen);
+        final showFavoriteButton =
+            showOptionsButton && constraints.maxWidth >= 480;
+        final showAddToPlaylistButton =
+            showOptionsButton && constraints.maxWidth >= 560;
         final capabilities = PlatformRegistry.instance
             .get(widget.track.platformId)
             ?.capabilities;
@@ -587,14 +606,16 @@ class _TrackTileState extends State<TrackTile> {
               ],
               if (!widget.minimal)
                 widget.trailing ?? const SizedBox(width: 0, height: 0),
-              if (!widget.minimal &&
-                  ((widget.trailing == null && isWideScreen) ||
-                      (widget.trailingBypass == true && isWideScreen))) ...[
-                if (!isDeezerRadioStation &&
+              if (showOptionsButton) ...[
+                if (showFavoriteButton &&
+                    !isDeezerRadioStation &&
                     capabilities?.supportsLibrarySync == true)
                   ValueListenableBuilder<int>(
                     valueListenable: cache.trackFavoriteRevision,
                     builder: (context, _, _) => IconButton(
+                      tooltip: cache.checkTrackFavorite(widget.track)
+                          ? 'Remove from favorites'.i18n
+                          : 'Add to favorites'.i18n,
                       icon: cache.checkTrackFavorite(widget.track)
                           ? const Icon(Icons.favorite)
                           : const Icon(Icons.favorite_border),
@@ -617,6 +638,7 @@ class _TrackTileState extends State<TrackTile> {
                         try {
                           if (isFavorite) {
                             await platform.removeFavoriteTrack(trackId);
+                            widget.onRemoveFavorite?.call();
                           } else {
                             await platform.addFavoriteTrack(trackId);
                           }
@@ -639,9 +661,11 @@ class _TrackTileState extends State<TrackTile> {
                       },
                     ),
                   ),
-                if (!isDeezerRadioStation &&
+                if (showAddToPlaylistButton &&
+                    !isDeezerRadioStation &&
                     capabilities?.supportsPlaylistEdit == true)
                   IconButton(
+                    tooltip: 'Add to playlist'.i18n,
                     icon: const Icon(Icons.playlist_add_outlined),
                     onPressed: () async {
                       final selectedTrack = widget.track;
@@ -673,6 +697,7 @@ class _TrackTileState extends State<TrackTile> {
                 Builder(
                   builder: (BuildContext buttonContext) {
                     return IconButton(
+                      tooltip: 'Options'.i18n,
                       icon: const Icon(Icons.more_vert),
                       onPressed: () {
                         // Get button position for popup menu
@@ -695,11 +720,16 @@ class _TrackTileState extends State<TrackTile> {
                           Offset.zero & overlay.size,
                         );
 
-                        MenuSheet().defaultTrackPopup(
+                        final menu = MenuSheet(closeOnAction: false);
+                        menu.defaultTrackPopup(
                           widget.track,
                           context: context,
                           position: position,
                           leadingOptions: widget.popupLeadingOptions,
+                          options:
+                              widget.popupOptionsBuilder?.call(context, menu) ??
+                              const [],
+                          onRemove: widget.onRemoveFavorite,
                         );
                       },
                     );

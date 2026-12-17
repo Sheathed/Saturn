@@ -639,9 +639,15 @@ class _LibraryTracksState extends State<LibraryTracks> {
                   });
                 }
                 Track t = tracks[trackIndex];
+                void handleRemoveFavorite() {
+                  setState(() {
+                    tracks.removeWhere((track) => t.id == track.id);
+                  });
+                }
                 return TrackTile(
                   t,
                   key: Key('track_${t.id}'),
+                  onRemoveFavorite: handleRemoveFavorite,
                   onTap: () {
                     GetIt.I<AudioPlayerHandler>().playFromTrackList(
                       tracks,
@@ -656,11 +662,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                     m.defaultTrackMenu(
                       t,
                       context: context,
-                      onRemove: () {
-                        setState(() {
-                          tracks.removeWhere((track) => t.id == track.id);
-                        });
-                      },
+                      onRemove: handleRemoveFavorite,
                     );
                   },
                 );

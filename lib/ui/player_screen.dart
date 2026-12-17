@@ -2118,12 +2118,14 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           return LayoutBuilder(
             builder: (context, constraints) {
               // Gradually shed queue row actions as the panel narrows:
-              // 1) Favorite (< 560), 2) Remove/Close (< 500), 3) Add to playlist (< 440).
-              // Options (⋮) is always kept right before the drag handle (=).
+              // 1) Add to playlist (< 560), 2) Remove/Close (< 500), 3) Favorite (< 440).
+              // Priority to keep: Favorite 1st, Close 2nd, Add to playlist 3rd.
+              // Options (⋮) is always kept right before the drag handle (=),
+              // and includes all actions (including any hidden row buttons).
               final queueWidth = constraints.maxWidth - 28;
-              final showFavorite = queueWidth >= 560;
+              final showFavorite = queueWidth >= 440;
               final showRemove = queueWidth >= 500;
-              final showAddToPlaylist = queueWidth >= 440;
+              final showAddToPlaylist = queueWidth >= 560;
               return SilkyScroll.fromConfig(
                 config: silkyScrollConfig,
                 controller: _scrollController,
@@ -2175,7 +2177,7 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                             ),
                             Offset.zero & overlay.size,
                           );
-                          MenuSheet().defaultTrackPopup(
+                          MenuSheet(closeOnAction: false).defaultTrackPopup(
                             track,
                             context: context,
                             position: position,
@@ -2294,7 +2296,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                       showPlatformBadge: showPlatformBadges,
                       onTap: () => _handler.skipToQueueItem(queueIndex),
                       trailing: trailing,
-                      popupLeadingOptions: [removeFromQueueOption],
                     );
                   }
 

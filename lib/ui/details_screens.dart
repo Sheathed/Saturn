@@ -2533,9 +2533,37 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 index < leadingItems + sortedTracks.length) {
               final trackIndex = index - leadingItems;
               Track t = sortedTracks[trackIndex];
+              final canRemoveFromPlaylist =
+                  playlist.platformId == 'local' ||
+                  playlist.editable == true ||
+                  (playlist.user?.id != null &&
+                      playlist.user?.id ==
+                          PlatformManager.instance
+                              .getPlatform(playlist.platformId)
+                              .currentUserId);
+              List<Widget> buildCustomMenuOptions(
+                BuildContext menuContext,
+                MenuSheet m,
+              ) => [
+                if (canRemoveFromPlaylist)
+                  m.removeFromPlaylist(
+                    t,
+                    playlist,
+                    menuContext,
+                    onRemove: () {
+                      setState(() {
+                        playlist.tracks?.removeWhere(
+                          (track) => track.id == t.id,
+                        );
+                        playlist.trackCount = (playlist.trackCount ?? 1) - 1;
+                      });
+                    },
+                  ),
+              ];
               return TrackTile(
                 t,
                 showPlatformBadge: playlist.platformId == 'local',
+                popupOptionsBuilder: buildCustomMenuOptions,
                 onTap: () {
                   Playlist p = Playlist(
                     title: playlist.title,
@@ -2555,30 +2583,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                   m.defaultTrackMenu(
                     t,
                     context: context,
-                    options: [
-                      (playlist.platformId == 'local' ||
-                              playlist.editable == true ||
-                              (playlist.user?.id != null &&
-                                  playlist.user?.id ==
-                                      PlatformManager.instance
-                                          .getPlatform(playlist.platformId)
-                                          .currentUserId))
-                          ? m.removeFromPlaylist(
-                              t,
-                              playlist,
-                              context,
-                              onRemove: () {
-                                setState(() {
-                                  playlist.tracks?.removeWhere(
-                                    (track) => track.id == t.id,
-                                  );
-                                  playlist.trackCount =
-                                      (playlist.trackCount ?? 1) - 1;
-                                });
-                              },
-                            )
-                          : const SizedBox(width: 0, height: 0),
-                    ],
+                    options: buildCustomMenuOptions(context, m),
                   );
                 },
               );

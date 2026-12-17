@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.LruCache;
 
 import androidx.annotation.NonNull;
@@ -1264,10 +1265,15 @@ public class SaturnMediaSessionService extends MediaLibraryService {
      * to Android system media controls, WearOS, Bluetooth AVRCP, and Android Auto.
      */
     private static final class SaturnProxyPlayer extends SimpleBasePlayer {
+        // Must match AudioPlayerHandler.skipToPrevious() threshold (> 5s seeks to start).
+        private static final long SKIP_TO_PREVIOUS_THRESHOLD_MS = 5000L;
+
         private boolean playing = false;
         private boolean buffering = false;
         private long positionMs = 0;
+        private long positionUpdateElapsedMs = SystemClock.elapsedRealtime();
         private long durationMs = 0;
+        private final Runnable previousThresholdFlipRunnable = this::invalidateState;
         private String title = "Saturn";
         private String artist = "";
         private String album = "";
@@ -1386,10 +1392,33 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             invalidateState();
         }
 
+        private long getEstimatedPositionMs() {
+            long est = this.positionMs;
+            if (this.playing && !this.buffering) {
+                est += Math.max(0L, SystemClock.elapsedRealtime() - this.positionUpdateElapsedMs);
+            }
+            if (this.durationMs > 0 && est > this.durationMs) {
+                est = this.durationMs;
+            }
+            return Math.max(0L, est);
+        }
+
+        private void schedulePreviousThresholdFlip() {
+            mainHandler.removeCallbacks(previousThresholdFlipRunnable);
+            if (!this.playing || this.buffering) return;
+            long est = getEstimatedPositionMs();
+            if (est <= SKIP_TO_PREVIOUS_THRESHOLD_MS) {
+                long delayMs = (SKIP_TO_PREVIOUS_THRESHOLD_MS - est) + 80L;
+                mainHandler.postDelayed(previousThresholdFlipRunnable, delayMs);
+            }
+        }
+
         void updatePlayback(boolean playing, long positionMs, boolean buffering) {
             this.playing = playing;
             this.buffering = buffering;
             this.positionMs = Math.max(0, positionMs);
+            this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
+            schedulePreviousThresholdFlip();
             invalidateState();
         }
 
@@ -1431,7 +1460,10 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 );
             }
 
-            Player.Commands commands = new Player.Commands.Builder()
+            long estPosMs = getEstimatedPositionMs();
+            boolean willSkipToPreviousItem = estPosMs <= SKIP_TO_PREVIOUS_THRESHOLD_MS;
+
+            Player.Commands.Builder commandsBuilder = new Player.Commands.Builder()
                     .add(Player.COMMAND_PREPARE)
                     .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_STOP)
@@ -1440,15 +1472,17 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_BACK)
                     .add(Player.COMMAND_SEEK_FORWARD)
                     .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_GET_TIMELINE)
-                    .add(Player.COMMAND_GET_METADATA)
-                    .build();
+                    .add(Player.COMMAND_GET_METADATA);
+            if (willSkipToPreviousItem) {
+                commandsBuilder.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM);
+            }
+            Player.Commands commands = commandsBuilder.build();
 
             androidx.media3.common.AudioAttributes media3AudioAttrs =
                     new androidx.media3.common.AudioAttributes.Builder()
@@ -1457,8 +1491,8 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                             .build();
 
             PositionSupplier posSupplier = playing && !buffering
-                    ? PositionSupplier.getExtrapolating(positionMs, 1.0f)
-                    : PositionSupplier.getConstant(positionMs);
+                    ? PositionSupplier.getExtrapolating(estPosMs, 1.0f)
+                    : PositionSupplier.getConstant(estPosMs);
 
             return new State.Builder()
                     .setAvailableCommands(commands)
@@ -1467,6 +1501,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .setPlaybackState(buffering ? STATE_BUFFERING : STATE_READY)
                     .setPlaylist(playlist)
                     .setCurrentMediaItemIndex(activeIdx)
+                    .setMaxSeekToPreviousPositionMs(SKIP_TO_PREVIOUS_THRESHOLD_MS)
                     .setContentPositionMs(posSupplier)
                     .build();
         }
@@ -1526,27 +1561,52 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 if (!queueEntries.isEmpty() && currentWindowIndex + 1 < queueEntries.size()) {
                     currentWindowIndex++;
                     this.positionMs = 0;
+                    this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
+                    schedulePreviousThresholdFlip();
                     invalidateState();
                 }
                 dispatchControl("next", 0);
             } else if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS
                     || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
-                if (this.positionMs <= 3000 && !queueEntries.isEmpty() && currentWindowIndex > 0) {
-                    currentWindowIndex--;
-                }
+                long estPos = getEstimatedPositionMs();
                 this.positionMs = 0;
+                this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
+                if (estPos <= SKIP_TO_PREVIOUS_THRESHOLD_MS) {
+                    if (!queueEntries.isEmpty() && currentWindowIndex > 0) {
+                        currentWindowIndex--;
+                    }
+                    schedulePreviousThresholdFlip();
+                    invalidateState();
+                    dispatchControl("previous", 0);
+                } else {
+                    // Past threshold: seek current track to 0:00 without optimistically
+                    // decrementing currentWindowIndex (prevents OEM media notifications
+                    // from flashing the previous track and jumping back forward).
+                    schedulePreviousThresholdFlip();
+                    invalidateState();
+                    dispatchControl("seek", 0);
+                }
+            } else if (seekCommand == Player.COMMAND_SEEK_BACK) {
+                long estPos = getEstimatedPositionMs();
+                this.positionMs = 0;
+                this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
+                schedulePreviousThresholdFlip();
                 invalidateState();
-                dispatchControl("previous", 0);
+                dispatchControl(estPos > SKIP_TO_PREVIOUS_THRESHOLD_MS ? "seek" : "previous", 0);
             } else if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM
                     && mediaItemIndex >= 0
                     && mediaItemIndex < queueEntries.size()) {
                 currentWindowIndex = mediaItemIndex;
                 this.positionMs = 0;
+                this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
+                schedulePreviousThresholdFlip();
                 invalidateState();
                 dispatchControl("skipToQueueItem", queueBaseOffset + mediaItemIndex);
             } else {
                 long target = positionMs == C.TIME_UNSET ? 0 : Math.max(0, positionMs);
                 this.positionMs = target;
+                this.positionUpdateElapsedMs = SystemClock.elapsedRealtime();
+                schedulePreviousThresholdFlip();
                 invalidateState();
                 dispatchControl("seek", target);
             }

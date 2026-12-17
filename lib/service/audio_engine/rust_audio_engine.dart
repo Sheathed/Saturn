@@ -246,9 +246,12 @@ class RustAudioEngine implements SaturnAudioEngine {
         (visible
             ? const Duration(milliseconds: 1200)
             : const Duration(seconds: 5));
-    // Never trigger UI rebuilds for buffer progress while backgrounded/screen-off.
+    // Never trigger UI/notification rebuilds for buffer progress while
+    // backgrounded/screen-off or on unbounded live streams (where bufferedMs
+    // advances continuously forever).
     final bufferedMoved =
         visible &&
+        nextDur != null &&
         (nextBuf - _lastEmittedBuffered).abs() >= const Duration(seconds: 2);
 
     final changed =
@@ -293,6 +296,8 @@ class RustAudioEngine implements SaturnAudioEngine {
 
     final getIcyState = ffi.getIcyState;
     if (getIcyState != null &&
+        _playing &&
+        _duration == null &&
         _icyTitleSeqBuf != null &&
         _icyTransitionSeqBuf != null &&
         _icyTransitionPosBuf != null) {

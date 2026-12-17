@@ -217,6 +217,19 @@ impl AudioMixer {
             .map(|a| a.sample_rate.load(Ordering::Relaxed))
     }
 
+    pub fn active_icy_seqs(&self) -> (u64, u64, u64) {
+        self.deck_a
+            .as_ref()
+            .map(|a| {
+                (
+                    a.icy_title_seq.load(Ordering::Acquire),
+                    a.icy_transition_seq.load(Ordering::Acquire),
+                    a.icy_transition_pos_ms.load(Ordering::Relaxed),
+                )
+            })
+            .unwrap_or((0, 0, 0))
+    }
+
     pub fn active_icy_state(&self) -> (Option<String>, u64, u64, u64) {
         self.deck_a
             .as_ref()

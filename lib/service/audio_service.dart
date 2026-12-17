@@ -2013,8 +2013,34 @@ class AudioPlayerHandler {
       _addToHistory(activeItem);
     }
     final isRadioActive = isRadioItem(activeItem) || isRadio;
-    if (isRadioActive && _radioSubscription == null) {
-      _startRadioPolling();
+    if (isRadioActive) {
+      if (activeItem != null &&
+          (radioState == null || _radioStationItem == null)) {
+        final stationId =
+            (activeItem.extras?['radioId'] as String?) ??
+            (activeItem.id.startsWith('radio:')
+                ? activeItem.id.substring('radio:'.length)
+                : activeItem.id);
+        final pId =
+            (activeItem.extras?['platformId'] as String?) ??
+            PlatformManager.instance.active.platformId;
+        final stationName =
+            (activeItem.extras?['radioTitle'] as String?) ??
+            activeItem.displaySubtitle ??
+            activeItem.artist ??
+            activeItem.title;
+        _radioStationItem = activeItem;
+        _radioStateSubject.add(
+          RadioState(
+            stationId: stationId,
+            stationName: stationName,
+            platformId: pId,
+          ),
+        );
+      }
+      if (_radioSubscription == null) {
+        _startRadioPolling();
+      }
     }
     if (_player.playing) return;
     if (isRadioActive) {
@@ -3329,10 +3355,32 @@ class AudioPlayerHandler {
       );
     }
 
-    //Live radio stream
-    if (mediaItem.extras?['radioUrl'] != null) {
-      final url = mediaItem.extras!['radioUrl'] as String;
+    //Live radio stream (resolve URL on demand if restored from disk/Connect without radioUrl)
+    if (isRadioItem(mediaItem)) {
+      String? url = mediaItem.extras?['radioUrl'] as String?;
+      if (url == null || url.isEmpty) {
+        final stationId =
+            (mediaItem.extras?['radioId'] as String?) ??
+            (mediaItem.id.startsWith('radio:')
+                ? mediaItem.id.substring('radio:'.length)
+                : mediaItem.id);
+        final pId =
+            (mediaItem.extras?['platformId'] as String?) ??
+            PlatformManager.instance.active.platformId;
+        final platform =
+            PlatformRegistry.instance.get(pId) ??
+            PlatformManager.instance.active;
+        try {
+          url = await platform.getRadioStreamUrl(stationId);
+        } catch (e) {
+          Logger.root.warning('Failed to resolve radio stream URL for $stationId: $e');
+        }
+      }
+      if (url == null || url.isEmpty) {
+        return null;
+      }
       final currentExtras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+      currentExtras['radioUrl'] = url;
       if (currentExtras['qualityFormat'] == null) {
         final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
         final urlLower = url.toLowerCase();

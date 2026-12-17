@@ -466,7 +466,7 @@ class PlayerBarState extends State<PlayerBar> {
                       // volume into a single naturally-sized trailing group so
                       // the title area absorbs width changes cleanly without
                       // stretching the volume slider.
-                      final compact = constraints.maxWidth < 1380;
+                      final compact = constraints.maxWidth < 1200;
                       final showCompactMetadata = constraints.maxWidth >= 780;
                       final compactVolumeWidth = constraints.maxWidth < 920
                           ? (230.0 - (920.0 - constraints.maxWidth) * 0.5)

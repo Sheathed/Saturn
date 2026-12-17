@@ -1045,8 +1045,10 @@ fn build_http_agent_for(target_url: &str) -> ureq::Agent {
     let mut builder = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
-        // A stalled body read used to block the decoder (and playback) forever.
-        .timeout_recv_body(Some(Duration::from_secs(20)));
+        // Use per-read idle timeout (not total `timeout_recv_body`), so
+        // continuous livestreams can stay open indefinitely while a genuinely
+        // stalled socket still aborts after 20s with no incoming bytes.
+        .timeout_per_read(Some(Duration::from_secs(20)));
     if bypass_proxy(target_url) {
         builder = builder.proxy(None);
     } else {
@@ -2081,13 +2083,19 @@ impl Read for HttpMediaSource {
                         .unwrap_or(false);
                     if (premature_eof || is_live_continuous) && attempt == 0 {
                         // Idle TCP connection closed by remote CDN/Icecast before EOF:
-                        // reconnect at 0 for continuous livestreams or at `self.pos` for Range.
+                        // reconnect at 0 for continuous livestreams or at `self.pos` for Range,
+                        // preserving `self.pos` so we never replay `header_cache`.
+                        let saved_pos = self.pos;
+                        if is_live_continuous {
+                            log::warn!("Live HTTP stream hit EOF at byte {saved_pos}; reconnecting");
+                        }
                         self.reader = None;
-                        let reconnect_offset = if is_live_continuous { 0 } else { self.pos };
+                        let reconnect_offset = if is_live_continuous { 0 } else { saved_pos };
                         self.connect_at(reconnect_offset)
                             .map_err(|e| io::Error::new(io::ErrorKind::ConnectionAborted, e))?;
                         if is_live_continuous {
-                            self.stream_pos = self.pos;
+                            self.pos = saved_pos;
+                            self.stream_pos = saved_pos;
                         }
                         continue;
                     }
@@ -2112,9 +2120,14 @@ impl Read for HttpMediaSource {
                 }
                 Err(e) if attempt == 0 => {
                     // Socket reset / broken pipe / timeout after idle pause:
-                    // reconnect cleanly (offset 0 for continuous livestreams, `self.pos` for Range).
+                    // reconnect cleanly (offset 0 for continuous livestreams, `self.pos` for Range),
+                    // preserving `self.pos` so we never replay `header_cache`.
+                    let saved_pos = self.pos;
+                    if is_live_continuous {
+                        log::warn!("Live HTTP stream read error at byte {saved_pos}: {e}; reconnecting");
+                    }
                     self.reader = None;
-                    let reconnect_offset = if is_live_continuous { 0 } else { self.pos };
+                    let reconnect_offset = if is_live_continuous { 0 } else { saved_pos };
                     self.connect_at(reconnect_offset).map_err(|conn_err| {
                         io::Error::new(
                             io::ErrorKind::ConnectionAborted,
@@ -2122,7 +2135,8 @@ impl Read for HttpMediaSource {
                         )
                     })?;
                     if is_live_continuous {
-                        self.stream_pos = self.pos;
+                        self.pos = saved_pos;
+                        self.stream_pos = saved_pos;
                     }
                 }
                 Err(e) => {

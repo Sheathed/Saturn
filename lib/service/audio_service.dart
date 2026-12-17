@@ -1167,6 +1167,11 @@ class AudioPlayerHandler {
         onPlayFromMediaId: (mediaId) => playFromMediaId(mediaId),
         onSearchMedia: _searchAndroidAutoMedia,
       );
+      _lastAndroidAutoPlatformId = PlatformManager.instance.isInitialized
+          ? PlatformManager.instance.activePlatformId
+          : null;
+      PlatformManager.instance.removeListener(_onPlatformChangedForAndroidAuto);
+      PlatformManager.instance.addListener(_onPlatformChangedForAndroidAuto);
     }
 
     // Subscribe to unified OS media control events (souvlaki on Desktop, Media3 on Android)
@@ -2568,6 +2573,16 @@ class AudioPlayerHandler {
       Logger.root.warning('Android Auto search failed for "$query"', e, st);
       return const [];
     }
+  }
+
+  String? _lastAndroidAutoPlatformId;
+
+  void _onPlatformChangedForAndroidAuto() {
+    if (!PlatformManager.instance.isInitialized) return;
+    final current = PlatformManager.instance.activePlatformId;
+    if (current == _lastAndroidAutoPlatformId) return;
+    _lastAndroidAutoPlatformId = current;
+    notifyChildrenChanged('root');
   }
 
   void notifyChildrenChanged([String parentMediaId = 'root']) {

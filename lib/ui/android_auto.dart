@@ -1823,11 +1823,13 @@ class AndroidAuto {
       out.add(_buildPlatformsMenuItem(activePlatform));
     }
 
+    final pid = activePlatform.platformId;
+
     // 2. Flow / Radio (if supported)
     if (activePlatform.capabilities.supportsFlow) {
       out.add(
         MediaItem(
-          id: '${prefix}flow',
+          id: '${prefix}flow_$pid',
           title: 'Radio'.i18n,
           album: 'Radio'.i18n,
           displayTitle: 'Radio'.i18n,
@@ -1841,7 +1843,7 @@ class AndroidAuto {
     if (activePlatform.capabilities.supportsRadio) {
       out.add(
         MediaItem(
-          id: 'radio',
+          id: 'radio_$pid',
           title: 'Live Radio'.i18n,
           album: 'Live Radio'.i18n,
           displayTitle: 'Live Radio'.i18n,
@@ -1855,7 +1857,7 @@ class AndroidAuto {
     // 4. Home (loads feed or getHomePage)
     out.add(
       MediaItem(
-        id: 'homescreen',
+        id: 'homescreen_$pid',
         title: 'Home'.i18n,
         album: '',
         displayTitle: 'Home'.i18n,
@@ -1869,7 +1871,7 @@ class AndroidAuto {
     if (activePlatform.capabilities.supportsLibrarySync) {
       out.add(
         MediaItem(
-          id: '${prefix}tracks',
+          id: '${prefix}tracks_$pid',
           title: 'Loved tracks'.i18n,
           album: '',
           displayTitle: 'Loved tracks'.i18n,
@@ -1883,7 +1885,7 @@ class AndroidAuto {
     // 6. Playlists
     out.add(
       MediaItem(
-        id: 'playlists',
+        id: 'playlists_$pid',
         title: 'Playlists'.i18n,
         album: '',
         displayTitle: 'Playlists'.i18n,
@@ -1897,7 +1899,7 @@ class AndroidAuto {
     if (activePlatform.capabilities.supportsAlbums) {
       out.add(
         MediaItem(
-          id: 'albums',
+          id: 'albums_$pid',
           title: 'Albums'.i18n,
           album: '',
           displayTitle: 'Albums'.i18n,
@@ -1912,7 +1914,7 @@ class AndroidAuto {
     if (activePlatform.capabilities.supportsArtists) {
       out.add(
         MediaItem(
-          id: 'artists',
+          id: 'artists_$pid',
           title: 'Artists'.i18n,
           album: '',
           displayTitle: 'Artists'.i18n,
@@ -1927,7 +1929,7 @@ class AndroidAuto {
     if (activePlatform.capabilities.supportsShows) {
       out.add(
         MediaItem(
-          id: 'shows',
+          id: 'shows_$pid',
           title: 'Podcasts'.i18n,
           album: '',
           displayTitle: 'Podcasts'.i18n,
@@ -1942,7 +1944,7 @@ class AndroidAuto {
     if (activePlatform.capabilities.supportsExplorePage) {
       out.add(
         MediaItem(
-          id: 'explore',
+          id: 'explore_$pid',
           title: 'Explore'.i18n,
           album: '',
           displayTitle: 'Explore'.i18n,

@@ -260,6 +260,8 @@ public class SaturnMediaSessionService extends MediaLibraryService {
     private static final List<Runnable> pendingBrowseTasks = new ArrayList<>();
     private static final ConcurrentHashMap<String, ImmutableList<MediaItem>> searchResultsCache =
             new ConcurrentHashMap<>();
+    private static final java.util.Set<String> subscribedParentIds =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     public static void setControlCallback(@Nullable ControlCallback cb) {
         controlCallback = cb;
@@ -290,6 +292,13 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             if (s != null && s.mediaSession != null) {
                 try {
                     s.mediaSession.notifyChildrenChanged(target, Integer.MAX_VALUE, null);
+                    if (BROWSE_ROOT_ID.equals(target)) {
+                        for (String subId : subscribedParentIds) {
+                            if (!target.equals(subId)) {
+                                s.mediaSession.notifyChildrenChanged(subId, Integer.MAX_VALUE, null);
+                            }
+                        }
+                    }
                 } catch (Throwable t) {
                     android.util.Log.w("SaturnAudio", "notifyChildrenChanged failed: " + t.getMessage());
                 }
@@ -863,6 +872,29 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                                 )
                                 .build();
                         return Futures.immediateFuture(LibraryResult.ofItem(root, rootParams));
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<Void>> onSubscribe(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @NonNull String parentId,
+                            @Nullable LibraryParams params
+                    ) {
+                        subscribedParentIds.add(parentId);
+                        return Futures.immediateFuture(LibraryResult.ofVoid(params));
+                    }
+
+                    @NonNull
+                    @Override
+                    public ListenableFuture<LibraryResult<Void>> onUnsubscribe(
+                            @NonNull MediaLibrarySession session,
+                            @NonNull MediaSession.ControllerInfo browser,
+                            @NonNull String parentId
+                    ) {
+                        subscribedParentIds.remove(parentId);
+                        return Futures.immediateFuture(LibraryResult.ofVoid());
                     }
 
                     @NonNull

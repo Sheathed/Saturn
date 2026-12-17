@@ -48,6 +48,7 @@ import 'package:country_currency_pickers/utils/utils.dart';
 /// any direct DeezerAPI references outside this directory.
 class DeezerPlatform extends MusicPlatform {
   static const String myMp3sPlaylistId = 'my_mp3s';
+  static const String topTracksPlaylistId = 'top_tracks';
 
   static DeezerPlatform get instance =>
       PlatformRegistry.instance.get('deezer') as DeezerPlatform? ??
@@ -772,11 +773,44 @@ class DeezerPlatform extends MusicPlatform {
     );
   }
 
+  Playlist _buildTopTracksPlaylist({
+    List<Track>? tracks,
+    int? trackCount,
+  }) {
+    Duration? totalDuration;
+    if (tracks != null && tracks.isNotEmpty) {
+      var sum = Duration.zero;
+      for (final t in tracks) {
+        sum += t.duration ?? Duration.zero;
+      }
+      totalDuration = sum;
+    }
+    return Playlist(
+      id: topTracksPlaylistId,
+      title: 'Top tracks'.i18n,
+      user: User(
+        id: _api.userId,
+        name: _api.userName ?? 'Unavailable',
+      ),
+      tracks: tracks,
+      trackCount: trackCount,
+      duration: totalDuration,
+      coverIcon: Icons.leaderboard_rounded,
+      editable: false,
+      library: true,
+      platformId: 'deezer',
+    );
+  }
+
   @override
   Future<Playlist> getPlaylist(String id, {int limit = 100}) async {
     if (id == myMp3sPlaylistId) {
       final res = await _api.getPersonalSongs(start: 0, nb: limit);
       return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    if (id == topTracksPlaylistId) {
+      final res = await _api.getUserTopSongs(start: 0, nb: limit);
+      return _buildTopTracksPlaylist(tracks: res.tracks, trackCount: res.total);
     }
     final p = await _api.playlist(id, nb: limit);
     if (id == _api.favoritesPlaylistId?.toString()) {
@@ -790,6 +824,10 @@ class DeezerPlatform extends MusicPlatform {
     if (id == myMp3sPlaylistId) {
       final res = await _api.getPersonalSongs(start: 0, nb: 2000);
       return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    if (id == topTracksPlaylistId) {
+      final res = await _api.getUserTopSongs(start: 0, nb: 500);
+      return _buildTopTracksPlaylist(tracks: res.tracks, trackCount: res.total);
     }
     final p = await _api.fullPlaylist(id);
     if (id == _api.favoritesPlaylistId?.toString()) {
@@ -848,6 +886,7 @@ class DeezerPlatform extends MusicPlatform {
       );
     }
     playlists.add(_buildMyMp3sPlaylist());
+    playlists.add(_buildTopTracksPlaylist());
     return playlists;
   }
 
@@ -1063,10 +1102,8 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   Future<void> addToPlaylist(String trackId, String playlistId) async {
-    if (playlistId == myMp3sPlaylistId) {
-      throw UnsupportedError(
-        'Cannot add streaming tracks to My MP3s. Use Upload MP3s instead.',
-      );
+    if (playlistId == myMp3sPlaylistId || playlistId == topTracksPlaylistId) {
+      throw UnsupportedError('Cannot add streaming tracks to this playlist.');
     }
     await _api.addToPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);
@@ -1075,7 +1112,7 @@ class DeezerPlatform extends MusicPlatform {
   @override
   Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
     String playlistId,
-  ) => playlistId == myMp3sPlaylistId
+  ) => (playlistId == myMp3sPlaylistId || playlistId == topTracksPlaylistId)
       ? Future.value(const [])
       : _api.getPlaylistAssistantSources(playlistId);
 
@@ -1102,10 +1139,11 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   bool supportsAddingCatalogTracks(Playlist playlist) =>
-      playlist.id != myMp3sPlaylistId;
+      playlist.id != myMp3sPlaylistId && playlist.id != topTracksPlaylistId;
 
   @override
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
+    if (playlistId == topTracksPlaylistId) return;
     if (playlistId == myMp3sPlaylistId) {
       await _api.deletePersonalSong(trackId);
       invalidatePlaylistTracksCache(playlistId);
@@ -1579,6 +1617,10 @@ class DeezerPlatform extends MusicPlatform {
   }) async {
     if (id == myMp3sPlaylistId) {
       final res = await _api.getPersonalSongs(start: start, nb: nb);
+      return res.tracks;
+    }
+    if (id == topTracksPlaylistId) {
+      final res = await _api.getUserTopSongs(start: start, nb: nb);
       return res.tracks;
     }
     return _api.playlistTracksPage(id, start, nb: nb);

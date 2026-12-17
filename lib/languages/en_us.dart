@@ -851,5 +851,6 @@ const language_en_US = {
     'Only .mp3 files are supported by Deezer My MP3s.':
         'Only .mp3 files are supported by Deezer My MP3s.',
     'Upload failed': 'Upload failed',
+    'Top tracks': 'Top tracks',
   },
 };

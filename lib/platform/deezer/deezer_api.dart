@@ -1280,6 +1280,40 @@ query TrackFull($trackId: String!) {
     return (tracks: tracks, total: total);
   }
 
+  /// Fetches the user's most-played tracks (`charts.getUserSongs`).
+  Future<({List<Track> tracks, int total})> getUserTopSongs({
+    int start = 0,
+    int nb = 40,
+  }) async {
+    if (arl == null || arl!.isEmpty) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    if ((token == null || userId == null || userId!.isEmpty) &&
+        !await authorize()) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final uid = int.tryParse(userId ?? '') ?? userId;
+    final data = await callGwApi(
+      'charts.getUserSongs',
+      params: {'nb': nb, 'start': start, 'USER_ID': uid},
+    );
+    final results = data['results'];
+    if (results is! Map) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final rawData = results['data'];
+    final tracks = <Track>[];
+    if (rawData is List) {
+      for (final item in rawData) {
+        if (item is! Map) continue;
+        tracks.add(Track.fromPrivateJson(item));
+      }
+    }
+    final total =
+        int.tryParse(results['total']?.toString() ?? '') ?? tracks.length;
+    return (tracks: tracks, total: total);
+  }
+
   /// Deletes an uploaded personal MP3 track (`personal_song.delete`).
   Future<void> deletePersonalSong(String trackId) async {
     if (token == null && !await authorize()) return;

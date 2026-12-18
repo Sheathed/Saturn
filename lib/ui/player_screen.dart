@@ -3655,18 +3655,13 @@ class PlayerMenuButton extends StatelessWidget {
               if (!isDeezerRadioWithoutTrack)
                 m.shareTile('track', t.id ?? '', platformId: t.platformId),
             ];
-            final grouped = <Widget>[];
-            for (final group in [
-              libraryGroup,
-              discoveryGroup,
-              downloadGroup,
-              shareGroup,
-              options,
-            ]) {
-              if (group.isEmpty) continue;
-              if (grouped.isNotEmpty) grouped.add(const Divider(height: 1));
-              grouped.addAll(group);
-            }
+            final grouped = <Widget>[
+              ...libraryGroup,
+              ...discoveryGroup,
+              ...downloadGroup,
+              ...shareGroup,
+              ...options,
+            ];
             m.show(context, grouped);
           }
         } else {

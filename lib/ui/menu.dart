@@ -158,16 +158,11 @@ class MenuSheet {
     );
   }
 
-  /// Joins non-empty option groups with a subtle [Divider] between them.
+  /// Flattens non-empty option groups in priority order.
   List<Widget> _joinOptionGroups(List<List<Widget>> groups) {
     final result = <Widget>[];
     for (final group in groups) {
-      final nonEmpty = group.where((w) => w is! SizedBox).toList();
-      if (nonEmpty.isEmpty) continue;
-      if (result.isNotEmpty) {
-        result.add(const Divider(height: 1));
-      }
-      result.addAll(nonEmpty);
+      result.addAll(group.where((w) => w is! SizedBox));
     }
     return result;
   }
@@ -267,29 +262,14 @@ class MenuSheet {
                         InkWell(
                           borderRadius: BorderRadius.circular(6.0),
                           onTap: canOpenTrack ? openTrackPage : null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  track.title ?? '',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 18.0,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              if (canOpenTrack) ...[
-                                const SizedBox(width: 2.0),
-                                Icon(
-                                  Icons.chevron_right,
-                                  size: 18.0,
-                                  color: subtleColor,
-                                ),
-                              ],
-                            ],
+                          child: Text(
+                            track.title ?? '',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18.0,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 3.0),

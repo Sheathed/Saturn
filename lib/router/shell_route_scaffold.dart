@@ -978,6 +978,10 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     );
   }
 
+  bool _routeSupportsAllPlatforms(String path) =>
+      path == '/library' ||
+      (path.startsWith('/library/') && path != '/library/history');
+
   Widget _buildPlatformSwitcher() {
     final platforms = List<MusicPlatform>.from(_knownLoggedInPlatforms);
     if (platforms.length <= 1) return const SizedBox.shrink();
@@ -989,6 +993,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       platforms.add(PlatformManager.instance.active);
     }
 
+    final currentPath = GoRouterState.of(context).uri.path;
+    final supportsAll = _routeSupportsAllPlatforms(currentPath);
+    final selectedValue =
+        supportsAll && PlatformManager.instance.isAllPlatformsSelected
+            ? PlatformManager.allPlatformsId
+            : activeId;
+
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
@@ -997,10 +1008,25 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: activeId,
+          value: selectedValue,
           icon: const Icon(Icons.arrow_drop_down, size: 20),
           isDense: true,
           items: [
+            if (supportsAll)
+              DropdownMenuItem<String>(
+                value: PlatformManager.allPlatformsId,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.layers_rounded, size: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      'All Platforms'.i18n,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ],
+                ),
+              ),
             ...platforms.map((platform) {
               return DropdownMenuItem<String>(
                 value: platform.platformId,
@@ -1039,7 +1065,11 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               );
               return;
             }
-            if (newId != null && newId != activeId) {
+            if (newId == PlatformManager.allPlatformsId) {
+              await selectAllPlatforms();
+              return;
+            }
+            if (newId != null && newId != selectedValue) {
               await selectPlatform(newId);
             }
           },

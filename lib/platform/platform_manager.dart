@@ -15,7 +15,21 @@ class PlatformManager extends ChangeNotifier {
 
   static final _log = Logger('PlatformManager');
 
+  /// Special switcher value representing "All Platforms" mixed view.
+  static const String allPlatformsId = 'all';
+
   MusicPlatform? _active;
+  bool _allPlatformsSelected = false;
+
+  /// Whether "All Platforms" mixed view is selected for pages that support it.
+  /// Kept separate from [active] so single-platform pages always have a valid
+  /// active [MusicPlatform].
+  bool get isAllPlatformsSelected => _allPlatformsSelected;
+
+  /// Returns [allPlatformsId] when [isAllPlatformsSelected] is true, otherwise
+  /// [activePlatformId].
+  String get effectiveViewPlatformId =>
+      _allPlatformsSelected ? allPlatformsId : activePlatformId;
 
   /// The currently active platform. Throws if not yet initialized.
   MusicPlatform get active {
@@ -58,6 +72,14 @@ class PlatformManager extends ChangeNotifier {
     }
   }
 
+  /// Toggle "All Platforms" mixed view (without changing [active]).
+  void setAllPlatformsSelected(bool selected) {
+    if (_allPlatformsSelected == selected) return;
+    _log.info('All-platforms view set to: $selected');
+    _allPlatformsSelected = selected;
+    notifyListeners();
+  }
+
   /// Switch to [platformId] as the active platform.
   /// The platform must already be registered in [PlatformRegistry].
   void switchPlatform(String platformId) {
@@ -68,13 +90,15 @@ class PlatformManager extends ChangeNotifier {
     }
     _log.info('Switching active platform to: $platformId');
     _active = platform;
+    _allPlatformsSelected = false;
     refreshLoggedInStatus();
     notifyListeners();
   }
 
   /// Initialize from a saved [platformId].  Falls back to the first registered
   /// platform if [platformId] is null or unknown.
-  void initialize({String? platformId}) {
+  void initialize({String? platformId, bool allPlatformsSelected = false}) {
+    _allPlatformsSelected = allPlatformsSelected;
     final all = PlatformRegistry.instance.allPlatforms;
     if (all.isEmpty) {
       throw StateError('No platforms registered. Call PlatformRegistry.instance.register() first.');

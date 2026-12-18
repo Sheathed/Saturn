@@ -1,11 +1,4 @@
-import 'package:material_ui/material_ui.dart';
-
 import '../api/definitions.dart';
-import '../platform/music_platform.dart';
-import '../translations.i18n.dart';
-
-/// Special platform filter value representing all logged-in platforms combined.
-const String kAllPlatformsFilterId = 'all';
 
 /// Normalizes a track's [addedDate] into UTC epoch milliseconds.
 ///
@@ -23,10 +16,10 @@ int? normalizeAddedDateMs(int? raw) {
 
 /// Merges favorite track lists from multiple platforms into a single sorted list.
 ///
-/// - For [SortType.DEFAULT] and [SortType.DATE_ADDED]: tracks with real
-///   normalized timestamps are sorted chronologically newest-first; tracks
-///   without timestamps follow in their original newest-first order (never
-///   fake-interleaved across unrelated years).
+/// - Deduplicates by `(platformId, id)`.
+/// - For [SortType.DEFAULT] and [SortType.DATE_ADDED]: matches Deezer's
+///   convention (`reverse: true` = newest-first, `reverse: false` = oldest-first)
+///   while always keeping undated tracks at the bottom.
 /// - For [SortType.ALPHABETIC] and [SortType.ARTIST]: sorts globally across all
 ///   platforms.
 List<Track> mergeMixedTracks(
@@ -73,9 +66,6 @@ List<Track> mergeMixedTracks(
           undated.add(track);
         }
       }
-      // Match Deezer's convention on Library Tracks: `reverse: true` shows
-      // newest-first, `reverse: false` shows oldest-first. Undated tracks
-      // always stay at the bottom so reversing never floats them to the top.
       dated.sort(
         (a, b) =>
             sort.reverse ? b.ts.compareTo(a.ts) : a.ts.compareTo(b.ts),
@@ -84,75 +74,5 @@ List<Track> mergeMixedTracks(
         ...dated.map((e) => e.track),
         ...undated,
       ];
-  }
-}
-
-/// Horizontal platform filter chip strip (`All` + each logged-in platform).
-/// Renders nothing when fewer than 2 platforms are available.
-class PlatformFilterBar extends StatelessWidget {
-  const PlatformFilterBar({
-    required this.platforms,
-    required this.selectedPlatformId,
-    required this.onSelected,
-    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-    super.key,
-  });
-
-  final List<MusicPlatform> platforms;
-  final String selectedPlatformId;
-  final ValueChanged<String> onSelected;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    if (platforms.length <= 1) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    final isAll = selectedPlatformId == kAllPlatformsFilterId;
-
-    return SizedBox(
-      height: 46,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: padding,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              avatar: Icon(
-                Icons.layers_rounded,
-                size: 16,
-                color: isAll
-                    ? theme.colorScheme.onPrimaryContainer
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              label: Text('All'.i18n),
-              selected: isAll,
-              onSelected: (_) {
-                if (!isAll) onSelected(kAllPlatformsFilterId);
-              },
-            ),
-          ),
-          for (final platform in platforms)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                avatar: platform.buildPlatformIcon(
-                  size: 16,
-                  color: selectedPlatformId == platform.platformId
-                      ? theme.colorScheme.onPrimaryContainer
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-                label: Text(platform.platformName),
-                selected: selectedPlatformId == platform.platformId,
-                onSelected: (_) {
-                  if (selectedPlatformId != platform.platformId) {
-                    onSelected(platform.platformId);
-                  }
-                },
-              ),
-            ),
-        ],
-      ),
-    );
   }
 }

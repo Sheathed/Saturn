@@ -120,7 +120,7 @@ class LibraryAppBar extends StatelessWidget implements PreferredSizeWidget {
             context.push('/settings');
           },
         ),
-        const PlatformToggleIcon(),
+        const PlatformToggleIcon(supportsAllPlatforms: true),
       ],
     );
   }
@@ -149,24 +149,32 @@ class LibraryScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const LibraryAppBar(),
-      body: FutureBuilder<List<MusicPlatform>>(
-        future: PlatformRegistry.instance.loggedInPlatforms,
-        initialData: [PlatformManager.instance.active],
-        builder: (context, snapshot) {
-          final platforms =
-              (snapshot.data != null && snapshot.data!.isNotEmpty)
-                  ? snapshot.data!
-                  : [PlatformManager.instance.active];
-          final anyLibrarySync = platforms.any(
-            (p) => p.capabilities.supportsLibrarySync,
-          );
-          final anyAlbums = platforms.any((p) => p.capabilities.supportsAlbums);
-          final anyArtists = platforms.any(
-            (p) => p.capabilities.supportsArtists,
-          );
-          final anyShows = platforms.any((p) => p.capabilities.supportsShows);
+      body: ListenableBuilder(
+        listenable: PlatformManager.instance,
+        builder: (context, _) => FutureBuilder<List<MusicPlatform>>(
+          future: PlatformRegistry.instance.loggedInPlatforms,
+          initialData: [PlatformManager.instance.active],
+          builder: (context, snapshot) {
+            final loggedIn =
+                (snapshot.data != null && snapshot.data!.isNotEmpty)
+                    ? snapshot.data!
+                    : [PlatformManager.instance.active];
+            final platforms = PlatformManager.instance.isAllPlatformsSelected &&
+                    loggedIn.length > 1
+                ? loggedIn
+                : [PlatformManager.instance.active];
+            final anyLibrarySync = platforms.any(
+              (p) => p.capabilities.supportsLibrarySync,
+            );
+            final anyAlbums = platforms.any(
+              (p) => p.capabilities.supportsAlbums,
+            );
+            final anyArtists = platforms.any(
+              (p) => p.capabilities.supportsArtists,
+            );
+            final anyShows = platforms.any((p) => p.capabilities.supportsShows);
 
-          return SilkyListView(
+            return SilkyListView(
             silkyConfig: silkyScrollConfig,
             children: <Widget>[
               Container(height: 4.0),
@@ -323,6 +331,7 @@ class LibraryScreen extends StatelessWidget {
           );
         },
       ),
+      ),
     );
   }
 }
@@ -346,17 +355,34 @@ class _LibraryTracksState extends State<LibraryTracks> {
   int _sortVersion = 0;
 
   List<MusicPlatform> _platforms = const [];
-  String _selectedPlatformId = PlatformManager.instance.activePlatformId;
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
   final Map<String, List<Track>> _mixedTracksByPlatform = {};
   bool _mixedLoaded = false;
 
   bool get _isMixedView =>
-      _platforms.length > 1 && _selectedPlatformId == kAllPlatformsFilterId;
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
 
   MusicPlatform get _selectedPlatform =>
       _isMixedView
           ? PlatformManager.instance.active
           : PlatformManager.instance.getPlatform(_selectedPlatformId);
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      _onPlatformSelected(nextId);
+    }
+  }
 
   void _onScroll() {
     if (_isMixedView) return;
@@ -387,11 +413,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
     if (!mounted) return;
     setState(() {
       _platforms = platforms;
-      _selectedPlatformId = platforms.length > 1
-          ? kAllPlatformsFilterId
-          : (platforms.isNotEmpty
-                ? platforms.first.platformId
-                : PlatformManager.instance.activePlatformId);
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     await _load();
   }
@@ -650,6 +672,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
   @override
   void initState() {
     _scrollController.addListener(_onScroll);
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     // Restore the requested order before the first network page is fetched.
     int? index = Sorting.index(SortSourceTypes.TRACKS);
     if (index != null) _sort = cache.sorts[index];
@@ -662,6 +685,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -745,6 +769,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
             ],
             child: Icon(Icons.sort, size: 32.0, semanticLabel: 'Sort'.i18n),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -763,11 +788,6 @@ class _LibraryTracksState extends State<LibraryTracks> {
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    PlatformFilterBar(
-                      platforms: _platforms,
-                      selectedPlatformId: _selectedPlatformId,
-                      onSelected: _onPlatformSelected,
-                    ),
                     if (!kIsWeb && !_isMixedView) ...[
                       Row(
                         mainAxisSize: MainAxisSize.max,
@@ -971,13 +991,31 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
   Sorting _sort = Sorting(sourceType: SortSourceTypes.ALBUMS);
   final ScrollController _scrollController = ScrollController();
   List<MusicPlatform> _platforms = const [];
-  String _selectedPlatformId = PlatformManager.instance.activePlatformId;
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
 
   bool get _showPlatformBadges =>
-      _platforms.length > 1 && _selectedPlatformId == kAllPlatformsFilterId;
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      setState(() => _selectedPlatformId = nextId);
+    }
+  }
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -986,7 +1024,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
     List<Album> albums = (_albums ?? [])
         .where(
           (a) =>
-              _selectedPlatformId == kAllPlatformsFilterId ||
+              _selectedPlatformId == PlatformManager.allPlatformsId ||
               a.platformId == _selectedPlatformId,
         )
         .toList();
@@ -1041,11 +1079,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
     if (!mounted) return;
     setState(() {
       _platforms = platforms;
-      _selectedPlatformId = platforms.length > 1
-          ? kAllPlatformsFilterId
-          : (platforms.isNotEmpty
-                ? platforms.first.platformId
-                : PlatformManager.instance.activePlatformId);
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     if (settings.offlineMode) return;
     final perPlatform = <String, List<Album>>{};
@@ -1071,6 +1105,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
 
   @override
   void initState() {
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     _load();
     //Load sorting
     int? index = Sorting.index(SortSourceTypes.ALBUMS);
@@ -1145,6 +1180,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
               ),
             ],
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -1155,11 +1191,6 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
           controller: scrollController,
           physics: scrollPhysics,
           children: <Widget>[
-            PlatformFilterBar(
-              platforms: _platforms,
-              selectedPlatformId: _selectedPlatformId,
-              onSelected: (id) => setState(() => _selectedPlatformId = id),
-            ),
             Container(height: 8.0),
             if (!settings.offlineMode && _albums == null)
               Row(
@@ -1329,13 +1360,31 @@ class _LibraryArtistsState extends State<LibraryArtists> {
   bool _error = false;
   final ScrollController _scrollController = ScrollController();
   List<MusicPlatform> _platforms = const [];
-  String _selectedPlatformId = PlatformManager.instance.activePlatformId;
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
 
   bool get _showPlatformBadges =>
-      _platforms.length > 1 && _selectedPlatformId == kAllPlatformsFilterId;
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      setState(() => _selectedPlatformId = nextId);
+    }
+  }
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -1344,7 +1393,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
     List<Artist> artists = _artists
         .where(
           (a) =>
-              _selectedPlatformId == kAllPlatformsFilterId ||
+              _selectedPlatformId == PlatformManager.allPlatformsId ||
               a.platformId == _selectedPlatformId,
         )
         .toList();
@@ -1388,11 +1437,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
     if (!mounted) return;
     setState(() {
       _platforms = platforms;
-      _selectedPlatformId = platforms.length > 1
-          ? kAllPlatformsFilterId
-          : (platforms.isNotEmpty
-                ? platforms.first.platformId
-                : PlatformManager.instance.activePlatformId);
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     final perPlatform = <String, List<Artist>>{};
     var anySuccess = false;
@@ -1444,6 +1489,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
 
   @override
   void initState() {
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     //Restore sort
     int? index = Sorting.index(SortSourceTypes.ARTISTS);
     if (index != null) {
@@ -1500,6 +1546,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
             ],
             child: const Icon(Icons.sort, size: 32.0),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -1510,11 +1557,6 @@ class _LibraryArtistsState extends State<LibraryArtists> {
           controller: scrollController,
           physics: scrollPhysics,
           children: <Widget>[
-            PlatformFilterBar(
-              platforms: _platforms,
-              selectedPlatformId: _selectedPlatformId,
-              onSelected: (id) => setState(() => _selectedPlatformId = id),
-            ),
             if (_loading)
               Padding(
                 padding: const EdgeInsets.all(8.0),
@@ -1650,21 +1692,34 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
   String _filter = '';
   Timer? _filterDebounce;
   List<MusicPlatform> _platforms = const [];
-  String _selectedPlatformId = PlatformManager.instance.activePlatformId;
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
 
   bool get _isMixedView =>
-      _platforms.length > 1 && _selectedPlatformId == kAllPlatformsFilterId;
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      _onPlatformSelected(nextId);
+    }
+  }
 
   Future<void> _initPlatformsAndLoad() async {
     final platforms = await _loggedInLibraryPlatforms((_) => true);
     if (!mounted) return;
     setState(() {
       _platforms = platforms;
-      _selectedPlatformId = platforms.length > 1
-          ? kAllPlatformsFilterId
-          : (platforms.isNotEmpty
-                ? platforms.first.platformId
-                : PlatformManager.instance.activePlatformId);
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     await _load(reset: true);
   }
@@ -1821,6 +1876,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
   @override
   void initState() {
     super.initState();
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     _offlinePlaylistsFuture = downloadManager.getOfflinePlaylists();
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       if (!mounted) return;
@@ -1839,6 +1895,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _filterDebounce?.cancel();
     _offlineLibrarySub?.cancel();
     _scrollController.dispose();
@@ -1897,6 +1954,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
             ],
             child: const Icon(Icons.sort, size: 32.0),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -1907,11 +1965,6 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
           controller: scrollController,
           physics: scrollPhysics,
           children: <Widget>[
-            PlatformFilterBar(
-              platforms: _platforms,
-              selectedPlatformId: _selectedPlatformId,
-              onSelected: _onPlatformSelected,
-            ),
             //Search
             Padding(
               padding: const EdgeInsets.all(8.0),
@@ -2202,10 +2255,27 @@ class _LibraryShowsState extends State<LibraryShows> {
   final ScrollController _scrollController = ScrollController();
   String _filter = '';
   List<MusicPlatform> _platforms = const [];
-  String _selectedPlatformId = PlatformManager.instance.activePlatformId;
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      setState(() => _selectedPlatformId = nextId);
+    }
+  }
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -2214,7 +2284,7 @@ class _LibraryShowsState extends State<LibraryShows> {
     List<Show> shows = _shows!
         .where(
           (p) =>
-              (_selectedPlatformId == kAllPlatformsFilterId ||
+              (_selectedPlatformId == PlatformManager.allPlatformsId ||
                   p.platformId == _selectedPlatformId) &&
               (p.name ?? '').toLowerCase().contains(_filter.toLowerCase()),
         )
@@ -2241,11 +2311,7 @@ class _LibraryShowsState extends State<LibraryShows> {
     if (!mounted) return;
     setState(() {
       _platforms = platforms;
-      _selectedPlatformId = platforms.length > 1
-          ? kAllPlatformsFilterId
-          : (platforms.isNotEmpty
-                ? platforms.first.platformId
-                : PlatformManager.instance.activePlatformId);
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     if (!settings.offlineMode) {
       final perPlatform = <String, List<Show>>{};
@@ -2283,6 +2349,7 @@ class _LibraryShowsState extends State<LibraryShows> {
 
   @override
   void initState() {
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     //Restore sort
     int? index = Sorting.index(SortSourceTypes.SHOWS);
     if (index != null) {
@@ -2336,6 +2403,7 @@ class _LibraryShowsState extends State<LibraryShows> {
             ],
             child: const Icon(Icons.sort, size: 32.0),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -2346,11 +2414,6 @@ class _LibraryShowsState extends State<LibraryShows> {
           controller: scrollController,
           physics: scrollPhysics,
           children: <Widget>[
-            PlatformFilterBar(
-              platforms: _platforms,
-              selectedPlatformId: _selectedPlatformId,
-              onSelected: (id) => setState(() => _selectedPlatformId = id),
-            ),
             //Search
             Padding(
               padding: const EdgeInsets.all(8.0),

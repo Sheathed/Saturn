@@ -244,7 +244,9 @@ TextStyle popupMenuTextStyle() {
 }
 
 class PlatformToggleIcon extends StatelessWidget {
-  const PlatformToggleIcon({super.key});
+  final bool supportsAllPlatforms;
+
+  const PlatformToggleIcon({super.key, this.supportsAllPlatforms = false});
 
   static List<MusicPlatform>? _lastKnownLoggedInPlatforms;
 
@@ -270,15 +272,38 @@ class PlatformToggleIcon extends StatelessWidget {
             if (platforms.length <= 1) return const SizedBox.shrink();
 
             final activeId = PlatformManager.instance.activePlatformId;
+            final showAll =
+                supportsAllPlatforms &&
+                PlatformManager.instance.isAllPlatformsSelected;
             final activePlatform = platforms.firstWhere(
               (p) => p.platformId == activeId,
               orElse: () => platforms.first,
             );
 
             return IconButton(
-              icon: activePlatform.buildPlatformIcon(),
-              tooltip: 'Switch Platform',
+              icon: showAll
+                  ? const Icon(Icons.layers_rounded)
+                  : activePlatform.buildPlatformIcon(),
+              tooltip: showAll ? 'All Platforms' : 'Switch Platform',
               onPressed: () async {
+                if (supportsAllPlatforms) {
+                  final cycle = <String>[
+                    PlatformManager.allPlatformsId,
+                    ...platforms.map((p) => p.platformId),
+                  ];
+                  final currentId = showAll
+                      ? PlatformManager.allPlatformsId
+                      : activeId;
+                  final currentIndex = cycle.indexOf(currentId);
+                  final nextId = cycle[(currentIndex + 1) % cycle.length];
+                  if (nextId == PlatformManager.allPlatformsId) {
+                    await selectAllPlatforms();
+                  } else {
+                    await selectPlatform(nextId);
+                  }
+                  return;
+                }
+
                 final currentIndex = platforms.indexWhere(
                   (p) => p.platformId == activeId,
                 );
@@ -296,9 +321,21 @@ class PlatformToggleIcon extends StatelessWidget {
 }
 
 Future<void> selectPlatform(String platformId) async {
-  if (PlatformManager.instance.activePlatformId == platformId) return;
+  if (PlatformManager.instance.activePlatformId == platformId &&
+      !PlatformManager.instance.isAllPlatformsSelected) {
+    return;
+  }
 
   PlatformManager.instance.switchPlatform(platformId);
   settings.activePlatformId = platformId;
+  settings.allPlatformsSelected = false;
+  await settings.save();
+}
+
+Future<void> selectAllPlatforms() async {
+  if (PlatformManager.instance.isAllPlatformsSelected) return;
+
+  PlatformManager.instance.setAllPlatformsSelected(true);
+  settings.allPlatformsSelected = true;
   await settings.save();
 }

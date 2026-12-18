@@ -370,7 +370,10 @@ Future<void> prepareRun() async {
   await DeezerPlatform.instance.migrateLegacyArlIfNeeded();
 
   // Initialize the active platform from saved settings
-  PlatformManager.instance.initialize(platformId: settings.activePlatformId);
+  PlatformManager.instance.initialize(
+    platformId: settings.activePlatformId,
+    allPlatformsSelected: settings.allPlatformsSelected,
+  );
   Logger.root.info(
     'Active platform: ${PlatformManager.instance.activePlatformId}',
   );

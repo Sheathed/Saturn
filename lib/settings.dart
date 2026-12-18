@@ -282,6 +282,10 @@ class Settings {
   @JsonKey(defaultValue: 'deezer')
   String activePlatformId = 'deezer';
 
+  /// Whether "All Platforms" mixed view is enabled on pages that support it.
+  @JsonKey(defaultValue: false)
+  bool allPlatformsSelected = false;
+
   /// The last selected History tab: 'local' or a platform ID.
   @JsonKey(defaultValue: '')
   String historyTabPlatformId = '';

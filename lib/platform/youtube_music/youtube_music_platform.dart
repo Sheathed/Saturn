@@ -682,10 +682,26 @@ class YouTubeMusicPlatform extends MusicPlatform {
     if (!_api.client.isAuthenticated) {
       return const TrackPageResponse(tracks: [], hasMore: false);
     }
+    // YouTube Music's Liked Music (LM) is returned newest-first, which is the
+    // opposite of Deezer's oldest-first default. Invert `reverse` on DEFAULT
+    // sort so `reverse: true` shows newest-first consistently across platforms.
+    final effectiveSort = sort != null && sort.type == SortType.DEFAULT
+        ? Sorting(
+            type: sort.type,
+            reverse: !sort.reverse,
+            id: sort.id,
+            sourceType: sort.sourceType,
+          )
+        : sort;
     final needsSort =
-        sort != null && (sort.reverse || sort.type != SortType.DEFAULT);
+        effectiveSort != null &&
+        (effectiveSort.reverse || effectiveSort.type != SortType.DEFAULT);
     if (needsSort) {
-      return super.getFavoriteTracks(start: start, limit: limit, sort: sort);
+      return super.getFavoriteTracks(
+        start: start,
+        limit: limit,
+        sort: effectiveSort,
+      );
     }
     final page = await _api.getFavoriteTracks(start: start, limit: limit);
     await _applyEnhancedLikedTimestamps(page.tracks, allowSync: start == 0);

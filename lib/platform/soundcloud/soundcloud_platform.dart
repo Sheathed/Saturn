@@ -443,10 +443,26 @@ class SoundCloudPlatform extends MusicPlatform {
     if (uid == null) {
       return const TrackPageResponse(tracks: [], hasMore: false);
     }
+    // SoundCloud's track_likes is returned newest-first, opposite of Deezer's
+    // oldest-first default. Invert `reverse` on DEFAULT sort so `reverse: true`
+    // shows newest-first consistently across all platforms.
+    final effectiveSort = sort != null && sort.type == SortType.DEFAULT
+        ? Sorting(
+            type: sort.type,
+            reverse: !sort.reverse,
+            id: sort.id,
+            sourceType: sort.sourceType,
+          )
+        : sort;
     final needsSort =
-        sort != null && (sort.reverse || sort.type != SortType.DEFAULT);
+        effectiveSort != null &&
+        (effectiveSort.reverse || effectiveSort.type != SortType.DEFAULT);
     if (needsSort) {
-      return super.getFavoriteTracks(start: start, limit: limit, sort: sort);
+      return super.getFavoriteTracks(
+        start: start,
+        limit: limit,
+        sort: effectiveSort,
+      );
     }
     final page = await _api.getLikedTracks(
       userId: uid,

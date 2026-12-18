@@ -67,11 +67,12 @@ List<Track> mergeMixedTracks(
           undated.add(track);
         }
       }
-      // Newest first by default; oldest first when reversed. Undated tracks
+      // Match Deezer's convention on Library Tracks: `reverse: true` shows
+      // newest-first, `reverse: false` shows oldest-first. Undated tracks
       // always stay at the bottom so reversing never floats them to the top.
       dated.sort(
         (a, b) =>
-            sort.reverse ? a.ts.compareTo(b.ts) : b.ts.compareTo(a.ts),
+            sort.reverse ? b.ts.compareTo(a.ts) : a.ts.compareTo(b.ts),
       );
       return [
         ...dated.map((e) => e.track),

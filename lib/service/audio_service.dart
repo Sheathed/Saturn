@@ -2378,9 +2378,7 @@ class AudioPlayerHandler {
     }
     final previousIndex = currentIndex > 0
         ? currentIndex - 1
-        : playbackState.value.repeatMode == AudioServiceRepeatMode.all
-        ? currentQueue.length - 1
-        : 0;
+        : currentQueue.length - 1;
     await _playTrackAtIndex(previousIndex, autoPlay: true);
   }
 
@@ -5826,8 +5824,7 @@ class QueueState {
     return shuffled == null ? current : shuffled.indexOf(current);
   }
 
-  bool get hasPrevious =>
-      repeatMode != AudioServiceRepeatMode.none || currentOrderIndex > 0;
+  bool get hasPrevious => queue.isNotEmpty;
 
   bool get hasNext =>
       repeatMode != AudioServiceRepeatMode.none ||

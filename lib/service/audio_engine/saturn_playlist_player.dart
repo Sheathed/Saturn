@@ -831,10 +831,8 @@ class SaturnPlaylistPlayer {
     if (idx == null || _sources.isEmpty) return;
     if (idx > 0) {
       await seek(Duration.zero, index: idx - 1);
-    } else if (_loopMode == LoopMode.all) {
-      await seek(Duration.zero, index: _sources.length - 1);
     } else {
-      await seek(Duration.zero);
+      await seek(Duration.zero, index: _sources.length - 1);
     }
   }
 

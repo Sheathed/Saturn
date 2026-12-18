@@ -225,6 +225,19 @@ class Settings {
   late String deezerCountry;
   @JsonKey(defaultValue: true)
   late bool logListen;
+  @JsonKey(defaultValue: <String, bool>{})
+  Map<String, bool> platformLogListen = {};
+
+  bool getPlatformLogListen(String platformId) =>
+      platformLogListen[platformId] ?? true;
+
+  bool isListenLoggingEnabled(String platformId) =>
+      logListen && getPlatformLogListen(platformId);
+
+  void setPlatformLogListen(String platformId, bool enabled) {
+    platformLogListen = Map<String, bool>.from(platformLogListen)
+      ..[platformId] = enabled;
+  }
   @JsonKey(defaultValue: null)
   String? proxyAddress;
   @JsonKey(defaultValue: null)

@@ -5497,9 +5497,12 @@ class AudioPlayerHandler {
     Logger.root.info(
       'AudioService: _logListen called for ${item.id}, isPartial: $isPartial, isNext: $isNext',
     );
-    if (!settings.logListen) {
+    final logPlatformId =
+        item.extras?['platformId']?.toString() ??
+        PlatformManager.instance.activePlatformId;
+    if (!settings.isListenLoggingEnabled(logPlatformId)) {
       Logger.root.info(
-        'AudioService: _logListen aborted because settings.logListen is false',
+        'AudioService: _logListen aborted because listen logging is disabled for $logPlatformId (global=${settings.logListen})',
       );
       return;
     }

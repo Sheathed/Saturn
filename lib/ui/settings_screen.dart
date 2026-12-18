@@ -3355,7 +3355,9 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
               )
               .expand((platform) {
                 final settingsList = platform.settings;
-                if (settingsList.isEmpty) return <Widget>[];
+                final supportsLogging =
+                    platform.capabilities.supportsListenLogging;
+                if (settingsList.isEmpty && !supportsLogging) return <Widget>[];
 
                 return [
                   Padding(
@@ -3379,6 +3381,31 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
                       ],
                     ),
                   ),
+                  if (supportsLogging)
+                    SwitchListTile(
+                      title: Text('Log tracks'.i18n),
+                      subtitle: Text(
+                        settings.logListen
+                            ? 'Send track listen logs to ${platform.platformName}'
+                            : 'Enable global "Log tracks" above to use per-platform logging'
+                                .i18n,
+                      ),
+                      secondary: const Icon(Icons.history_toggle_off),
+                      value:
+                          settings.logListen &&
+                          settings.getPlatformLogListen(platform.platformId),
+                      onChanged: settings.logListen
+                          ? (bool v) {
+                              setState(() {
+                                settings.setPlatformLogListen(
+                                  platform.platformId,
+                                  v,
+                                );
+                              });
+                              settings.save();
+                            }
+                          : null,
+                    ),
                   ...settingsList.map((setting) {
                     if (setting is BooleanPlatformSetting) {
                       return SwitchListTile(

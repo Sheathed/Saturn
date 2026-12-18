@@ -129,6 +129,11 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..deezerLanguage = json['deezerLanguage'] as String? ?? 'en'
       ..deezerCountry = json['deezerCountry'] as String? ?? 'US'
       ..logListen = json['logListen'] as bool? ?? true
+      ..platformLogListen =
+          (json['platformLogListen'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(k, e as bool),
+          ) ??
+          <String, bool>{}
       ..proxyAddress = json['proxyAddress'] as String?
       ..proxyUsername = json['proxyUsername'] as String?
       ..proxyPassword = json['proxyPassword'] as String?
@@ -245,6 +250,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'deezerLanguage': instance.deezerLanguage,
   'deezerCountry': instance.deezerCountry,
   'logListen': instance.logListen,
+  'platformLogListen': instance.platformLogListen,
   'proxyAddress': instance.proxyAddress,
   'proxyUsername': instance.proxyUsername,
   'proxyPassword': instance.proxyPassword,

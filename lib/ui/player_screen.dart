@@ -4222,73 +4222,11 @@ class PlayerScreenTopRow extends StatelessWidget {
             ),
           ),
         ),
-        ListenableBuilder(
-          listenable: SaturnConnectService.instance,
-          builder: (context, _) {
-            final connect = SaturnConnectService.instance;
-            if (!connect.isSignedIn) return const SizedBox.shrink();
-            final isRemote = connect.isRemoteOutputSelected;
-            final activeName = connect.activeDevice?.name;
-            final effectiveIconSize =
-                (iconSize ?? ScreenUtil().setSp(52)) * 0.72;
-            if (isRemote && activeName != null && activeName.isNotEmpty) {
-              final primary = Theme.of(context).colorScheme.primary;
-              return Padding(
-                padding: const EdgeInsets.only(right: 4.0),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(18.0),
-                  onTap: () => showConnectDevicesSheet(context),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10.0,
-                      vertical: 5.0,
-                    ),
-                    decoration: BoxDecoration(
-                      color: primary.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(18.0),
-                      border: Border.all(
-                        color: primary.withValues(alpha: 0.4),
-                      ),
-                    ),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: (short ?? false) ? 105.0 : 135.0,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.speaker_group_rounded,
-                            size: effectiveIconSize.clamp(16.0, 22.0),
-                            color: primary,
-                          ),
-                          const SizedBox(width: 5.0),
-                          Flexible(
-                            child: Text(
-                              activeName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: (textSize != null
-                                        ? textSize! * 0.78
-                                        : 12.5)
-                                    .clamp(11.0, 13.5),
-                                fontWeight: FontWeight.w600,
-                                color: primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-            return ConnectDevicesButton(
-              iconSize: effectiveIconSize.clamp(20.0, 28.0),
-            );
-          },
+        ConnectDevicesButton(
+          iconSize: ((iconSize ?? ScreenUtil().setSp(52)) * 0.85).clamp(
+            20.0,
+            28.0,
+          ),
         ),
         Builder(
           builder: (buttonContext) => IconButton(

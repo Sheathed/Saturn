@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:get_it/get_it.dart';
 
@@ -326,6 +327,28 @@ class YouTubeMusicPlatform extends MusicPlatform {
           .map((code) => ChoicePlatformOption(value: code, label: code))
           .toList(growable: false),
       onChanged: (value) => _saveLocale('country', value),
+    ),
+    ActionPlatformSetting(
+      id: 'youtube_music_copy_cookie',
+      title: 'Copy Cookie Header'.i18n,
+      description:
+          'Copy YouTube Music session cookies as a Cookie header string.'.i18n,
+      icon: Icons.copy,
+      currentValueDisplay: '',
+      onAction: (context) async {
+        final stored = _storedConfig()['cookie'] as String?;
+        final cookie = (_api.client.cookie?.isNotEmpty ?? false)
+            ? _api.client.cookie!
+            : (stored ?? '');
+        if (cookie.isNotEmpty) {
+          await Clipboard.setData(ClipboardData(text: cookie));
+          await Fluttertoast.showToast(msg: 'YouTube Music cookie copied'.i18n);
+        } else {
+          await Fluttertoast.showToast(
+            msg: 'No YouTube Music cookie saved (guest mode)'.i18n,
+          );
+        }
+      },
     ),
   ];
 

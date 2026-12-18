@@ -29,6 +29,8 @@ import '../music_platform.dart';
 import '../platform_capabilities.dart';
 import '../platform_settings.dart';
 import '../stream_provider.dart';
+import 'youtube_data_api_oauth.dart';
+import 'youtube_enhanced_login_screen.dart';
 import 'youtube_music_account.dart';
 import 'youtube_music_api.dart';
 import 'youtube_music_auth.dart';
@@ -329,6 +331,24 @@ class YouTubeMusicPlatform extends MusicPlatform {
       onChanged: (value) => _saveLocale('country', value),
     ),
     ActionPlatformSetting(
+      id: 'youtube_music_enhanced_login',
+      title: 'Enhanced Login (YouTube Data API)'.i18n,
+      description:
+          'Connect your own Google Cloud OAuth app for exact Liked Songs timestamps.'
+              .i18n,
+      icon: Icons.auto_awesome_outlined,
+      currentValueDisplay: YouTubeDataApiOAuth.instance.isConnected
+          ? 'Connected'.i18n
+          : 'Not connected'.i18n,
+      onAction: (context) async {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const YouTubeEnhancedLoginScreen(),
+          ),
+        );
+      },
+    ),
+    ActionPlatformSetting(
       id: 'youtube_music_copy_cookie',
       title: 'Copy Cookie Header'.i18n,
       description:
@@ -593,6 +613,9 @@ class YouTubeMusicPlatform extends MusicPlatform {
       app_settings.settings.platformConfigs['youtube_music'] = config;
     }
     await app_settings.settings.save();
+    await YouTubeDataApiOAuth.instance.disconnect(
+      clearClientCredentials: false,
+    );
     try {
       await YouTubeMusicWebCookies.clear();
     } catch (error, stack) {
@@ -616,8 +639,39 @@ class YouTubeMusicPlatform extends MusicPlatform {
   @override
   String? get favoritesPlaylistId => 'LM';
 
+  Future<void> _applyEnhancedLikedTimestamps(
+    List<Track> tracks, {
+    bool allowSync = true,
+  }) async {
+    final oauth = YouTubeDataApiOAuth.instance;
+    if (!oauth.isConnected || tracks.isEmpty) return;
+
+    var timestamps = oauth.cachedLikedTimestamps;
+    if (allowSync) {
+      final hasMissing = tracks.any(
+        (t) => t.id != null && !timestamps.containsKey(t.id),
+      );
+      if (timestamps.isEmpty || hasMissing) {
+        timestamps = await oauth.syncLikedTimestamps();
+      }
+    }
+    if (timestamps.isEmpty) return;
+    for (final track in tracks) {
+      final id = track.id;
+      if (id == null) continue;
+      final addedMs = timestamps[id];
+      if (addedMs != null) {
+        track.addedDate = addedMs;
+      }
+    }
+  }
+
   @override
-  Future<List<Track>> getAllFavoriteTracks() => _api.getAllLikedTracks();
+  Future<List<Track>> getAllFavoriteTracks() async {
+    final tracks = await _api.getAllLikedTracks();
+    await _applyEnhancedLikedTimestamps(tracks);
+    return tracks;
+  }
 
   @override
   Future<TrackPageResponse> getFavoriteTracks({
@@ -634,6 +688,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
       return super.getFavoriteTracks(start: start, limit: limit, sort: sort);
     }
     final page = await _api.getFavoriteTracks(start: start, limit: limit);
+    await _applyEnhancedLikedTimestamps(page.tracks, allowSync: start == 0);
     if (page.totalCount != null) return page;
     return TrackPageResponse(
       tracks: page.tracks,
@@ -865,6 +920,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     try {
       await _api.rateTrack(id, rating: 'LIKE');
       invalidateFavoriteTracksCache();
+      await YouTubeDataApiOAuth.instance.recordLocalLike(id);
       _log.info('[YouTubeMusicPlatform] addFavoriteTrack completed for id=$id');
     } catch (e, st) {
       _log.warning(
@@ -882,6 +938,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     try {
       await _api.rateTrack(id, rating: 'INDIFFERENT');
       invalidateFavoriteTracksCache();
+      await YouTubeDataApiOAuth.instance.removeLocalLike(id);
       _log.info(
         '[YouTubeMusicPlatform] removeFavoriteTrack completed for id=$id',
       );

@@ -2228,6 +2228,15 @@ class _SoundCloudCommentsSectionState
     }
   }
 
+  static DateTime? _parseCommentDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final normalized = raw.trim().replaceFirstMapped(
+      RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
+      (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
+    );
+    return DateTime.tryParse(normalized);
+  }
+
   List<_CommentThread> _buildThreads() {
     final byId = <String, _CommentThread>{};
     final topLevel = <_CommentThread>[];
@@ -2239,6 +2248,32 @@ class _SoundCloudCommentsSectionState
         pendingReplies.add(c);
         continue;
       }
+
+      // SoundCloud's /comments?threaded=1 endpoint does not emit a parent_id;
+      // instead it orders top-level comments newest-first and immediately
+      // follows each parent with its replies sharing the exact same millisecond
+      // `timestamp` (`trackTimeMs`) in ascending `created_at` order.
+      if (topLevel.isNotEmpty) {
+        final prev = topLevel.last;
+        final prevTime = (prev.comment['trackTimeMs'] as num?)?.toInt();
+        final currTime = (c['trackTimeMs'] as num?)?.toInt();
+        if (prevTime != null &&
+            currTime != null &&
+            prevTime > 0 &&
+            prevTime == currTime) {
+          final prevDate = _parseCommentDate(
+            prev.comment['createdAt']?.toString(),
+          );
+          final currDate = _parseCommentDate(c['createdAt']?.toString());
+          if (prevDate == null ||
+              currDate == null ||
+              !currDate.isBefore(prevDate)) {
+            prev.replies.add(c);
+            continue;
+          }
+        }
+      }
+
       final nested = <Map<String, dynamic>>[];
       final rawReplies = c['replies'];
       if (rawReplies is List) {

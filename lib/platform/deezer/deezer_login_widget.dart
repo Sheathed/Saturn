@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
+import '../../ui/toast.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:logging/logging.dart';
 
@@ -67,8 +68,8 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
         selected.id,
       );
       if (!switched && mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Failed to switch Deezer profile'.i18n)),
+        await Fluttertoast.showToast(
+          msg: 'Failed to switch Deezer profile'.i18n,
         );
       }
     } catch (e, st) {

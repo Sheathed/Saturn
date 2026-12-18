@@ -3,6 +3,7 @@ import 'package:universal_io/io.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
+import 'toast.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -353,15 +354,11 @@ class _ZoomableImageState extends State<ZoomableImage> {
         bytes: bytes,
       );
       if (!context.mounted || path == null) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Album art saved'.i18n)));
+      await Fluttertoast.showToast(msg: 'Album art saved'.i18n);
     } catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${'Could not save album art'.i18n}: $error'),
-        ),
+      await Fluttertoast.showToast(
+        msg: '${'Could not save album art'.i18n}: $error',
       );
     }
   }

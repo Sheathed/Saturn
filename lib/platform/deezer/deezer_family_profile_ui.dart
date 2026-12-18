@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../translations.i18n.dart';
+import '../../ui/toast.dart';
 import '../../ui/cached_image.dart';
 import 'deezer_api.dart';
 import 'deezer_platform.dart';
@@ -179,18 +180,11 @@ class _DeezerFamilyProfileSettingsTileState
       _profiles = DeezerPlatform.instance.cachedFamilyProfiles ?? _profiles;
     });
 
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger != null) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            success
-                ? '${'Switched Deezer profile to'.i18n} ${selected?.name ?? profileId}'
-                : 'Failed to switch Deezer profile'.i18n,
-          ),
-        ),
-      );
-    }
+    await Fluttertoast.showToast(
+      msg: success
+          ? '${'Switched Deezer profile to'.i18n} ${selected?.name ?? profileId}'
+          : 'Failed to switch Deezer profile'.i18n,
+    );
   }
 
   @override

@@ -2,6 +2,7 @@ import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:universal_io/io.dart';
+import 'toast.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:filesize/filesize.dart';
@@ -243,11 +244,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     } catch (error, stackTrace) {
       _log.warning('Could not open downloads folder', error, stackTrace);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Could not open downloads folder'.i18n)),
-        );
+      await Fluttertoast.showToast(msg: 'Could not open downloads folder'.i18n);
     }
   }
 
@@ -689,12 +686,7 @@ class _DownloadLogViewerState extends State<DownloadLogViewer> {
   Future<void> _copyLogs() async {
     await Clipboard.setData(ClipboardData(text: _logText));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Log copied to clipboard'.i18n),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    await Fluttertoast.showToast(msg: 'Log copied to clipboard'.i18n);
   }
 
   Future<void> _saveLogs() async {
@@ -707,17 +699,10 @@ class _DownloadLogViewerState extends State<DownloadLogViewer> {
         bytes: Uint8List.fromList(utf8.encode(_logText)),
       );
       if (!mounted || path == null) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Log saved to $path'),
-          duration: const Duration(seconds: 3),
-        ),
-      );
+      await Fluttertoast.showToast(msg: 'Log saved to $path');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not save log: $error')));
+      await Fluttertoast.showToast(msg: 'Could not save log: $error');
     }
   }
 
@@ -789,12 +774,7 @@ class _DownloadLogViewerState extends State<DownloadLogViewer> {
     if (confirmed == true) {
       await _clearLog();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Log cleared'.i18n),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        await Fluttertoast.showToast(msg: 'Log cleared'.i18n);
       }
     }
   }

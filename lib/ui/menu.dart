@@ -2200,13 +2200,10 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     try {
       await widget.callback(playlist);
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Track added to'.i18n + ' ${playlist.title}')),
-        );
+      await Fluttertoast.showToast(
+        msg: 'Track added to'.i18n + ' ${playlist.title}',
+      );
     } catch (error) {
       await Fluttertoast.showToast(msg: 'Could not add track: $error');
     } finally {
@@ -2223,13 +2220,10 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
         ['${widget.track!.platformId}:${widget.track!.id!}'],
       );
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Track added to'.i18n + ' ${playlist.title}')),
-        );
+      await Fluttertoast.showToast(
+        msg: 'Track added to'.i18n + ' ${playlist.title}',
+      );
     } catch (error) {
       await Fluttertoast.showToast(msg: 'Could not add track: $error');
     } finally {
@@ -2267,15 +2261,10 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
       if (!mounted) return;
 
       if (track != null) {
-        final messenger = ScaffoldMessenger.of(context);
         Navigator.of(context).pop();
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text('Track added to'.i18n + ' ${playlist.title}'),
-            ),
-          );
+        await Fluttertoast.showToast(
+          msg: 'Track added to'.i18n + ' ${playlist.title}',
+        );
       } else {
         setState(() => _playlistsFuture = _loadPlaylists());
       }
@@ -2664,17 +2653,10 @@ class _CreatePlaylistDialogState extends State<CreatePlaylistDialog> {
                   );
             }
             if (!context.mounted) return;
-            final messenger = ScaffoldMessenger.of(context);
             Navigator.of(context).pop();
-            messenger
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(
-                    edit ? 'Playlist updated!'.i18n : 'Playlist created!'.i18n,
-                  ),
-                ),
-              );
+            await Fluttertoast.showToast(
+              msg: edit ? 'Playlist updated!'.i18n : 'Playlist created!'.i18n,
+            );
           },
         ),
       ],

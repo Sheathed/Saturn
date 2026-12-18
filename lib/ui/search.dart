@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -13,10 +11,7 @@ import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/cache.dart';
 import 'music_link_navigation.dart';
-import 'mixed_view_helpers.dart';
-import '../platform/music_platform.dart';
 import '../platform/platform_manager.dart';
-import '../platform/platform_registry.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../service/audio_service.dart';
@@ -563,119 +558,18 @@ class _HorizontalScrollableSectionState
   }
 }
 
-class SearchResultsScreen extends StatefulWidget {
+class SearchResultsScreen extends StatelessWidget {
   final String query;
   final bool? offline;
 
   const SearchResultsScreen(this.query, {super.key, this.offline});
 
-  @override
-  State<SearchResultsScreen> createState() => _SearchResultsScreenState();
-}
-
-class _SearchResultsScreenState extends State<SearchResultsScreen> {
-  List<MusicPlatform> _platforms = const [];
-  String _selectedPlatformId = kAllPlatformsFilterId;
-  final Map<String, SearchResults> _resultsByPlatform = {};
-  SearchResults? _offlineResults;
-  int _pendingRequests = 0;
-  bool _initialLoading = true;
-  bool _hadAnySuccess = false;
-  bool _hadAnyError = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_startSearch());
-  }
-
-  Future<void> _startSearch() async {
-    if (widget.offline ?? false) {
-      try {
-        final res = await downloadManager.search(widget.query);
-        if (!mounted) return;
-        setState(() {
-          _offlineResults = res;
-          _initialLoading = false;
-          _hadAnySuccess = true;
-        });
-      } catch (e) {
-        if (kDebugMode) {
-          appLogger.fine('Offline search failed', e);
-        }
-        if (!mounted) return;
-        setState(() {
-          _initialLoading = false;
-          _hadAnyError = true;
-        });
-      }
-      return;
+  Future _search() async {
+    if (offline ?? false) {
+      return await downloadManager.search(query);
     }
-
-    var platforms = await PlatformRegistry.instance.loggedInPlatforms;
-    if (platforms.isEmpty) {
-      platforms = [PlatformManager.instance.active];
-    } else {
-      // Place active platform first so its results lead ties in rank interleave
-      final activeId = PlatformManager.instance.activePlatformId;
-      platforms = [
-        ...platforms.where((p) => p.platformId == activeId),
-        ...platforms.where((p) => p.platformId != activeId),
-      ];
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _platforms = platforms;
-      _selectedPlatformId = platforms.length > 1
-          ? kAllPlatformsFilterId
-          : platforms.first.platformId;
-      _pendingRequests = platforms.length;
-    });
-
-    await Future.wait(
-      platforms.map((platform) async {
-        try {
-          final res = await platform.search(widget.query);
-          if (!mounted) return;
-          setState(() {
-            _resultsByPlatform[platform.platformId] = res;
-            _hadAnySuccess = true;
-            _pendingRequests = (_pendingRequests - 1).clamp(0, 999);
-            _initialLoading = false;
-          });
-        } catch (e) {
-          if (kDebugMode) {
-            appLogger.fine('Search failed for ${platform.platformId}', e);
-          }
-          if (!mounted) return;
-          setState(() {
-            _hadAnyError = true;
-            _pendingRequests = (_pendingRequests - 1).clamp(0, 999);
-            if (_pendingRequests == 0) {
-              _initialLoading = false;
-            }
-          });
-        }
-      }),
-    );
+    return await PlatformManager.instance.active.search(query);
   }
-
-  SearchResults get _effectiveResults {
-    if (widget.offline ?? false) {
-      return _offlineResults ?? SearchResults();
-    }
-    return combineSearchResults(
-      _resultsByPlatform,
-      platformOrder: _platforms.map((p) => p.platformId).toList(),
-      selectedPlatformId: _selectedPlatformId,
-    );
-  }
-
-  bool get _showPlatformBadges =>
-      !(widget.offline ?? false) &&
-      _platforms.length > 1 &&
-      _selectedPlatformId == kAllPlatformsFilterId;
 
   List<Widget> _buildSection<T>({
     required BuildContext context,
@@ -722,300 +616,275 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final results = _effectiveResults;
-    final showBadge = _showPlatformBadges;
-    final stillLoadingSelected =
-        _pendingRequests > 0 &&
-        (_selectedPlatformId == kAllPlatformsFilterId
-            ? _resultsByPlatform.isEmpty
-            : !_resultsByPlatform.containsKey(_selectedPlatformId));
-
-    Widget body;
-    if (_initialLoading || stillLoadingSelected) {
-      body = Center(
-        child: CircularProgressIndicator(color: Theme.of(context).primaryColor),
-      );
-    } else if (!_hadAnySuccess && _hadAnyError) {
-      body = const ErrorScreen();
-    } else if (results.empty) {
-      body = Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const Icon(Icons.warning, size: 64),
-            Text('No results!'.i18n),
-          ],
-        ),
-      );
-    } else {
-      body = SilkyListView(
-        silkyConfig: silkyScrollConfig,
-        children: <Widget>[
-          Container(height: 8.0),
-          ..._buildSection<Track>(
-            context: context,
-            title: 'Tracks',
-            items: results.tracks,
-            builder: (t) => TrackTile(
-              t,
-              showPlatformBadge: showBadge,
-              onTap: () {
-                cache.addToSearchHistory(t);
-                GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                  results.tracks!,
-                  t.id ?? '',
-                  QueueSource(
-                    text: 'Search'.i18n,
-                    id: widget.query,
-                    source: 'search_page',
-                  ),
-                );
-              },
-              onHold: () {
-                MenuSheet m = MenuSheet();
-                m.defaultTrackMenu(t, context: context);
-              },
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => TrackListScreen(
-                    results.tracks!,
-                    QueueSource(
-                      id: widget.query,
-                      source: 'search_page',
-                      text: 'Search'.i18n,
-                    ),
-                    showPlatformBadge: showBadge,
-                  ),
-                ),
-              );
-            },
-          ),
-          ..._buildSection<Album>(
-            context: context,
-            title: 'Albums',
-            items: results.albums,
-            builder: (a) => AlbumTile(
-              a,
-              showPlatformBadge: showBadge,
-              onTap: () {
-                cache.addToSearchHistory(a);
-                pushAlbum(context, a);
-              },
-              onHold: () {
-                MenuSheet m = MenuSheet();
-                m.defaultAlbumMenu(a, context: context);
-              },
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => AlbumListScreen(
-                    results.albums!,
-                    showPlatformBadge: showBadge,
-                  ),
-                ),
-              );
-            },
-          ),
-          ..._buildSection<Artist>(
-            context: context,
-            title: 'Artists',
-            horizontal: true,
-            items: results.artists,
-            builder: (a) => ArtistTile(
-              a,
-              showPlatformBadge: showBadge,
-              onTap: () {
-                cache.addToSearchHistory(a);
-                pushArtist(context, a);
-              },
-              onHold: () {
-                MenuSheet m = MenuSheet();
-                m.defaultArtistMenu(a, context: context);
-              },
-            ),
-          ),
-          ..._buildSection<Playlist>(
-            context: context,
-            title: 'Setlists',
-            items: results.setlists,
-            builder: (p) => PlaylistTile(
-              p,
-              showPlatformBadge: showBadge,
-              onTap: () {
-                cache.addToSearchHistory(p);
-                pushPlaylist(context, p);
-              },
-              onHold: () {
-                MenuSheet m = MenuSheet();
-                m.defaultPlaylistMenu(p, context: context);
-              },
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => SearchResultPlaylists(
-                    results.setlists!,
-                    showPlatformBadge: showBadge,
-                  ),
-                ),
-              );
-            },
-          ),
-          ..._buildSection<Playlist>(
-            context: context,
-            title: 'Playlists',
-            items: results.playlists,
-            builder: (p) => PlaylistTile(
-              p,
-              showPlatformBadge: showBadge,
-              onTap: () {
-                cache.addToSearchHistory(p);
-                pushPlaylist(context, p);
-              },
-              onHold: () {
-                MenuSheet m = MenuSheet();
-                m.defaultPlaylistMenu(p, context: context);
-              },
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => SearchResultPlaylists(
-                    results.playlists!,
-                    showPlatformBadge: showBadge,
-                  ),
-                ),
-              );
-            },
-          ),
-          ..._buildSection<Show>(
-            context: context,
-            title: 'Shows',
-            items: results.shows,
-            builder: (s) => ShowTile(
-              s,
-              onTap: () => pushShow(context, s),
-              onHold: () {
-                MenuSheet().defaultShowMenu(s, context: context);
-              },
-              trailing: IconButton(
-                icon: const Icon(Icons.more_vert),
-                onPressed: () {
-                  MenuSheet().defaultShowMenu(s, context: context);
-                },
-              ),
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => ShowListScreen(results.shows!),
-                ),
-              );
-            },
-          ),
-          ..._buildSection<ShowEpisode>(
-            context: context,
-            title: 'Episodes',
-            items: results.episodes,
-            builder: (e) => ShowEpisodeTile(
-              e,
-              trailing: IconButton(
-                icon: Icon(Icons.more_vert, semanticLabel: 'Options'.i18n),
-                onPressed: () {
-                  MenuSheet m = MenuSheet();
-                  m.defaultShowEpisodeMenu(e.show!, e, context: context);
-                },
-              ),
-              onTap: () async {
-                final show =
-                    e.show ??
-                    Show(
-                      id: null,
-                      name: 'Podcast',
-                      platformId: PlatformManager.instance.active.platformId,
-                    );
-                if (show.id == null || show.id!.isEmpty) {
-                  await GetIt.I<AudioPlayerHandler>().playShowEpisode(show, [
-                    e,
-                  ]);
-                  return;
-                }
-                final pId = show.platformId;
-                final episodes = await PlatformManager.instance
-                    .getPlatform(pId)
-                    .getShowEpisodes(show.id!);
-                final episodeIndex = episodes.indexWhere(
-                  (episode) => episode.id == e.id,
-                );
-                if (episodeIndex < 0) {
-                  await GetIt.I<AudioPlayerHandler>().playShowEpisode(show, [
-                    e,
-                  ]);
-                  return;
-                }
-                await GetIt.I<AudioPlayerHandler>().playShowEpisode(
-                  show,
-                  episodes,
-                  index: episodeIndex,
-                );
-              },
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => EpisodeListScreen(results.episodes!),
-                ),
-              );
-            },
-          ),
-          ..._buildSection<LiveRadio>(
-            context: context,
-            title: 'Live Radios',
-            items: results.radios,
-            builder: (r) => LiveRadioListTile(
-              r,
-              onTap: () async {
-                cache.addToSearchHistory(r);
-                await GetIt.I<AudioPlayerHandler>().playRadio(
-                  id: r.id!,
-                  title: r.title ?? '',
-                  description: r.description,
-                  artUrl: r.image?.full ?? r.image?.thumb,
-                );
-              },
-            ),
-            onShowAll: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => RadioListScreen(results.radios!),
-                ),
-              );
-            },
-          ),
-        ],
-      );
-    }
-
     return Scaffold(
       appBar: FreezerAppBar('Search Results'.i18n),
-      body: Column(
-        children: [
-          if (!(widget.offline ?? false))
-            PlatformFilterBar(
-              platforms: _platforms,
-              selectedPlatformId: _selectedPlatformId,
-              onSelected: (id) => setState(() => _selectedPlatformId = id),
-            ),
-          if (_pendingRequests > 0 && !_initialLoading)
-            LinearProgressIndicator(
-              minHeight: 2,
-              color: Theme.of(context).primaryColor,
-            ),
-          Expanded(child: body),
-        ],
+      body: FutureBuilder(
+        future: _search(),
+        builder: (BuildContext context, AsyncSnapshot snapshot) {
+          if (!snapshot.hasData) {
+            return Center(
+              child: CircularProgressIndicator(
+                color: Theme.of(context).primaryColor,
+              ),
+            );
+          }
+          if (snapshot.hasError) return const ErrorScreen();
+
+          SearchResults results = snapshot.data;
+
+          if (results.empty) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(Icons.warning, size: 64),
+                  Text('No results!'.i18n),
+                ],
+              ),
+            );
+          }
+
+          return SilkyListView(
+            silkyConfig: silkyScrollConfig,
+            children: <Widget>[
+              Container(height: 8.0),
+              ..._buildSection<Track>(
+                context: context,
+                title: 'Tracks',
+                items: results.tracks,
+                builder: (t) => TrackTile(
+                  t,
+                  onTap: () {
+                    cache.addToSearchHistory(t);
+                    GetIt.I<AudioPlayerHandler>().playFromTrackList(
+                      results.tracks!,
+                      t.id ?? '',
+                      QueueSource(
+                        text: 'Search'.i18n,
+                        id: query,
+                        source: 'search_page',
+                      ),
+                    );
+                  },
+                  onHold: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultTrackMenu(t, context: context);
+                  },
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => TrackListScreen(
+                        results.tracks!,
+                        QueueSource(
+                          id: query,
+                          source: 'search_page',
+                          text: 'Search'.i18n,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              ..._buildSection<Album>(
+                context: context,
+                title: 'Albums',
+                items: results.albums,
+                builder: (a) => AlbumTile(
+                  a,
+                  onTap: () {
+                    cache.addToSearchHistory(a);
+                    pushAlbum(context, a);
+                  },
+                  onHold: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultAlbumMenu(a, context: context);
+                  },
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => AlbumListScreen(results.albums!),
+                    ),
+                  );
+                },
+              ),
+              ..._buildSection<Artist>(
+                context: context,
+                title: 'Artists',
+                horizontal: true,
+                items: results.artists,
+                builder: (a) => ArtistTile(
+                  a,
+                  onTap: () {
+                    cache.addToSearchHistory(a);
+                    pushArtist(context, a);
+                  },
+                  onHold: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultArtistMenu(a, context: context);
+                  },
+                ),
+              ),
+              ..._buildSection<Playlist>(
+                context: context,
+                title: 'Setlists',
+                items: results.setlists,
+                builder: (p) => PlaylistTile(
+                  p,
+                  onTap: () {
+                    cache.addToSearchHistory(p);
+                    pushPlaylist(context, p);
+                  },
+                  onHold: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultPlaylistMenu(p, context: context);
+                  },
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          SearchResultPlaylists(results.setlists!),
+                    ),
+                  );
+                },
+              ),
+              ..._buildSection<Playlist>(
+                context: context,
+                title: 'Playlists',
+                items: results.playlists,
+                builder: (p) => PlaylistTile(
+                  p,
+                  onTap: () {
+                    cache.addToSearchHistory(p);
+                    pushPlaylist(context, p);
+                  },
+                  onHold: () {
+                    MenuSheet m = MenuSheet();
+                    m.defaultPlaylistMenu(p, context: context);
+                  },
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          SearchResultPlaylists(results.playlists!),
+                    ),
+                  );
+                },
+              ),
+              ..._buildSection<Show>(
+                context: context,
+                title: 'Shows',
+                items: results.shows,
+                builder: (s) => ShowTile(
+                  s,
+                  onTap: () => pushShow(context, s),
+                  onHold: () {
+                    MenuSheet().defaultShowMenu(s, context: context);
+                  },
+                  trailing: IconButton(
+                    icon: const Icon(Icons.more_vert),
+                    onPressed: () {
+                      MenuSheet().defaultShowMenu(s, context: context);
+                    },
+                  ),
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => ShowListScreen(results.shows!),
+                    ),
+                  );
+                },
+              ),
+              ..._buildSection<ShowEpisode>(
+                context: context,
+                title: 'Episodes',
+                items: results.episodes,
+                builder: (e) => ShowEpisodeTile(
+                  e,
+                  trailing: IconButton(
+                    icon: Icon(Icons.more_vert, semanticLabel: 'Options'.i18n),
+                    onPressed: () {
+                      MenuSheet m = MenuSheet();
+                      m.defaultShowEpisodeMenu(e.show!, e, context: context);
+                    },
+                  ),
+                  onTap: () async {
+                    final show =
+                        e.show ??
+                        Show(
+                          id: null,
+                          name: 'Podcast',
+                          platformId:
+                              PlatformManager.instance.active.platformId,
+                        );
+                    if (show.id == null || show.id!.isEmpty) {
+                      await GetIt.I<AudioPlayerHandler>().playShowEpisode(
+                        show,
+                        [e],
+                      );
+                      return;
+                    }
+                    final pId = show.platformId;
+                    final episodes = await PlatformManager.instance
+                        .getPlatform(pId)
+                        .getShowEpisodes(show.id!);
+                    final episodeIndex = episodes.indexWhere(
+                      (episode) => episode.id == e.id,
+                    );
+                    if (episodeIndex < 0) {
+                      await GetIt.I<AudioPlayerHandler>().playShowEpisode(
+                        show,
+                        [e],
+                      );
+                      return;
+                    }
+                    await GetIt.I<AudioPlayerHandler>().playShowEpisode(
+                      show,
+                      episodes,
+                      index: episodeIndex,
+                    );
+                  },
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          EpisodeListScreen(results.episodes!),
+                    ),
+                  );
+                },
+              ),
+              ..._buildSection<LiveRadio>(
+                context: context,
+                title: 'Live Radios',
+                items: results.radios,
+                builder: (r) => LiveRadioListTile(
+                  r,
+                  onTap: () async {
+                    cache.addToSearchHistory(r);
+                    await GetIt.I<AudioPlayerHandler>().playRadio(
+                      id: r.id!,
+                      title: r.title ?? '',
+                      description: r.description,
+                      artUrl: r.image?.full ?? r.image?.thumb,
+                    );
+                  },
+                ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => RadioListScreen(results.radios!),
+                    ),
+                  );
+                },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1026,13 +895,11 @@ class TrackListScreen extends StatefulWidget {
   final QueueSource queueSource;
   final List<Track> tracks;
   final Future<List<Track>> Function()? loadTracks;
-  final bool showPlatformBadge;
 
   const TrackListScreen(
     this.tracks,
     this.queueSource, {
     this.loadTracks,
-    this.showPlatformBadge = false,
     super.key,
   });
 
@@ -1095,7 +962,6 @@ class _TrackListScreenState extends State<TrackListScreen> {
                 Track t = _tracks[i];
                 return TrackTile(
                   t,
-                  showPlatformBadge: widget.showPlatformBadge,
                   onTap: () {
                     GetIt.I<AudioPlayerHandler>().playFromTrackList(
                       _tracks,
@@ -1117,12 +983,7 @@ class _TrackListScreenState extends State<TrackListScreen> {
 //List all albums
 class AlbumListScreen extends StatelessWidget {
   final List<Album> albums;
-  final bool showPlatformBadge;
-  const AlbumListScreen(
-    this.albums, {
-    this.showPlatformBadge = false,
-    super.key,
-  });
+  const AlbumListScreen(this.albums, {super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -1135,7 +996,6 @@ class AlbumListScreen extends StatelessWidget {
           Album a = albums[i];
           return AlbumTile(
             a,
-            showPlatformBadge: showPlatformBadge,
             onTap: () => pushAlbum(context, a),
             onHold: () {
               MenuSheet m = MenuSheet();
@@ -1150,12 +1010,7 @@ class AlbumListScreen extends StatelessWidget {
 
 class SearchResultPlaylists extends StatelessWidget {
   final List<Playlist> playlists;
-  final bool showPlatformBadge;
-  const SearchResultPlaylists(
-    this.playlists, {
-    this.showPlatformBadge = false,
-    super.key,
-  });
+  const SearchResultPlaylists(this.playlists, {super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -1168,7 +1023,6 @@ class SearchResultPlaylists extends StatelessWidget {
           Playlist p = playlists[i];
           return PlaylistTile(
             p,
-            showPlatformBadge: showPlatformBadge,
             onTap: () => pushPlaylist(context, p),
             onHold: () {
               MenuSheet m = MenuSheet();

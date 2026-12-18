@@ -59,6 +59,15 @@ public class MainActivity extends FlutterActivity {
     private static volatile SaturnDrmPlayer sharedDrmPlayer;
     private static volatile SaturnDiscordSocialBridge sharedDiscordBridge;
 
+    private boolean flutterUiDisplayed = false;
+    private boolean attachedToRunningCachedEngine = false;
+    private final Runnable cachedEngineRedrawNudge = new Runnable() {
+        @Override
+        public void run() {
+            nudgeCachedEngineRender();
+        }
+    };
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // Lock phones (smallestScreenWidthDp < 600) to portrait natively so
@@ -84,6 +93,10 @@ public class MainActivity extends FlutterActivity {
             android.util.Log.e("SaturnAudio", "Failed to init Rust Android context", t);
         }
         handleIncomingIntent(getIntent());
+        flutterUiDisplayed = false;
+        FlutterEngine cached = FlutterEngineCache.getInstance().get(ENGINE_ID);
+        attachedToRunningCachedEngine =
+                cached != null && cached.getDartExecutor().isExecutingDart();
         super.onCreate(savedInstanceState);
     }
 
@@ -144,12 +157,72 @@ public class MainActivity extends FlutterActivity {
     protected void onResume() {
         super.onResume();
         ensureMediaSessionServiceStarted(getApplicationContext());
+        if (attachedToRunningCachedEngine && !flutterUiDisplayed) {
+            scheduleCachedEngineRedrawNudges();
+        } else {
+            FlutterEngine engine = getFlutterEngine();
+            if (engine != null && engine.getDartExecutor().isExecutingDart()) {
+                engine.getLifecycleChannel().appIsResumed();
+            }
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !flutterUiDisplayed) {
+            FlutterEngine engine = getFlutterEngine();
+            if (engine != null && engine.getDartExecutor().isExecutingDart()) {
+                nudgeCachedEngineRender();
+            }
+        }
+    }
+
+    @Override
+    public void onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed();
+        flutterUiDisplayed = true;
+        mainHandler.removeCallbacks(cachedEngineRedrawNudge);
+    }
+
+    @Override
+    protected void onPause() {
+        mainHandler.removeCallbacks(cachedEngineRedrawNudge);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacks(cachedEngineRedrawNudge);
+        flutterUiDisplayed = false;
+        super.onDestroy();
+    }
+
+    private void scheduleCachedEngineRedrawNudges() {
+        mainHandler.removeCallbacks(cachedEngineRedrawNudge);
+        nudgeCachedEngineRender();
+        mainHandler.postDelayed(cachedEngineRedrawNudge, 120);
+        mainHandler.postDelayed(cachedEngineRedrawNudge, 400);
+        mainHandler.postDelayed(cachedEngineRedrawNudge, 900);
+    }
+
+    private void nudgeCachedEngineRender() {
+        if (flutterUiDisplayed || isFinishing() || isDestroyed()) {
+            return;
+        }
         FlutterEngine engine = getFlutterEngine();
-        if (engine != null && engine.getDartExecutor().isExecutingDart()) {
-            // Wake up a cached FlutterEngine that was previously detached (e.g.
-            // after swipe-from-recents or headless Media3/Android Auto boot) so
-            // Flutter schedules a fresh frame on the newly attached surface.
-            engine.getLifecycleChannel().appIsResumed();
+        if (engine == null || !engine.getDartExecutor().isExecutingDart()) {
+            return;
+        }
+        // Toggle inactive -> resumed so WidgetsBinding never treats the wake
+        // as a no-op after a headless Media Resumption / Android Auto boot,
+        // then ask Dart to re-read view metrics and force a fresh frame onto
+        // the newly attached FlutterSurfaceView.
+        engine.getLifecycleChannel().appIsInactive();
+        engine.getLifecycleChannel().appIsResumed();
+        MethodChannel bridge = sharedAudioBridge;
+        if (bridge != null) {
+            bridge.invokeMethod("onForceRedraw", null);
         }
     }
 

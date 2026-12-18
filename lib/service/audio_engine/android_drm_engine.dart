@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:universal_io/io.dart';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:logging/logging.dart';
 
 import '../saturn_audio_models.dart';
@@ -123,6 +124,11 @@ class AndroidMediaBridge {
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
+      case 'onForceRedraw':
+        final binding = WidgetsBinding.instance;
+        binding.handleMetricsChanged();
+        binding.scheduleForcedFrame();
+        return null;
       case 'onMediaControl':
         final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? {};
         final action = args['action'] as String?;

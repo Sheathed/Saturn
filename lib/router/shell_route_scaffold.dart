@@ -1070,7 +1070,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               return;
             }
             if (newId != null && newId != selectedValue) {
-              await selectPlatform(newId);
+              await selectPlatform(newId, clearAllPlatforms: supportsAll);
             }
           },
         ),

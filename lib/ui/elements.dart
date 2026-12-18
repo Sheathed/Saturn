@@ -299,7 +299,7 @@ class PlatformToggleIcon extends StatelessWidget {
                   if (nextId == PlatformManager.allPlatformsId) {
                     await selectAllPlatforms();
                   } else {
-                    await selectPlatform(nextId);
+                    await selectPlatform(nextId, clearAllPlatforms: true);
                   }
                   return;
                 }
@@ -320,15 +320,25 @@ class PlatformToggleIcon extends StatelessWidget {
   }
 }
 
-Future<void> selectPlatform(String platformId) async {
+Future<void> selectPlatform(
+  String platformId, {
+  bool clearAllPlatforms = false,
+}) async {
+  final shouldClearAll =
+      clearAllPlatforms && PlatformManager.instance.isAllPlatformsSelected;
   if (PlatformManager.instance.activePlatformId == platformId &&
-      !PlatformManager.instance.isAllPlatformsSelected) {
+      !shouldClearAll) {
     return;
   }
 
-  PlatformManager.instance.switchPlatform(platformId);
+  PlatformManager.instance.switchPlatform(
+    platformId,
+    clearAllPlatforms: clearAllPlatforms,
+  );
   settings.activePlatformId = platformId;
-  settings.allPlatformsSelected = false;
+  if (clearAllPlatforms) {
+    settings.allPlatformsSelected = false;
+  }
   await settings.save();
 }
 

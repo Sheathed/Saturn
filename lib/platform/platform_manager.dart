@@ -82,7 +82,11 @@ class PlatformManager extends ChangeNotifier {
 
   /// Switch to [platformId] as the active platform.
   /// The platform must already be registered in [PlatformRegistry].
-  void switchPlatform(String platformId) {
+  ///
+  /// Preserves [isAllPlatformsSelected] unless [clearAllPlatforms] is true,
+  /// so switching platforms on single-platform pages (like Home or Search)
+  /// does not reset the user's All Platforms selection on Library pages.
+  void switchPlatform(String platformId, {bool clearAllPlatforms = false}) {
     final platform = PlatformRegistry.instance.get(platformId);
     if (platform == null) {
       _log.severe('Cannot switch to unknown platform: $platformId');
@@ -90,7 +94,9 @@ class PlatformManager extends ChangeNotifier {
     }
     _log.info('Switching active platform to: $platformId');
     _active = platform;
-    _allPlatformsSelected = false;
+    if (clearAllPlatforms) {
+      _allPlatformsSelected = false;
+    }
     refreshLoggedInStatus();
     notifyListeners();
   }

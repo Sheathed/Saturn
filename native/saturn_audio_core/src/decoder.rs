@@ -1871,6 +1871,25 @@ impl HttpMediaSource {
                 }
             };
 
+            if resp.status().as_u16() != 206 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Range fetch expected HTTP 206, got {}", resp.status()),
+                ));
+            }
+            if let Some(content_range) = resp
+                .headers()
+                .get("Content-Range")
+                .and_then(|value| value.to_str().ok())
+            {
+                if !content_range.starts_with(&format!("bytes {start}-")) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Unexpected Content-Range for block fetch: {content_range}"),
+                    ));
+                }
+            }
+
             if self.total_len.is_none() {
                 if let Some(cr) = resp
                     .headers()
@@ -1904,6 +1923,12 @@ impl HttpMediaSource {
             let mut block = Vec::with_capacity((end - start + 1) as usize);
             match reader.read_to_end(&mut block) {
                 Ok(_) => {
+                    if self.is_interrupted() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "superseded by newer seek",
+                        ));
+                    }
                     self.insert_block(block_idx, block);
                     return Ok(());
                 }

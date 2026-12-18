@@ -33,9 +33,15 @@ List<Track> mergeMixedTracks(
   List<List<Track>> perPlatformLists,
   Sorting sort,
 ) {
+  final seen = <String>{};
   final all = <Track>[];
   for (final list in perPlatformLists) {
-    all.addAll(list);
+    for (final track in list) {
+      final id = track.id;
+      if (id == null || id.isEmpty || seen.add('${track.platformId}:$id')) {
+        all.add(track);
+      }
+    }
   }
   if (all.isEmpty) return all;
 

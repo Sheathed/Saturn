@@ -668,7 +668,15 @@ class YouTubeMusicPlatform extends MusicPlatform {
 
   @override
   Future<List<Track>> getAllFavoriteTracks() async {
-    final tracks = await _api.getAllLikedTracks();
+    final rawTracks = await _api.getAllLikedTracks();
+    final seen = <String>{};
+    final tracks = <Track>[];
+    for (final track in rawTracks) {
+      final id = track.id;
+      if (id == null || id.isEmpty || seen.add(id)) {
+        tracks.add(track);
+      }
+    }
     await _applyEnhancedLikedTimestamps(tracks);
     return tracks;
   }

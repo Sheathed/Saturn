@@ -561,15 +561,11 @@ final GoRouter appRouter = GoRouter(
             // Search results
             GoRoute(
               path: 'results',
-              pageBuilder: (context, state) {
+              builder: (context, state) {
                 final query = state.uri.queryParameters['q'] ?? '';
                 final offline = state.uri.queryParameters['offline'] == 'true';
-                return NoTransitionPage(
-                  key: state.pageKey,
-                  child: _PlatformScopedPage(
-                    builder: (_) =>
-                        SearchResultsScreen(query, offline: offline),
-                  ),
+                return _PlatformScopedPage(
+                  builder: (_) => SearchResultsScreen(query, offline: offline),
                 );
               },
             ),
@@ -585,50 +581,36 @@ final GoRouter appRouter = GoRouter(
           ),
         ),
 
-        // Library sub-routes
+        // Library sub-routes (use MaterialPage so Android predictive back works)
         GoRoute(
           path: AppRoutes.libraryTracks,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: _PlatformScopedPage(builder: (_) => const LibraryTracks()),
-          ),
+          builder: (context, state) =>
+              _PlatformScopedPage(builder: (_) => const LibraryTracks()),
         ),
         GoRoute(
           path: AppRoutes.libraryAlbums,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: _PlatformScopedPage(builder: (_) => const LibraryAlbums()),
-          ),
+          builder: (context, state) =>
+              _PlatformScopedPage(builder: (_) => const LibraryAlbums()),
         ),
         GoRoute(
           path: AppRoutes.libraryArtists,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: _PlatformScopedPage(builder: (_) => const LibraryArtists()),
-          ),
+          builder: (context, state) =>
+              _PlatformScopedPage(builder: (_) => const LibraryArtists()),
         ),
         GoRoute(
           path: AppRoutes.libraryPlaylists,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: _PlatformScopedPage(
-              builder: (_) => const LibraryPlaylists(),
-            ),
-          ),
+          builder: (context, state) =>
+              _PlatformScopedPage(builder: (_) => const LibraryPlaylists()),
         ),
         GoRoute(
           path: AppRoutes.libraryPodcasts,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: _PlatformScopedPage(builder: (_) => const LibraryShows()),
-          ),
+          builder: (context, state) =>
+              _PlatformScopedPage(builder: (_) => const LibraryShows()),
         ),
         GoRoute(
           path: AppRoutes.libraryHistory,
-          pageBuilder: (context, state) => NoTransitionPage(
-            key: state.pageKey,
-            child: _PlatformScopedPage(builder: (_) => const HistoryScreen()),
-          ),
+          builder: (context, state) =>
+              _PlatformScopedPage(builder: (_) => const HistoryScreen()),
         ),
 
         GoRoute(

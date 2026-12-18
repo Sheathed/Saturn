@@ -1869,6 +1869,7 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
     if (RegExp(r'^/users/\d+/track_likes$').hasMatch(path)) {
       final likes = await _collectionUpdates('tracks');
       final urns = likes['collection'] as List<String>;
+      final snapshot = _collectionSnapshots['tracks'] ?? const {};
       final hasPagination = query.containsKey('offset') || query.containsKey('limit');
       final offset = int.tryParse(query['offset']?.toString() ?? '') ?? 0;
       final limit = int.tryParse(query['limit']?.toString() ?? '') ?? 50;
@@ -1880,10 +1881,20 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
       return <String, dynamic>{
         'collection': (tracks['collection'] as List)
             .whereType<Map>()
-            .map((track) => <String, dynamic>{
-                  ...Map<String, dynamic>.from(track),
-                  'user_favorite': true,
-                })
+            .map((track) {
+              final map = Map<String, dynamic>.from(track);
+              final urn =
+                  map['urn']?.toString() ??
+                  _urn('tracks', map['id']?.toString() ?? '');
+              final likedAt =
+                  snapshot[urn]?['timestamp']?.toString() ??
+                  snapshot[urn]?['b']?.toString();
+              return <String, dynamic>{
+                if (likedAt != null && likedAt.isNotEmpty)
+                  'created_at': likedAt,
+                'track': <String, dynamic>{...map, 'user_favorite': true},
+              };
+            })
             .toList(),
         if (hasPagination && offset + pageUrns.length < urns.length)
           'next_href': Uri.https(_apiHost, path, {

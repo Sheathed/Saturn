@@ -445,7 +445,12 @@ class SoundCloudApi {
       skipPlaybackAttempt: isGoPlusUnavailable,
       explicit: false,
       addedDate: DateTime.tryParse(
-        (source['created_at']?.toString() ?? '').replaceAll('/', '-'),
+        (source['created_at']?.toString() ?? '')
+            .replaceAll('/', '-')
+            .replaceFirstMapped(
+              RegExp(r'([+-]\d{2})(\d{2})$'),
+              (m) => '${m[1]}:${m[2]}',
+            ),
       )?.millisecondsSinceEpoch,
       playbackDetails: [
         source['permalink_url'] as String? ?? '',

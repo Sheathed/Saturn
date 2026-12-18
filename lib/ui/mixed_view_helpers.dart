@@ -46,14 +46,14 @@ List<Track> mergeMixedTracks(
           (b.title ?? '').toLowerCase(),
         ),
       );
-      break;
+      return sort.reverse ? all.reversed.toList() : all;
     case SortType.ARTIST:
       all.sort(
         (a, b) => (a.artists?.firstOrNull?.name ?? '').toLowerCase().compareTo(
           (b.artists?.firstOrNull?.name ?? '').toLowerCase(),
         ),
       );
-      break;
+      return sort.reverse ? all.reversed.toList() : all;
     case SortType.DATE_ADDED:
     case SortType.DEFAULT:
     default:
@@ -67,19 +67,17 @@ List<Track> mergeMixedTracks(
           undated.add(track);
         }
       }
-      // Newest first
-      dated.sort((a, b) => b.ts.compareTo(a.ts));
-      all
-        ..clear()
-        ..addAll(dated.map((e) => e.track))
-        ..addAll(undated);
-      break;
+      // Newest first by default; oldest first when reversed. Undated tracks
+      // always stay at the bottom so reversing never floats them to the top.
+      dated.sort(
+        (a, b) =>
+            sort.reverse ? a.ts.compareTo(b.ts) : b.ts.compareTo(a.ts),
+      );
+      return [
+        ...dated.map((e) => e.track),
+        ...undated,
+      ];
   }
-
-  if (sort.reverse) {
-    return all.reversed.toList();
-  }
-  return all;
 }
 
 /// Round-robin interleaves ranked lists (`#0` from each, then `#1`, etc.).

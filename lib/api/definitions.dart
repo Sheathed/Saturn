@@ -449,9 +449,18 @@ class Track {
         final val =
             originalJson['DATE_PLAYED'] ??
             originalJson['DATE_ADD'] ??
-            json['DATE_ADD'];
+            json['DATE_ADD'] ??
+            originalJson['TIMESTAMP'] ??
+            json['TIMESTAMP'];
         if (val is int) return val;
-        if (val != null) return int.tryParse(val.toString());
+        if (val is num) return val.toInt();
+        if (val != null) {
+          final text = val.toString().trim();
+          final parsedInt = int.tryParse(text);
+          if (parsedInt != null) return parsedInt;
+          final parsedDate = DateTime.tryParse(text);
+          if (parsedDate != null) return parsedDate.millisecondsSinceEpoch;
+        }
         return null;
       }(),
       contributors: (() {

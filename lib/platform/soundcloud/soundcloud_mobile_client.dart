@@ -2167,82 +2167,91 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
   }
 
   /// Fetches a paginated page of threaded track comments (including replies,
-  /// usernames, timestamps, and dates). Prefers SoundCloud's threaded REST
-  /// comments endpoint (`next_href` cursor pagination + `parent_id` replies)
-  /// and falls back to GraphQL `CommentsForWaveform` if REST is unavailable.
+  /// usernames, timestamps, dates, and like/creator reactions).
+  /// Uses SoundCloud's native `CommentsWithReactions` GraphQL query first,
+  /// falling back to threaded REST comments if GraphQL is unavailable.
   Future<Map<String, dynamic>> fetchTrackCommentsPage(
     String trackId, {
     String? cursor,
-    int limit = 50,
+    String? creatorUrn,
+    int limit = 20,
   }) async {
     final cleanId = _id(trackId);
     final trackUrn = _urn('tracks', cleanId);
 
-    // 1. Try threaded REST comments (supports replies & full cursor pagination).
-    if (cursor == null || !cursor.startsWith('gql:')) {
-      final restRaw = await _fetchRestCommentsPage(
-        cleanId: cleanId,
-        trackUrn: trackUrn,
-        cursor: cursor,
-        limit: limit,
-      );
-      if (restRaw != null) {
-        return restRaw;
+    // 1. Primary: native GraphQL CommentsWithReactions (real nested replies,
+    //    reactions, createdAtTimestamp, and pageInfo.endCursor pagination).
+    if (cursor == null || cursor.startsWith('gql:')) {
+      final gqlCursor =
+          cursor != null && cursor.startsWith('gql:')
+              ? cursor.substring(4)
+              : null;
+      final resolvedCreatorUrn =
+          creatorUrn ??
+          (_trackOwners[cleanId] != null
+              ? _urn('users', _trackOwners[cleanId]!)
+              : null);
+      try {
+        final response = await _request(
+          'POST',
+          '/graphql',
+          host: 'graph.soundcloud.com',
+          body: {
+            'query': soundCloudCommentsWithReactionsQuery,
+            'variables': {
+              'trackUrn': trackUrn,
+              'creatorUrn': ?resolvedCreatorUrn,
+              'options': {
+                'sort': 'NEWEST',
+                'first': limit,
+                'repliesSort': 'DESCENDING',
+                'repliesFirst': 10,
+                'after': gqlCursor,
+                'token': null,
+              },
+            },
+          },
+        );
+        final raw = await decodeJsonAsync(response.body);
+        final trackComments = raw is Map && raw['data'] is Map
+            ? (raw['data'] as Map)['trackComments']
+            : null;
+        if (trackComments is Map && trackComments['comments'] is List) {
+          final rawComments = trackComments['comments'] as List;
+          final comments = <Map<String, dynamic>>[];
+          for (final entry in rawComments.whereType<Map>()) {
+            final parsed = _normalizeComment(entry);
+            if (parsed != null) comments.add(parsed);
+          }
+          final pageInfo = trackComments['pageInfo'];
+          String? nextCursor;
+          if (pageInfo is Map && pageInfo['hasNextPage'] == true) {
+            final endCursor = pageInfo['endCursor']?.toString();
+            if (endCursor != null && endCursor.isNotEmpty) {
+              nextCursor = 'gql:$endCursor';
+            }
+          }
+          return {'comments': comments, 'nextCursor': nextCursor};
+        }
+      } catch (_) {
+        // Fall through to REST fallback below.
       }
       if (cursor != null) {
         return const {'comments': <Map<String, dynamic>>[], 'nextCursor': null};
       }
     }
 
-    // 2. Fallback to GraphQL CommentsForWaveform.
-    final gqlCursor =
-        cursor != null && cursor.startsWith('gql:') ? cursor.substring(4) : null;
-    final variables = {
-      'trackUrn': trackUrn,
-      'options': {
-        'sort': 'NEWEST',
-        'first': limit,
-        'after': gqlCursor,
-        'token': null,
-      },
-    };
-
-    List<dynamic>? comments;
-    for (final query in const [
-      soundCloudTrackCommentsRichQuery,
-      soundCloudTrackCommentsWithUserQuery,
-      soundCloudTrackCommentsQuery,
-    ]) {
-      try {
-        final response = await _request(
-          'POST',
-          '/graphql',
-          host: 'graph.soundcloud.com',
-          body: {'query': query, 'variables': variables},
-        );
-        final raw = await decodeJsonAsync(response.body);
-        final trackComments = raw is Map && raw['data'] is Map
-            ? (raw['data'] as Map)['trackComments']
-            : null;
-        final list = trackComments is Map ? trackComments['comments'] : null;
-        if (list is List) {
-          comments = list;
-          break;
-        }
-      } catch (_) {
-        // Try next simpler query variant.
-      }
+    // 2. Fallback: threaded REST comments endpoint.
+    final restRaw = await _fetchRestCommentsPage(
+      cleanId: cleanId,
+      trackUrn: trackUrn,
+      cursor: cursor,
+      limit: limit,
+    );
+    if (restRaw != null) {
+      return restRaw;
     }
-
-    if (comments == null) {
-      return const {'comments': <Map<String, dynamic>>[], 'nextCursor': null};
-    }
-    final result = <Map<String, dynamic>>[];
-    for (final entry in comments.whereType<Map>()) {
-      final parsed = _normalizeComment(entry);
-      if (parsed != null) result.add(parsed);
-    }
-    return {'comments': result, 'nextCursor': null};
+    return const {'comments': <Map<String, dynamic>>[], 'nextCursor': null};
   }
 
   Future<Map<String, dynamic>?> _fetchRestCommentsPage({
@@ -2373,14 +2382,40 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
         (entry['trackTime'] as num?)?.toInt() ??
         (entry['timestamp'] as num?)?.toInt();
     final createdAt = (entry['createdAt'] ?? entry['created_at'])?.toString();
+    final createdAtMs = (entry['createdAtTimestamp'] as num?)?.toInt();
+
+    int likeCount = 0;
+    bool creatorLiked = false;
+    final reactions = entry['reactions'];
+    if (reactions is Map) {
+      creatorLiked = reactions['creatorReaction'] != null;
+      final counts = reactions['reactionCounts'];
+      if (counts is List) {
+        for (final rc in counts.whereType<Map>()) {
+          final c = (rc['count'] as num?)?.toInt() ?? 0;
+          if (c > 0) likeCount += c;
+        }
+      }
+    }
 
     final rawReplies = entry['replies'];
     final replies = <Map<String, dynamic>>[];
-    if (rawReplies is List) {
+    int repliesTotal = 0;
+    if (rawReplies is Map) {
+      repliesTotal = (rawReplies['total'] as num?)?.toInt() ?? 0;
+      final nested = rawReplies['comments'];
+      if (nested is List) {
+        for (final r in nested.whereType<Map>()) {
+          final parsedReply = _normalizeComment(r);
+          if (parsedReply != null) replies.add(parsedReply);
+        }
+      }
+    } else if (rawReplies is List) {
       for (final r in rawReplies.whereType<Map>()) {
         final parsedReply = _normalizeComment(r);
         if (parsedReply != null) replies.add(parsedReply);
       }
+      repliesTotal = replies.length;
     }
 
     return {
@@ -2390,11 +2425,15 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
       'body': body,
       'trackTimeMs': trackTimeMs,
       'createdAt': createdAt,
+      'createdAtMs': createdAtMs,
       'userId': userId != null && userId.isNotEmpty ? userId : null,
       'username': username != null && username.isNotEmpty ? username : null,
       'verified': rawUser['verified'] == true,
       'avatarUrl': avatarUrl,
+      if (likeCount > 0) 'likeCount': likeCount,
+      if (creatorLiked) 'creatorLiked': true,
       if (replies.isNotEmpty) 'replies': replies,
+      if (repliesTotal > 0) 'repliesTotal': repliesTotal,
     };
   }
 

@@ -396,44 +396,65 @@ query FeaturedPlaylists($input: FeaturedPlaylistsInput!) {
 }
 ''';
 
-const soundCloudTrackCommentsRichQuery = r'''
-query CommentsForWaveform(
+const soundCloudCommentsWithReactionsQuery = r'''
+query CommentsWithReactions(
   $trackUrn: ID!
+  $creatorUrn: String
   $options: TrackCommentsOptionsInput
 ) {
   trackComments(trackUrn: $trackUrn, options: $options) {
     comments {
-      urn
       body
       trackTime
-      createdAt
+      createdAtTimestamp
+      urn
       user {
         urn
         username
-        verified
+        permalink
         userAvatarUrlTemplate
+        verified
+      }
+      reactions {
+        creatorReaction(creatorUrn: $creatorUrn)
+        reactionCounts {
+          reactionTypeValueUrn
+          count
+        }
+        userReaction
+      }
+      replies {
+        comments {
+          body
+          trackTime
+          createdAtTimestamp
+          urn
+          user {
+            urn
+            username
+            permalink
+            userAvatarUrlTemplate
+            verified
+          }
+          reactions {
+            creatorReaction(creatorUrn: $creatorUrn)
+            reactionCounts {
+              reactionTypeValueUrn
+              count
+            }
+            userReaction
+          }
+        }
+        total
+        pageInfo {
+          endCursor
+          hasNextPage
+        }
       }
     }
-  }
-}
-''';
-
-const soundCloudTrackCommentsWithUserQuery = r'''
-query CommentsForWaveform(
-  $trackUrn: ID!
-  $options: TrackCommentsOptionsInput
-) {
-  trackComments(trackUrn: $trackUrn, options: $options) {
-    comments {
-      urn
-      body
-      trackTime
-      user {
-        urn
-        username
-        verified
-        userAvatarUrlTemplate
-      }
+    pageInfo {
+      endCursor
+      hasNextPage
     }
   }
 }

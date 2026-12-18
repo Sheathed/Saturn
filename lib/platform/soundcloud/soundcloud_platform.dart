@@ -2228,9 +2228,13 @@ class _SoundCloudCommentsSectionState
     }
   }
 
-  static DateTime? _parseCommentDate(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return null;
-    final normalized = raw.trim().replaceFirstMapped(
+  static DateTime? _parseCommentDate(dynamic raw, {int? epochMs}) {
+    if (epochMs != null && epochMs > 0) {
+      return DateTime.fromMillisecondsSinceEpoch(epochMs, isUtc: true);
+    }
+    final str = raw?.toString().trim();
+    if (str == null || str.isEmpty) return null;
+    final normalized = str.replaceFirstMapped(
       RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
       (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
     );
@@ -2262,9 +2266,13 @@ class _SoundCloudCommentsSectionState
             prevTime > 0 &&
             prevTime == currTime) {
           final prevDate = _parseCommentDate(
-            prev.comment['createdAt']?.toString(),
+            prev.comment['createdAt'],
+            epochMs: (prev.comment['createdAtMs'] as num?)?.toInt(),
           );
-          final currDate = _parseCommentDate(c['createdAt']?.toString());
+          final currDate = _parseCommentDate(
+            c['createdAt'],
+            epochMs: (c['createdAtMs'] as num?)?.toInt(),
+          );
           if (prevDate == null ||
               currDate == null ||
               !currDate.isBefore(prevDate)) {
@@ -2340,13 +2348,8 @@ class _SoundCloudCommentsSectionState
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 
-  static String? _formatCommentDate(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return null;
-    final normalized = raw.trim().replaceFirstMapped(
-      RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
-      (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
-    );
-    final dt = DateTime.tryParse(normalized)?.toLocal();
+  static String? _formatCommentDate(dynamic raw, {int? epochMs}) {
+    final dt = _parseCommentDate(raw, epochMs: epochMs)?.toLocal();
     if (dt == null) return null;
     final diff = DateTime.now().difference(dt);
     if (diff.inMinutes < 1) return 'Just now'.i18n;
@@ -2371,7 +2374,12 @@ class _SoundCloudCommentsSectionState
     final userId = comment['userId']?.toString();
     final username = comment['username']?.toString();
     final verified = comment['verified'] == true;
-    final dateLabel = _formatCommentDate(comment['createdAt']?.toString());
+    final dateLabel = _formatCommentDate(
+      comment['createdAt'],
+      epochMs: (comment['createdAtMs'] as num?)?.toInt(),
+    );
+    final likeCount = (comment['likeCount'] as num?)?.toInt() ?? 0;
+    final creatorLiked = comment['creatorLiked'] == true;
     final avatarSize = isReply ? 26.0 : 34.0;
 
     void openProfile() {
@@ -2483,6 +2491,41 @@ class _SoundCloudCommentsSectionState
                   color: Theme.of(context).textTheme.bodyMedium?.color,
                 ),
               ),
+              if (likeCount > 0 || creatorLiked)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4.0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (likeCount > 0) ...[
+                        Icon(
+                          Icons.favorite,
+                          size: 13.0,
+                          color: creatorLiked ? primary : mutedColor,
+                        ),
+                        const SizedBox(width: 4.0),
+                        Text(
+                          NumberFormat.compact().format(likeCount),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: mutedColor,
+                          ),
+                        ),
+                      ],
+                      if (creatorLiked) ...[
+                        if (likeCount > 0) const SizedBox(width: 8.0),
+                        Text(
+                          'Liked by artist'.i18n,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: primary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
             ],
           ),
         ),

@@ -113,39 +113,63 @@ class MenuSheet {
     List<Widget> options,
     RelativeRect position,
   ) async {
-    // Convert ListTile widgets to PopupMenuItems
-    final items = options
-        .map((widget) {
-          if (widget is ListTile) {
-            return PopupMenuItem<VoidCallback>(
-              padding: EdgeInsets.zero,
-              onTap: () {
-                // Schedule the onTap callback to run after the popup menu dismisses
-                // This avoids navigator lock errors
-                if (widget.onTap != null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    widget.onTap!();
-                  });
-                }
-              },
-              child: ListTile(
-                leading: widget.leading,
-                title: widget.title,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
-                dense: true,
-              ),
-            );
-          }
-          return null;
-        })
-        .whereType<PopupMenuItem<VoidCallback>>()
-        .toList();
+    // Convert ListTile and Divider widgets to PopupMenuEntries, skipping
+    // leading, trailing, or consecutive dividers.
+    final items = <PopupMenuEntry<VoidCallback>>[];
+    for (final widget in options) {
+      if (widget is Divider) {
+        if (items.isNotEmpty && items.last is! PopupMenuDivider) {
+          items.add(const PopupMenuDivider(height: 8));
+        }
+      } else if (widget is ListTile) {
+        items.add(
+          PopupMenuItem<VoidCallback>(
+            padding: EdgeInsets.zero,
+            onTap: () {
+              // Schedule the onTap callback to run after the popup menu dismisses
+              // This avoids navigator lock errors
+              if (widget.onTap != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  widget.onTap!();
+                });
+              }
+            },
+            child: ListTile(
+              leading: widget.leading,
+              title: widget.title,
+              subtitle: widget.subtitle,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+              dense: true,
+            ),
+          ),
+        );
+      }
+    }
+    while (items.isNotEmpty && items.last is PopupMenuDivider) {
+      items.removeLast();
+    }
+
+    if (items.isEmpty) return;
 
     await showMenu<VoidCallback>(
       context: context,
       position: position,
       items: items,
     );
+  }
+
+  /// Joins non-empty option groups with a subtle [Divider] between them.
+  List<Widget> _joinOptionGroups(List<List<Widget>> groups) {
+    final result = <Widget>[];
+    for (final group in groups) {
+      final nonEmpty = group.where((w) => w is! SizedBox).toList();
+      if (nonEmpty.isEmpty) continue;
+      if (result.isNotEmpty) {
+        result.add(const Divider(height: 1));
+      }
+      result.addAll(nonEmpty);
+    }
+    return result;
   }
 
   //===================
@@ -159,87 +183,221 @@ class MenuSheet {
     final sheetContext = bodyContext ?? context;
     if (bodyContext != null) bodyOverlayActive.value = true;
     _activeMenuSheetCount++;
+
+    final capabilities = PlatformRegistry.instance
+        .get(track.platformId)
+        ?.capabilities;
+    final canOpenTrack =
+        capabilities?.supportsTrackPage == true &&
+        track.id != null &&
+        track.id!.isNotEmpty;
+    final navigableArtists =
+        (track.navigableArtists ?? track.artists ?? const <Artist>[])
+            .where((a) => a.id != null && a.id!.isNotEmpty)
+            .toList();
+    final canOpenAlbum =
+        track.album != null &&
+        track.album!.id != null &&
+        track.album!.id!.isNotEmpty;
+
     showModalBottomSheet<void>(
       isScrollControlled: true,
       context: sheetContext,
-      builder: (BuildContext context) {
+      builder: (BuildContext sheetBuilderContext) {
+        final primary = Theme.of(sheetBuilderContext).primaryColor;
+        final subtleColor = Theme.of(
+          sheetBuilderContext,
+        ).colorScheme.onSurface.withValues(alpha: 0.72);
+
+        void openTrackPage() {
+          final id = track.id;
+          if (id == null || id.isEmpty) return;
+          _close(sheetBuilderContext);
+          navigateCallback();
+          appRouter.push(
+            '/track/${Uri.encodeComponent(id)}?platform=${track.platformId}',
+            extra: track,
+          );
+        }
+
+        void openArtistPage(Artist artist) {
+          final id = artist.id;
+          if (id == null || id.isEmpty) return;
+          _close(sheetBuilderContext);
+          navigateCallback();
+          appRouter.push('/artist/$id', extra: artist);
+        }
+
+        void openAlbumPage() {
+          final album = track.album;
+          final id = album?.id;
+          if (album == null || id == null || id.isEmpty) return;
+          _close(sheetBuilderContext);
+          navigateCallback();
+          appRouter.push('/album/$id', extra: album);
+        }
+
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Container(height: 16.0),
-            Row(
-              mainAxisSize: MainAxisSize.max,
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: <Widget>[
-                Semantics(
-                  label: 'Album art'.i18n,
-                  image: true,
-                  child: CachedImage(
-                    url: track.albumArt?.full ?? '',
-                    height: 128,
-                    width: 128,
+            const SizedBox(height: 16.0),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Semantics(
+                    label: 'Album art'.i18n,
+                    image: true,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8.0),
+                      child: CachedImage(
+                        url: track.albumArt?.full ?? '',
+                        height: 96,
+                        width: 96,
+                      ),
+                    ),
                   ),
-                ),
-                SizedBox(
-                  width: 240.0,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        track.title ?? '',
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 22.0,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        track.artistString ?? '',
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        style: const TextStyle(fontSize: 20.0),
-                      ),
-                      Container(height: 8.0),
-                      Text(
-                        track.album?.title ?? '',
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
-                      Text(
-                        track.durationString ?? '',
-                        style: const TextStyle(
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      if (track.unavailable == true) ...[
-                        Container(height: 4.0),
-                        Text(
-                          track.unavailableMessage,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.redAccent,
-                            fontSize: 13.0,
-                            fontWeight: FontWeight.bold,
+                  const SizedBox(width: 14.0),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6.0),
+                          onTap: canOpenTrack ? openTrackPage : null,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  track.title ?? '',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 18.0,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              if (canOpenTrack) ...[
+                                const SizedBox(width: 2.0),
+                                Icon(
+                                  Icons.chevron_right,
+                                  size: 18.0,
+                                  color: subtleColor,
+                                ),
+                              ],
+                            ],
                           ),
                         ),
+                        const SizedBox(height: 3.0),
+                        if (navigableArtists.length == 1)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(4.0),
+                            onTap: () => openArtistPage(navigableArtists.first),
+                            child: Text(
+                              track.artistString ??
+                                  navigableArtists.first.name ??
+                                  '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15.0,
+                                color: primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          )
+                        else if (navigableArtists.length > 1)
+                          Wrap(
+                            spacing: 2.0,
+                            runSpacing: 2.0,
+                            children: [
+                              for (var i = 0; i < navigableArtists.length; i++)
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(4.0),
+                                  onTap: () =>
+                                      openArtistPage(navigableArtists[i]),
+                                  child: Text(
+                                    '${navigableArtists[i].name ?? ''}${i < navigableArtists.length - 1 ? ', ' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15.0,
+                                      color: primary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          )
+                        else if ((track.artistString ?? '').isNotEmpty)
+                          Text(
+                            track.artistString!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.0,
+                              color: subtleColor,
+                            ),
+                          ),
+                        if ((track.album?.title ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 3.0),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(4.0),
+                            onTap: canOpenAlbum ? openAlbumPage : null,
+                            child: Text(
+                              track.album!.title!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.0,
+                                color: canOpenAlbum ? primary.withValues(alpha: 0.85) : subtleColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if ((track.durationString ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 2.0),
+                          Text(
+                            track.durationString!,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: subtleColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (track.unavailable == true) ...[
+                          const SizedBox(height: 4.0),
+                          Text(
+                            track.unavailableMessage,
+                            style: const TextStyle(
+                              color: Colors.redAccent,
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            Container(height: 16.0),
+            const SizedBox(height: 12.0),
+            const Divider(height: 1),
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight:
-                    (MediaQuery.of(context).orientation ==
+                    (MediaQuery.of(sheetBuilderContext).orientation ==
                         Orientation.landscape)
-                    ? 200
-                    : 350,
+                    ? 220
+                    : 380,
               ),
               child: SilkySingleChildScrollView(
                 silkyConfig: silkyScrollConfig,
@@ -259,10 +417,10 @@ class MenuSheet {
   void defaultTrackMenu(
     Track track, {
     required BuildContext context,
+    List<Widget> leadingOptions = const [],
     List<Widget> options = const [],
     Function? onRemove,
   }) {
-    List<Widget> queueOptions = [];
     final mediaItem = GetIt.I<AudioPlayerHandler>().mediaItem.value;
     final isCurrentRadioStation =
         mediaItem != null &&
@@ -279,7 +437,7 @@ class MenuSheet {
         track.platformId != 'youtube_music';
 
     if (isRadioWithoutSong) {
-      showWithTrack(context, track, [...options]);
+      showWithTrack(context, track, [...leadingOptions, ...options]);
       return;
     }
 
@@ -300,46 +458,72 @@ class MenuSheet {
         .get(effectiveTrack.platformId)
         ?.capabilities;
     final isPodcastEpisode = _isPodcastEpisodeTrack(effectiveTrack);
+    final navigableArtists =
+        effectiveTrack.navigableArtists ?? effectiveTrack.artists;
 
-    showWithTrack(context, effectiveTrack, [
-      ...queueOptions,
-      if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
-          !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
-        addToQueueNext(effectiveTrack, context),
-        addToQueue(effectiveTrack, context),
-      ],
-      if (capabilities?.supportsLibrarySync == true)
-        (cache.checkTrackFavorite(effectiveTrack))
-            ? removeFavoriteTrack(effectiveTrack, context, onUpdate: onRemove)
-            : addTrackFavorite(effectiveTrack, context),
-      if (capabilities?.supportsPlaylistEdit == true)
-        addToPlaylist(effectiveTrack, context),
-      if (!isPodcastEpisode && capabilities?.supportsDownload == true) ...[
-        offlineTrack(effectiveTrack, context),
-        downloadTrack(effectiveTrack, context),
-      ],
-      shareTile(
-        'track',
-        effectiveTrack.id ?? '',
-        platformId: effectiveTrack.platformId,
-      ),
-      if (capabilities?.supportsSmartRadio == true)
-        playMix(effectiveTrack, context),
-      if (capabilities?.supportsTrackPage == true)
-        showTrack(effectiveTrack, context),
-      if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
-        showAlbum(effectiveTrack.album!, context),
-      ...List.generate(
-        (effectiveTrack.navigableArtists ?? effectiveTrack.artists)?.length ??
-            0,
-        (i) => showArtist(
-          (effectiveTrack.navigableArtists ?? effectiveTrack.artists)![i],
-          context,
-        ),
-      ),
-      ..._platformOptions(context, effectiveTrack.platformId, effectiveTrack),
-      ...options,
-    ]);
+    showWithTrack(
+      context,
+      effectiveTrack,
+      _joinOptionGroups([
+        // 1. Context & library actions (most frequent)
+        [
+          ...leadingOptions,
+          if (capabilities?.supportsLibrarySync == true)
+            (cache.checkTrackFavorite(effectiveTrack))
+                ? removeFavoriteTrack(
+                    effectiveTrack,
+                    context,
+                    onUpdate: onRemove,
+                  )
+                : addTrackFavorite(effectiveTrack, context),
+          if (capabilities?.supportsPlaylistEdit == true)
+            addToPlaylist(effectiveTrack, context),
+        ],
+        // 2. Queue & radio playback
+        [
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
+            addToQueueNext(effectiveTrack, context),
+            addToQueue(effectiveTrack, context),
+          ],
+          if (capabilities?.supportsSmartRadio == true)
+            playMix(effectiveTrack, context),
+        ],
+        // 3. Navigation
+        [
+          if (capabilities?.supportsTrackPage == true)
+            showTrack(effectiveTrack, context),
+          if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
+            showAlbum(effectiveTrack.album!, context),
+          ...List.generate(
+            navigableArtists?.length ?? 0,
+            (i) => showArtist(navigableArtists![i], context),
+          ),
+        ],
+        // 4. Offline & downloads
+        [
+          if (!isPodcastEpisode && capabilities?.supportsDownload == true) ...[
+            offlineTrack(effectiveTrack, context),
+            downloadTrack(effectiveTrack, context),
+          ],
+        ],
+        // 5. Platform extras & share
+        [
+          ..._platformOptions(
+            context,
+            effectiveTrack.platformId,
+            effectiveTrack,
+          ),
+          shareTile(
+            'track',
+            effectiveTrack.id ?? '',
+            platformId: effectiveTrack.platformId,
+          ),
+        ],
+        // 6. Additional caller utilities (e.g. Output Devices, Sleep timer)
+        options,
+      ]),
+    );
   }
 
   //Default track popup menu (shows as popup instead of bottom sheet)
@@ -396,86 +580,116 @@ class MenuSheet {
     final isQueued = canDownload
         ? await downloadManager.isQueued(effectiveTrack.id ?? '')
         : false;
+    final navigableArtists =
+        effectiveTrack.navigableArtists ?? effectiveTrack.artists;
 
-    await showPopup(context, [
-      ...leadingOptions,
-      if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
-          !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
-        addToQueueNext(effectiveTrack, context),
-        addToQueue(effectiveTrack, context),
-      ],
-      if (capabilities?.supportsLibrarySync == true)
-        (cache.checkTrackFavorite(effectiveTrack))
-            ? removeFavoriteTrack(effectiveTrack, context, onUpdate: onRemove)
-            : addTrackFavorite(effectiveTrack, context),
-      if (capabilities?.supportsPlaylistEdit == true)
-        addToPlaylist(effectiveTrack, context),
-      if (canDownload)
-        ListTile(
-          title: Text(isOffline ? 'Remove offline'.i18n : 'Offline'.i18n),
-          leading: const Icon(Icons.offline_pin),
-          onTap: () async {
-            if (!isOffline && effectiveTrack.unavailable == true) {
-              Fluttertoast.showToast(msg: effectiveTrack.unavailableMessage);
-              return;
-            }
-            if (isOffline) {
-              await downloadManager.removeOfflineTracks([effectiveTrack]);
-              Fluttertoast.showToast(
-                msg: 'Track removed from offline!'.i18n,
-                gravity: ToastGravity.BOTTOM,
-                toastLength: Toast.LENGTH_SHORT,
-              );
-            } else {
-              await downloadManager.addOfflineTrack(
-                effectiveTrack,
-                private: true,
-              );
-            }
-            if (context.mounted) _close(context);
-          },
-        ),
-      if (canDownload && !isQueued)
-        ListTile(
-          title: Text('Download'.i18n),
-          leading: const Icon(Icons.file_download),
-          onTap: () async {
-            if (effectiveTrack.unavailable == true) {
-              Fluttertoast.showToast(msg: effectiveTrack.unavailableMessage);
-              return;
-            }
-            if (await downloadManager.addOfflineTrack(
-              effectiveTrack,
-              private: false,
-              isSingleton: true,
-            )) {
-              showDownloadStartedToast();
-            }
-            if (context.mounted) _close(context);
-          },
-        ),
-      shareTile(
-        'track',
-        effectiveTrack.id ?? '',
-        platformId: effectiveTrack.platformId,
-      ),
-      if (capabilities?.supportsSmartRadio == true)
-        playMix(effectiveTrack, context),
-      if (capabilities?.supportsTrackPage == true)
-        showTrack(effectiveTrack, context),
-      if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
-        showAlbum(effectiveTrack.album!, context),
-      ...List.generate(
-        (effectiveTrack.navigableArtists ?? effectiveTrack.artists)?.length ??
-            0,
-        (i) => showArtist(
-          (effectiveTrack.navigableArtists ?? effectiveTrack.artists)![i],
-          context,
-        ),
-      ),
-      ..._platformOptions(context, effectiveTrack.platformId, effectiveTrack),
-      ...options,
-    ], position);
+    await showPopup(
+      context,
+      _joinOptionGroups([
+        // 1. Context & library actions (most frequent)
+        [
+          ...leadingOptions,
+          if (capabilities?.supportsLibrarySync == true)
+            (cache.checkTrackFavorite(effectiveTrack))
+                ? removeFavoriteTrack(
+                    effectiveTrack,
+                    context,
+                    onUpdate: onRemove,
+                  )
+                : addTrackFavorite(effectiveTrack, context),
+          if (capabilities?.supportsPlaylistEdit == true)
+            addToPlaylist(effectiveTrack, context),
+        ],
+        // 2. Queue & radio playback
+        [
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
+            addToQueueNext(effectiveTrack, context),
+            addToQueue(effectiveTrack, context),
+          ],
+          if (capabilities?.supportsSmartRadio == true)
+            playMix(effectiveTrack, context),
+        ],
+        // 3. Navigation
+        [
+          if (capabilities?.supportsTrackPage == true)
+            showTrack(effectiveTrack, context),
+          if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
+            showAlbum(effectiveTrack.album!, context),
+          ...List.generate(
+            navigableArtists?.length ?? 0,
+            (i) => showArtist(navigableArtists![i], context),
+          ),
+        ],
+        // 4. Offline & downloads
+        [
+          if (canDownload)
+            ListTile(
+              title: Text(isOffline ? 'Remove offline'.i18n : 'Offline'.i18n),
+              leading: const Icon(Icons.offline_pin),
+              onTap: () async {
+                if (!isOffline && effectiveTrack.unavailable == true) {
+                  Fluttertoast.showToast(
+                    msg: effectiveTrack.unavailableMessage,
+                  );
+                  return;
+                }
+                if (isOffline) {
+                  await downloadManager.removeOfflineTracks([effectiveTrack]);
+                  Fluttertoast.showToast(
+                    msg: 'Track removed from offline!'.i18n,
+                    gravity: ToastGravity.BOTTOM,
+                    toastLength: Toast.LENGTH_SHORT,
+                  );
+                } else {
+                  await downloadManager.addOfflineTrack(
+                    effectiveTrack,
+                    private: true,
+                  );
+                }
+                if (context.mounted) _close(context);
+              },
+            ),
+          if (canDownload && !isQueued)
+            ListTile(
+              title: Text('Download'.i18n),
+              leading: const Icon(Icons.file_download),
+              onTap: () async {
+                if (effectiveTrack.unavailable == true) {
+                  Fluttertoast.showToast(
+                    msg: effectiveTrack.unavailableMessage,
+                  );
+                  return;
+                }
+                if (await downloadManager.addOfflineTrack(
+                  effectiveTrack,
+                  private: false,
+                  isSingleton: true,
+                )) {
+                  showDownloadStartedToast();
+                }
+                if (context.mounted) _close(context);
+              },
+            ),
+        ],
+        // 5. Platform extras & share
+        [
+          ..._platformOptions(
+            context,
+            effectiveTrack.platformId,
+            effectiveTrack,
+          ),
+          shareTile(
+            'track',
+            effectiveTrack.id ?? '',
+            platformId: effectiveTrack.platformId,
+          ),
+        ],
+        // 6. Additional caller utilities
+        options,
+      ]),
+      position,
+    );
   }
 
   //===================

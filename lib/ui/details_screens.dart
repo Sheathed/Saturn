@@ -2583,7 +2583,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                   m.defaultTrackMenu(
                     t,
                     context: context,
-                    options: buildCustomMenuOptions(context, m),
+                    leadingOptions: buildCustomMenuOptions(context, m),
                   );
                 },
               );

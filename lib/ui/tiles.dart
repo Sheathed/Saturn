@@ -711,10 +711,10 @@ class _TrackTileState extends State<TrackTile> {
                           widget.track,
                           context: context,
                           position: position,
-                          leadingOptions: widget.popupLeadingOptions,
-                          options:
-                              widget.popupOptionsBuilder?.call(context, menu) ??
-                              const [],
+                          leadingOptions: [
+                            ...widget.popupLeadingOptions,
+                            ...?widget.popupOptionsBuilder?.call(context, menu),
+                          ],
                           onRemove: widget.onRemoveFavorite,
                         );
                       },

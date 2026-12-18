@@ -852,5 +852,82 @@ const language_en_US = {
         'Only .mp3 files are supported by Deezer My MP3s.',
     'Upload failed': 'Upload failed',
     'Top tracks': 'Top tracks',
+    'All Platforms': 'All Platforms',
+    'Enhanced Login (YouTube Data API)': 'Enhanced Login (YouTube Data API)',
+    'Connect your own Google Cloud OAuth app for exact Liked Songs timestamps.':
+        'Connect your own Google Cloud OAuth app for exact Liked Songs timestamps.',
+    'Not connected': 'Not connected',
+    'Copy Cookie Header': 'Copy Cookie Header',
+    'Copy YouTube Music session cookies as a Cookie header string.':
+        'Copy YouTube Music session cookies as a Cookie header string.',
+    'YouTube Music cookie copied': 'YouTube Music cookie copied',
+    'No YouTube Music cookie saved (guest mode)':
+        'No YouTube Music cookie saved (guest mode)',
+    'Clipboard does not contain a valid Google OAuth JSON file.':
+        'Clipboard does not contain a valid Google OAuth JSON file.',
+    'OAuth Client ID and Secret filled from JSON.':
+        'OAuth Client ID and Secret filled from JSON.',
+    'Please enter both your Google OAuth Client ID and Client Secret.':
+        'Please enter both your Google OAuth Client ID and Client Secret.',
+    'Device code expired. Please try again.':
+        'Device code expired. Please try again.',
+    'YouTube Enhanced Login connected! Syncing timestamps...':
+        'YouTube Enhanced Login connected! Syncing timestamps...',
+    'Authorization failed.': 'Authorization failed.',
+    'Code copied! Paste it at google.com/device.':
+        'Code copied! Paste it at google.com/device.',
+    'Synced liked timestamps from YouTube':
+        'Synced liked timestamps from YouTube',
+    'Sync failed': 'Sync failed',
+    'YouTube Enhanced Login disconnected.':
+        'YouTube Enhanced Login disconnected.',
+    'YouTube Data API v3 is connected.': 'YouTube Data API v3 is connected.',
+    'liked timestamps cached': 'liked timestamps cached',
+    'last synced': 'last synced',
+    'Credentials stay local on this device and are never synced over Saturn Connect.':
+        'Credentials stay local on this device and are never synced over Saturn Connect.',
+    'Connect your own Google Cloud OAuth app (YouTube Data API v3, read-only) so Saturn can fetch exact "Date added" timestamps for your Liked Songs and playlists. Credentials stay local on this device and are never synced over Saturn Connect.':
+        'Connect your own Google Cloud OAuth app (YouTube Data API v3, read-only) so Saturn can fetch exact "Date added" timestamps for your Liked Songs and playlists. Credentials stay local on this device and are never synced over Saturn Connect.',
+    'Enhanced Login Connected': 'Enhanced Login Connected',
+    'Enhanced Login Not Connected': 'Enhanced Login Not Connected',
+    'Sync timestamps': 'Sync timestamps',
+    'Fetch the latest Liked Songs timestamps from YouTube Data API v3':
+        'Fetch the latest Liked Songs timestamps from YouTube Data API v3',
+    'Disconnect': 'Disconnect',
+    'Remove saved OAuth tokens and cached timestamps':
+        'Remove saved OAuth tokens and cached timestamps',
+    'Setup Guide (Google Cloud Console)': 'Setup Guide (Google Cloud Console)',
+    'Free personal OAuth app (~2 minutes, 10,000 req/day quota)':
+        'Free personal OAuth app (~2 minutes, 10,000 req/day quota)',
+    'Create a Google Cloud project': 'Create a Google Cloud project',
+    'Open Google Cloud Console, click the project dropdown at the top, and create a new project (e.g. "Saturn YouTube").':
+        'Open Google Cloud Console, click the project dropdown at the top, and create a new project (e.g. "Saturn YouTube").',
+    'Enable YouTube Data API v3': 'Enable YouTube Data API v3',
+    'Go to APIs & Services → Library, search for "YouTube Data API v3", and click Enable.':
+        'Go to APIs & Services → Library, search for "YouTube Data API v3", and click Enable.',
+    'Configure OAuth consent & add yourself as a Test User':
+        'Configure OAuth consent & add yourself as a Test User',
+    'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.':
+        'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.',
+    'Create a "TVs and Limited Input devices" OAuth Client ID':
+        'Create a "TVs and Limited Input devices" OAuth Client ID',
+    'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.':
+        'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.',
+    'Paste credentials below & connect': 'Paste credentials below & connect',
+    'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.':
+        'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.',
+    'Open Google Cloud Console': 'Open Google Cloud Console',
+    'console.cloud.google.com': 'console.cloud.google.com',
+    'OAuth App Credentials': 'OAuth App Credentials',
+    'Paste OAuth JSON': 'Paste OAuth JSON',
+    'OAuth Client ID': 'OAuth Client ID',
+    'OAuth Client Secret': 'OAuth Client Secret',
+    'Waiting for authorization...': 'Waiting for authorization...',
+    'Copy Code & Open google.com/device':
+        'Copy Code & Open google.com/device',
+    'Reconnect Google Account': 'Reconnect Google Account',
+    'Connect Google Account': 'Connect Google Account',
+    'Authorize in your browser using a device code':
+        'Authorize in your browser using a device code',
   },
 };

@@ -201,12 +201,12 @@ class _YouTubeEnhancedLoginScreenState
       );
       if (!mounted) return;
       await Fluttertoast.showToast(
-        msg: 'Synced ${map.length} liked timestamps from YouTube.'.i18n,
+        msg: '${'Synced liked timestamps from YouTube'.i18n}: ${map.length}',
       );
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Sync failed: $e';
+        _errorMessage = '${'Sync failed'.i18n}: $e';
       });
     } finally {
       if (mounted) {
@@ -232,8 +232,42 @@ class _YouTubeEnhancedLoginScreenState
     }
   }
 
-  Widget _buildStatusCard(ThemeData theme) {
+  Widget _buildGuideStep(
+    ThemeData theme,
+    String num,
+    String title,
+    String detail,
+  ) {
+    return ListTile(
+      dense: true,
+      leading: CircleAvatar(
+        radius: 12,
+        backgroundColor: theme.primaryColor.withValues(alpha: 0.18),
+        child: Text(
+          num,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: theme.primaryColor,
+          ),
+        ),
+      ),
+      title: Text(
+        title,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text(detail),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final connected = _oauth.isConnected;
+    final busy = _startingAuth || _deviceAuth != null;
     final cachedCount = _oauth.cachedLikedTimestamps.length;
     final lastSyncedMs = _oauth.lastSyncedAtMs;
     final lastSyncedText = lastSyncedMs != null
@@ -242,343 +276,252 @@ class _YouTubeEnhancedLoginScreenState
           ).toLocal().toString().substring(0, 16)
         : null;
 
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  connected
-                      ? Icons.verified_user_rounded
-                      : Icons.auto_awesome_outlined,
-                  color: connected
-                      ? Colors.green
-                      : theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    connected
-                        ? 'Enhanced Login Connected'.i18n
-                        : 'Enhanced Login Not Connected'.i18n,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              connected
-                  ? 'YouTube Data API v3 is connected ($cachedCount liked timestamps cached${lastSyncedText != null ? ', last synced $lastSyncedText' : ''}). Credentials stay local on this device and are never synced over Saturn Connect.'
-                  : 'Connect your own Google Cloud OAuth app (YouTube Data API v3, read-only) so Saturn can fetch exact "Date added" timestamps for your Liked Songs and playlists. Credentials stay strictly local on this device.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
-              ),
-            ),
-            if (connected) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: _syncing
-                        ? null
-                        : () => _syncTimestamps(forceFullSync: true),
-                    icon: _syncing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.sync_rounded),
-                    label: Text(
-                      _syncing ? 'Syncing...'.i18n : 'Sync timestamps'.i18n,
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _syncing ? null : _disconnect,
-                    icon: const Icon(Icons.link_off_rounded),
-                    label: Text('Disconnect'.i18n),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSetupGuide(ThemeData theme) {
-    Widget step(String num, String title, String detail) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            CircleAvatar(
-              radius: 12,
-              backgroundColor: theme.colorScheme.primary.withValues(
-                alpha: 0.16,
-              ),
-              child: Text(
-                num,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    detail,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ExpansionTile(
-        initiallyExpanded: !_oauth.isConnected,
-        leading: const Icon(Icons.menu_book_rounded),
-        title: Text('Setup Guide (Google Cloud Console)'.i18n),
-        subtitle: Text(
-          'Free personal OAuth app (~2 minutes, 10,000 req/day quota)'.i18n,
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        children: [
-          step(
-            '1',
-            'Create a Google Cloud project',
-            'Open Google Cloud Console, click the project dropdown at the top, and create a new project (e.g. "Saturn YouTube").',
-          ),
-          step(
-            '2',
-            'Enable YouTube Data API v3',
-            'Go to APIs & Services → Library, search for "YouTube Data API v3", and click Enable.',
-          ),
-          step(
-            '3',
-            'Configure OAuth consent & add yourself as a Test User',
-            'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.',
-          ),
-          step(
-            '4',
-            'Create a "TVs and Limited Input devices" OAuth Client ID',
-            'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.',
-          ),
-          step(
-            '5',
-            'Paste credentials below & connect',
-            'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.',
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: () => _openUrl('https://console.cloud.google.com/apis/library/youtube.googleapis.com'),
-              icon: const Icon(Icons.open_in_new_rounded, size: 18),
-              label: Text('Open Google Cloud Console'.i18n),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDeviceAuthCard(ThemeData theme, YouTubeDeviceCodeResponse auth) {
-    return Card(
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Authorize in your browser'.i18n,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Enter this code at ${auth.verificationUrl} and sign in with your Google account:',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surface,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.4),
-                ),
-              ),
-              child: SelectableText(
-                auth.userCode,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  fontFamily: 'monospace',
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 3,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: _copyCodeAndOpenDevicePage,
-              icon: const Icon(Icons.open_in_new_rounded),
-              label: Text('Copy Code & Open google.com/device'.i18n),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Waiting for authorization...'.i18n,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => setState(_cancelPolling),
-                  child: Text('Cancel'.i18n),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final busy = _startingAuth || _deviceAuth != null;
+    final statusSubtitle = connected
+        ? '${'YouTube Data API v3 is connected.'.i18n} '
+            '($cachedCount ${'liked timestamps cached'.i18n}'
+            '${lastSyncedText != null ? ', ${'last synced'.i18n} $lastSyncedText' : ''}) '
+            '${'Credentials stay local on this device and are never synced over Saturn Connect.'.i18n}'
+        : 'Connect your own Google Cloud OAuth app (YouTube Data API v3, read-only) so Saturn can fetch exact "Date added" timestamps for your Liked Songs and playlists. Credentials stay local on this device and are never synced over Saturn Connect.'
+            .i18n;
 
     return Scaffold(
       appBar: FreezerAppBar('Enhanced Login (YouTube Data API)'.i18n),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.only(bottom: 32),
         children: [
-          _buildStatusCard(theme),
-          const SizedBox(height: 12),
-          _buildSetupGuide(theme),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'OAuth App Credentials'.i18n,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+          ListTile(
+            leading: Icon(
+              connected
+                  ? Icons.verified_user_rounded
+                  : Icons.auto_awesome_outlined,
+              color: connected ? Colors.green : theme.primaryColor,
+            ),
+            title: Text(
+              connected
+                  ? 'Enhanced Login Connected'.i18n
+                  : 'Enhanced Login Not Connected'.i18n,
+            ),
+            subtitle: Text(statusSubtitle),
+          ),
+          if (connected) ...[
+            ListTile(
+              leading: const Icon(Icons.sync_rounded),
+              title: Text(
+                _syncing ? 'Syncing...'.i18n : 'Sync timestamps'.i18n,
               ),
-              TextButton.icon(
-                onPressed: busy ? null : _pasteClientJson,
-                icon: const Icon(Icons.content_paste_rounded, size: 18),
-                label: Text('Paste OAuth JSON'.i18n),
+              subtitle: Text(
+                'Fetch the latest Liked Songs timestamps from YouTube Data API v3'
+                    .i18n,
+              ),
+              trailing: _syncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.chevron_right),
+              onTap: _syncing
+                  ? null
+                  : () => _syncTimestamps(forceFullSync: true),
+            ),
+            ListTile(
+              leading: Icon(Icons.link_off_rounded, color: cs.error),
+              title: Text(
+                'Disconnect'.i18n,
+                style: TextStyle(color: cs.error),
+              ),
+              subtitle: Text(
+                'Remove saved OAuth tokens and cached timestamps'.i18n,
+              ),
+              onTap: _syncing ? null : _disconnect,
+            ),
+          ],
+          const FreezerDivider(),
+          ExpansionTile(
+            initiallyExpanded: !connected,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            textColor: theme.primaryColor,
+            iconColor: theme.primaryColor,
+            leading: const Icon(Icons.menu_book_rounded),
+            title: Text('Setup Guide (Google Cloud Console)'.i18n),
+            subtitle: Text(
+              'Free personal OAuth app (~2 minutes, 10,000 req/day quota)'.i18n,
+            ),
+            children: [
+              _buildGuideStep(
+                theme,
+                '1',
+                'Create a Google Cloud project'.i18n,
+                'Open Google Cloud Console, click the project dropdown at the top, and create a new project (e.g. "Saturn YouTube").'
+                    .i18n,
+              ),
+              _buildGuideStep(
+                theme,
+                '2',
+                'Enable YouTube Data API v3'.i18n,
+                'Go to APIs & Services → Library, search for "YouTube Data API v3", and click Enable.'
+                    .i18n,
+              ),
+              _buildGuideStep(
+                theme,
+                '3',
+                'Configure OAuth consent & add yourself as a Test User'.i18n,
+                'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.'
+                    .i18n,
+              ),
+              _buildGuideStep(
+                theme,
+                '4',
+                'Create a "TVs and Limited Input devices" OAuth Client ID'.i18n,
+                'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.'
+                    .i18n,
+              ),
+              _buildGuideStep(
+                theme,
+                '5',
+                'Paste credentials below & connect'.i18n,
+                'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.'
+                    .i18n,
+              ),
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: Text('Open Google Cloud Console'.i18n),
+                subtitle: Text('console.cloud.google.com'.i18n),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _openUrl(
+                  'https://console.cloud.google.com/apis/library/youtube.googleapis.com',
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _clientIdController,
-            enabled: !busy,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              labelText: 'OAuth Client ID'.i18n,
-              hintText: '123456789-xxxx.apps.googleusercontent.com',
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _clientSecretController,
-            enabled: !busy,
-            obscureText: _obscureSecret,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              labelText: 'OAuth Client Secret'.i18n,
-              hintText: 'GOCSPX-...',
-              border: const OutlineInputBorder(),
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureSecret
-                      ? Icons.visibility_rounded
-                      : Icons.visibility_off_rounded,
+          const FreezerDivider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'OAuth App Credentials'.i18n,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: theme.primaryColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
-                onPressed: () =>
-                    setState(() => _obscureSecret = !_obscureSecret),
+                TextButton.icon(
+                  onPressed: busy ? null : _pasteClientJson,
+                  icon: const Icon(Icons.content_paste_rounded, size: 18),
+                  label: Text('Paste OAuth JSON'.i18n),
+                ),
+              ],
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.badge_outlined),
+            title: TextField(
+              controller: _clientIdController,
+              enabled: !busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              cursorColor: theme.primaryColor,
+              decoration: InputDecoration(
+                labelText: 'OAuth Client ID'.i18n,
+                hintText: '123456789-xxxx.apps.googleusercontent.com',
               ),
             ),
           ),
-          if (_errorMessage != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _errorMessage!,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.error,
+          ListTile(
+            leading: const Icon(Icons.key_outlined),
+            title: TextField(
+              controller: _clientSecretController,
+              enabled: !busy,
+              obscureText: _obscureSecret,
+              autocorrect: false,
+              enableSuggestions: false,
+              cursorColor: theme.primaryColor,
+              decoration: InputDecoration(
+                labelText: 'OAuth Client Secret'.i18n,
+                hintText: 'GOCSPX-...',
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscureSecret
+                        ? Icons.visibility_rounded
+                        : Icons.visibility_off_rounded,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscureSecret = !_obscureSecret),
+                ),
               ),
             ),
-          ],
-          const SizedBox(height: 16),
-          if (_deviceAuth != null)
-            _buildDeviceAuthCard(theme, _deviceAuth!)
-          else
-            FilledButton.icon(
-              onPressed: _startingAuth ? null : _startDeviceAuth,
-              icon: _startingAuth
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.login_rounded),
-              label: Text(
-                _oauth.isConnected
+          ),
+          if (_errorMessage != null)
+            ListTile(
+              leading: Icon(Icons.error_outline, color: cs.error),
+              title: Text(
+                _errorMessage!,
+                style: TextStyle(color: cs.error),
+              ),
+            ),
+          const FreezerDivider(),
+          if (_deviceAuth != null) ...[
+            ListTile(
+              leading: const Icon(Icons.password_rounded),
+              title: SelectableText(
+                _deviceAuth!.userCode,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontFamily: 'monospace',
+                  letterSpacing: 4,
+                  fontWeight: FontWeight.bold,
+                  color: cs.primary,
+                ),
+              ),
+              subtitle: Text('Waiting for authorization...'.i18n),
+              trailing: IconButton(
+                tooltip: 'Copy code'.i18n,
+                icon: const Icon(Icons.copy),
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: _deviceAuth!.userCode),
+                  );
+                  await Fluttertoast.showToast(
+                    msg: 'Code copied! Paste it at google.com/device.'.i18n,
+                  );
+                },
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.open_in_new_rounded),
+              title: Text('Copy Code & Open google.com/device'.i18n),
+              subtitle: Text(_deviceAuth!.verificationUrl),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _copyCodeAndOpenDevicePage,
+            ),
+            ListTile(
+              leading: const Icon(Icons.close_rounded),
+              title: Text('Cancel'.i18n),
+              onTap: () => setState(_cancelPolling),
+            ),
+          ] else
+            ListTile(
+              leading: Icon(Icons.login_rounded, color: theme.primaryColor),
+              title: Text(
+                connected
                     ? 'Reconnect Google Account'.i18n
                     : 'Connect Google Account'.i18n,
               ),
+              subtitle: Text(
+                'Authorize in your browser using a device code'.i18n,
+              ),
+              trailing: _startingAuth
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.chevron_right),
+              onTap: _startingAuth ? null : _startDeviceAuth,
             ),
-          const SizedBox(height: 24),
         ],
       ),
     );

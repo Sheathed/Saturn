@@ -2232,7 +2232,7 @@ impl LinearStereoResampler {
 
     fn process(&mut self, input: &[f32], channels: usize, in_sr: u32, out_sr: u32) -> Vec<f32> {
         let in_frames = input.len() / channels;
-        if in_frames == 0 {
+        if in_frames == 0 || in_sr == 0 || out_sr == 0 {
             return Vec::new();
         }
         if in_sr == out_sr {

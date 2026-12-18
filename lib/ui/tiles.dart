@@ -798,6 +798,7 @@ class ArtistTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final double? width;
+  final bool showPlatformBadge;
 
   const ArtistTile(
     this.artist, {
@@ -805,6 +806,7 @@ class ArtistTile extends StatelessWidget {
     this.onTap,
     this.onHold,
     this.width,
+    this.showPlatformBadge = false,
   });
 
   @override
@@ -813,6 +815,10 @@ class ArtistTile extends StatelessWidget {
     final containerSize = (cardWidth - 16.0).clamp(60.0, 400.0);
     final circleSize = (containerSize - 16.0).clamp(40.0, 380.0);
     final cardHeight = containerSize + 64.0;
+    final showBadge =
+        showPlatformBadge &&
+        artist.platformId.isNotEmpty &&
+        artist.platformId != 'local';
     return SizedBox(
       width: cardWidth,
       height: cardHeight,
@@ -840,6 +846,12 @@ class ArtistTile extends StatelessWidget {
                     ),
                     if (artist.pinned)
                       Positioned(top: 4, right: 4, child: _pinnedBadge()),
+                    if (showBadge)
+                      Positioned(
+                        top: 4,
+                        left: 4,
+                        child: PlatformBadge(artist.platformId, iconOnly: true),
+                      ),
                   ],
                 ),
               ),

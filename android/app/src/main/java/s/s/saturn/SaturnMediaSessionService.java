@@ -1494,6 +1494,11 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                     .setPlaybackState(buffering ? STATE_BUFFERING : STATE_READY)
                     .setPlaylist(playlist)
                     .setCurrentMediaItemIndex(activeIdx)
+                    // Report REPEAT_MODE_ALL on the proxy player so Media3's
+                    // SimpleBasePlayer never reports hasPreviousMediaItem() == false
+                    // on track 0 (which would drop notification/watch Previous taps
+                    // before handleSeek() runs). Dart owns actual repeat behavior.
+                    .setRepeatMode(Player.REPEAT_MODE_ALL)
                     .setMaxSeekToPreviousPositionMs(SKIP_TO_PREVIOUS_THRESHOLD_MS)
                     .setContentPositionMs(posSupplier)
                     .build();

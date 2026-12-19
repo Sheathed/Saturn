@@ -104,7 +104,14 @@ Future<void> _runSaturnMain() async {
     return true;
   };
 
-  await _configureMobileOrientation();
+  // Only configure orientation before runApp when a FlutterView/Activity is
+  // actually attached. During headless Android Media Resumption or Android Auto
+  // boots, PlatformChannel has no PlatformMessageHandler and silently drops
+  // SystemChrome calls without ever invoking MethodChannel.Result, which would
+  // permanently deadlock main() before setupServiceLocator() or runApp() runs.
+  if (PlatformDispatcher.instance.views.isNotEmpty) {
+    await _configureMobileOrientation();
+  }
 
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return Directionality(
@@ -185,7 +192,14 @@ Future<void> _runSaturnMain() async {
     if (!kIsWeb && PlatformDispatcher.instance.views.isNotEmpty) {
       unawaited(() async {
         if (!_mobileOrientationConfigured) {
-          await _configureMobileOrientation();
+          // Only configure orientation before runApp when a FlutterView/Activity is
+  // actually attached. During headless Android Media Resumption or Android Auto
+  // boots, PlatformChannel has no PlatformMessageHandler and silently drops
+  // SystemChrome calls without ever invoking MethodChannel.Result, which would
+  // permanently deadlock main() before setupServiceLocator() or runApp() runs.
+  if (PlatformDispatcher.instance.views.isNotEmpty) {
+    await _configureMobileOrientation();
+  }
         }
         await _requestNotificationPermission();
         // The app is already open at this point. Give startup work (including
@@ -213,18 +227,21 @@ Future<void> _runSaturnMain() async {
 
 Future<void> _configureMobileOrientation() async {
   if (!Platform.isAndroid && !Platform.isIOS) return;
+  if (PlatformDispatcher.instance.views.isEmpty) return;
 
   bool? isPhone;
   if (Platform.isAndroid) {
     try {
       isPhone = await const MethodChannel(
         's.s.saturn/form_factor',
-      ).invokeMethod<bool>('isPhone');
+      ).invokeMethod<bool>('isPhone').timeout(const Duration(seconds: 2));
     } on MissingPluginException {
       // AudioServiceActivity / background media resumption can start the Dart
       // entrypoint before MainActivity.configureFlutterEngine registers this
       // channel. Do not abort main(); fall back or retry once an Activity is
       // attached.
+    } on TimeoutException {
+      Logger.root.info('Form factor channel timed out');
     } on PlatformException catch (error) {
       Logger.root.info('Form factor channel unavailable: ${error.code}');
     }
@@ -244,10 +261,14 @@ Future<void> _configureMobileOrientation() async {
       isPhone
           ? const [DeviceOrientation.portraitUp]
           : DeviceOrientation.values,
-    );
+    ).timeout(const Duration(seconds: 2));
     _mobileOrientationConfigured = true;
   } on MissingPluginException {
     // Background media-resumption engine without an Activity.
+  } on TimeoutException {
+    // PlatformChannel drops SystemChrome calls without replying when no
+    // Activity PlatformMessageHandler is attached yet.
+    Logger.root.info('Orientation configuration timed out (no attached Activity)');
   } on PlatformException catch (error) {
     Logger.root.info('Could not set preferred orientations: ${error.code}');
   }
@@ -346,9 +367,11 @@ Future<void> prepareRun() async {
           settings.proxyAddress,
           username: settings.proxyUsername,
           password: settings.proxyPassword,
-        );
+        ).timeout(const Duration(seconds: 3));
       } on MissingPluginException {
         // A background media-resumption engine has no Activity or WebView.
+      } on TimeoutException {
+        Logger.root.warning('WebView proxy configuration timed out');
       } on PlatformException catch (error) {
         Logger.root.warning(
           'WebView proxy configuration failed: ${error.code}',

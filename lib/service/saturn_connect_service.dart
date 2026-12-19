@@ -1811,8 +1811,17 @@ class SaturnConnectService extends ChangeNotifier {
 
   List<Track> _tracksFromWire(
     Map<String, dynamic> qMap,
-    Map<String, dynamic>? fallbackTrack,
-  ) {
+    Map<String, dynamic>? fallbackTrack, {
+    List<MediaItem> existingLocalQueue = const [],
+  }) {
+    final localCaptions = <String, String>{};
+    for (final item in existingLocalQueue) {
+      final cap = item.extras?['caption']?.toString().trim();
+      if (cap != null && cap.isNotEmpty) {
+        final pid = item.extras?['platformId']?.toString() ?? 'deezer';
+        localCaptions['$pid:${item.id}'] = cap;
+      }
+    }
     final rawItems = (qMap['items'] as List? ?? const [])
         .whereType<Map>()
         .toList();
@@ -1821,11 +1830,11 @@ class SaturnConnectService extends ChangeNotifier {
       final id = raw['id']?.toString();
       if (id == null || id.isEmpty) continue;
       final art = raw['artUrl']?.toString();
+      final platformId = raw['platformId']?.toString() ?? 'deezer';
       final artCaptionRaw = raw['artCaption']?.toString().trim();
       final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
           ? artCaptionRaw
-          : null;
-      final platformId = raw['platformId']?.toString() ?? 'deezer';
+          : localCaptions['$platformId:$id'];
       final localArt = art == null || art.isEmpty
           ? null
           : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
@@ -1864,10 +1873,11 @@ class SaturnConnectService extends ChangeNotifier {
       final id = fallbackTrack['id']?.toString();
       if (id != null && id.isNotEmpty) {
         final art = fallbackTrack['artUrl']?.toString();
+        final platformId = fallbackTrack['platformId']?.toString() ?? 'deezer';
         final artCaptionRaw = fallbackTrack['artCaption']?.toString().trim();
         final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
             ? artCaptionRaw
-            : null;
+            : localCaptions['$platformId:$id'];
         final localArt = art == null || art.isEmpty
             ? null
             : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
@@ -2048,7 +2058,11 @@ class SaturnConnectService extends ChangeNotifier {
     if (handler == null || _applyingRemoteTransfer) return;
     if (handler.player.playing) return;
 
-    final tracks = _tracksFromWire(qMap, pb.currentTrack);
+    final tracks = _tracksFromWire(
+      qMap,
+      pb.currentTrack,
+      existingLocalQueue: handler.queue.value,
+    );
     if (tracks.isEmpty) return;
 
     final rawIdx = (qMap['currentIndex'] as num?)?.toInt() ?? pb.currentIndex;
@@ -2093,7 +2107,11 @@ class SaturnConnectService extends ChangeNotifier {
           : const <String, dynamic>{};
       final startPlaying = msg['startPlaying'] != false;
 
-      final tracks = _tracksFromWire(qMap, pb.currentTrack);
+      final tracks = _tracksFromWire(
+      qMap,
+      pb.currentTrack,
+      existingLocalQueue: handler.queue.value,
+    );
       if (tracks.isEmpty) {
         if (startPlaying && handler.queue.value.isNotEmpty) {
           await handler.play();

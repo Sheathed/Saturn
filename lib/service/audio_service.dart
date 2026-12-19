@@ -1686,6 +1686,15 @@ class AudioPlayerHandler {
             ...?radioItem.extras,
             'isRadio': true,
           };
+          final existingCaption = existing.extras?['caption']?.toString();
+          final radioCaption = radioItem.extras?['caption']?.toString();
+          if (existing.title == radioItem.title &&
+              existing.artUri == radioItem.artUri &&
+              (radioCaption == null || radioCaption.isEmpty) &&
+              existingCaption != null &&
+              existingCaption.isNotEmpty) {
+            mergedExtras['caption'] = existingCaption;
+          }
           if (existing.artUri != radioItem.artUri) {
             mergedExtras.remove('saturnOriginalArtUri');
           }
@@ -1739,6 +1748,13 @@ class AudioPlayerHandler {
             if (remoteBitrate != null) {
               mergedExtras['qualityBitrate'] = remoteBitrate;
             }
+            final existingCaption = qItem.extras?['caption']?.toString();
+            final remoteCaptionStr = remoteCaption?.toString();
+            if ((remoteCaptionStr == null || remoteCaptionStr.isEmpty) &&
+                existingCaption != null &&
+                existingCaption.isNotEmpty) {
+              mergedExtras['caption'] = existingCaption;
+            }
             qItem = qItem.copyWith(
               duration: durationUpdated ? remoteDuration : qItem.duration,
               extras: mergedExtras,
@@ -1779,7 +1795,8 @@ class AudioPlayerHandler {
           prev?.extras?['qualityFormat'] !=
               targetItem.extras?['qualityFormat'] ||
           prev?.extras?['qualityBitrate'] !=
-              targetItem.extras?['qualityBitrate'];
+              targetItem.extras?['qualityBitrate'] ||
+          prev?.extras?['caption'] != targetItem.extras?['caption'];
       if (itemChanged) {
         _publishMediaItem(targetItem);
       }

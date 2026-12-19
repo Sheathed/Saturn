@@ -1821,6 +1821,10 @@ class SaturnConnectService extends ChangeNotifier {
       final id = raw['id']?.toString();
       if (id == null || id.isEmpty) continue;
       final art = raw['artUrl']?.toString();
+      final artCaptionRaw = raw['artCaption']?.toString().trim();
+      final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
+          ? artCaptionRaw
+          : null;
       final platformId = raw['platformId']?.toString() ?? 'deezer';
       final localArt = art == null || art.isEmpty
           ? null
@@ -1835,8 +1839,12 @@ class SaturnConnectService extends ChangeNotifier {
               ? Album(title: raw['album'].toString())
               : null,
           albumArt: localArt != null
-              ? ImageDetails(fullUrl: localArt, thumbUrl: localArt)
-              : null,
+              ? ImageDetails(
+                  fullUrl: localArt,
+                  thumbUrl: localArt,
+                  caption: artCaption,
+                )
+              : (artCaption != null ? ImageDetails(caption: artCaption) : null),
           duration: raw['durationMs'] != null
               ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
               : null,
@@ -1856,6 +1864,13 @@ class SaturnConnectService extends ChangeNotifier {
       final id = fallbackTrack['id']?.toString();
       if (id != null && id.isNotEmpty) {
         final art = fallbackTrack['artUrl']?.toString();
+        final artCaptionRaw = fallbackTrack['artCaption']?.toString().trim();
+        final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
+            ? artCaptionRaw
+            : null;
+        final localArt = art == null || art.isEmpty
+            ? null
+            : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
         tracks.add(
           Track(
             id: id,
@@ -1865,9 +1880,15 @@ class SaturnConnectService extends ChangeNotifier {
             album: fallbackTrack['album'] != null
                 ? Album(title: fallbackTrack['album'].toString())
                 : null,
-            albumArt: art != null && art.isNotEmpty
-                ? ImageDetails(fullUrl: art, thumbUrl: art)
-                : null,
+            albumArt: localArt != null
+                ? ImageDetails(
+                    fullUrl: localArt,
+                    thumbUrl: localArt,
+                    caption: artCaption,
+                  )
+                : (artCaption != null
+                      ? ImageDetails(caption: artCaption)
+                      : null),
             duration: fallbackTrack['durationMs'] != null
                 ? Duration(
                     milliseconds: (fallbackTrack['durationMs'] as num).toInt(),
@@ -2686,6 +2707,10 @@ class SaturnConnectService extends ChangeNotifier {
       if (existingIds.contains(key)) continue;
       existingIds.add(key);
       final art = raw['artUrl']?.toString();
+      final artCaptionRaw = raw['artCaption']?.toString().trim();
+      final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
+          ? artCaptionRaw
+          : null;
       cache.history.add(
         Track(
           id: trackId,
@@ -2696,8 +2721,8 @@ class SaturnConnectService extends ChangeNotifier {
               ? Album(title: raw['album'].toString())
               : null,
           albumArt: art != null && art.isNotEmpty
-              ? ImageDetails(fullUrl: art, thumbUrl: art)
-              : null,
+              ? ImageDetails(fullUrl: art, thumbUrl: art, caption: artCaption)
+              : (artCaption != null ? ImageDetails(caption: artCaption) : null),
           duration: raw['durationMs'] != null
               ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
               : null,

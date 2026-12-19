@@ -85,7 +85,7 @@ class DownloadManager {
     final batch = database.batch();
     batch.execute('''CREATE TABLE IF NOT EXISTS $tracks (
       id TEXT PRIMARY KEY, title TEXT, album TEXT, artists TEXT DEFAULT '',
-      duration INTEGER DEFAULT 0, albumArt TEXT, trackNumber INTEGER,
+      duration INTEGER DEFAULT 0, albumArt TEXT, albumArtCaption TEXT, trackNumber INTEGER,
       offline INTEGER DEFAULT 0, lyrics TEXT, unavailable INTEGER DEFAULT 0,
       unavailableReason TEXT, unavailableOnPlatforms TEXT,
       skipPlaybackAttempt INTEGER DEFAULT 0,
@@ -95,7 +95,7 @@ class DownloadManager {
       qualityBitrate INTEGER, platformId TEXT NOT NULL)''');
     batch.execute('''CREATE TABLE IF NOT EXISTS $albums (
       id TEXT PRIMARY KEY, title TEXT, artists TEXT DEFAULT '', tracks TEXT DEFAULT '',
-      art TEXT, fans INTEGER, offline INTEGER DEFAULT 0, library INTEGER DEFAULT 0,
+      art TEXT, artCaption TEXT, fans INTEGER, offline INTEGER DEFAULT 0, library INTEGER DEFAULT 0,
       type INTEGER DEFAULT -1, releaseDate TEXT, platformId TEXT NOT NULL)''');
     batch.execute(
       '''CREATE TABLE IF NOT EXISTS $artists (
@@ -105,7 +105,7 @@ class DownloadManager {
     );
     batch.execute('''CREATE TABLE IF NOT EXISTS $playlists (
       id TEXT PRIMARY KEY, title TEXT, tracks TEXT DEFAULT '', image TEXT,
-      duration INTEGER DEFAULT 0, userId TEXT, userName TEXT, fans INTEGER,
+      imageCaption TEXT, duration INTEGER DEFAULT 0, userId TEXT, userName TEXT, fans INTEGER,
       library INTEGER DEFAULT 0, description TEXT, offline INTEGER DEFAULT 0,
       platformId TEXT NOT NULL, mosaicImages TEXT)''');
     batch.insert('OfflinePlatforms', {
@@ -113,8 +113,17 @@ class DownloadManager {
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
     await batch.commit();
 
-    // Older databases created this table without `offline`, even though the
-    // playlist insert and offline-state refresh both use that field.
+    // Older databases may lack newer columns; add them lazily.
+    final trackColumns = await database.rawQuery('PRAGMA table_info($tracks)');
+    if (!trackColumns.any((column) => column['name'] == 'albumArtCaption')) {
+      await database.execute(
+        'ALTER TABLE $tracks ADD COLUMN albumArtCaption TEXT',
+      );
+    }
+    final albumColumns = await database.rawQuery('PRAGMA table_info($albums)');
+    if (!albumColumns.any((column) => column['name'] == 'artCaption')) {
+      await database.execute('ALTER TABLE $albums ADD COLUMN artCaption TEXT');
+    }
     final playlistColumns = await database.rawQuery(
       'PRAGMA table_info($playlists)',
     );
@@ -126,6 +135,11 @@ class DownloadManager {
     if (!playlistColumns.any((column) => column['name'] == 'mosaicImages')) {
       await database.execute(
         'ALTER TABLE $playlists ADD COLUMN mosaicImages TEXT',
+      );
+    }
+    if (!playlistColumns.any((column) => column['name'] == 'imageCaption')) {
+      await database.execute(
+        'ALTER TABLE $playlists ADD COLUMN imageCaption TEXT',
       );
     }
   }

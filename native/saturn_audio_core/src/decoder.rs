@@ -145,6 +145,9 @@ impl DecodedDeck {
                         t_eof.store(true, Ordering::Release);
                     }
                 }
+                // Return freed HTTP block-cache and decoder buffers to the OS
+                // on glibc Linux instead of leaving them parked in malloc arenas.
+                trim_native_heap();
             })
             .ok();
 
@@ -279,6 +282,22 @@ impl DecodedDeck {
         cvar.notify_all();
     }
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_native_heap() {
+    extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: `malloc_trim(0)` is a thread-safe glibc hint to release unused
+    // heap pages back to the OS.
+    unsafe {
+        let _ = malloc_trim(0);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[inline]
+fn trim_native_heap() {}
 
 impl Drop for DecodedDeck {
     fn drop(&mut self) {

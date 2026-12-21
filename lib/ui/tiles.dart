@@ -868,12 +868,6 @@ class ArtistTile extends StatelessWidget {
                     ),
                     if (artist.pinned)
                       Positioned(top: 4, right: 4, child: _pinnedBadge()),
-                    if (showBadge)
-                      Positioned(
-                        top: 4,
-                        left: 4,
-                        child: PlatformBadge(artist.platformId, iconOnly: true),
-                      ),
                   ],
                 ),
               ),
@@ -884,6 +878,14 @@ class ArtistTile extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  if (showBadge) ...[
+                    PlatformBadge(
+                      artist.platformId,
+                      iconOnly: true,
+                      dense: true,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   Flexible(
                     child: Text(
                       artist.name ?? '',
@@ -1034,15 +1036,20 @@ class _PlaylistTileState extends State<PlaylistTile> {
       title: Text(playlist.title ?? '', maxLines: 1),
       subtitle: Row(
         children: [
-          Flexible(
-            child: Text(
-              subtitle?.trim().isNotEmpty == true ? subtitle! : ' ',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          if (subtitle?.trim().isNotEmpty == true)
+            Flexible(
+              child: Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            )
+          else if (!showBadge)
+            const Flexible(
+              child: Text(' ', maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-          ),
           if (showBadge) ...[
-            const SizedBox(width: 6),
+            if (subtitle?.trim().isNotEmpty == true) const SizedBox(width: 6),
             PlatformBadge(playlist.platformId),
           ],
         ],
@@ -1471,23 +1478,32 @@ class AlbumCard extends StatelessWidget {
                   ),
                   if (album.pinned)
                     Positioned(top: 4, right: 4, child: _pinnedBadge()),
-                  if (showBadge)
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: PlatformBadge(album.platformId, iconOnly: true),
-                    ),
                 ],
               ),
             ),
             SizedBox(
               width: (cardWidth - 6.0).clamp(50.0, 400.0),
-              child: Text(
-                album.title ?? '',
-                maxLines: 1,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (showBadge) ...[
+                    PlatformBadge(
+                      album.platformId,
+                      iconOnly: true,
+                      dense: true,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      album.title ?? '',
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14.0),
+                    ),
+                  ),
+                ],
               ),
             ),
             Container(height: 4.0),
@@ -1752,22 +1768,31 @@ class ShowCard extends StatelessWidget {
                   Positioned(left: 0, top: 0, child: trailing!),
                 if (show.pinned)
                   Positioned(top: 8, right: 8, child: _pinnedBadge()),
-                if (showBadge)
-                  Positioned(
-                    top: 10,
-                    left: 12,
-                    child: PlatformBadge(show.platformId, iconOnly: true),
-                  ),
               ],
             ),
             SizedBox(
               width: (cardWidth - 6.0).clamp(50.0, 400.0),
-              child: Text(
-                show.name ?? '',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 14.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (showBadge) ...[
+                    PlatformBadge(
+                      show.platformId,
+                      iconOnly: true,
+                      dense: true,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      show.name ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14.0),
+                    ),
+                  ),
+                ],
               ),
             ),
             if (show.creator != null && show.creator!.isNotEmpty)

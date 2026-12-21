@@ -314,7 +314,7 @@ class _LyricsScreenState extends State<LyricsScreen>
       state: LyricsToolbarState(
         canChooseLyrics: hasChoices,
         canEditSearchTerms: _currentTrackForSearchTerms() != null,
-        isSearchTermsSupported: !_isPlatformLyrics,
+        isSearchTermsSupported: !_isSearchTermsUnsupported,
         hasTranslation: _hasTranslation,
         showTranslation: _showTranslation,
         hasRomanization: _hasRomanization,
@@ -359,9 +359,13 @@ class _LyricsScreenState extends State<LyricsScreen>
     _syncLyricsChoicesButton();
   }
 
-  bool get _isPlatformLyrics =>
-      _lyricsDisplayProviderId.startsWith('platform:') ||
-      _lyricsDisplayProviderId == 'offline';
+  bool get _isSearchTermsUnsupported {
+    if (_lyricsDisplayProviderId == 'offline') return true;
+    if (!_lyricsDisplayProviderId.startsWith('platform:')) return false;
+    final track = _currentTrackForSearchTerms();
+    if (track == null) return true;
+    return _lyricsDisplayProviderId == 'platform:${track.platformId}';
+  }
 
   Track? _currentTrackForSearchTerms() {
     final item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
@@ -377,10 +381,27 @@ class _LyricsScreenState extends State<LyricsScreen>
     return value == null || value.isEmpty ? null : value;
   }
 
+  /// Effective search terms passed to external lyric providers: user override
+  /// first, otherwise NeuroKaraoke's cleaned `getLyricsSearchQuery` (so cover
+  /// performers like Neuro/Evil are never sent as `artist_name`), or `null`
+  /// for platforms whose `track.artistString` is the real artist.
+  String? _effectiveSearchTermsForTrack(Track track) {
+    final custom = _searchTermsForTrack(track);
+    if (custom != null) return custom;
+    if (track.platformId == 'neurokaraoke') {
+      final q = PlatformRegistry.instance
+          .get(track.platformId)
+          ?.getLyricsSearchQuery(track)
+          .trim();
+      return q != null && q.isNotEmpty ? q : null;
+    }
+    return null;
+  }
+
   Future<void> _editLyricsSearchTerms() async {
     final track = _currentTrackForSearchTerms();
     if (track == null) return;
-    if (_isPlatformLyrics) {
+    if (_isSearchTermsUnsupported) {
       Fluttertoast.showToast(
         msg: 'Search terms are not supported for platform lyrics'.i18n,
       );
@@ -623,7 +644,7 @@ class _LyricsScreenState extends State<LyricsScreen>
             if (providerId == 'genius' && candidateId != null) {
               final candidates = await lyricsProvider.getLyricsCandidates(
                 track,
-                searchTerms: _searchTermsForTrack(track),
+                searchTerms: _effectiveSearchTermsForTrack(track),
               );
               if (!mounted || requestId != _lyricsLoadGeneration) return;
               _lyricsCandidates = candidates;
@@ -648,7 +669,7 @@ class _LyricsScreenState extends State<LyricsScreen>
             try {
               final candidates = await lyricsProvider.getLyricsCandidates(
                 track,
-                searchTerms: _searchTermsForTrack(track),
+                searchTerms: _effectiveSearchTermsForTrack(track),
               );
               if (!mounted || requestId != _lyricsLoadGeneration) return;
 
@@ -704,7 +725,7 @@ class _LyricsScreenState extends State<LyricsScreen>
 
               final l = await lyricsProvider.getLyrics(
                 track,
-                searchTerms: _searchTermsForTrack(track),
+                searchTerms: _effectiveSearchTermsForTrack(track),
               );
               if (!mounted || requestId != _lyricsLoadGeneration) return;
               if (_hasAnyLyrics(l)) {
@@ -798,7 +819,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     try {
       final candidates = await provider.getLyricsCandidates(
         track,
-        searchTerms: _searchTermsForTrack(track),
+        searchTerms: _effectiveSearchTermsForTrack(track),
       );
       if (!mounted || requestId != _lyricsLoadGeneration) return;
       if (await _presentGeniusMatches(provider, candidates, track, requestId)) {
@@ -2297,7 +2318,10 @@ class _LyricsScreenState extends State<LyricsScreen>
                                   final candidates = await lyricsProvider
                                       .getLyricsCandidates(
                                         track,
-                                        searchTerms: _searchTermsForTrack(track),
+                                        searchTerms:
+                                            _effectiveSearchTermsForTrack(
+                                              track,
+                                            ),
                                       );
                                   if (!mounted ||
                                       requestId != _lyricsLoadGeneration) {
@@ -2322,7 +2346,8 @@ class _LyricsScreenState extends State<LyricsScreen>
                                   } else {
                                     final l = await lyricsProvider.getLyrics(
                                       track,
-                                      searchTerms: _searchTermsForTrack(track),
+                                      searchTerms:
+                                          _effectiveSearchTermsForTrack(track),
                                     );
                                     if (!mounted ||
                                         requestId != _lyricsLoadGeneration) {
@@ -3437,7 +3462,7 @@ class _LyricsScreenState extends State<LyricsScreen>
           IconButton(
             tooltip: 'Edit lyrics search terms'.i18n,
             style: IconButton.styleFrom(
-              foregroundColor: !_isPlatformLyrics
+              foregroundColor: !_isSearchTermsUnsupported
                   ? null
                   : Theme.of(context).disabledColor,
             ),

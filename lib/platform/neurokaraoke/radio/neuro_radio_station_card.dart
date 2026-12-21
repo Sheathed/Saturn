@@ -555,15 +555,11 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                                     height: 40,
                                     color: colorScheme.surfaceContainerHighest,
                                     child: nextArt.isNotEmpty
-                                        ? Image.network(
-                                            nextArt,
+                                        ? CachedImage(
+                                            url: nextArt,
+                                            width: 40,
+                                            height: 40,
                                             fit: BoxFit.cover,
-                                            errorBuilder: (c, e, s) =>
-                                                const Icon(
-                                                  Icons.music_note_rounded,
-                                                  size: 20,
-                                                  color: Colors.white54,
-                                                ),
                                           )
                                         : const Icon(
                                             Icons.music_note_rounded,

@@ -288,6 +288,26 @@ impl Drop for DecodedDeck {
     }
 }
 
+const SUPERSEDED_IO_ERR_MSG: &str = "saturn: superseded by newer seek or cancel";
+
+#[inline]
+fn superseded_io_error() -> io::Error {
+    // Never use `io::ErrorKind::Interrupted` here: Rust's `std::io::Read` helpers
+    // and Symphonia's `MediaSourceStream::read_buf_exact` treat `Interrupted` as
+    // POSIX `EINTR` and retry `read()` forever in a tight 100% CPU loop while the
+    // cancel/seek flag remains set.
+    io::Error::new(io::ErrorKind::Other, SUPERSEDED_IO_ERR_MSG)
+}
+
+#[inline]
+fn is_superseded_io_error(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::Other
+        && err
+            .get_ref()
+            .map(|inner| inner.to_string() == SUPERSEDED_IO_ERR_MSG)
+            .unwrap_or(false)
+}
+
 /// Compute track duration in milliseconds using `codec_params.time_base` when
 /// available (e.g. Matroska/WebM stores `n_frames` in `timestamp_scale` ticks,
 /// typically 1 ms, rather than audio samples at `sample_rate`).
@@ -348,17 +368,19 @@ fn decode_loop(
         hint.with_extension(&ext);
     }
 
-    let mut probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &FormatOptions {
-                enable_gapless: true,
-                ..Default::default()
-            },
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| format!("Unsupported or invalid audio stream: {e}"))?;
+    let mut probed = match symphonia::default::get_probe().format(
+        &hint,
+        mss,
+        &FormatOptions {
+            enable_gapless: true,
+            ..Default::default()
+        },
+        &MetadataOptions::default(),
+    ) {
+        Ok(p) => p,
+        Err(_) if cancel.load(Ordering::Acquire) => return Ok(()),
+        Err(e) => return Err(format!("Unsupported or invalid audio stream: {e}")),
+    };
 
     // Extract ReplayGain / R128 loudness tags from container metadata if present
     if spec.loudness_db.is_none() {
@@ -432,8 +454,7 @@ fn decode_loop(
 
         // Handle pending seek request: read seek_request_ms and seek_gen under
         // the same lock as request_seek() so active_seek_gen can never lag
-        // behind seek_gen with seek_request_ms == None (which would spin on
-        // ErrorKind::Interrupted).
+        // behind seek_gen with seek_request_ms == None.
         let pending_seek = {
             let mut req = seek_request_ms.lock().unwrap();
             req.take().map(|ms| (ms, seek_gen.load(Ordering::Acquire)))
@@ -545,7 +566,7 @@ fn decode_loop(
                 decoder.reset();
                 continue;
             }
-            Err(SymphoniaError::IoError(e)) if e.kind() == io::ErrorKind::Interrupted => {
+            Err(SymphoniaError::IoError(e)) if is_superseded_io_error(&e) => {
                 if cancel.load(Ordering::Acquire) {
                     return Ok(());
                 }
@@ -1500,7 +1521,7 @@ fn range_prefetch_workers() -> &'static std::sync::mpsc::SyncSender<RangePrefetc
                     let result = if task.cancel.load(Ordering::Acquire)
                         || task.seek_gen.load(Ordering::Acquire) != task.generation
                     {
-                        Err(io::Error::new(io::ErrorKind::Interrupted, "stale prefetch"))
+                        Err(superseded_io_error())
                     } else {
                         fetch_range_block_bytes(
                             task.agent,
@@ -1538,7 +1559,7 @@ fn fetch_range_block_bytes(
     let mut last_err = io::Error::new(io::ErrorKind::Other, "prefetch failed");
     for _ in 0..2 {
         if cancel.load(Ordering::Acquire) || seek_gen.load(Ordering::Acquire) != generation {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "stale prefetch"));
+            return Err(superseded_io_error());
         }
         let mut req = agent.get(&url);
         if let Some(auth) = proxy_basic_auth_header(&url) {
@@ -1591,7 +1612,7 @@ fn fetch_range_block_bytes(
                 if cancel.load(Ordering::Acquire)
                     || seek_gen.load(Ordering::Acquire) != generation
                 {
-                    return Err(io::Error::new(io::ErrorKind::Interrupted, "stale prefetch"));
+                    return Err(superseded_io_error());
                 }
                 return Ok(block);
             }
@@ -1826,10 +1847,7 @@ impl HttpMediaSource {
 
     fn fetch_block(&mut self, block_idx: u64) -> io::Result<()> {
         if self.is_interrupted() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "superseded by newer seek",
-            ));
+            return Err(superseded_io_error());
         }
         let start = block_idx * RANGE_BLOCK_SIZE;
         if let Some(len) = self.total_len {
@@ -1846,10 +1864,7 @@ impl HttpMediaSource {
 
         for attempt in 0..2 {
             if self.is_interrupted() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "superseded by newer seek",
-                ));
+                return Err(superseded_io_error());
             }
             let mut req = self.agent.get(&self.url);
             if let Some(auth) = proxy_basic_auth_header(&self.url) {
@@ -1924,10 +1939,7 @@ impl HttpMediaSource {
             match reader.read_to_end(&mut block) {
                 Ok(_) => {
                     if self.is_interrupted() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::Interrupted,
-                            "superseded by newer seek",
-                        ));
+                        return Err(superseded_io_error());
                     }
                     self.insert_block(block_idx, block);
                     return Ok(());
@@ -2017,10 +2029,7 @@ impl HttpMediaSource {
 impl Read for HttpMediaSource {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.is_interrupted() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "superseded by newer seek",
-            ));
+            return Err(superseded_io_error());
         }
         if buf.is_empty() {
             return Ok(0);
@@ -2083,10 +2092,7 @@ impl Read for HttpMediaSource {
                 let mut tmp = [0u8; 4096];
                 while to_skip > 0 {
                     if self.is_interrupted() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::Interrupted,
-                            "superseded by newer seek",
-                        ));
+                        return Err(superseded_io_error());
                     }
                     let want = to_skip.min(tmp.len());
                     let n = self.reader.as_mut().unwrap().read(&mut tmp[..want])?;
@@ -2112,6 +2118,9 @@ impl Read for HttpMediaSource {
             let read_res = self.reader.as_mut().unwrap().read(buf);
             match read_res {
                 Ok(0) => {
+                    if self.is_interrupted() {
+                        return Err(superseded_io_error());
+                    }
                     let premature_eof = self
                         .total_len
                         .map(|len| self.pos < len)
@@ -2151,6 +2160,9 @@ impl Read for HttpMediaSource {
                     return Ok(n);
                 }
                 Err(e) if attempt == 0 => {
+                    if self.is_interrupted() {
+                        return Err(superseded_io_error());
+                    }
                     // Socket reset / broken pipe / timeout after idle pause:
                     // transparently reconnect with HTTP Range at `self.pos`.
                     self.reader = None;

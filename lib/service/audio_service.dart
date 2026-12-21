@@ -56,12 +56,9 @@ Future<AudioPlayerHandler> initAudioService() async {
 
 Future<void> _raiseWindowFromMpris() async {
   try {
-    final window = WindowManager.instance.getCurrent();
-    if (window != null) {
-      window.show();
-      if (window.isMinimized) window.restore();
-      window.focus();
-    }
+    await windowManager.show();
+    if (await windowManager.isMinimized()) await windowManager.restore();
+    await windowManager.focus();
     if (rootNavigatorKey.currentState != null) {
       openPlayerScreen();
     } else {
@@ -77,9 +74,8 @@ Future<void> _raiseWindowFromMpris() async {
 
 Future<void> _quitFromMpris() async {
   try {
-    // Use the same orderly close path as the window manager. exit(0) tears
-    // down Flutter while MPV and its Dart callbacks are still live.
-    WindowManager.instance.getCurrent()?.close();
+    // Use the same orderly close path as the window manager.
+    await windowManager.close();
   } catch (error, stack) {
     Logger.root.warning(
       'Could not close Saturn from MPRIS: $error',

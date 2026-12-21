@@ -2479,6 +2479,8 @@ class _LibraryShowsState extends State<LibraryShows> {
                           builder: (context, constraints) => ShowCard(
                             show,
                             width: constraints.maxWidth,
+                            showPlatformBadge: _selectedPlatformId ==
+                                PlatformManager.allPlatformsId,
                             onTap: () => pushShow(context, show),
                             onHold: () => MenuSheet().defaultShowMenu(
                               show,
@@ -2498,6 +2500,8 @@ class _LibraryShowsState extends State<LibraryShows> {
                       Show s = sortedShows[i];
                       return ShowTile(
                         s,
+                        showPlatformBadge: _selectedPlatformId ==
+                            PlatformManager.allPlatformsId,
                         onTap: () => pushShow(context, s),
                         onHold: () {
                           MenuSheet m = MenuSheet();

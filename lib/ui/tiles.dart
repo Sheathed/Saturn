@@ -147,9 +147,15 @@ class PlatformBadge extends StatelessWidget {
 }
 
 Widget platformSubtitle(BuildContext context, String text, String platformId) {
-  if (platformId == 'local' ||
-      platformId.isEmpty) {
+  final hasText = text.trim().isNotEmpty;
+  if (platformId == 'local' || platformId.isEmpty) {
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
+  }
+  if (!hasText) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: PlatformBadge(platformId),
+    );
   }
   return Row(
     children: [
@@ -435,34 +441,44 @@ class _TrackTileState extends State<TrackTile> {
                         ),
                       ),
                     ),
-                  Flexible(
-                    child: widget.track.unavailable == true
-                        ? Text(
-                            'Track is unavailable'.i18n,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          )
-                        : widget.subtitleOverride != null
-                        ? Text(
-                            widget.subtitleOverride!,
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          )
-                        : Text(
-                            widget.track.artistString ?? '',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                  ),
+                  if (widget.track.unavailable == true ||
+                      (widget.subtitleOverride != null
+                          ? widget.subtitleOverride!.trim().isNotEmpty
+                          : (widget.track.artistString?.trim().isNotEmpty ==
+                                true)))
+                    Flexible(
+                      child: widget.track.unavailable == true
+                          ? Text(
+                              'Track is unavailable'.i18n,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          : widget.subtitleOverride != null
+                          ? Text(
+                              widget.subtitleOverride!,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          : Text(
+                              widget.track.artistString ?? '',
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                    ),
                   if (!widget.minimal &&
                       widget.showPlatformBadge &&
                       !widget.hidePlatformBadge &&
                       widget.track.platformId.isNotEmpty &&
                       widget.track.platformId != 'local') ...[
-                    const SizedBox(width: 6),
+                    if (widget.track.unavailable == true ||
+                        (widget.subtitleOverride != null
+                            ? widget.subtitleOverride!.trim().isNotEmpty
+                            : (widget.track.artistString?.trim().isNotEmpty ==
+                                  true)))
+                      const SizedBox(width: 6),
                     PlatformBadge(widget.track.platformId),
                   ],
                 ],
@@ -760,20 +776,26 @@ class AlbumTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasArtist =
+        album.artistString?.trim().isNotEmpty == true ||
+        album.artists?.isNotEmpty == true;
+    final showBadge =
+        showPlatformBadge &&
+        !hidePlatformBadge &&
+        album.platformId != 'local' &&
+        album.platformId.isNotEmpty;
     final subtitle = Row(
       children: [
-        Flexible(
-          child: ArtistLinksText(
-            artists: album.artists,
-            fallback: album.artistString,
-            maxLines: 1,
+        if (hasArtist)
+          Flexible(
+            child: ArtistLinksText(
+              artists: album.artists,
+              fallback: album.artistString,
+              maxLines: 1,
+            ),
           ),
-        ),
-        if (showPlatformBadge &&
-            !hidePlatformBadge &&
-            album.platformId != 'local' &&
-            album.platformId.isNotEmpty) ...[
-          const SizedBox(width: 6),
+        if (showBadge) ...[
+          if (hasArtist) const SizedBox(width: 6),
           PlatformBadge(album.platformId),
         ],
       ],
@@ -1680,6 +1702,7 @@ class ShowCard extends StatelessWidget {
   final VoidCallback? onHold;
   final Widget? trailing;
   final double? width;
+  final bool showPlatformBadge;
 
   const ShowCard(
     this.show, {
@@ -1688,6 +1711,7 @@ class ShowCard extends StatelessWidget {
     this.onHold,
     this.trailing,
     this.width,
+    this.showPlatformBadge = false,
   });
 
   @override
@@ -1695,6 +1719,10 @@ class ShowCard extends StatelessWidget {
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
     final cardHeight = imageSize + 64.0;
+    final showBadge =
+        showPlatformBadge &&
+        show.platformId.isNotEmpty &&
+        show.platformId != 'local';
 
     return SizedBox(
       width: cardWidth,
@@ -1724,6 +1752,12 @@ class ShowCard extends StatelessWidget {
                   Positioned(left: 0, top: 0, child: trailing!),
                 if (show.pinned)
                   Positioned(top: 8, right: 8, child: _pinnedBadge()),
+                if (showBadge)
+                  Positioned(
+                    top: 10,
+                    left: 12,
+                    child: PlatformBadge(show.platformId, iconOnly: true),
+                  ),
               ],
             ),
             SizedBox(
@@ -1909,6 +1943,7 @@ class ShowTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final Widget? trailing;
+  final bool showPlatformBadge;
 
   const ShowTile(
     this.show, {
@@ -1916,6 +1951,7 @@ class ShowTile extends StatelessWidget {
     this.onTap,
     this.onHold,
     this.trailing,
+    this.showPlatformBadge = false,
   });
 
   @override
@@ -1926,11 +1962,13 @@ class ShowTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(
-        show.creator ?? '',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: showPlatformBadge
+          ? platformSubtitle(context, show.creator ?? '', show.platformId)
+          : Text(
+              show.creator ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
       onTap: onTap,
       onLongPress: onHold,
       leading: _pinnedImage(

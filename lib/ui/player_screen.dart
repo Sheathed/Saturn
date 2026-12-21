@@ -2684,11 +2684,20 @@ class _DesktopInfoTab extends StatelessWidget {
   }
 }
 
-void _popPlayerThenOpen(BuildContext context, String route, [Object? extra]) {
+void _popPlayerThenOpen(
+  BuildContext context,
+  String route, [
+  Object? extra,
+  bool replace = false,
+]) {
   final navigator = Navigator.of(context);
   if (navigator.canPop()) navigator.pop();
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    appRouter.push(route, extra: extra);
+    if (replace) {
+      appRouter.go(route, extra: extra);
+    } else {
+      appRouter.push(route, extra: extra);
+    }
   });
 }
 
@@ -2696,7 +2705,15 @@ bool _canOpenQueueSource(QueueSource? qs) {
   if (qs == null) return false;
   final source = qs.source ?? '';
   final id = qs.id ?? '';
-  if (source == 'library_tracks' || source == 'favorites') return true;
+  if (source == 'favorites_page' ||
+      source == 'favorites_mixed' ||
+      source == 'offline' ||
+      source == 'library_tracks' ||
+      source == 'favorites' ||
+      source == 'history_page' ||
+      source == 'platform_history_page') {
+    return true;
+  }
   if (id.isEmpty) return false;
   return source == 'playlist_page' ||
       source == 'album_page' ||
@@ -2782,9 +2799,15 @@ void _openQueueSource(BuildContext context, AudioPlayerHandler handler) {
         showRoutePath(id, platformId: fallbackPlatformId),
         show,
       );
+    case 'favorites_page':
+    case 'favorites_mixed':
+    case 'offline':
     case 'library_tracks':
     case 'favorites':
-      _popPlayerThenOpen(context, '/library/tracks');
+      _popPlayerThenOpen(context, '/library/tracks', null, true);
+    case 'history_page':
+    case 'platform_history_page':
+      _popPlayerThenOpen(context, '/library/history', null, true);
   }
 }
 

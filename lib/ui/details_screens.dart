@@ -3583,7 +3583,10 @@ class _ShowScreenState extends State<ShowScreen> {
     final displayedEpisodes = !_loading && !_error ? _sorted : <ShowEpisode>[];
     final showLoadingMoreFooter = !_loading && _loadingMore;
     return Scaffold(
-      appBar: FreezerAppBar(_show.name!),
+      appBar: FreezerAppBar(
+        _show.name!,
+        actions: [PlatformBadge(_show.platformId, iconOnly: true)],
+      ),
       body: MobileScrollbar(
         controller: _scrollController,
         backgroundColor: Theme.of(context).primaryColor,

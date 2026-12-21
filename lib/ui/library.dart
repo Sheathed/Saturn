@@ -2557,35 +2557,74 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  late final List<MusicPlatform> _historyPlatforms;
+    with TickerProviderStateMixin {
+  static List<MusicPlatform>? _lastSignedInHistoryPlatforms;
+
+  late TabController _tabController;
+  List<MusicPlatform> _historyPlatforms = const [];
   final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    _historyPlatforms = PlatformRegistry.instance.allPlatforms
-        .where((p) => p.capabilities.supportsHistory)
-        .toList();
+    _historyPlatforms = List<MusicPlatform>.from(
+      _lastSignedInHistoryPlatforms ?? const [],
+    );
+    _tabController = _createTabController(_historyPlatforms);
+    PlatformManager.instance.addListener(_refreshHistoryPlatforms);
+    unawaited(_refreshHistoryPlatforms());
+  }
 
-    final activeIndex = _historyPlatforms.indexWhere(
+  TabController _createTabController(List<MusicPlatform> platforms) {
+    final activeIndex = platforms.indexWhere(
       (p) => p.platformId == PlatformManager.instance.activePlatformId,
     );
-    final savedIndex = _historyPlatforms.indexWhere(
-      (p) => p.platformId == settings.historyTabPlatformId,
-    );
-    final initialIndex = savedIndex >= 0
+    final savedIndex = settings.historyTabPlatformId == 'local'
+        ? -1
+        : platforms.indexWhere(
+            (p) => p.platformId == settings.historyTabPlatformId,
+          );
+    final initialIndex = settings.historyTabPlatformId == 'local'
+        ? 0
+        : savedIndex >= 0
         ? savedIndex + 1
         : activeIndex >= 0
         ? activeIndex + 1
         : 0;
-    _tabController = TabController(
-      length: 1 + _historyPlatforms.length,
+    final controller = TabController(
+      length: 1 + platforms.length,
       vsync: this,
-      initialIndex: initialIndex,
+      initialIndex: initialIndex.clamp(0, platforms.length),
     );
-    _tabController.addListener(_onTabChanged);
+    controller.addListener(_onTabChanged);
+    return controller;
+  }
+
+  Future<void> _refreshHistoryPlatforms() async {
+    final loggedIn = await PlatformRegistry.instance.loggedInPlatforms;
+    final signedInHistory = loggedIn
+        .where((p) => p.capabilities.supportsHistory)
+        .toList();
+    _lastSignedInHistoryPlatforms = signedInHistory;
+    if (!mounted) return;
+
+    final unchanged =
+        signedInHistory.length == _historyPlatforms.length &&
+        List.generate(
+          signedInHistory.length,
+          (i) =>
+              signedInHistory[i].platformId == _historyPlatforms[i].platformId,
+        ).every((match) => match);
+    if (unchanged) return;
+
+    final oldController = _tabController;
+    final newController = _createTabController(signedInHistory);
+    setState(() {
+      _historyPlatforms = signedInHistory;
+      _tabController = newController;
+    });
+    oldController.removeListener(_onTabChanged);
+    oldController.dispose();
     _saveSelectedTab();
   }
 
@@ -2606,6 +2645,7 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_refreshHistoryPlatforms);
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _scrollController.dispose();

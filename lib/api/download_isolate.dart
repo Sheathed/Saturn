@@ -1181,10 +1181,8 @@ class _DownloadWorker {
         if (provider.platformId == nativePlatform.platformId) {
           lyrics = await _getNativeLyrics(provider, metadata);
         } else {
-          final queries = <String>{
-            nativePlatform.getLyricsSearchQuery(track),
-            ...track.lyricSearchQueries,
-          }..removeWhere((query) => query.trim().isEmpty);
+          final query = nativePlatform.getLyricsSearchQuery(track).trim();
+          final queries = query.isEmpty ? const <String>[] : <String>[query];
           for (final query in queries) {
             final results = await provider.search(query);
             final result = results.tracks?.firstOrNull;
@@ -1439,14 +1437,10 @@ class _DownloadWorker {
     if (platform.platformId == metadata.track.platformId) {
       return _getNativeLyrics(platform, metadata);
     }
-    final lookupTrack = searchPlatform == null
-        ? track
-        : _lyricsLookupTrack(searchPlatform, track);
-    final queries = <String>{
-      searchPlatform?.getLyricsSearchQuery(track) ??
-          platform.getLyricsSearchQuery(track),
-      ...lookupTrack.lyricSearchQueries,
-    }..removeWhere((query) => query.trim().isEmpty);
+    final query = (searchPlatform ?? platform)
+        .getLyricsSearchQuery(track)
+        .trim();
+    final queries = query.isEmpty ? const <String>[] : <String>[query];
     for (final query in queries) {
       final results = await platform
           .search(query)

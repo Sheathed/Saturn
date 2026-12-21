@@ -114,44 +114,6 @@ class Track {
 
   List<Artist>? navigableArtists;
 
-  /// Returns a list of search queries optimized for finding lyrics,
-  /// from most specific to most broad.
-  List<String> get lyricSearchQueries {
-    final t = metadataTitle;
-    final cleanTitle = t
-        .replaceAll(RegExp(r'\(.*?\)'), '')
-        .replaceAll(RegExp(r'\[.*?\]'), '')
-        .trim();
-
-    if (platformId == 'neurokaraoke') {
-      final originalArtist = navigableArtists?.firstOrNull?.name?.trim() ?? '';
-      final queries = [
-        if (!t.contains(' - ') && originalArtist.isNotEmpty)
-          '$originalArtist - $t'.trim(),
-        t.trim(),
-        if (cleanTitle != t && cleanTitle.isNotEmpty) cleanTitle,
-      ];
-      return queries.where((q) => q.isNotEmpty).toSet().toList();
-    }
-
-    final a = artistString ?? '';
-    final firstArtist = artists?.isNotEmpty == true
-        ? artists!.first.name
-        : (navigableArtists?.isNotEmpty == true
-                  ? navigableArtists!.first.name
-                  : displayArtistName) ??
-              '';
-
-    final queries = [
-      '$t $a'.trim(),
-      if (cleanTitle != t || firstArtist != a)
-        '$cleanTitle $firstArtist'.trim(),
-      if (cleanTitle.isNotEmpty) cleanTitle,
-    ];
-
-    return queries.where((q) => q.isNotEmpty).toSet().toList();
-  }
-
   Track({
     this.id,
     this.title,

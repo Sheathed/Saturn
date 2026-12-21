@@ -386,10 +386,11 @@ class _LyricsScreenState extends State<LyricsScreen>
       );
       return;
     }
-    final nativePlatform = PlatformRegistry.instance.get(track.platformId);
     final defaultQuery =
-        nativePlatform?.getLyricsSearchQuery(track) ??
-        '${track.title ?? ''} ${track.artistString ?? ''}'.trim();
+        PlatformRegistry.instance
+            .get(track.platformId)
+            ?.getLyricsSearchQuery(track) ??
+        '';
     final textController = TextEditingController(
       text: _searchTermsForTrack(track) ?? defaultQuery,
     );
@@ -1068,25 +1069,17 @@ class _LyricsScreenState extends State<LyricsScreen>
         }
       } else {
         final nativePlatform = PlatformRegistry.instance.get(nativePlatformId);
-        final nativeQuery =
-            nativePlatform?.getLyricsSearchQuery(track) ??
-            '${track.title} ${track.artistString ?? ''}'.trim();
+        final query =
+            nativePlatform?.getLyricsSearchQuery(track).trim() ?? '';
 
-        final queriesToTry = [
-          nativeQuery,
-          ...track.lyricSearchQueries,
-        ].where((q) => q.isNotEmpty).toSet().toList();
-
-        for (final query in queriesToTry) {
+        if (query.isNotEmpty) {
           if (!mounted || requestId != _lyricsLoadGeneration) return;
-          if (query.isEmpty) continue;
           final searchResults = await platform.search(query);
           if (!mounted || requestId != _lyricsLoadGeneration) return;
           if (searchResults.tracks?.isNotEmpty == true) {
             final platformTrackId = searchResults.tracks!.first.id!;
             try {
               l = await platform.getLyrics(platformTrackId);
-              if (_hasAnyLyrics(l)) break;
             } catch (e) {
               debugPrint(
                 '[Lyrics] Search hit found but getLyrics failed for query "$query": $e',

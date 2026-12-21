@@ -144,9 +144,10 @@ class _CachedImageState extends State<CachedImage> {
       if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
         return null;
       }
-      // Decode at 1.25x physical size so BoxFit.cover stays sharp on non-square
-      // artwork while saving ~30% RGBA texture RAM per cover.
-      const oversampling = 1.25;
+      // Decode at 2.0x physical width so wide 16:9 / 2:1 landscape covers
+      // (e.g. YouTube / NeuroKaraoke banners) still have full 1:1 vertical
+      // resolution after BoxFit.cover crops them into a square box.
+      const oversampling = 2.0;
       return (logicalSize * devicePixelRatio * oversampling)
           .round()
           .clamp(1, 2048)
@@ -159,10 +160,7 @@ class _CachedImageState extends State<CachedImage> {
     // portrait and landscape covers in tiles and the player bar.
     final cacheWidth = decodeSize(effectiveWidth);
 
-    final filterQuality =
-        widget.fullThumb || effectiveWidth == null || effectiveWidth > 256
-            ? FilterQuality.high
-            : FilterQuality.medium;
+    const filterQuality = FilterQuality.high;
 
     Widget placeholder() {
       if (widget.placeholderIcon != null) {

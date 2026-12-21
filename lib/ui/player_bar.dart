@@ -623,6 +623,7 @@ class PlayerBarState extends State<PlayerBar> {
                 height: 4,
                 child: PlaybackTickBuilder(
                   audioHandler: audioHandler,
+                  interval: const Duration(milliseconds: 500),
                   builder: (context) {
                     final duration = audioHandler.effectiveDuration;
                     if (transport &&

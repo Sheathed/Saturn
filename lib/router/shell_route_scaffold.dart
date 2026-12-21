@@ -1294,7 +1294,9 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                                   >(
                                                     onNotification:
                                                         _handlePageScrollNotification,
-                                                    child: widget.child,
+                                                    child: RepaintBoundary(
+                                                      child: widget.child,
+                                                    ),
                                                   ),
                                             ),
                                       ),
@@ -1332,7 +1334,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               ],
             ),
           ),
-          const PlayerBar(key: _playerBarKey),
+          const RepaintBoundary(child: PlayerBar(key: _playerBarKey)),
         ],
       ),
     );
@@ -1358,7 +1360,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const PlayerBar(key: _playerBarKey),
+            const RepaintBoundary(child: PlayerBar(key: _playerBarKey)),
             NavigationBar(
               height: 65,
               backgroundColor: Theme.of(context).bottomAppBarTheme.color,
@@ -1392,7 +1394,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         child: Column(
           children: [
             const ConnectReplacedBanner(includeTopSafeArea: true),
-            Expanded(child: widget.child),
+            Expanded(child: RepaintBoundary(child: widget.child)),
           ],
         ),
       ),

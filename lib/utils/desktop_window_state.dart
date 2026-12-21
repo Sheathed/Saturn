@@ -11,7 +11,7 @@ import 'app_config.dart';
 import 'logging.dart';
 
 /// Persists desktop window geometry and restores maximized/minimized state.
-class DesktopWindowState with WindowListener {
+class DesktopWindowState {
   DesktopWindowState._();
 
   static final DesktopWindowState instance = DesktopWindowState._();
@@ -30,6 +30,8 @@ class DesktopWindowState with WindowListener {
   bool _closeInProgress = false;
   bool _allowClose = false;
   Future<void> Function()? _shutdownCallback;
+  Window? _window;
+  ListenerId? _listenerId;
   final ValueNotifier<bool> _renderingActive = ValueNotifier<bool>(true);
   final ValueNotifier<bool> _animationsActive = ValueNotifier<bool>(true);
 
@@ -108,7 +110,9 @@ class DesktopWindowState with WindowListener {
     _initialized = true;
     if (!Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) return;
 
-    await windowManager.ensureInitialized();
+    final window = WindowManager.instance.getCurrent();
+    _window = window;
+    if (window == null) return;
 
     _restoring = true;
     try {
@@ -119,24 +123,26 @@ class DesktopWindowState with WindowListener {
             bounds.width >= _minimumWindowSize.width &&
             bounds.height >= _minimumWindowSize.height) {
           _normalBounds = bounds;
-          await windowManager.setBounds(bounds);
+          window.bounds = bounds.toNative();
         }
         _maximized = state['maximized'] == true;
         _minimized = state['minimized'] == true;
       } else {
-        _maximized = await windowManager.isMaximized();
-        _minimized = await windowManager.isMinimized();
+        _maximized = window.isMaximized;
+        _minimized = window.isMinimized;
       }
-      await windowManager.setTitle(appTitle);
-      await windowManager.setPreventClose(true);
-      windowManager.addListener(this);
+      window.title = appTitle;
+      // Keep the native window alive while Dart services are shut down. The
+      // Linux MPV backend owns native callbacks that must be released before
+      // Flutter tears down its engine.
+      _listenerId = window.addListener(_onWindowEvent);
       if (!_maximized && !_minimized) {
-        _normalBounds ??= await windowManager.getBounds();
+        _normalBounds ??= window.bounds.toRect();
       }
-      if (_maximized) await windowManager.maximize();
+      if (_maximized) window.maximize();
       if (_minimized) {
-        await windowManager.show();
-        await windowManager.minimize();
+        window.show();
+        window.minimize();
       }
       _updateRenderingActive();
     } finally {
@@ -145,70 +151,55 @@ class DesktopWindowState with WindowListener {
     _scheduleSave();
   }
 
-  @override
-  void onWindowMove() => _scheduleSave();
-
-  @override
-  void onWindowResize() => _scheduleSave();
-
-  @override
-  void onWindowMoved() => _scheduleSave();
-
-  @override
-  void onWindowResized() => _scheduleSave();
-
-  @override
-  void onWindowMaximize() {
-    _maximized = true;
-    _minimized = false;
-    _occluded = false;
-    _updateRenderingActive();
-    _scheduleSave();
-  }
-
-  @override
-  void onWindowUnmaximize() {
-    _maximized = false;
-    _occluded = false;
-    _updateRenderingActive();
-    _scheduleSave();
-  }
-
-  @override
-  void onWindowMinimize() {
-    _minimized = true;
-    _updateRenderingActive();
-    _scheduleSave();
-  }
-
-  @override
-  void onWindowRestore() {
-    _minimized = false;
-    _occluded = false;
-    _updateRenderingActive();
-    _scheduleSave();
-  }
-
-  @override
-  void onWindowFocus() {
-    _minimized = false;
-    _occluded = false;
-    _unfocused = false;
-    _updateRenderingActive();
-  }
-
-  @override
-  void onWindowBlur() {
-    _unfocused = true;
-    _updateRenderingActive();
-  }
-
-  @override
-  void onWindowClose() {
-    if (_allowClose || _closeInProgress) return;
-    _closeInProgress = true;
-    _saveTimer?.cancel();
-    unawaited(_closeGracefully());
+  void _onWindowEvent(WindowEvent event) {
+    switch (event) {
+      case WindowMovedEvent():
+      case WindowResizedEvent():
+        _scheduleSave();
+      case WindowMaximizedEvent():
+        _maximized = true;
+        _minimized = false;
+        _occluded = false;
+        _updateRenderingActive();
+        _scheduleSave();
+      case WindowMinimizedEvent():
+        _minimized = true;
+        _updateRenderingActive();
+        _scheduleSave();
+      case WindowRestoredEvent():
+        if (_minimized) {
+          _minimized = false;
+        } else if (_maximized) {
+          _maximized = false;
+        } else {
+          _minimized = false;
+        }
+        _occluded = false;
+        _updateRenderingActive();
+        _scheduleSave();
+      case WindowFocusedEvent():
+        _minimized = false;
+        _occluded = false;
+        _unfocused = false;
+        _updateRenderingActive();
+      case WindowBlurredEvent():
+        _unfocused = true;
+        _updateRenderingActive();
+      case WindowOcclusionChangedEvent(:final occlusionState):
+        _occluded = occlusionState == WindowOcclusionState.occluded;
+        _updateRenderingActive();
+      case WindowCloseRequestedEvent(:final request):
+        if (_allowClose) return;
+        if (request.isCancelable) {
+          request.cancel();
+        }
+        if (_closeInProgress) return;
+        _closeInProgress = true;
+        _saveTimer?.cancel();
+        unawaited(_closeGracefully());
+      default:
+        break;
+    }
   }
 
   Future<Map<String, dynamic>?> _readState() async {
@@ -239,11 +230,13 @@ class DesktopWindowState with WindowListener {
   }
 
   Future<void> _saveState() async {
+    final window = _window;
+    if (window == null) return;
     try {
-      _minimized = await windowManager.isMinimized();
-      _maximized = await windowManager.isMaximized() || _maximized;
+      _minimized = window.isMinimized;
+      _maximized = window.isMaximized || _maximized;
       if (!_minimized && !_maximized) {
-        final bounds = await windowManager.getBounds();
+        final bounds = window.bounds.toRect();
         if (bounds.width >= _minimumWindowSize.width &&
             bounds.height >= _minimumWindowSize.height) {
           _normalBounds = bounds;
@@ -305,9 +298,12 @@ class DesktopWindowState with WindowListener {
     } finally {
       try {
         _allowClose = true;
-        windowManager.removeListener(this);
-        await windowManager.setPreventClose(false);
-        await windowManager.close();
+        final listenerId = _listenerId;
+        if (listenerId != null) {
+          _window?.removeListener(listenerId);
+          _listenerId = null;
+        }
+        _window?.close();
       } catch (error, stackTrace) {
         appLogger.warning(
           'Could not close desktop window cleanly',

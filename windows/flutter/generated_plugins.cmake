@@ -8,12 +8,9 @@ list(APPEND FLUTTER_PLUGIN_LIST
   disk_space_2
   dynamic_color
   permission_handler_windows
-  screen_retriever_windows
-  tray_manager
   url_launcher_windows
   share_plus
   webview_all_windows
-  window_manager
   windows_single_instance
   windows_taskbar
 )

@@ -347,17 +347,9 @@ class NeuroKaraokePlatform extends MusicPlatform {
       return '$originalArtist - $title';
     }
 
-    // Otherwise, append artist if it's not a cover artist or station name
-    final artistStr = track.artistString ?? '';
-    if (artistStr.isNotEmpty &&
-        !artistStr.toLowerCase().contains('station') &&
-        !artistStr.toLowerCase().contains('radio') &&
-        artistStr != 'Neuro' &&
-        artistStr != 'Evil' &&
-        artistStr != 'Duet') {
-      return '$title $artistStr'.trim();
-    }
-
+    // Never append track.artistString on NeuroKaraoke: it holds the cover
+    // performer (Neuro, Neuro v2, Evil, Neuro & Evil, etc.), not the original
+    // song artist.
     return title;
   }
 

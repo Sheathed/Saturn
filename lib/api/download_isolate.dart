@@ -1182,7 +1182,7 @@ class _DownloadWorker {
           lyrics = await _getNativeLyrics(provider, metadata);
         } else {
           final queries = <String>{
-            provider.getLyricsSearchQuery(track),
+            nativePlatform.getLyricsSearchQuery(track),
             ...track.lyricSearchQueries,
           }..removeWhere((query) => query.trim().isEmpty);
           for (final query in queries) {

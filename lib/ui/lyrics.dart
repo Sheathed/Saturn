@@ -386,7 +386,9 @@ class _LyricsScreenState extends State<LyricsScreen>
       );
       return;
     }
+    final nativePlatform = PlatformRegistry.instance.get(track.platformId);
     final defaultQuery =
+        nativePlatform?.getLyricsSearchQuery(track) ??
         '${track.title ?? ''} ${track.artistString ?? ''}'.trim();
     final textController = TextEditingController(
       text: _searchTermsForTrack(track) ?? defaultQuery,

@@ -278,6 +278,19 @@ class _HomePageScreenState extends State<HomePageScreen> {
       );
     }
     if (_error) return const ErrorScreen();
+    // Single-section GRID pages (e.g. NeuroKaraoke Browse Playlists/Setlists
+    // and channel "View All" pages) can paginate to hundreds of cards; render
+    // them with a lazy SliverGrid instead of an eager Wrap.
+    if (_homePage!.sections.length == 1 &&
+        !_homePage!.hasMore &&
+        _homePage!.sections.first.layout == HomePageSectionLayout.GRID) {
+      final section = _homePage!.sections.first;
+      final platformSection = PlatformManager.instance.active
+          .buildPlatformHomeSection(context, section);
+      if (platformSection == null) {
+        return _LazyGridHomeSectionPage(section: section);
+      }
+    }
     final totalCount =
         _homePage!.sections.length + (_homePage!.hasMore ? 1 : 0);
     return NotificationListener<ScrollMetricsNotification>(
@@ -313,19 +326,19 @@ class _HomePageScreenState extends State<HomePageScreen> {
           switch (section.layout) {
             case HomePageSectionLayout.QUICK_ACCESS:
             case HomePageSectionLayout.ROW:
-              return HomepageRowSection(section);
+              return RepaintBoundary(child: HomepageRowSection(section));
             case HomePageSectionLayout.GRID:
-              return HomePageGridSection(section);
+              return RepaintBoundary(child: HomePageGridSection(section));
             case HomePageSectionLayout.GRID_ROW:
               final hasOnlyTracks = section.items.every(
                 (i) => i?.type == HomePageItemType.TRACK,
               );
               if (!hasOnlyTracks) {
-                return HomepageRowSection(section);
+                return RepaintBoundary(child: HomepageRowSection(section));
               }
-              return HomepageGridRowSection(section);
+              return RepaintBoundary(child: HomepageGridRowSection(section));
             default:
-              return HomepageRowSection(section);
+              return RepaintBoundary(child: HomepageRowSection(section));
           }
         },
       ),
@@ -552,6 +565,199 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                 ),
               ),
             ),
+    );
+  }
+}
+
+class _LazyGridHomeSectionPage extends StatefulWidget {
+  final HomePageSection section;
+
+  const _LazyGridHomeSectionPage({required this.section});
+
+  @override
+  State<_LazyGridHomeSectionPage> createState() =>
+      _LazyGridHomeSectionPageState();
+}
+
+class _LazyGridHomeSectionPageState extends State<_LazyGridHomeSectionPage> {
+  final ScrollController _scrollController = ScrollController();
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_loading ||
+        widget.section.hasMore != true ||
+        widget.section.pagePath == null ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 500) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (widget.section.pagePath == null || _loading) return;
+    setState(() => _loading = true);
+    try {
+      final newPage = await PlatformManager.instance.active.getChannel(
+        widget.section.pagePath!,
+      );
+      if (newPage.sections.isNotEmpty) {
+        final newSection = newPage.sections.first;
+        widget.section.items.addAll(newSection.items);
+        widget.section.hasMore = newSection.hasMore;
+        widget.section.pagePath = newSection.pagePath;
+      } else {
+        widget.section.hasMore = false;
+      }
+    } catch (e) {
+      if (kDebugMode) appLogger.fine('Home section pagination failed', e);
+      widget.section.hasMore = false;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final section = widget.section;
+    final hasHeader =
+        (section.title != null && section.title!.isNotEmpty) ||
+        (section.subtitle != null && section.subtitle!.isNotEmpty) ||
+        (section.image != null && section.image!.isNotEmpty);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const double horizontalPadding = 20.0; // 10.0 on each side
+        final double availableWidth = math.max(
+          200.0,
+          constraints.maxWidth - horizontalPadding,
+        );
+        const double spacing = 12.0;
+
+        int columns;
+        if (availableWidth < 600) {
+          columns = 2;
+        } else if (availableWidth < 840) {
+          columns = 3;
+        } else if (availableWidth < 1100) {
+          columns = 4;
+        } else {
+          columns = (availableWidth / 200).floor().clamp(4, 8);
+        }
+
+        final double itemWidth =
+            ((availableWidth - ((columns - 1) * spacing)) / columns)
+                .floorToDouble();
+        // Cards are square cover art + ~62px title/subtitle/padding below.
+        final double mainAxisExtent = itemWidth + 68.0;
+
+        return SilkyCustomScrollView(
+          silkyConfig: silkyScrollConfig,
+          controller: _scrollController,
+          slivers: [
+            if (hasHeader)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  child: Row(
+                    children: [
+                      if (section.image != null && section.image!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12.0),
+                          child: ClipOval(
+                            child: CachedImage(
+                              url: section.image!,
+                              width: 48,
+                              height: 48,
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (section.title != null &&
+                                section.title!.isNotEmpty)
+                              Text(
+                                section.title!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 20.0,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            if (section.subtitle != null &&
+                                section.subtitle!.isNotEmpty)
+                              Text(
+                                section.subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14.0,
+                                  color: Theme.of(
+                                    context,
+                                  ).textTheme.bodySmall?.color,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10.0,
+                vertical: 6.0,
+              ),
+              sliver: SliverGrid(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => HomePageItemWidget(
+                    section.items[index] ?? HomePageItem(),
+                    width: itemWidth,
+                  ),
+                  childCount: section.items.length,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  mainAxisExtent: mainAxisExtent,
+                ),
+              ),
+            ),
+            if (section.hasMore == true)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(20.0),
+                  child: Center(
+                    child: _loading
+                        ? const CircularProgressIndicator()
+                        : const SizedBox(height: 36, width: 36),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

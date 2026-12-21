@@ -159,6 +159,11 @@ class _CachedImageState extends State<CachedImage> {
     // portrait and landscape covers in tiles and the player bar.
     final cacheWidth = decodeSize(effectiveWidth);
 
+    final filterQuality =
+        widget.fullThumb || effectiveWidth == null || effectiveWidth > 256
+            ? FilterQuality.high
+            : FilterQuality.medium;
+
     Widget placeholder() {
       if (widget.placeholderIcon != null) {
         return Container(
@@ -180,7 +185,7 @@ class _CachedImageState extends State<CachedImage> {
         width: effectiveWidth,
         height: effectiveHeight,
         fit: widget.fit ?? BoxFit.cover,
-        filterQuality: FilterQuality.high,
+        filterQuality: filterQuality,
       );
     }
 
@@ -192,7 +197,7 @@ class _CachedImageState extends State<CachedImage> {
         height: effectiveHeight,
         cacheWidth: cacheWidth,
         fit: widget.fit ?? BoxFit.cover,
-        filterQuality: FilterQuality.high,
+        filterQuality: filterQuality,
         errorBuilder: (context, error, stackTrace) => placeholder(),
       );
     }
@@ -217,7 +222,7 @@ class _CachedImageState extends State<CachedImage> {
         width: effectiveWidth,
         height: effectiveHeight,
         fit: widget.fit ?? BoxFit.cover,
-        filterQuality: FilterQuality.high,
+        filterQuality: filterQuality,
       );
     }
 
@@ -227,7 +232,7 @@ class _CachedImageState extends State<CachedImage> {
       height: effectiveHeight,
       memCacheWidth: cacheWidth,
       fit: widget.fit ?? BoxFit.cover,
-      filterQuality: FilterQuality.high,
+      filterQuality: filterQuality,
       placeholder: (context, url) {
         if (widget.placeholderIcon != null) return placeholder();
         if (widget.fullThumb) {

@@ -2991,24 +2991,31 @@ class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints.tightFor(
-                    width: 40,
+                    width: 34,
                     height: 34,
                   ),
                   onPressed: () => setVol(volume == 0 ? _lastVolume : 0),
                   icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up),
                 ),
+                const SizedBox(width: 4),
                 SizedBox(
-                  width: 200,
-                  child: Slider(
-                    value: volume,
-                    onChanged: setVol,
+                  width: 176,
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 6,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 12,
+                      ),
+                    ),
+                    child: Slider(value: volume, onChanged: setVol),
                   ),
                 ),
                 SizedBox(
                   width: 64,
                   child: Padding(
-                    // Align the text's visible edge with the slider track, whose
-                    // painted track is inset inside its hit target.
                     padding: const EdgeInsets.only(right: 24),
                     child: Text(
                       '${(volume * 100).round()}%',

@@ -136,11 +136,13 @@ class TrayService {
   }
 
   Future<void> _showWindow() async {
-    if (await windowManager.isMinimized()) {
-      await windowManager.restore();
+    final window = WindowManager.instance.getCurrent();
+    if (window == null) return;
+    if (window.isMinimized) {
+      window.restore();
     }
-    await windowManager.show();
-    await windowManager.focus();
+    window.show();
+    window.focus();
     DesktopWindowState.instance.markVisible();
   }
 

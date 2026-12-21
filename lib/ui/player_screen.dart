@@ -919,6 +919,7 @@ String? _displayArtworkSource(MediaItem? item) {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   static Size? _lastScreenUtilSize;
+  double _verticalDragDistance = 0.0;
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
   LinearGradient? _bgGradient;
   StreamSubscription? _mediaItemSub;
@@ -1164,14 +1165,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       final isWideScreen =
                           windowSize.width >= windowSize.height * 1.15 &&
                           (!isDesktop || windowSize.width >= 850);
-                      //Wide screen (desktop/landscape)
-                      if (isWideScreen) {
-                        // ignore: prefer_const_constructors
-                        return PlayerScreenHorizontal();
-                      }
-                      //Narrow screen (portrait)
                       // ignore: prefer_const_constructors
-                      return PlayerScreenVertical();
+                      final compactPlayer = isWideScreen
+                          ? PlayerScreenHorizontal()
+                          : PlayerScreenVertical();
+                      return GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onVerticalDragStart: (_) {
+                          _verticalDragDistance = 0.0;
+                        },
+                        onVerticalDragUpdate: (details) {
+                          _verticalDragDistance += details.delta.dy;
+                        },
+                        onVerticalDragEnd: (details) {
+                          final velocity = details.primaryVelocity ?? 0.0;
+                          final shouldDismiss =
+                              velocity > 300 || _verticalDragDistance > 90;
+                          _verticalDragDistance = 0.0;
+                          if (shouldDismiss && mounted) {
+                            Navigator.of(context).maybePop();
+                          }
+                        },
+                        onVerticalDragCancel: () {
+                          _verticalDragDistance = 0.0;
+                        },
+                        child: compactPlayer,
+                      );
                     },
                   );
                 },
@@ -4268,14 +4287,8 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
           });
         }
       },
-      child: GestureDetector(
-        onVerticalDragUpdate: (DragUpdateDetails details) {
-          if (details.delta.dy > 16) {
-            Navigator.of(context).pop();
-          }
-        },
-        child: Center(
-          child: AspectRatio(
+      child: Center(
+        child: AspectRatio(
             aspectRatio: 1.0,
             child: PageView.builder(
               controller: _pageController,
@@ -4311,7 +4324,6 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
             ),
           ),
         ),
-      ),
     );
   }
 }

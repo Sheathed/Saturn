@@ -2032,6 +2032,16 @@ query TrackFull($trackId: String!) {
         'id': actualTrackId,
         'c': actualTrackId,
       };
+    } else if (queuesrc == 'favorites_mixed' ||
+        queuesrc == 'favorites_page' ||
+        queueid == 'favorites_mixed' ||
+        queueid == 'favorites_deezer') {
+      final favId = favoritesPlaylistId?.toString();
+      if (favId != null && favId.isNotEmpty) {
+        ctxt = {'t': 'playlist_page', 'id': favId};
+      } else {
+        ctxt = {'t': 'dynamic_page_album', 'id': ''};
+      }
     } else {
       ctxt = {'t': queuesrc ?? 'dynamic_page_album', 'id': queueid ?? ''};
     }

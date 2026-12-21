@@ -1070,7 +1070,9 @@ class _LyricsScreenState extends State<LyricsScreen>
       } else {
         final nativePlatform = PlatformRegistry.instance.get(nativePlatformId);
         final query =
-            nativePlatform?.getLyricsSearchQuery(track).trim() ?? '';
+            _searchTermsForTrack(track) ??
+            nativePlatform?.getLyricsSearchQuery(track).trim() ??
+            '';
 
         if (query.isNotEmpty) {
           if (!mounted || requestId != _lyricsLoadGeneration) return;

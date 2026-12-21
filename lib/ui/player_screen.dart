@@ -737,12 +737,10 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   int _animationRun = 0;
   bool _isHovered = false;
   bool _isPointerDown = false;
-  StreamSubscription<bool>? _playingSub;
-  bool _isPlaying = false;
 
   bool get _canAnimate =>
       DesktopWindowState.instance.isRenderingActive &&
-      (_isPlaying || DesktopWindowState.instance.isAnimationsActive);
+      DesktopWindowState.instance.isAnimationsActive;
 
   @override
   void initState() {
@@ -753,17 +751,6 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
     DesktopWindowState.instance.animationsActive.addListener(
       _onActivityChanged,
     );
-    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
-      final handler = GetIt.I<AudioPlayerHandler>();
-      _isPlaying = handler.playbackState.value.playing;
-      _playingSub = handler.playbackState
-          .map((s) => s.playing)
-          .distinct()
-          .listen((playing) {
-            _isPlaying = playing;
-            _onActivityChanged();
-          });
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _startMarquee());
   }
 
@@ -843,7 +830,6 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
 
   @override
   void dispose() {
-    _playingSub?.cancel();
     DesktopWindowState.instance.renderingActive.removeListener(
       _onActivityChanged,
     );
@@ -856,41 +842,43 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: widget.height,
-    child: MouseRegion(
-      onEnter: (_) {
-        _isHovered = true;
-        _pauseMarquee();
-      },
-      onExit: (_) {
-        _isHovered = false;
-        _resumeMarquee();
-      },
-      child: Listener(
-        onPointerDown: (_) {
-          _isPointerDown = true;
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: SizedBox(
+      height: widget.height,
+      child: MouseRegion(
+        onEnter: (_) {
+          _isHovered = true;
           _pauseMarquee();
         },
-        onPointerUp: (_) {
-          _isPointerDown = false;
+        onExit: (_) {
+          _isHovered = false;
           _resumeMarquee();
         },
-        onPointerCancel: (_) {
-          _isPointerDown = false;
-          _resumeMarquee();
-        },
-        child: SingleChildScrollView(
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          physics: const NeverScrollableScrollPhysics(),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SelectableText(widget.text, maxLines: 1, style: widget.style),
-              const SizedBox(width: _gap),
-              SelectableText(widget.text, maxLines: 1, style: widget.style),
-            ],
+        child: Listener(
+          onPointerDown: (_) {
+            _isPointerDown = true;
+            _pauseMarquee();
+          },
+          onPointerUp: (_) {
+            _isPointerDown = false;
+            _resumeMarquee();
+          },
+          onPointerCancel: (_) {
+            _isPointerDown = false;
+            _resumeMarquee();
+          },
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SelectableText(widget.text, maxLines: 1, style: widget.style),
+                const SizedBox(width: _gap),
+                SelectableText(widget.text, maxLines: 1, style: widget.style),
+              ],
+            ),
           ),
         ),
       ),
@@ -930,7 +918,7 @@ String? _displayArtworkSource(MediaItem? item) {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  static bool _screenUtilInitialized = false;
+  static Size? _lastScreenUtilSize;
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
   LinearGradient? _bgGradient;
   StreamSubscription? _mediaItemSub;
@@ -1153,29 +1141,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           defaultTargetPlatform == TargetPlatform.macOS ||
                           defaultTargetPlatform == TargetPlatform.windows ||
                           defaultTargetPlatform == TargetPlatform.linux;
+                      final windowSize = MediaQuery.sizeOf(context);
+                      if (_lastScreenUtilSize != windowSize) {
+                        ScreenUtil.init(context, minTextAdapt: true);
+                        _lastScreenUtilSize = windowSize;
+                      }
                       final useDesktopLayout =
                           isDesktop &&
                           constraints.maxWidth >= 900 &&
                           constraints.maxHeight >= 600;
                       if (useDesktopLayout) {
-                        if (!_screenUtilInitialized) {
-                          ScreenUtil.init(context, minTextAdapt: true);
-                          _screenUtilInitialized = true;
-                        }
                         // Non-const so title/artist/actions refresh on track
                         // change, while const BigAlbumArt & _DesktopPlayerTabs
                         // stay mounted without rebuilding.
                         // ignore: prefer_const_constructors
                         return PlayerScreenDesktop();
                       }
-                      // Responsive ScreenUtil metrics are used by mobile/compact layouts.
-                      ScreenUtil.init(context, minTextAdapt: true);
-                      _screenUtilInitialized = true;
                       // The player can be hosted in a route or dialog whose
                       // constraints do not match the actual desktop window.
                       // Use the window aspect ratio so compact but wide
                       // desktop windows still select the landscape layout.
-                      final windowSize = MediaQuery.sizeOf(context);
                       final isWideScreen =
                           windowSize.width >= windowSize.height * 1.15 &&
                           (!isDesktop || windowSize.width >= 850);
@@ -1296,17 +1281,19 @@ class PlayerScreenDesktop extends StatelessWidget {
                                   );
                           }
                           if (painter.didExceedMaxLines) {
-                            return SizedBox(
-                              height: 34,
-                              child: Marquee(
-                                text: title,
-                                style: style,
-                                blankSpace: 32,
-                                startPadding: 8,
-                                accelerationDuration: const Duration(
-                                  seconds: 1,
+                            return RepaintBoundary(
+                              child: SizedBox(
+                                height: 34,
+                                child: Marquee(
+                                  text: title,
+                                  style: style,
+                                  blankSpace: 32,
+                                  startPadding: 8,
+                                  accelerationDuration: const Duration(
+                                    seconds: 1,
+                                  ),
+                                  pauseAfterRound: const Duration(seconds: 2),
                                 ),
-                                pauseAfterRound: const Duration(seconds: 2),
                               ),
                             );
                           }
@@ -3123,15 +3110,17 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                                 );
                         }
                         return overflowing
-                            ? Marquee(
-                                text: title,
-                                style: style,
-                                blankSpace: 32.0,
-                                startPadding: 10.0,
-                                accelerationDuration: const Duration(
-                                  seconds: 1,
+                            ? RepaintBoundary(
+                                child: Marquee(
+                                  text: title,
+                                  style: style,
+                                  blankSpace: 32.0,
+                                  startPadding: 10.0,
+                                  accelerationDuration: const Duration(
+                                    seconds: 1,
+                                  ),
+                                  pauseAfterRound: const Duration(seconds: 2),
                                 ),
-                                pauseAfterRound: const Duration(seconds: 2),
                               )
                             : Text(
                                 title,
@@ -3313,13 +3302,15 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
                           );
                   }
                   return overflowing
-                      ? Marquee(
-                          text: title,
-                          style: style,
-                          blankSpace: 32.0,
-                          startPadding: 10.0,
-                          accelerationDuration: const Duration(seconds: 1),
-                          pauseAfterRound: const Duration(seconds: 2),
+                      ? RepaintBoundary(
+                          child: Marquee(
+                            text: title,
+                            style: style,
+                            blankSpace: 32.0,
+                            startPadding: 10.0,
+                            accelerationDuration: const Duration(seconds: 1),
+                            pauseAfterRound: const Duration(seconds: 2),
+                          ),
                         )
                       : Text(
                           title,

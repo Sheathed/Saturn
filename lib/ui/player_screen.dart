@@ -1214,13 +1214,37 @@ class PlayerScreenDesktop extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          'Playing from:'.i18n +
-                              ' ' +
-                              (handler.queueSource?.text ?? ''),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleMedium,
+                        child: Builder(
+                          builder: (context) {
+                            final qs = handler.queueSource;
+                            final clickable = _canOpenQueueSource(qs);
+                            final label =
+                                'Playing from:'.i18n +
+                                ' ' +
+                                (qs?.text ?? '');
+                            final text = Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            );
+                            if (!clickable) return text;
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () =>
+                                    _openQueueSource(context, handler),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 4,
+                                  ),
+                                  child: text,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -2660,12 +2684,108 @@ class _DesktopInfoTab extends StatelessWidget {
   }
 }
 
-void _popPlayerThenOpen(BuildContext context, String route, Object extra) {
+void _popPlayerThenOpen(BuildContext context, String route, [Object? extra]) {
   final navigator = Navigator.of(context);
   if (navigator.canPop()) navigator.pop();
   WidgetsBinding.instance.addPostFrameCallback((_) {
     appRouter.push(route, extra: extra);
   });
+}
+
+bool _canOpenQueueSource(QueueSource? qs) {
+  if (qs == null) return false;
+  final source = qs.source ?? '';
+  final id = qs.id ?? '';
+  if (source == 'library_tracks' || source == 'favorites') return true;
+  if (id.isEmpty) return false;
+  return source == 'playlist_page' ||
+      source == 'album_page' ||
+      source == 'artist_top' ||
+      source == 'show_page' ||
+      source == 'show_page_partial';
+}
+
+void _openQueueSource(BuildContext context, AudioPlayerHandler handler) {
+  final qs = handler.queueSource;
+  if (!_canOpenQueueSource(qs)) return;
+  final source = qs!.source ?? '';
+  final id = qs.id ?? '';
+  final itemPlatformId =
+      handler.mediaItem.value?.extras?['platformId'] as String?;
+  final fallbackPlatformId =
+      (itemPlatformId != null && itemPlatformId.isNotEmpty)
+          ? itemPlatformId
+          : PlatformManager.instance.activePlatformId;
+
+  switch (source) {
+    case 'playlist_page':
+      String platformId;
+      String playlistId;
+      if (id.startsWith('local_')) {
+        platformId = 'local';
+        playlistId = id;
+      } else {
+        final sep = id.indexOf(':');
+        if (sep > 0) {
+          platformId = id.substring(0, sep);
+          playlistId = id.substring(sep + 1);
+        } else {
+          platformId = fallbackPlatformId;
+          playlistId = id;
+        }
+      }
+      if (playlistId.isEmpty) return;
+      final playlist = Playlist(
+        id: playlistId,
+        title: qs.text,
+        platformId: platformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        playlistRoutePath(playlistId, platformId: platformId),
+        playlist,
+      );
+    case 'album_page':
+      final album = Album(
+        id: id,
+        title: qs.text,
+        platformId: fallbackPlatformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        albumRoutePath(id, platformId: fallbackPlatformId),
+        album,
+      );
+    case 'artist_top':
+      final artistName = (qs.text ?? '').startsWith('Top ')
+          ? qs.text!.substring(4)
+          : qs.text;
+      final artist = Artist(
+        id: id,
+        name: artistName,
+        platformId: fallbackPlatformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        artistRoutePath(id, platformId: fallbackPlatformId),
+        artist,
+      );
+    case 'show_page':
+    case 'show_page_partial':
+      final show = Show(
+        id: id,
+        name: qs.text,
+        platformId: fallbackPlatformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        showRoutePath(id, platformId: fallbackPlatformId),
+        show,
+      );
+    case 'library_tracks':
+    case 'favorites':
+      _popPlayerThenOpen(context, '/library/tracks');
+  }
 }
 
 List<Artist> _playerArtistTargets(Track track) {
@@ -4205,19 +4325,30 @@ class PlayerScreenTopRow extends StatelessWidget {
           },
         ),
         Expanded(
-          child: SizedBox(
-            width: textWidth ?? ScreenUtil().setWidth(800),
-            child: Text(
-              (short ?? false)
-                  ? (GetIt.I<AudioPlayerHandler>().queueSource?.text ?? '')
-                  : 'Playing from:'.i18n +
-                        ' ' +
-                        (GetIt.I<AudioPlayerHandler>().queueSource?.text ?? ''),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: textSize ?? ScreenUtil().setSp(16)),
-            ),
+          child: Builder(
+            builder: (context) {
+              final handler = GetIt.I<AudioPlayerHandler>();
+              final qs = handler.queueSource;
+              final clickable = _canOpenQueueSource(qs);
+              final text = SizedBox(
+                width: textWidth ?? ScreenUtil().setWidth(800),
+                child: Text(
+                  (short ?? false)
+                      ? (qs?.text ?? '')
+                      : 'Playing from:'.i18n + ' ' + (qs?.text ?? ''),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.left,
+                  style: TextStyle(fontSize: textSize ?? ScreenUtil().setSp(16)),
+                ),
+              );
+              if (!clickable) return text;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openQueueSource(context, handler),
+                child: text,
+              );
+            },
           ),
         ),
         ConnectDevicesButton(

@@ -1025,6 +1025,7 @@ class MenuSheet {
         (album.library != null && onRemove != null)
             ? removeAlbum(album, context, onRemove: onRemove)
             : libraryAlbum(album, context),
+      addAlbumToPlaylist(album, context),
       if (capabilities?.supportsDownload == true) ...[
         offlineAlbum(album, context),
         downloadAlbum(album, context),
@@ -1038,6 +1039,67 @@ class MenuSheet {
   //===================
   // ALBUM OPTIONS
   //===================
+
+  Future<void> _addTracksToOnlinePlaylist(
+    List<Track> tracks,
+    Playlist targetPlaylist,
+  ) async {
+    final platform = PlatformManager.instance.getPlatform(
+      targetPlaylist.platformId,
+    );
+    var added = 0;
+    Object? lastError;
+    for (final track in tracks) {
+      final trackId = track.id;
+      if (trackId == null || trackId.isEmpty) continue;
+      try {
+        await platform.addToPlaylist(trackId, targetPlaylist.id!);
+        added++;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (added == 0 && lastError != null) {
+      throw lastError;
+    }
+  }
+
+  Widget addAlbumToPlaylist(Album a, BuildContext context) => ListTile(
+    title: Text('Add to playlist'.i18n),
+    leading: const Icon(Icons.playlist_add),
+    onTap: () async {
+      final rootContext = context;
+      if (context.mounted) _close(context);
+      List<Track>? cachedTracks = a.tracks?.isNotEmpty == true
+          ? a.tracks
+          : null;
+      Future<List<Track>> loadTracks() async {
+        if (cachedTracks != null) return cachedTracks!;
+        final full = await PlatformManager.instance
+            .getPlatform(a.platformId)
+            .getAlbum(a.id!);
+        cachedTracks = full.tracks ?? const [];
+        return cachedTracks!;
+      }
+
+      if (!rootContext.mounted) return;
+      await showDialog<void>(
+        context: rootContext,
+        builder: (dialogContext) => SelectPlaylistDialog(
+          platformId: a.platformId,
+          defaultNewTitle: a.title,
+          loadTracks: loadTracks,
+          callback: (Playlist target) async {
+            final tracks = await loadTracks();
+            if (tracks.isEmpty) {
+              throw StateError('No tracks found in album');
+            }
+            await _addTracksToOnlinePlaylist(tracks, target);
+          },
+        ),
+      );
+    },
+  );
 
   Widget downloadAlbum(Album a, BuildContext context) => ListTile(
     title: Text('Download'.i18n),
@@ -1233,6 +1295,7 @@ class MenuSheet {
     if (isLocal) {
       show(context, [
         editLocalPlaylist(playlist, context, onUpdate: onUpdate),
+        addPlaylistToPlaylist(playlist, context),
         exportLocalPlaylist(playlist, context),
         if (!kIsWeb) addPlaylistOffline(playlist, context),
         if (!kIsWeb) downloadPlaylist(playlist, context),
@@ -1250,6 +1313,7 @@ class MenuSheet {
         cache.checkPlaylistFavorite(playlist)
             ? removePlaylistLibrary(playlist, context, onRemove: onRemove)
             : addPlaylistLibrary(playlist, context),
+      addPlaylistToPlaylist(playlist, context),
       if (capabilities?.supportsDownload == true) ...[
         addPlaylistOffline(playlist, context),
         downloadPlaylist(playlist, context),
@@ -1266,6 +1330,63 @@ class MenuSheet {
   //===================
   // PLAYLIST OPTIONS
   //===================
+
+  Widget addPlaylistToPlaylist(Playlist p, BuildContext context) => ListTile(
+    title: Text('Add to playlist'.i18n),
+    leading: const Icon(Icons.playlist_add),
+    onTap: () async {
+      final rootContext = context;
+      if (context.mounted) _close(context);
+      final isLocal =
+          p.id?.startsWith('local_') == true || p.platformId == 'local';
+      List<Track>? cachedTracks = p.tracks?.isNotEmpty == true
+          ? p.tracks
+          : null;
+      Future<List<Track>> loadTracks() async {
+        if (cachedTracks != null) return cachedTracks!;
+        if (isLocal) {
+          final cleanId = p.id!.startsWith('local_')
+              ? p.id!.substring('local_'.length)
+              : p.id!;
+          final local = await downloadManager.localPlaylistManager.getPlaylist(
+            cleanId,
+          );
+          if (local == null) return const [];
+          cachedTracks = await downloadManager.loadLocalPlaylistTracks(
+            local,
+            start: 0,
+            limit: local.trackCount > 0 ? local.trackCount : 10000,
+          );
+          return cachedTracks!;
+        }
+        final full = await PlatformManager.instance
+            .getPlatform(p.platformId)
+            .getFullPlaylist(p.id!);
+        cachedTracks = full.tracks ?? const [];
+        return cachedTracks!;
+      }
+
+      if (!rootContext.mounted) return;
+      await showDialog<void>(
+        context: rootContext,
+        builder: (dialogContext) => SelectPlaylistDialog(
+          platformId: isLocal
+              ? PlatformManager.instance.active.platformId
+              : p.platformId,
+          defaultNewTitle: p.title,
+          defaultNewDescription: p.description,
+          loadTracks: loadTracks,
+          callback: (Playlist target) async {
+            final tracks = await loadTracks();
+            if (tracks.isEmpty) {
+              throw StateError('No tracks found in playlist');
+            }
+            await _addTracksToOnlinePlaylist(tracks, target);
+          },
+        ),
+      );
+    },
+  );
 
   Widget removePlaylistLibrary(
     Playlist p,
@@ -2129,8 +2250,22 @@ class _SleepTimerPickerScrollBehavior extends MaterialScrollBehavior {
 
 class SelectPlaylistDialog extends StatefulWidget {
   final Track? track;
+  final List<Track>? tracks;
+  final Future<List<Track>> Function()? loadTracks;
+  final String? platformId;
+  final String? defaultNewTitle;
+  final String? defaultNewDescription;
   final Future<void> Function(Playlist) callback;
-  const SelectPlaylistDialog({this.track, required this.callback, super.key});
+  const SelectPlaylistDialog({
+    this.track,
+    this.tracks,
+    this.loadTracks,
+    this.platformId,
+    this.defaultNewTitle,
+    this.defaultNewDescription,
+    required this.callback,
+    super.key,
+  });
 
   @override
   _SelectPlaylistDialogState createState() => _SelectPlaylistDialogState();
@@ -2140,23 +2275,53 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
   bool createNew = false;
   bool _adding = false;
   bool _creatingLocal = false;
+  List<Track>? _resolvedTracks;
   late dynamic _platform;
   late Future<List<dynamic>> _playlistsFuture;
+
+  bool get _isBulk => widget.tracks != null || widget.loadTracks != null;
 
   @override
   void initState() {
     super.initState();
     _platform = PlatformManager.instance.getPlatform(
-      widget.track?.platformId ?? PlatformManager.instance.active.platformId,
+      widget.platformId ??
+          widget.track?.platformId ??
+          widget.tracks?.firstOrNull?.platformId ??
+          PlatformManager.instance.active.platformId,
     );
     _playlistsFuture = _loadPlaylists();
   }
 
+  Future<List<Track>> _getTracks() async {
+    if (_resolvedTracks != null) return _resolvedTracks!;
+    if (widget.tracks != null) {
+      _resolvedTracks = widget.tracks;
+      return _resolvedTracks!;
+    }
+    if (widget.loadTracks != null) {
+      _resolvedTracks = await widget.loadTracks!();
+      return _resolvedTracks!;
+    }
+    if (widget.track != null) {
+      _resolvedTracks = [widget.track!];
+      return _resolvedTracks!;
+    }
+    return const [];
+  }
+
   Future<List<dynamic>> _loadPlaylists() async {
-    final platformPlaylists =
-        (await _platform.getUserPlaylists() as List<Playlist>)
-            .where((p) => _platform.supportsAddingCatalogTracks(p))
-            .toList();
+    List<Playlist> platformPlaylists = [];
+    if (_platform.capabilities.supportsPlaylistEdit == true) {
+      try {
+        platformPlaylists =
+            (await _platform.getUserPlaylists() as List<Playlist>)
+                .where((p) => _platform.supportsAddingCatalogTracks(p))
+                .toList();
+      } catch (_) {
+        // Keep local playlists available even if platform playlist loading fails.
+      }
+    }
     List<LocalPlaylist> localPlaylists = [];
     try {
       localPlaylists = await downloadManager.localPlaylistManager
@@ -2202,7 +2367,9 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
       if (!mounted) return;
       Navigator.of(context).pop();
       await Fluttertoast.showToast(
-        msg: 'Track added to'.i18n + ' ${playlist.title}',
+        msg: _isBulk
+            ? 'Tracks added to'.i18n + ' ${playlist.title}'
+            : 'Track added to'.i18n + ' ${playlist.title}',
       );
     } catch (error) {
       await Fluttertoast.showToast(msg: 'Could not add track: $error');
@@ -2215,14 +2382,24 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     if (_adding) return;
     setState(() => _adding = true);
     try {
+      final tracks = await _getTracks();
+      final refs = tracks
+          .where((t) => t.id != null && t.id!.isNotEmpty)
+          .map((t) => '${t.platformId}:${t.id!}')
+          .toList();
+      if (refs.isEmpty) {
+        throw StateError('No tracks to add');
+      }
       await downloadManager.localPlaylistManager.addTracksToPlaylist(
         playlist.id,
-        ['${widget.track!.platformId}:${widget.track!.id!}'],
+        refs,
       );
       if (!mounted) return;
       Navigator.of(context).pop();
       await Fluttertoast.showToast(
-        msg: 'Track added to'.i18n + ' ${playlist.title}',
+        msg: refs.length == 1
+            ? 'Track added to'.i18n + ' ${playlist.title}'
+            : 'Added ${refs.length} tracks to ${playlist.title}',
       );
     } catch (error) {
       await Fluttertoast.showToast(msg: 'Could not add track: $error');
@@ -2239,6 +2416,8 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     await showDialog<void>(
       context: context,
       builder: (context) => CreateLocalPlaylistDialog(
+        initialTitle: widget.defaultNewTitle,
+        initialDescription: widget.defaultNewDescription,
         onSave: (value, details) {
           title = value;
           description = details;
@@ -2249,21 +2428,25 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
 
     setState(() => _creatingLocal = true);
     try {
-      final track = widget.track;
+      final tracks = await _getTracks();
+      final refs = tracks
+          .where((t) => t.id != null && t.id!.isNotEmpty)
+          .map((t) => '${t.platformId}:${t.id!}')
+          .toList();
       final playlist = await downloadManager.localPlaylistManager
           .createPlaylist(
             title: title!.trim(),
             description: description,
-            trackIds: track != null && track.id != null
-                ? ['${track.platformId}:${track.id}']
-                : const [],
+            trackIds: refs,
           );
       if (!mounted) return;
 
-      if (track != null) {
+      if (refs.isNotEmpty) {
         Navigator.of(context).pop();
         await Fluttertoast.showToast(
-          msg: 'Track added to'.i18n + ' ${playlist.title}',
+          msg: refs.length == 1
+              ? 'Track added to'.i18n + ' ${playlist.title}'
+              : 'Added ${refs.length} tracks to ${playlist.title}',
         );
       } else {
         setState(() => _playlistsFuture = _loadPlaylists());
@@ -2275,14 +2458,39 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     }
   }
 
+  Future<void> _startCreateOnlinePlaylist() async {
+    if (_adding) return;
+    if (widget.loadTracks != null && _resolvedTracks == null) {
+      setState(() => _adding = true);
+      try {
+        await _getTracks();
+      } catch (error) {
+        await Fluttertoast.showToast(msg: 'Could not load tracks: $error');
+        if (mounted) setState(() => _adding = false);
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _adding = false;
+        createNew = true;
+      });
+      return;
+    }
+    setState(() => createNew = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     //Create new playlist
     if (createNew) {
-      if (widget.track == null) {
+      final initialTracks =
+          _resolvedTracks ??
+          widget.tracks ??
+          (widget.track != null ? [widget.track!] : null);
+      if (initialTracks == null || initialTracks.isEmpty) {
         return const CreatePlaylistDialog();
       }
-      return CreatePlaylistDialog(tracks: [widget.track!]);
+      return CreatePlaylistDialog(tracks: initialTracks);
     }
 
     final platform = _platform;
@@ -2489,22 +2697,23 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
                         ),
                       ),
                     ],
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                      child: FilledButton.tonalIcon(
-                        onPressed: _adding
-                            ? null
-                            : () => setState(() => createNew = true),
-                        icon: const Icon(Icons.add_rounded),
-                        label: Text('Create new playlist'.i18n),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
+                    if (platform.capabilities.supportsPlaylistEdit == true)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                        child: FilledButton.tonalIcon(
+                          onPressed: _adding
+                              ? null
+                              : _startCreateOnlinePlaylist,
+                          icon: const Icon(Icons.add_rounded),
+                          label: Text('Create new playlist'.i18n),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     const SizedBox(height: 16),
                   ],
                 ),

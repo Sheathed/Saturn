@@ -627,7 +627,7 @@ class YouTubeMusicParsers {
   }
 
   /// Upscales YouTube thumbnail URL to higher resolution.
-  static String? upscaleThumbnail(String? url) {
+  static String? upscaleThumbnail(String? url, {int targetSize = 1200}) {
     if (url == null || url.isEmpty) {
       return null;
     }
@@ -638,11 +638,15 @@ class YouTubeMusicParsers {
     // dimensions were expressed with `s`.
     final dimensions = RegExp(r'=w\d+-h\d+').firstMatch(url);
     if (dimensions != null) {
-      return url.replaceRange(dimensions.start, dimensions.end, '=w1200-h1200');
+      return url.replaceRange(
+        dimensions.start,
+        dimensions.end,
+        '=w$targetSize-h$targetSize',
+      );
     }
     final size = RegExp(r'=s\d+').firstMatch(url);
     if (size != null) {
-      return url.replaceRange(size.start, size.end, '=s1200');
+      return url.replaceRange(size.start, size.end, '=s$targetSize');
     }
     return url;
   }
@@ -697,11 +701,14 @@ class YouTubeMusicParsers {
       return resolution(a).compareTo(resolution(b));
     });
     final urls = entries.map((entry) => entry['url'] as String).toList();
-    final smallest = urls.first;
     final largest = urls.last;
+    final thumb =
+        resolution(entries.last) >= 544 * 544
+            ? largest
+            : (upscaleThumbnail(largest, targetSize: 544) ?? largest);
     final upscaled = upscaleThumbnail(largest);
 
-    return ImageDetails(thumbUrl: smallest, fullUrl: upscaled ?? largest);
+    return ImageDetails(thumbUrl: thumb, fullUrl: upscaled ?? largest);
   }
 
   /// Parses a [Track] from a `musicResponsiveListItemRenderer`.

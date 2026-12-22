@@ -3442,7 +3442,6 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                             ),
                             onPressed: () => _reverse(),
                           ),
-                          Container(width: 4.0),
                         ],
                       ],
                     ),

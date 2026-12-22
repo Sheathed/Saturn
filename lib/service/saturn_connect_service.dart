@@ -530,6 +530,7 @@ class SaturnConnectService extends ChangeNotifier {
 
   @override
   void notifyListeners() {
+    Track.refreshEffectivePlaybackPlatform();
     super.notifyListeners();
     _syncVolumeKeyCapture();
   }

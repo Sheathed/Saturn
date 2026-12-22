@@ -64,6 +64,18 @@ class Track {
   /// (e.g. from Saturn Connect when remote-controlling another device).
   static String Function()? activePlaybackPlatformResolver;
 
+  /// Notifies UI widgets whenever the active playback host platform changes
+  /// (e.g. switching Saturn Connect output between Linux, Android, and Web).
+  static final ValueNotifier<String> effectivePlaybackPlatform =
+      ValueNotifier<String>(currentPlaybackPlatformId);
+
+  static void refreshEffectivePlaybackPlatform() {
+    final next = effectivePlaybackPlatformId;
+    if (effectivePlaybackPlatform.value != next) {
+      effectivePlaybackPlatform.value = next;
+    }
+  }
+
   static String get effectivePlaybackPlatformId {
     final resolved = activePlaybackPlatformResolver?.call();
     if (resolved != null && resolved.isNotEmpty && resolved != 'unknown') {

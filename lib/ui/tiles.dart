@@ -325,10 +325,27 @@ class _TrackTileState extends State<TrackTile> {
   StreamSubscription<void>? _offlineLibrarySub;
   bool _isOffline = false;
   bool nowPlaying = false;
+  bool _listeningHostPlatform = false;
+
+  void _onHostPlatformChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncHostPlatformListener() {
+    final shouldListen = widget.track.unavailableOnPlatforms != null;
+    if (shouldListen && !_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.addListener(_onHostPlatformChanged);
+      _listeningHostPlatform = true;
+    } else if (!shouldListen && _listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncHostPlatformListener();
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       _refreshOfflineState();
     });
@@ -360,6 +377,7 @@ class _TrackTileState extends State<TrackTile> {
   @override
   void didUpdateWidget(TrackTile oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncHostPlatformListener();
     if (oldWidget.track.id != widget.track.id ||
         oldWidget.track.platformId != widget.track.platformId) {
       nowPlaying =
@@ -376,6 +394,10 @@ class _TrackTileState extends State<TrackTile> {
 
   @override
   void dispose() {
+    if (_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
     _mediaItemSub?.cancel();
     _offlineLibrarySub?.cancel();
     super.dispose();
@@ -1550,10 +1572,27 @@ class TrackCard extends StatefulWidget {
 class _TrackCardState extends State<TrackCard> {
   late bool _isOffline;
   StreamSubscription<void>? _offlineLibrarySub;
+  bool _listeningHostPlatform = false;
+
+  void _onHostPlatformChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncHostPlatformListener() {
+    final shouldListen = widget.track.unavailableOnPlatforms != null;
+    if (shouldListen && !_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.addListener(_onHostPlatformChanged);
+      _listeningHostPlatform = true;
+    } else if (!shouldListen && _listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncHostPlatformListener();
     _isOffline = widget.track.offline == true;
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       _refreshOfflineState();
@@ -1564,6 +1603,7 @@ class _TrackCardState extends State<TrackCard> {
   @override
   void didUpdateWidget(covariant TrackCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncHostPlatformListener();
     if (oldWidget.track.id != widget.track.id ||
         oldWidget.track.platformId != widget.track.platformId) {
       _isOffline = widget.track.offline == true;
@@ -1580,6 +1620,10 @@ class _TrackCardState extends State<TrackCard> {
 
   @override
   void dispose() {
+    if (_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
     _offlineLibrarySub?.cancel();
     super.dispose();
   }

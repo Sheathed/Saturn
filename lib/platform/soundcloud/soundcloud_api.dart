@@ -580,6 +580,29 @@ class SoundCloudApi {
         _image(source['artwork_url'] as String?) ??
         (tracks?.isNotEmpty == true ? tracks!.first.albumArt : null);
 
+    String? formatReleaseDate(dynamic raw) {
+      final str = raw?.toString().trim();
+      if (str == null || str.isEmpty) return null;
+      final normalized = str
+          .replaceAll('/', '-')
+          .replaceFirstMapped(
+            RegExp(r'([+-]\d{2})(\d{2})$'),
+            (m) => '${m[1]}:${m[2]}',
+          );
+      final dt = DateTime.tryParse(normalized);
+      if (dt != null) {
+        final y = dt.year.toString().padLeft(4, '0');
+        final m = dt.month.toString().padLeft(2, '0');
+        final d = dt.day.toString().padLeft(2, '0');
+        return '$y-$m-$d';
+      }
+      final dateOnly = RegExp(r'(\d{4})[-/](\d{2})[-/](\d{2})').firstMatch(str);
+      if (dateOnly != null) {
+        return '${dateOnly.group(1)}-${dateOnly.group(2)}-${dateOnly.group(3)}';
+      }
+      return str;
+    }
+
     final summary = Album(
       id: source['id'].toString(),
       title: source['title'] as String? ?? 'Unknown Album',
@@ -587,7 +610,9 @@ class SoundCloudApi {
       artists: [artist],
       fans: source['likes_count'] as int? ?? 0,
       type: AlbumType.ALBUM,
-      releaseDate: source['created_at'] as String?,
+      releaseDate: formatReleaseDate(
+        source['release_date'] ?? source['display_date'] ?? source['created_at'],
+      ),
       platformId: 'soundcloud',
     );
     if (tracks != null) {

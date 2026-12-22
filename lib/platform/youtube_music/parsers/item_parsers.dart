@@ -1610,6 +1610,7 @@ class YouTubeMusicParsers {
     return Artist(
       id: id,
       name: data['artist'] as String?,
+      fans: parseCompactCount(data['subscribers']?.toString()),
       picture: parseImageDetails({'thumbnails': data['thumbnails']}),
       topSongsPlaylistId:
           data['shuffleId'] as String? ?? data['radioId'] as String?,

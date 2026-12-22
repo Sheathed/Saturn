@@ -36,7 +36,13 @@ import 'mobile_scrollbar.dart';
 DateTime? _parseReleaseDate(String? raw) {
   final value = raw?.trim();
   if (value == null || value.isEmpty) return null;
-  final parsed = DateTime.tryParse(value);
+  final normalized = value
+      .replaceAll('/', '-')
+      .replaceFirstMapped(
+        RegExp(r'([+-]\d{2})(\d{2})$'),
+        (m) => '${m[1]}:${m[2]}',
+      );
+  final parsed = DateTime.tryParse(normalized);
   if (parsed != null) return parsed;
   final yearMatch = RegExp(r'^(\d{4})$').firstMatch(value);
   if (yearMatch != null) {

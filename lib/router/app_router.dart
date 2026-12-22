@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:get_it/get_it.dart';
 import 'package:saturn/platform/platform_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../api/definitions.dart';
+import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/app_config.dart';
 import 'web_nav_history.dart';
@@ -735,6 +737,13 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: AppRoutes.player,
       parentNavigatorKey: rootNavigatorKey,
+      redirect: (_, _) {
+        if (!GetIt.I.isRegistered<AudioPlayerHandler>() ||
+            GetIt.I<AudioPlayerHandler>().mediaItem.value == null) {
+          return AppRoutes.home;
+        }
+        return null;
+      },
       pageBuilder: (context, state) => CustomTransitionPage<void>(
         key: state.pageKey,
         transitionDuration: const Duration(milliseconds: 220),

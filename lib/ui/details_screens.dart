@@ -650,7 +650,11 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                                   setState(() => album.library = false);
                                 },
                               ),
-                            MakeAlbumOffline(album: album, size: 32.0),
+                            MakeAlbumOffline(
+                              album: album,
+                              size: 32.0,
+                              iconOnly: true,
+                            ),
                             TextButton(
                               style: ButtonStyle(
                                 overlayColor:
@@ -699,10 +703,42 @@ class _AlbumDetailsState extends State<AlbumDetails> {
   }
 }
 
+Future<bool> _hasActiveOfflineDownloadsForTracks(List<Track>? tracks) async {
+  if (kIsWeb || tracks == null || tracks.isEmpty) return false;
+  final keys = <String>{};
+  for (final t in tracks) {
+    final id = t.id;
+    if (id != null && id.isNotEmpty) {
+      keys.add('${t.platformId}:$id');
+    }
+  }
+  if (keys.isEmpty) return false;
+  final downloads = await downloadManager.getDownloads();
+  for (final d in downloads) {
+    if (d.private != true) continue;
+    final active =
+        d.state == DownloadState.NONE ||
+        d.state == DownloadState.DOWNLOADING ||
+        d.state == DownloadState.POST;
+    if (!active) continue;
+    final tid = d.trackId;
+    if (tid != null && keys.contains('${d.platformId ?? 'deezer'}:$tid')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class MakeAlbumOffline extends StatefulWidget {
   final Album? album;
   final double size;
-  const MakeAlbumOffline({super.key, this.album, this.size = 20.0});
+  final bool iconOnly;
+  const MakeAlbumOffline({
+    super.key,
+    this.album,
+    this.size = 20.0,
+    this.iconOnly = false,
+  });
 
   @override
   _MakeAlbumOfflineState createState() => _MakeAlbumOfflineState();
@@ -710,19 +746,134 @@ class MakeAlbumOffline extends StatefulWidget {
 
 class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
   bool _offline = false;
+  bool _downloading = false;
+  bool _busy = false;
+  StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
 
   @override
   void initState() {
     super.initState();
-    downloadManager.checkOffline(album: widget.album).then((v) {
-      setState(() {
-        _offline = v;
-      });
+    _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
+      _refreshState();
     });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['action'] == 'onProgress') return;
+      _refreshDownloading();
+    });
+    _refreshState();
+  }
+
+  @override
+  void didUpdateWidget(covariant MakeAlbumOffline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.album?.id != widget.album?.id ||
+        (oldWidget.album?.tracks?.length ?? 0) !=
+            (widget.album?.tracks?.length ?? 0)) {
+      _refreshState();
+    }
+  }
+
+  Future<void> _refreshState() async {
+    final offline = await downloadManager.checkOffline(album: widget.album);
+    final downloading = await _hasActiveOfflineDownloadsForTracks(
+      widget.album?.tracks,
+    );
+    if (!mounted) return;
+    if (offline != _offline || downloading != _downloading) {
+      setState(() {
+        _offline = offline;
+        _downloading = downloading;
+      });
+    }
+  }
+
+  Future<void> _refreshDownloading() async {
+    final downloading = await _hasActiveOfflineDownloadsForTracks(
+      widget.album?.tracks,
+    );
+    if (mounted && downloading != _downloading) {
+      setState(() => _downloading = downloading);
+    }
+  }
+
+  @override
+  void dispose() {
+    _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDownloading = _busy || _downloading;
+    final iconWidget = isDownloading
+        ? SizedBox(
+            width: widget.size * 0.78,
+            height: widget.size * 0.78,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.2,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          )
+        : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
+
+    final tooltip = isDownloading
+        ? 'Downloading'.i18n
+        : (_offline ? 'Remove offline'.i18n : 'Make offline'.i18n);
+
+    Future<void> handlePress() async {
+      if (_busy) return;
+      if (!_offline) {
+        setState(() {
+          _busy = true;
+          _downloading = true;
+        });
+        try {
+          await PlatformManager.instance
+              .getPlatform(widget.album?.platformId ?? '')
+              .addFavoriteAlbum(widget.album?.id ?? '');
+          await downloadManager.addOfflineAlbum(
+            widget.album ?? Album(),
+            private: true,
+          );
+          MenuSheet().showDownloadStartedToast();
+          if (mounted) {
+            setState(() => _offline = true);
+          }
+        } finally {
+          if (mounted) {
+            setState(() => _busy = false);
+            unawaited(_refreshDownloading());
+          }
+        }
+        return;
+      }
+      await downloadManager.removeOfflineAlbum(
+        widget.album?.id ?? '',
+        platformId: widget.album?.platformId,
+      );
+      Fluttertoast.showToast(
+        msg: 'Removed album from offline!'.i18n,
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
+      if (mounted) {
+        setState(() {
+          _offline = false;
+          _downloading = false;
+        });
+      }
+    }
+
+    if (widget.iconOnly) {
+      return IconButton(
+        tooltip: tooltip,
+        icon: iconWidget,
+        onPressed: handlePress,
+      );
+    }
+
     return TextButton(
       style: ButtonStyle(
         overlayColor: WidgetStateProperty.resolveWith<Color?>((
@@ -734,42 +885,14 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
           return null;
         }),
       ),
+      onPressed: handlePress,
       child: Row(
         children: <Widget>[
-          Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size),
+          iconWidget,
           Container(width: 4),
-          Text('Offline'.i18n),
+          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
         ],
       ),
-      onPressed: () async {
-        if (!_offline) {
-          //Add to offline
-          await PlatformManager.instance
-              .getPlatform(widget.album?.platformId ?? '')
-              .addFavoriteAlbum(widget.album?.id ?? '');
-          downloadManager.addOfflineAlbum(
-            widget.album ?? Album(),
-            private: true,
-          );
-          MenuSheet().showDownloadStartedToast();
-          setState(() {
-            _offline = true;
-          });
-          return;
-        }
-        downloadManager.removeOfflineAlbum(
-          widget.album?.id ?? '',
-          platformId: widget.album?.platformId,
-        );
-        Fluttertoast.showToast(
-          msg: 'Removed album from offline!'.i18n,
-          gravity: ToastGravity.BOTTOM,
-          toastLength: Toast.LENGTH_SHORT,
-        );
-        setState(() {
-          _offline = false;
-        });
-      },
     );
   }
 }
@@ -3165,7 +3288,11 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: <Widget>[
                         if (!isWideScreen) ...[
-                          MakePlaylistOffline(playlist, size: 32.0),
+                          MakePlaylistOffline(
+                            playlist,
+                            size: 32.0,
+                            iconOnly: true,
+                          ),
                           if (!kIsWeb &&
                               (playlist.platformId == 'local' ||
                                   (playlist.id?.startsWith('local_') ??
@@ -3288,7 +3415,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
 class MakePlaylistOffline extends StatefulWidget {
   final Playlist playlist;
   final double size;
-  const MakePlaylistOffline(this.playlist, {super.key, this.size = 20.0});
+  final bool iconOnly;
+  const MakePlaylistOffline(
+    this.playlist, {
+    super.key,
+    this.size = 20.0,
+    this.iconOnly = false,
+  });
 
   @override
   _MakePlaylistOfflineState createState() => _MakePlaylistOfflineState();
@@ -3297,7 +3430,10 @@ class MakePlaylistOffline extends StatefulWidget {
 class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
   late Playlist playlist;
   bool _offline = false;
+  bool _downloading = false;
+  bool _busy = false;
   StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
 
   @override
   void initState() {
@@ -3305,19 +3441,52 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       _refreshOfflineState();
     });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['action'] == 'onProgress') return;
+      _refreshDownloading();
+    });
     _refreshOfflineState();
+  }
+
+  @override
+  void didUpdateWidget(covariant MakePlaylistOffline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlist.id != widget.playlist.id ||
+        (oldWidget.playlist.tracks?.length ?? 0) !=
+            (widget.playlist.tracks?.length ?? 0)) {
+      _refreshOfflineState();
+    }
   }
 
   Future<void> _refreshOfflineState() async {
     final offline = await downloadManager.checkOffline(
       playlist: widget.playlist,
     );
-    if (mounted && offline != _offline) setState(() => _offline = offline);
+    final downloading = await _hasActiveOfflineDownloadsForTracks(
+      widget.playlist.tracks,
+    );
+    if (!mounted) return;
+    if (offline != _offline || downloading != _downloading) {
+      setState(() {
+        _offline = offline;
+        _downloading = downloading;
+      });
+    }
+  }
+
+  Future<void> _refreshDownloading() async {
+    final downloading = await _hasActiveOfflineDownloadsForTracks(
+      widget.playlist.tracks,
+    );
+    if (mounted && downloading != _downloading) {
+      setState(() => _downloading = downloading);
+    }
   }
 
   @override
   void dispose() {
     _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
     super.dispose();
   }
 
@@ -3337,6 +3506,72 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     if (!supportsDownload || widget.playlist.disableDownload == true) {
       return const SizedBox.shrink();
     }
+
+    final isDownloading = _busy || _downloading;
+    final iconWidget = isDownloading
+        ? SizedBox(
+            width: widget.size * 0.78,
+            height: widget.size * 0.78,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.2,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          )
+        : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
+
+    final tooltip = isDownloading
+        ? 'Downloading'.i18n
+        : (_offline ? 'Remove offline'.i18n : 'Make offline'.i18n);
+
+    Future<void> handlePress() async {
+      if (_busy) return;
+      if (!_offline) {
+        setState(() {
+          _busy = true;
+          _downloading = true;
+        });
+        try {
+          await downloadManager.addOfflinePlaylist(
+            widget.playlist,
+            private: true,
+          );
+          MenuSheet().showDownloadStartedToast();
+          if (mounted) {
+            setState(() => _offline = true);
+          }
+        } finally {
+          if (mounted) {
+            setState(() => _busy = false);
+            unawaited(_refreshDownloading());
+          }
+        }
+        return;
+      }
+      await downloadManager.removeOfflinePlaylist(
+        widget.playlist.id!,
+        platformId: widget.playlist.platformId,
+      );
+      Fluttertoast.showToast(
+        msg: 'Playlist removed from offline!'.i18n,
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
+      if (mounted) {
+        setState(() {
+          _offline = false;
+          _downloading = false;
+        });
+      }
+    }
+
+    if (widget.iconOnly) {
+      return IconButton(
+        tooltip: tooltip,
+        icon: iconWidget,
+        onPressed: handlePress,
+      );
+    }
+
     return TextButton(
       style: ButtonStyle(
         overlayColor: WidgetStateProperty.resolveWith<Color?>((
@@ -3348,39 +3583,14 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
           return null;
         }),
       ),
+      onPressed: handlePress,
       child: Row(
         children: <Widget>[
-          Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size),
+          iconWidget,
           Container(width: 4),
-          Text('Offline'.i18n),
+          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
         ],
       ),
-      onPressed: () async {
-        if (!_offline) {
-          //Add to offline
-          await downloadManager.addOfflinePlaylist(
-            widget.playlist,
-            private: true,
-          );
-          MenuSheet().showDownloadStartedToast();
-          setState(() {
-            _offline = true;
-          });
-          return;
-        }
-        await downloadManager.removeOfflinePlaylist(
-          widget.playlist.id!,
-          platformId: widget.playlist.platformId,
-        );
-        Fluttertoast.showToast(
-          msg: 'Playlist removed from offline!'.i18n,
-          gravity: ToastGravity.BOTTOM,
-          toastLength: Toast.LENGTH_SHORT,
-        );
-        setState(() {
-          _offline = false;
-        });
-      },
     );
   }
 }

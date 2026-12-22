@@ -72,15 +72,9 @@ class Track {
     return currentPlaybackPlatformId;
   }
 
-  bool? get unavailable {
-    final hostPlatform = effectivePlaybackPlatformId;
-    if (unavailableReason == 'drm') {
-      return hostPlatform != 'android' && hostPlatform != 'web';
-    }
-    return unavailableOnPlatforms == null
-        ? _unavailable
-        : isUnavailableOn(hostPlatform);
-  }
+  bool? get unavailable => unavailableOnPlatforms == null
+      ? _unavailable
+      : isUnavailableOn(effectivePlaybackPlatformId);
 
   set unavailable(bool? value) {
     final existingPlatforms = unavailableOnPlatforms;

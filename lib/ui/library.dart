@@ -1050,11 +1050,12 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
           albums.every((album) => album.favoriteDate != null)) {
         albums.sort((a, b) => a.favoriteDate!.compareTo(b.favoriteDate!));
       }
-      switch (_sort.type) {
+      final effectiveSortType =
+          _showPlatformBadges && _sort.type == SortType.DEFAULT
+              ? SortType.ALPHABETIC
+              : _sort.type;
+      switch (effectiveSortType) {
         case SortType.DEFAULT:
-          if (_showPlatformBadges) {
-            albums = interleaveByPlatform(albums, (a) => a.platformId);
-          }
           break;
         case SortType.ALPHABETIC:
           albums.sort(
@@ -1178,10 +1179,11 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
               await cache.save();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (!_showPlatformBadges)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.ALPHABETIC,
                 child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
@@ -1422,11 +1424,12 @@ class _LibraryArtistsState extends State<LibraryArtists> {
           artists.every((artist) => artist.favoriteDate != null)) {
         artists.sort((a, b) => a.favoriteDate!.compareTo(b.favoriteDate!));
       }
-      switch (_sort.type) {
+      final effectiveSortType =
+          _showPlatformBadges && _sort.type == SortType.DEFAULT
+              ? SortType.ALPHABETIC
+              : _sort.type;
+      switch (effectiveSortType) {
         case SortType.DEFAULT:
-          if (_showPlatformBadges) {
-            artists = interleaveByPlatform(artists, (a) => a.platformId);
-          }
           break;
         case SortType.POPULARITY:
           artists.sort((a, b) => (b.fans ?? 0) - (a.fans ?? 0));
@@ -1550,10 +1553,11 @@ class _LibraryArtistsState extends State<LibraryArtists> {
               await cache.save();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (!_showPlatformBadges)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.ALPHABETIC,
                 child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
@@ -1831,11 +1835,15 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
       for (final p in _platforms) {
         merged.addAll(perPlatform[p.platformId] ?? const <Playlist>[]);
       }
-      final mixed = _sort.type == SortType.DEFAULT
-          ? interleaveByPlatform(merged, (p) => p.platformId)
-          : merged;
+      final effectiveSort = _sort.type == SortType.DEFAULT
+          ? Sorting(
+              type: SortType.ALPHABETIC,
+              reverse: _sort.reverse,
+              sourceType: _sort.sourceType,
+            )
+          : _sort;
       setState(() {
-        _playlists = mixed.applyPlaylistSorting(_sort, query: _filter);
+        _playlists = merged.applyPlaylistSorting(effectiveSort, query: _filter);
         _hasMorePlaylists = false;
         _loadingPlaylistPage = false;
       });
@@ -1957,10 +1965,11 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
               await _load();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (!_isMixedView)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.USER,
                 child: Text('User'.i18n, style: popupMenuTextStyle()),
@@ -2311,11 +2320,13 @@ class _LibraryShowsState extends State<LibraryShows> {
               (p.name ?? '').toLowerCase().contains(_filter.toLowerCase()),
         )
         .toList();
-    switch (_sort.type) {
+    final effectiveSortType =
+        _selectedPlatformId == PlatformManager.allPlatformsId &&
+                _sort.type == SortType.DEFAULT
+            ? SortType.ALPHABETIC
+            : _sort.type;
+    switch (effectiveSortType) {
       case SortType.DEFAULT:
-        if (_selectedPlatformId == PlatformManager.allPlatformsId) {
-          shows = interleaveByPlatform(shows, (s) => s.platformId);
-        }
         break;
       case SortType.ALPHABETIC:
         shows.sort(
@@ -2417,10 +2428,11 @@ class _LibraryShowsState extends State<LibraryShows> {
               await cache.save();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (_selectedPlatformId != PlatformManager.allPlatformsId)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.ALPHABETIC,
                 child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),

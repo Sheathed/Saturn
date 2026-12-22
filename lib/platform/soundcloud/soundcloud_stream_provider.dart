@@ -11,13 +11,18 @@ import '../../utils/soundcloud_relay.dart';
 import '../../utils/logging.dart';
 
 class SoundCloudStreamProvider extends StreamProvider {
-  SoundCloudStreamProvider(this.api, {bool? supportsWidevine, bool? preferHls})
-    : supportsWidevine = supportsWidevine ?? Platform.isAndroid,
-      preferHls = preferHls ?? (Platform.isAndroid || Platform.isIOS);
+  SoundCloudStreamProvider(
+    this.api, {
+    bool? supportsWidevine,
+    bool? preferHls,
+    this.ensureAuthenticated,
+  }) : supportsWidevine = supportsWidevine ?? Platform.isAndroid,
+       preferHls = preferHls ?? (Platform.isAndroid || Platform.isIOS);
 
   final SoundCloudApi api;
   final bool supportsWidevine;
   final bool preferHls;
+  final Future<void> Function()? ensureAuthenticated;
   final Map<String, Uri> _hlsResources = {};
   final Map<Uri, ({Uint8List bytes, ContentType? contentType})>
   _prefetchedHlsSegments = {};
@@ -254,7 +259,10 @@ class SoundCloudStreamProvider extends StreamProvider {
   Future<StreamResponse> getDownloadStream(Track track, AudioQuality quality) async {
     // Do not reuse mobile playback's HLS preference or its cached response.
     final stream = await SoundCloudStreamProvider(
-      api, supportsWidevine: false, preferHls: false,
+      api,
+      supportsWidevine: false,
+      preferHls: false,
+      ensureAuthenticated: ensureAuthenticated,
     ).getStream(track, quality);
     if (stream.format != 'HLS') return stream;
     final mime = stream.meta['mimeType']?.toString().split(';').first;
@@ -275,6 +283,9 @@ class SoundCloudStreamProvider extends StreamProvider {
   @override
   Future<StreamResponse> getStream(Track track, AudioQuality quality) async {
     if (track.id == null) throw ArgumentError('SoundCloud track ID is missing');
+    if (ensureAuthenticated != null) {
+      await ensureAuthenticated!();
+    }
     if (isSubscriberPreviewOnly(track) || isGoPlusTrack(track)) {
       throw const StreamUnavailableException(
         'A SoundCloud Go+ subscription is required to play the full track',

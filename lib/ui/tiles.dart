@@ -836,7 +836,7 @@ class ArtistTile extends StatelessWidget {
     final cardWidth = width ?? 150.0;
     final containerSize = (cardWidth - 16.0).clamp(60.0, 400.0);
     final circleSize = (containerSize - 16.0).clamp(40.0, 380.0);
-    final cardHeight = containerSize + 64.0;
+    final cardHeight = containerSize + 44.0;
     final showBadge =
         showPlatformBadge &&
         artist.platformId.isNotEmpty &&
@@ -1285,7 +1285,7 @@ class _PlaylistCardTileState extends State<PlaylistCardTile> {
     final subtitle = widget.subtitleOverride ?? creatorName;
     final cardWidth = widget.width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
     final showBadge = widget.showPlatformBadge &&
         playlist.platformId.isNotEmpty &&
         playlist.platformId != 'local';
@@ -1451,7 +1451,7 @@ class AlbumCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
     final artistSubtitle = album.artistString?.trim() ?? '';
     final showBadge = showPlatformBadge &&
         album.platformId.isNotEmpty &&
@@ -1593,7 +1593,7 @@ class _TrackCardState extends State<TrackCard> {
 
     final cardWidth = widget.width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
 
     final card = SizedBox(
       width: cardWidth,
@@ -1734,7 +1734,7 @@ class ShowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
     final showBadge =
         showPlatformBadge &&
         show.platformId.isNotEmpty &&
@@ -1871,7 +1871,7 @@ class ShowEpisodeCard extends StatelessWidget {
 
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
 
     return SizedBox(
       width: cardWidth,

@@ -663,8 +663,8 @@ class _LazyGridHomeSectionPageState extends State<_LazyGridHomeSectionPage> {
         final double itemWidth =
             ((availableWidth - ((columns - 1) * spacing)) / columns)
                 .floorToDouble();
-        // Cards are square cover art + ~62px title/subtitle/padding below.
-        final double mainAxisExtent = itemWidth + 68.0;
+        // Cards are square cover art + ~44px title/subtitle/padding below.
+        final double mainAxisExtent = itemWidth + 46.0;
 
         return SilkyCustomScrollView(
           silkyConfig: silkyScrollConfig,

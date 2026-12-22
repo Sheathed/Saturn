@@ -46,6 +46,32 @@ class SoundCloudPlatform extends MusicPlatform {
            recoverCookie ?? SoundCloudAuthRecovery.refreshedCookie {
     _api.client.refreshAuthentication = _refreshAuthentication;
     _applyLanguage(_currentLanguage);
+    _loadStoredCredentials();
+  }
+
+  void _loadStoredCredentials() {
+    final cfg = app_settings.settings.platformConfigs['soundcloud'];
+    if (cfg is! Map) return;
+    final token = cfg['oauth_token'] as String?;
+    if (token == null || token.isEmpty) return;
+    if (_api.client is SoundCloudMobileClient &&
+        cfg['auth_type'] != 'mobile' &&
+        cfg['refresh_token'] is! String) {
+      return;
+    }
+    _api.client.oauthToken = token;
+    if (_api.client is SoundCloudMobileClient) {
+      final ddCookie = cfg['datadome_cookie'] as String?;
+      if (ddCookie != null && ddCookie.isNotEmpty) {
+        (_api.client as SoundCloudMobileClient).datadomeCookie = ddCookie;
+      }
+    }
+    final savedUserId = cfg['user_id']?.toString();
+    if (savedUserId != null && savedUserId.isNotEmpty) {
+      _userId = savedUserId;
+      _api.userId = savedUserId;
+      _userName = cfg['user_name']?.toString();
+    }
   }
 
   final SoundCloudApi _api;
@@ -1778,7 +1804,12 @@ class SoundCloudPlatform extends MusicPlatform {
       _unsupported('Unfollowing shows');
 
   @override
-  StreamProvider getStreamProvider() => SoundCloudStreamProvider(_api);
+  StreamProvider getStreamProvider() => SoundCloudStreamProvider(
+    _api,
+    ensureAuthenticated: () async {
+      await isLoggedIn();
+    },
+  );
 
   @override
   List<DownloadQualityOption> get availableDownloadQualities => const [

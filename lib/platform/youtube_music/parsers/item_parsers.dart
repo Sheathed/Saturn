@@ -1789,6 +1789,7 @@ class YouTubeMusicParsers {
     return Artist(
       id: browseId,
       name: parsed['artist'] as String? ?? 'Unknown Artist',
+      fans: parseCompactCount(parsed['subscribers']?.toString()),
       picture: parseImageDetails({'thumbnails': parsed['thumbnails']}),
       topSongsPlaylistId:
           parsed['shuffleId'] as String? ?? parsed['radioId'] as String?,
@@ -1809,7 +1810,7 @@ class YouTubeMusicParsers {
     return Artist(
       id: browseId,
       name: parsed['title'] as String? ?? 'Unknown Artist',
-      fans: _parseCompactCount(parsed['subscribers']?.toString()),
+      fans: parseCompactCount(parsed['subscribers']?.toString()),
       picture: parseImageDetails({'thumbnails': parsed['thumbnails']}),
       pinned: _pinnedForItem(browseId, renderer),
       variation: _chartVariation(parsed),
@@ -1817,7 +1818,7 @@ class YouTubeMusicParsers {
     );
   }
 
-  static int? _parseCompactCount(String? value) {
+  static int? parseCompactCount(String? value) {
     if (value == null) return null;
     final match = RegExp(
       r'([\d,.]+)\s*([KMB]?)',

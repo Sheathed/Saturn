@@ -493,6 +493,9 @@ class YouTubeMusicApi {
     return Artist(
       id: browseId,
       name: parsed['artist'] as String? ?? 'Unknown Artist',
+      fans: YouTubeMusicParsers.parseCompactCount(
+        parsed['subscribers']?.toString(),
+      ),
       picture: YouTubeMusicParsers.parseImageDetails({
         'thumbnails': parsed['thumbnails'],
       }),

@@ -33,6 +33,19 @@ import 'mixed_view_helpers.dart';
 import '../utils/logging.dart';
 import 'mobile_scrollbar.dart';
 
+DateTime? _parseReleaseDate(String? raw) {
+  final value = raw?.trim();
+  if (value == null || value.isEmpty) return null;
+  final parsed = DateTime.tryParse(value);
+  if (parsed != null) return parsed;
+  final yearMatch = RegExp(r'^(\d{4})$').firstMatch(value);
+  if (yearMatch != null) {
+    final year = int.tryParse(yearMatch.group(1)!);
+    if (year != null) return DateTime(year);
+  }
+  return null;
+}
+
 Future<List<MusicPlatform>> _loggedInLibraryPlatforms(
   bool Function(MusicPlatform p) predicate,
 ) async {
@@ -1039,6 +1052,9 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
       }
       switch (_sort.type) {
         case SortType.DEFAULT:
+          if (_showPlatformBadges) {
+            albums = interleaveByPlatform(albums, (a) => a.platformId);
+          }
           break;
         case SortType.ALPHABETIC:
           albums.sort(
@@ -1056,8 +1072,8 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
           break;
         case SortType.RELEASE_DATE:
           albums.sort((a, b) {
-            final left = DateTime.tryParse(a.releaseDate ?? '');
-            final right = DateTime.tryParse(b.releaseDate ?? '');
+            final left = _parseReleaseDate(a.releaseDate);
+            final right = _parseReleaseDate(b.releaseDate);
             if (left == null) return right == null ? 0 : 1;
             if (right == null) return -1;
             return left.compareTo(right);
@@ -1217,7 +1233,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 70,
+                      extraTextHeight: 44,
                       itemBuilder: (context, i) {
                         final album = sortedAlbums[i];
                         return LayoutBuilder(
@@ -1408,6 +1424,9 @@ class _LibraryArtistsState extends State<LibraryArtists> {
       }
       switch (_sort.type) {
         case SortType.DEFAULT:
+          if (_showPlatformBadges) {
+            artists = interleaveByPlatform(artists, (a) => a.platformId);
+          }
           break;
         case SortType.POPULARITY:
           artists.sort((a, b) => (b.fans ?? 0) - (a.fans ?? 0));
@@ -1594,7 +1613,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 58,
+                      extraTextHeight: 28,
                       itemBuilder: (context, i) {
                         final artist = sortedArtists[i];
                         return LayoutBuilder(
@@ -1812,8 +1831,11 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
       for (final p in _platforms) {
         merged.addAll(perPlatform[p.platformId] ?? const <Playlist>[]);
       }
+      final mixed = _sort.type == SortType.DEFAULT
+          ? interleaveByPlatform(merged, (p) => p.platformId)
+          : merged;
       setState(() {
-        _playlists = merged.applyPlaylistSorting(_sort, query: _filter);
+        _playlists = mixed.applyPlaylistSorting(_sort, query: _filter);
         _hasMorePlaylists = false;
         _loadingPlaylistPage = false;
       });
@@ -2073,7 +2095,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 70,
+                      extraTextHeight: 44,
                       itemBuilder: (context, i) {
                         if (i == 0) {
                           return CreatePlaylistGridCard(
@@ -2179,7 +2201,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                           horizontal: 16,
                           vertical: 8,
                         ),
-                        extraTextHeight: 70,
+                        extraTextHeight: 44,
                         itemBuilder: (context, i) {
                           final playlist = playlists[i];
                           return LayoutBuilder(
@@ -2291,6 +2313,9 @@ class _LibraryShowsState extends State<LibraryShows> {
         .toList();
     switch (_sort.type) {
       case SortType.DEFAULT:
+        if (_selectedPlatformId == PlatformManager.allPlatformsId) {
+          shows = interleaveByPlatform(shows, (s) => s.platformId);
+        }
         break;
       case SortType.ALPHABETIC:
         shows.sort(
@@ -2472,7 +2497,7 @@ class _LibraryShowsState extends State<LibraryShows> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 64,
+                      extraTextHeight: 44,
                       itemBuilder: (context, i) {
                         final show = sortedShows[i];
                         return LayoutBuilder(

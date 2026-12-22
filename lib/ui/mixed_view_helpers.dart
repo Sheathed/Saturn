@@ -76,3 +76,32 @@ List<Track> mergeMixedTracks(
       ];
   }
 }
+
+/// Round-robin interleaves [items] across platforms while preserving each
+/// platform's relative order. Used for [SortType.DEFAULT] in All Platforms view
+/// so items from different platforms are mixed together rather than grouped
+/// one platform after another.
+List<T> interleaveByPlatform<T>(
+  List<T> items,
+  String Function(T) platformOf,
+) {
+  if (items.length <= 1) return items;
+  final buckets = <String, List<T>>{};
+  for (final item in items) {
+    buckets.putIfAbsent(platformOf(item), () => <T>[]).add(item);
+  }
+  if (buckets.length <= 1) return items;
+
+  final lists = buckets.values.toList();
+  final result = <T>[];
+  var index = 0;
+  while (result.length < items.length) {
+    for (final list in lists) {
+      if (index < list.length) {
+        result.add(list[index]);
+      }
+    }
+    index++;
+  }
+  return result;
+}

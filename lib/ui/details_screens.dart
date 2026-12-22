@@ -703,8 +703,12 @@ class _AlbumDetailsState extends State<AlbumDetails> {
   }
 }
 
-Future<bool> _hasActiveOfflineDownloadsForTracks(List<Track>? tracks) async {
-  if (kIsWeb || tracks == null || tracks.isEmpty) return false;
+Future<({bool active, double? progress})> _offlineDownloadProgressForTracks(
+  List<Track>? tracks,
+) async {
+  if (kIsWeb || tracks == null || tracks.isEmpty) {
+    return (active: false, progress: null);
+  }
   final keys = <String>{};
   for (final t in tracks) {
     final id = t.id;
@@ -712,21 +716,49 @@ Future<bool> _hasActiveOfflineDownloadsForTracks(List<Track>? tracks) async {
       keys.add('${t.platformId}:$id');
     }
   }
-  if (keys.isEmpty) return false;
+  if (keys.isEmpty) return (active: false, progress: null);
+
   final downloads = await downloadManager.getDownloads();
+  var activeCount = 0;
+  var matchedCount = 0;
+  var progressSum = 0.0;
+
   for (final d in downloads) {
     if (d.private != true) continue;
-    final active =
-        d.state == DownloadState.NONE ||
-        d.state == DownloadState.DOWNLOADING ||
-        d.state == DownloadState.POST;
-    if (!active) continue;
     final tid = d.trackId;
-    if (tid != null && keys.contains('${d.platformId ?? 'deezer'}:$tid')) {
-      return true;
+    if (tid == null || !keys.contains('${d.platformId ?? 'deezer'}:$tid')) {
+      continue;
+    }
+    matchedCount++;
+    switch (d.state) {
+      case DownloadState.DONE:
+        progressSum += 1.0;
+      case DownloadState.POST:
+        activeCount++;
+        progressSum += 0.95;
+      case DownloadState.DOWNLOADING:
+        activeCount++;
+        final total = d.filesize ?? 0;
+        final rec = d.received ?? 0;
+        if (total > 0 && rec > 0) {
+          progressSum += (rec / total).clamp(0.0, 0.95);
+        }
+      case DownloadState.NONE:
+        activeCount++;
+      default:
+        break;
     }
   }
-  return false;
+
+  if (activeCount == 0) return (active: false, progress: null);
+  final denom = keys.length > matchedCount ? keys.length : matchedCount;
+  final alreadyOffline = keys.length - matchedCount;
+  final totalProgress =
+      ((alreadyOffline.clamp(0, keys.length) + progressSum) / denom).clamp(
+        0.02,
+        0.99,
+      );
+  return (active: true, progress: totalProgress);
 }
 
 class MakeAlbumOffline extends StatefulWidget {
@@ -747,7 +779,9 @@ class MakeAlbumOffline extends StatefulWidget {
 class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
   bool _offline = false;
   bool _downloading = false;
+  double? _progress;
   bool _busy = false;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<void>? _offlineLibrarySub;
   StreamSubscription<dynamic>? _downloadEventsSub;
 
@@ -758,7 +792,11 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
       _refreshState();
     });
     _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
-      if (event is Map && event['action'] == 'onProgress') return;
+      if (event is Map && event['action'] == 'onProgress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 400) return;
+        _lastProgressRefresh = now;
+      }
       _refreshDownloading();
     });
     _refreshState();
@@ -776,24 +814,31 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
 
   Future<void> _refreshState() async {
     final offline = await downloadManager.checkOffline(album: widget.album);
-    final downloading = await _hasActiveOfflineDownloadsForTracks(
+    final status = await _offlineDownloadProgressForTracks(
       widget.album?.tracks,
     );
     if (!mounted) return;
-    if (offline != _offline || downloading != _downloading) {
+    if (offline != _offline ||
+        status.active != _downloading ||
+        status.progress != _progress) {
       setState(() {
         _offline = offline;
-        _downloading = downloading;
+        _downloading = status.active;
+        _progress = status.progress;
       });
     }
   }
 
   Future<void> _refreshDownloading() async {
-    final downloading = await _hasActiveOfflineDownloadsForTracks(
+    final status = await _offlineDownloadProgressForTracks(
       widget.album?.tracks,
     );
-    if (mounted && downloading != _downloading) {
-      setState(() => _downloading = downloading);
+    if (mounted &&
+        (status.active != _downloading || status.progress != _progress)) {
+      setState(() {
+        _downloading = status.active;
+        _progress = status.progress;
+      });
     }
   }
 
@@ -807,13 +852,16 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
   @override
   Widget build(BuildContext context) {
     final isDownloading = _busy || _downloading;
+    final primary = Theme.of(context).colorScheme.primary;
     final iconWidget = isDownloading
         ? SizedBox(
             width: widget.size * 0.78,
             height: widget.size * 0.78,
             child: CircularProgressIndicator(
-              strokeWidth: 2.2,
-              color: Theme.of(context).colorScheme.primary,
+              value: _busy ? null : _progress,
+              strokeWidth: 2.5,
+              color: primary,
+              backgroundColor: primary.withValues(alpha: 0.2),
             ),
           )
         : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
@@ -3431,7 +3479,9 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
   late Playlist playlist;
   bool _offline = false;
   bool _downloading = false;
+  double? _progress;
   bool _busy = false;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<void>? _offlineLibrarySub;
   StreamSubscription<dynamic>? _downloadEventsSub;
 
@@ -3442,7 +3492,11 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
       _refreshOfflineState();
     });
     _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
-      if (event is Map && event['action'] == 'onProgress') return;
+      if (event is Map && event['action'] == 'onProgress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 400) return;
+        _lastProgressRefresh = now;
+      }
       _refreshDownloading();
     });
     _refreshOfflineState();
@@ -3462,24 +3516,31 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     final offline = await downloadManager.checkOffline(
       playlist: widget.playlist,
     );
-    final downloading = await _hasActiveOfflineDownloadsForTracks(
+    final status = await _offlineDownloadProgressForTracks(
       widget.playlist.tracks,
     );
     if (!mounted) return;
-    if (offline != _offline || downloading != _downloading) {
+    if (offline != _offline ||
+        status.active != _downloading ||
+        status.progress != _progress) {
       setState(() {
         _offline = offline;
-        _downloading = downloading;
+        _downloading = status.active;
+        _progress = status.progress;
       });
     }
   }
 
   Future<void> _refreshDownloading() async {
-    final downloading = await _hasActiveOfflineDownloadsForTracks(
+    final status = await _offlineDownloadProgressForTracks(
       widget.playlist.tracks,
     );
-    if (mounted && downloading != _downloading) {
-      setState(() => _downloading = downloading);
+    if (mounted &&
+        (status.active != _downloading || status.progress != _progress)) {
+      setState(() {
+        _downloading = status.active;
+        _progress = status.progress;
+      });
     }
   }
 
@@ -3508,13 +3569,16 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     }
 
     final isDownloading = _busy || _downloading;
+    final primary = Theme.of(context).colorScheme.primary;
     final iconWidget = isDownloading
         ? SizedBox(
             width: widget.size * 0.78,
             height: widget.size * 0.78,
             child: CircularProgressIndicator(
-              strokeWidth: 2.2,
-              color: Theme.of(context).colorScheme.primary,
+              value: _busy ? null : _progress,
+              strokeWidth: 2.5,
+              color: primary,
+              backgroundColor: primary.withValues(alpha: 0.2),
             ),
           )
         : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);

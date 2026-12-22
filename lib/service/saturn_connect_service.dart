@@ -152,7 +152,14 @@ class SaturnConnectService extends ChangeNotifier {
   static const _heartbeatTimeout = Duration(seconds: 30);
   static const _resumeHeartbeatTimeout = Duration(seconds: 10);
 
-  SaturnConnectService._();
+  SaturnConnectService._() {
+    Track.activePlaybackPlatformResolver = () {
+      if (isControllingRemoteDevice) {
+        return activeDevice?.platform ?? Track.currentPlaybackPlatformId;
+      }
+      return Track.currentPlaybackPlatformId;
+    };
+  }
   static final SaturnConnectService instance = SaturnConnectService._();
 
   static final Logger _log = Logger('SaturnConnect');

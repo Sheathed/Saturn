@@ -60,9 +60,27 @@ class Track {
     'web',
   ];
 
-  bool? get unavailable => unavailableOnPlatforms == null
-      ? _unavailable
-      : isUnavailableOn(currentPlaybackPlatformId);
+  /// Optional resolver returning the active playback host platform
+  /// (e.g. from Saturn Connect when remote-controlling another device).
+  static String Function()? activePlaybackPlatformResolver;
+
+  static String get effectivePlaybackPlatformId {
+    final resolved = activePlaybackPlatformResolver?.call();
+    if (resolved != null && resolved.isNotEmpty && resolved != 'unknown') {
+      return resolved;
+    }
+    return currentPlaybackPlatformId;
+  }
+
+  bool? get unavailable {
+    final hostPlatform = effectivePlaybackPlatformId;
+    if (unavailableReason == 'drm') {
+      return hostPlatform != 'android' && hostPlatform != 'web';
+    }
+    return unavailableOnPlatforms == null
+        ? _unavailable
+        : isUnavailableOn(hostPlatform);
+  }
 
   set unavailable(bool? value) {
     final existingPlatforms = unavailableOnPlatforms;

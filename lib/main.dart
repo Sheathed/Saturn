@@ -170,6 +170,7 @@ Future<void> _runSaturnMain() async {
   if (Platform.isAndroid) await setupServiceLocator();
 
   await prepareRun();
+  if (kIsWeb) await setupServiceLocator();
   // Bound Flutter's decoded image cache (default is 100 MB / 1000 images) so
   // browsing large playlists doesn't bloat native RAM/VRAM.
   final imageCache = PaintingBinding.instance.imageCache;

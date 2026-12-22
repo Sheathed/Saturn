@@ -291,7 +291,17 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   List<_SidebarItem> get _visibleItems {
     if (!PlatformManager.instance.isInitialized) return [];
     final capabilities = PlatformManager.instance.active.capabilities;
-    return _sidebarItems.where((item) => item.isVisible(capabilities)).toList();
+    final useAllPlatforms =
+        PlatformManager.instance.isAllPlatformsSelected &&
+        _knownLoggedInPlatforms.length > 1;
+    return _sidebarItems.where((item) {
+      if (useAllPlatforms && _routeSupportsAllPlatforms(item.route)) {
+        return _knownLoggedInPlatforms.any(
+          (p) => item.isVisible(p.capabilities),
+        );
+      }
+      return item.isVisible(capabilities);
+    }).toList();
   }
 
   Future<List<MusicPlatform>>? _loggedInPlatformsFuture;

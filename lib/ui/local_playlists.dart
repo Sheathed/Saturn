@@ -226,7 +226,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        extraTextHeight: 70,
+        extraTextHeight: 44,
         itemBuilder: (context, index) => LayoutBuilder(
           builder: (context, constraints) => PlaylistActionCard(
             title: index == 0
@@ -311,7 +311,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              extraTextHeight: 70,
+              extraTextHeight: 44,
               itemBuilder: (context, index) {
               if (index < 2) {
                 final actionIndex = index;

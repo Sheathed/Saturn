@@ -32,6 +32,7 @@ use url::Url;
 #[derive(Clone)]
 struct AppState {
     client: Client,
+    no_redirect_client: Client,
     stream_client: Client,
     data_dir: PathBuf,
     shared_mode: bool,
@@ -433,7 +434,17 @@ async fn proxy_handler(
     };
 
     let is_body_method = matches!(method, Method::POST | Method::PUT | Method::PATCH);
-    let mut upstream_req = state.client.request(method, target);
+    let no_redirect = req_headers
+        .get("x-saturn-no-redirect")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let http_client = if no_redirect {
+        &state.no_redirect_client
+    } else {
+        &state.client
+    };
+    let mut upstream_req = http_client.request(method, target);
 
     // Forward selected safe headers from browser request first
     for name in [
@@ -500,7 +511,17 @@ async fn proxy_handler(
     };
 
     let status = upstream_resp.status();
-    let mut resp_builder = Response::builder().status(status);
+    let preserve_redirect = no_redirect && status.is_redirection();
+    let mut resp_builder = Response::builder().status(if preserve_redirect {
+        StatusCode::OK
+    } else {
+        status
+    });
+    if preserve_redirect {
+        if let Ok(hv) = HeaderValue::from_str(&status.as_u16().to_string()) {
+            resp_builder = resp_builder.header("x-saturn-redirect-status", hv);
+        }
+    }
     let mut set_cookies: Vec<String> = Vec::new();
 
     for (name, val) in upstream_resp.headers() {
@@ -509,6 +530,10 @@ async fn proxy_handler(
             if let Ok(s) = val.to_str() {
                 set_cookies.push(s.to_string());
             }
+            continue;
+        }
+        if preserve_redirect && lower == "location" {
+            resp_builder = resp_builder.header("x-saturn-location", val);
             continue;
         }
         if matches!(
@@ -870,6 +895,11 @@ async fn main() {
         .build()
         .expect("Failed to build reqwest client");
 
+    let no_redirect_client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("Failed to build no-redirect reqwest client");
+
     let stream_client = Client::builder()
         .redirect(reqwest::redirect::Policy::limited(10))
         .no_gzip()
@@ -880,6 +910,7 @@ async fn main() {
 
     let state = AppState {
         client,
+        no_redirect_client,
         stream_client,
         data_dir: data_dir.clone(),
         shared_mode,

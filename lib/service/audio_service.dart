@@ -3080,6 +3080,7 @@ class AudioPlayerHandler {
         }
       }
       Logger.root.fine('Direct CDN resolution fell back to proxy: $e');
+      if (kIsWeb) return null;
       try {
         return await _getProxyAudioSource(mediaItem);
       } catch (proxyError, stackTrace) {

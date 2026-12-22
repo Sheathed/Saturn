@@ -228,6 +228,10 @@ class _WebProxyHttpClient extends http.BaseClient {
     forwarded.maxRedirects = request.maxRedirects;
     forwarded.persistentConnection = request.persistentConnection;
 
+    if (!request.followRedirects) {
+      forwarded.headers['x-saturn-no-redirect'] = '1';
+    }
+
     if (request.headers.isNotEmpty) {
       forwarded.headers['x-saturn-headers'] = jsonEncode(request.headers);
       // Also preserve safe Content-Type / Accept on the outer fetch request
@@ -245,31 +249,43 @@ class _WebProxyHttpClient extends http.BaseClient {
 
     final response = await _inner.send(forwarded);
 
-    // Unpack X-Saturn-Set-Cookie back into `set-cookie` so API clients work unchanged.
+    // Unpack X-Saturn-Set-Cookie and X-Saturn-Redirect-Status / X-Saturn-Location
+    // back into standard HTTP status/headers so API clients work unchanged.
     final packedCookies = response.headers['x-saturn-set-cookie'];
-    if (packedCookies == null || packedCookies.isEmpty) {
+    final redirectStatusRaw = response.headers['x-saturn-redirect-status'];
+    final redirectLocation = response.headers['x-saturn-location'];
+    if ((packedCookies == null || packedCookies.isEmpty) &&
+        redirectStatusRaw == null &&
+        redirectLocation == null) {
       return response;
     }
 
     final mergedHeaders = Map<String, String>.from(response.headers);
-    try {
-      final decoded = jsonDecode(packedCookies);
-      if (decoded is List) {
-        mergedHeaders['set-cookie'] = decoded
-            .map((e) => e.toString())
-            .join(', ');
+    if (packedCookies != null && packedCookies.isEmpty == false) {
+      try {
+        final decoded = jsonDecode(packedCookies);
+        if (decoded is List) {
+          mergedHeaders['set-cookie'] = decoded
+              .map((e) => e.toString())
+              .join(', ');
+        }
+      } catch (_) {
+        mergedHeaders['set-cookie'] = packedCookies;
       }
-    } catch (_) {
-      mergedHeaders['set-cookie'] = packedCookies;
     }
+    if (redirectLocation != null) {
+      mergedHeaders['location'] = redirectLocation;
+    }
+    final effectiveStatus =
+        int.tryParse(redirectStatusRaw ?? '') ?? response.statusCode;
 
     return http.StreamedResponse(
       response.stream,
-      response.statusCode,
+      effectiveStatus,
       contentLength: response.contentLength,
       request: request,
       headers: mergedHeaders,
-      isRedirect: response.isRedirect,
+      isRedirect: response.isRedirect || redirectStatusRaw != null,
       persistentConnection: response.persistentConnection,
       reasonPhrase: response.reasonPhrase,
     );

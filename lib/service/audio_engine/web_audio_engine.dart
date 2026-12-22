@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:math' as math;
@@ -10,6 +11,27 @@ import 'package:web/web.dart' as web;
 import '../../utils/web_backend.dart';
 import '../saturn_audio_models.dart';
 import 'saturn_audio_engine.dart';
+
+extension type _SaturnWebDrmBridge(JSObject _) implements JSObject {
+  external void setErrorCallback(JSFunction? cb);
+  external JSPromise<JSAny?> load(
+    web.HTMLAudioElement audioElement,
+    String manifestUrl,
+    String licenseUrl,
+    String licenseHeadersJson,
+    String streamHeadersJson,
+    String proxyBaseUrl,
+    double startTimeSec,
+  );
+  external JSPromise<JSAny?> unload();
+  external JSPromise<JSAny?> destroy();
+}
+
+_SaturnWebDrmBridge? _getWebDrmBridge() {
+  final raw = web.window.getProperty('saturnWebDrm'.toJS);
+  if (raw == null || raw.isUndefinedOrNull) return null;
+  return raw as _SaturnWebDrmBridge;
+}
 
 /// Web Audio API + HTML5 `<audio>` implementation of [SaturnAudioEngine].
 ///
@@ -43,7 +65,10 @@ class WebAudioEngine implements SaturnAudioEngine {
 
   late web.HTMLAudioElement _deckA;
   late web.HTMLAudioElement _deckB;
+  late web.HTMLAudioElement _drmDeck;
   bool _aIsActive = true;
+  bool _drmActive = false;
+  int _loadGeneration = 0;
 
   web.AudioContext? _ctx;
   web.GainNode? _gainA;
@@ -75,7 +100,8 @@ class WebAudioEngine implements SaturnAudioEngine {
 
   Timer? _pollTimer;
 
-  web.HTMLAudioElement get _activeDeck => _aIsActive ? _deckA : _deckB;
+  web.HTMLAudioElement get _activeDeck =>
+      _drmActive ? _drmDeck : (_aIsActive ? _deckA : _deckB);
   web.HTMLAudioElement get _nextDeck => _aIsActive ? _deckB : _deckA;
   web.GainNode? get _activeGain => _aIsActive ? _gainA : _gainB;
   web.GainNode? get _nextGain => _aIsActive ? _gainB : _gainA;
@@ -124,6 +150,16 @@ class WebAudioEngine implements SaturnAudioEngine {
 
     _deckA = _createDeck(isA: true);
     _deckB = _createDeck(isA: false);
+    _drmDeck = _createDrmDeck();
+
+    _getWebDrmBridge()?.setErrorCallback(
+      ((JSString msg) {
+        if (!_drmActive || _disposed || !_hasActiveSource) return;
+        final text = msg.toDart;
+        _log.warning('Shaka Widevine DRM error: $text');
+        _errorController.add(text);
+      }).toJS,
+    );
 
     _setupMediaSessionHandlers();
 
@@ -141,7 +177,8 @@ class WebAudioEngine implements SaturnAudioEngine {
     el.addEventListener(
       'ended',
       ((web.Event _) {
-        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        final isActive =
+            !_drmActive && ((isA && _aIsActive) || (!isA && !_aIsActive));
         if (!isActive || _disposed) return;
         _onActiveDeckEnded();
       }).toJS,
@@ -150,7 +187,8 @@ class WebAudioEngine implements SaturnAudioEngine {
     el.addEventListener(
       'error',
       ((web.Event _) {
-        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        final isActive =
+            !_drmActive && ((isA && _aIsActive) || (!isA && !_aIsActive));
         if (!isActive || _disposed || !_hasActiveSource) return;
         final err = el.error;
         final code = err?.code ?? 0;
@@ -163,7 +201,8 @@ class WebAudioEngine implements SaturnAudioEngine {
     el.addEventListener(
       'waiting',
       ((web.Event _) {
-        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        final isActive =
+            !_drmActive && ((isA && _aIsActive) || (!isA && !_aIsActive));
         if (!isActive || _disposed) return;
         _processingState = AudioProcessingState.buffering;
         _emitSnapshot();
@@ -173,7 +212,8 @@ class WebAudioEngine implements SaturnAudioEngine {
     el.addEventListener(
       'canplay',
       ((web.Event _) {
-        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        final isActive =
+            !_drmActive && ((isA && _aIsActive) || (!isA && !_aIsActive));
         if (!isActive || _disposed) return;
         if (_processingState == AudioProcessingState.loading ||
             _processingState == AudioProcessingState.buffering) {
@@ -186,7 +226,8 @@ class WebAudioEngine implements SaturnAudioEngine {
     el.addEventListener(
       'playing',
       ((web.Event _) {
-        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        final isActive =
+            !_drmActive && ((isA && _aIsActive) || (!isA && !_aIsActive));
         if (!isActive || _disposed) return;
         _playing = true;
         if (_processingState != AudioProcessingState.ready) {
@@ -199,8 +240,87 @@ class WebAudioEngine implements SaturnAudioEngine {
     el.addEventListener(
       'timeupdate',
       ((web.Event _) {
-        final isActive = (isA && _aIsActive) || (!isA && !_aIsActive);
+        final isActive =
+            !_drmActive && ((isA && _aIsActive) || (!isA && !_aIsActive));
         if (!isActive || _disposed) return;
+        if (!el.paused &&
+            el.readyState >= 3 &&
+            (_processingState == AudioProcessingState.loading ||
+                _processingState == AudioProcessingState.buffering)) {
+          _playing = true;
+          _processingState = AudioProcessingState.ready;
+          _emitSnapshot();
+        }
+      }).toJS,
+    );
+
+    return el;
+  }
+
+  /// Dedicated `<audio>` element for Widevine EME/MSE playback via Shaka Player.
+  /// Never connected to `AudioContext` because browsers mute `createMediaElementSource`
+  /// on EME-protected media elements.
+  web.HTMLAudioElement _createDrmDeck() {
+    final el = web.HTMLAudioElement()..preload = 'auto';
+
+    el.addEventListener(
+      'ended',
+      ((web.Event _) {
+        if (!_drmActive || _disposed) return;
+        _onActiveDeckEnded();
+      }).toJS,
+    );
+
+    el.addEventListener(
+      'error',
+      ((web.Event _) {
+        if (!_drmActive || _disposed || !_hasActiveSource) return;
+        final err = el.error;
+        final code = err?.code ?? 0;
+        final msg =
+            err?.message ?? 'Web Widevine DRM playback error (code $code)';
+        _log.warning('DRM HTMLAudioElement error: $msg');
+        _errorController.add(msg);
+      }).toJS,
+    );
+
+    el.addEventListener(
+      'waiting',
+      ((web.Event _) {
+        if (!_drmActive || _disposed) return;
+        _processingState = AudioProcessingState.buffering;
+        _emitSnapshot();
+      }).toJS,
+    );
+
+    el.addEventListener(
+      'canplay',
+      ((web.Event _) {
+        if (!_drmActive || _disposed) return;
+        if (_processingState == AudioProcessingState.loading ||
+            _processingState == AudioProcessingState.buffering) {
+          _processingState = AudioProcessingState.ready;
+          _emitSnapshot();
+        }
+      }).toJS,
+    );
+
+    el.addEventListener(
+      'playing',
+      ((web.Event _) {
+        if (!_drmActive || _disposed) return;
+        _playing = true;
+        if (_processingState != AudioProcessingState.ready) {
+          _processingState = AudioProcessingState.ready;
+        }
+        _emitSnapshot();
+      }).toJS,
+    );
+
+    el.addEventListener(
+      'timeupdate',
+      ((web.Event _) {
+        if (!_drmActive || _disposed) return;
         if (!el.paused &&
             el.readyState >= 3 &&
             (_processingState == AudioProcessingState.loading ||
@@ -291,11 +411,14 @@ class WebAudioEngine implements SaturnAudioEngine {
     }
     final perceptualVolume = _volume * _volume;
     final effective = (perceptualVolume * normLinear).clamp(0.0, 2.0);
+    if (_initialized) {
+      _drmDeck.volume = effective.clamp(0.0, 1.0);
+    }
     if (_masterGain != null) {
       _masterGain!.gain.value = effective;
       _deckA.volume = 1.0;
       _deckB.volume = 1.0;
-    } else {
+    } else if (_initialized) {
       final clamped = effective.clamp(0.0, 1.0);
       _deckA.volume = clamped;
       _deckB.volume = clamped;
@@ -335,6 +458,7 @@ class WebAudioEngine implements SaturnAudioEngine {
     if (!_initialized) {
       await initialize(appTitle: 'Saturn');
     }
+    final gen = ++_loadGeneration;
     _crossfadeActive = false;
     _activeLoudnessDb = source.loudnessDb;
     _applyMasterGain();
@@ -342,6 +466,75 @@ class WebAudioEngine implements SaturnAudioEngine {
     // Stop any preloaded next deck playback
     _nextDeck.pause();
     _nextDeck.currentTime = 0;
+
+    if (source.isDrmProtected) {
+      _deckA.pause();
+      _deckB.pause();
+      _drmDeck.pause();
+      _hasNextSource = false;
+      _drmActive = true;
+      _hasActiveSource = true;
+      _position = initialPosition;
+      _duration = source.tag.duration;
+      _playing = false;
+      _processingState = AudioProcessingState.loading;
+      _emitSnapshot();
+
+      final bridge = _getWebDrmBridge();
+      if (bridge == null) {
+        _processingState = AudioProcessingState.idle;
+        _emitSnapshot();
+        _errorController.add(
+          'Widevine DRM bridge (saturn_web_drm.js) is not loaded.',
+        );
+        return;
+      }
+
+      try {
+        final proxyBaseUrl = '${web.window.location.origin}/api/proxy';
+        await bridge
+            .load(
+              _drmDeck,
+              source.uri.toString(),
+              source.drm!.licenseUrl,
+              jsonEncode(source.drm!.licenseHeaders),
+              jsonEncode(source.headers),
+              proxyBaseUrl,
+              initialPosition.inMilliseconds / 1000.0,
+            )
+            .toDart;
+      } catch (e) {
+        if (_disposed || gen != _loadGeneration) return;
+        final msg = e.toString();
+        _log.warning('Widevine DRM load failed: $msg');
+        _playing = false;
+        _processingState = AudioProcessingState.idle;
+        _emitSnapshot();
+        _errorController.add(msg);
+        return;
+      }
+
+      if (_disposed || gen != _loadGeneration) return;
+      _drmDeck.playbackRate = _speed;
+      _applyMasterGain();
+      if (autoPlay) {
+        await play();
+      } else {
+        _playing = false;
+        _processingState = AudioProcessingState.ready;
+        _emitSnapshot();
+      }
+      return;
+    }
+
+    if (_drmActive) {
+      _drmActive = false;
+      _drmDeck.pause();
+      final bridge = _getWebDrmBridge();
+      if (bridge != null) {
+        unawaited(bridge.unload().toDart.catchError((_) => null));
+      }
+    }
 
     final deck = _activeDeck;
     deck.pause();
@@ -387,12 +580,12 @@ class WebAudioEngine implements SaturnAudioEngine {
   @override
   Future<bool> setNextTrack(SaturnAudioSource? source) async {
     if (!_initialized || _crossfadeActive) return false;
-    if (source == null) {
+    if (source == null || _drmActive || source.isDrmProtected) {
       _hasNextSource = false;
       _nextDeck.pause();
       _nextDeck.removeAttribute('src');
       _nextDeck.load();
-      return true;
+      return source == null;
     }
     _nextDeck.pause();
     _nextDeck.src = _resolveStreamUrl(source);
@@ -405,7 +598,9 @@ class WebAudioEngine implements SaturnAudioEngine {
   @override
   Future<void> play() async {
     if (!_initialized || !_hasActiveSource) return;
-    _ensureAudioGraph();
+    if (!_drmActive) {
+      _ensureAudioGraph();
+    }
     try {
       await _activeDeck.play().toDart;
       _playing = true;
@@ -435,11 +630,20 @@ class WebAudioEngine implements SaturnAudioEngine {
   @override
   Future<void> stop() async {
     if (!_initialized) return;
+    _loadGeneration++;
     _crossfadeActive = false;
-    _activeDeck.pause();
-    _activeDeck.currentTime = 0;
-    _nextDeck.pause();
-    _nextDeck.currentTime = 0;
+    _deckA.pause();
+    _deckA.currentTime = 0;
+    _deckB.pause();
+    _deckB.currentTime = 0;
+    _drmDeck.pause();
+    if (_drmActive) {
+      _drmActive = false;
+      final bridge = _getWebDrmBridge();
+      if (bridge != null) {
+        unawaited(bridge.unload().toDart.catchError((_) => null));
+      }
+    }
     _playing = false;
     _position = Duration.zero;
     _processingState = AudioProcessingState.idle;
@@ -471,8 +675,9 @@ class WebAudioEngine implements SaturnAudioEngine {
   Future<void> setSpeed(double speed) async {
     _speed = speed.clamp(0.25, 4.0);
     if (_initialized) {
-      _activeDeck.playbackRate = _speed;
-      _nextDeck.playbackRate = _speed;
+      _deckA.playbackRate = _speed;
+      _deckB.playbackRate = _speed;
+      _drmDeck.playbackRate = _speed;
     }
     _emitSnapshot();
   }
@@ -534,7 +739,11 @@ class WebAudioEngine implements SaturnAudioEngine {
   List<double> getVisualizerBands({int bandCount = 32}) {
     final analyser = _analyser;
     final bytes = _fftBytes;
-    if (!_playing || analyser == null || bytes == null || bandCount <= 0) {
+    if (_drmActive ||
+        !_playing ||
+        analyser == null ||
+        bytes == null ||
+        bandCount <= 0) {
       return List<double>.filled(bandCount, 0.0);
     }
     analyser.getByteFrequencyData(bytes.toJS);
@@ -847,6 +1056,11 @@ class WebAudioEngine implements SaturnAudioEngine {
     if (_initialized) {
       _deckA.pause();
       _deckB.pause();
+      _drmDeck.pause();
+      final bridge = _getWebDrmBridge();
+      if (bridge != null) {
+        unawaited(bridge.destroy().toDart.catchError((_) => null));
+      }
     }
     try {
       _ctx?.close();

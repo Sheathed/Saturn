@@ -3010,11 +3010,26 @@ class AudioPlayerHandler {
         }
         final updated = mediaItem.copyWith(extras: extras);
         _syncResolvedQualityMetadata(updated);
+        final drmLicenseUrl = resp.meta['drmLicenseUrl'] as String?;
+        final rawDrmHeaders = resp.meta['drmLicenseHeaders'];
+        final drmHeaders = rawDrmHeaders is Map
+            ? rawDrmHeaders.map(
+                (key, value) => MapEntry(key.toString(), value.toString()),
+              )
+            : const <String, String>{};
+        final drmConfig =
+            (drmLicenseUrl != null && drmLicenseUrl.isNotEmpty)
+            ? StreamDrmConfiguration(
+                licenseUrl: drmLicenseUrl,
+                licenseHeaders: drmHeaders,
+              )
+            : null;
         return SaturnAudioSource(
           uri: parsedUri,
           tag: updated,
           headers: resp.requestHeaders,
           format: resp.format,
+          drm: drmConfig,
           loudnessDb: (lufs is num && lufs.isFinite)
               ? lufs.toDouble()
               : PlatformAudioSourceFactory.forUri(
@@ -3038,7 +3053,9 @@ class AudioPlayerHandler {
           final unavailableOnPlatforms = isGoPlus
               ? [Track.unavailableOnAllPlatforms]
               : Track.playbackPlatformIds
-                    .where((platform) => platform != 'android')
+                    .where(
+                      (platform) => platform != 'android' && platform != 'web',
+                    )
                     .toList();
           final unavailableItem = mediaItem.copyWith(
             extras: {

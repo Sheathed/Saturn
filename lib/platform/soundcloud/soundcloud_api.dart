@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_io/io.dart';
 
 import '../../api/definitions.dart';
@@ -393,7 +394,7 @@ class SoundCloudApi {
         _knownDrmOnlyTrackIds.contains(rawId) ||
         isDrmOnlyTranscodingList(transcodingList);
 
-    final effectiveSupportsDrm = supportsDrm ?? Platform.isAndroid;
+    final effectiveSupportsDrm = supportsDrm ?? (Platform.isAndroid || kIsWeb);
     final isDrmUnavailable = !effectiveSupportsDrm && isDrmOnly;
     final isUnavailable = isBlocked || isGoPlusUnavailable || isDrmUnavailable;
     final unavailableOnPlatforms = isBlocked || isGoPlusUnavailable
@@ -401,7 +402,7 @@ class SoundCloudApi {
         : isDrmOnly
         ? [
             ...Track.playbackPlatformIds.where(
-              (platform) => platform != 'android',
+              (platform) => platform != 'android' && platform != 'web',
             ),
             if (!effectiveSupportsDrm) Track.currentPlaybackPlatformId,
           ].toSet().toList()

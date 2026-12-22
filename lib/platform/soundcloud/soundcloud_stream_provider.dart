@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:universal_io/io.dart';
 import 'dart:typed_data';
 
@@ -16,7 +17,7 @@ class SoundCloudStreamProvider extends StreamProvider {
     bool? supportsWidevine,
     bool? preferHls,
     this.ensureAuthenticated,
-  }) : supportsWidevine = supportsWidevine ?? Platform.isAndroid,
+  }) : supportsWidevine = supportsWidevine ?? (Platform.isAndroid || kIsWeb),
        preferHls = preferHls ?? (Platform.isAndroid || Platform.isIOS);
 
   final SoundCloudApi api;
@@ -390,7 +391,7 @@ class SoundCloudStreamProvider extends StreamProvider {
             ..unavailableReason = 'drm'
             ..unavailableOnPlatforms = {
               ...Track.playbackPlatformIds.where(
-                (platform) => platform != 'android',
+                (platform) => platform != 'android' && platform != 'web',
               ),
               Track.currentPlaybackPlatformId,
             }.toList();
@@ -444,11 +445,17 @@ class SoundCloudStreamProvider extends StreamProvider {
             'mimeType': mimeType,
             'snipped': isSnipped,
             'downloadable': protocol.toLowerCase() == 'progressive',
-            if (encrypted) 'drmLicenseUrl': Uri.https(
+            if (encrypted) ...{
+              'drmLicenseUrl': Uri.https(
                 'license.media-streaming.soundcloud.cloud',
                 '/playback/widevine',
                 {'license_token': licenseToken},
               ).toString(),
+              'drmLicenseHeaders': const <String, String>{
+                'Origin': 'https://soundcloud.com',
+                'Referer': 'https://soundcloud.com/',
+              },
+            },
           },
         );
         _resolved[cacheKey] = stream;

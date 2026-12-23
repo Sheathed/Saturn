@@ -383,19 +383,27 @@ class Settings {
     return ['Deezer', 'First Coffee', ...GoogleFonts.asMap().keys];
   }
 
+  Timer? _useArtColorDebounce;
+  int _useArtColorRequestId = 0;
+
   void initArtColorListener() {
     _useArtColorSub?.cancel();
     _playbackStateSub?.cancel();
+    _useArtColorDebounce?.cancel();
     if (!useArtColor) return;
     if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
 
     final handler = GetIt.I<AudioPlayerHandler>();
 
-    // Check once per song change
-    _useArtColorSub = handler.mediaItem.listen((item) async {
+    // Check once per song change (debounced past the 300ms skip animation so
+    // GPU palette readback + full-app MaterialApp theme rebuild never hitch
+    // mid-skip).
+    _useArtColorSub = handler.mediaItem.listen((item) {
       if (!useArtColor) return;
       final uri = item?.artUri?.toString();
       if (uri == null || uri.isEmpty) {
+        _useArtColorDebounce?.cancel();
+        _useArtColorRequestId++;
         if (_activeArtColor != null || _lastProcessedArtUri != null) {
           _activeArtColor = null;
           _lastProcessedArtUri = null;
@@ -405,21 +413,26 @@ class Settings {
       }
       if (uri == _lastProcessedArtUri) return;
       _lastProcessedArtUri = uri;
-
-      try {
-        final color = await imagesDatabase.getPrimaryColor(uri);
-        if (useArtColor &&
-            _lastProcessedArtUri == uri &&
-            _activeArtColor != color) {
-          _activeArtColor = color;
-          updateTheme();
+      final reqId = ++_useArtColorRequestId;
+      _useArtColorDebounce?.cancel();
+      _useArtColorDebounce = Timer(const Duration(milliseconds: 350), () async {
+        if (!useArtColor || reqId != _useArtColorRequestId) return;
+        try {
+          final color = await imagesDatabase.getPrimaryColor(uri);
+          if (useArtColor &&
+              reqId == _useArtColorRequestId &&
+              _lastProcessedArtUri == uri &&
+              _activeArtColor != color) {
+            _activeArtColor = color;
+            updateTheme();
+          }
+        } catch (_) {
+          if (reqId == _useArtColorRequestId && _activeArtColor != null) {
+            _activeArtColor = null;
+            updateTheme();
+          }
         }
-      } catch (_) {
-        if (_activeArtColor != null) {
-          _activeArtColor = null;
-          updateTheme();
-        }
-      }
+      });
     });
 
     // When player is inactive/stopped, revert to user's primary color

@@ -1,4 +1,3 @@
-import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -2447,6 +2446,9 @@ query TrackFull($trackId: String!) {
     int start = 0,
     int limit = 50,
   }) async {
+    if ((token == null || userId == null || userId!.isEmpty) && arl != null) {
+      await authorize();
+    }
     final pageSize = limit.clamp(1, 50);
     Map data = await callGwApi(
       'deezer.pageShow',
@@ -2456,9 +2458,7 @@ query TrackFull($trackId: String!) {
         'nb': pageSize,
         'show_id': showId,
         'start': start,
-        'user_id': int.parse(
-          PlatformManager.instance.active.currentUserId ?? '',
-        ),
+        'user_id': int.tryParse(userId ?? '') ?? 0,
       },
     );
     final rows = data['results']['EPISODES']['data'] as List? ?? [];

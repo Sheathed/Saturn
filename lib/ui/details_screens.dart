@@ -3675,6 +3675,9 @@ class _ShowScreenState extends State<ShowScreen> {
   int _loadVersion = 0;
   int _nextEpisodeStart = 0;
   bool _error = false;
+  bool _isFavorited = false;
+  bool _favoriteLoading = true;
+  bool _favoriteError = false;
   List<ShowEpisode> _episodes = [];
   Sorting _sort = Sorting(sourceType: SortSourceTypes.SHOWS);
   String _filter = '';
@@ -3835,11 +3838,32 @@ class _ShowScreenState extends State<ShowScreen> {
     }
 
     _show = widget.show;
+    _loadFavoriteState();
     _scrollController.addListener(_maybeLoadMoreEpisodes);
     if (_sort.type != SortType.DEFAULT || _sort.reverse) {
       _loadAllEpisodes();
     } else {
       _load();
+    }
+  }
+
+  Future<void> _loadFavoriteState() async {
+    try {
+      final favorited = await PlatformManager.instance
+          .getPlatform(_show.platformId)
+          .isFavoriteShow(_show.id ?? '');
+      if (!mounted) return;
+      setState(() {
+        _isFavorited = favorited;
+        _favoriteLoading = false;
+        _favoriteError = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _favoriteLoading = false;
+        _favoriteError = true;
+      });
     }
   }
 
@@ -4032,153 +4056,150 @@ class _ShowScreenState extends State<ShowScreen> {
               ),
             ),
             const FreezerDivider(),
-            Row(
-              mainAxisSize: MainAxisSize.max,
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: <Widget>[
-                FutureBuilder<bool>(
-                  future: PlatformManager.instance
-                      .getPlatform(_show.platformId)
-                      .isFavoriteShow(_show.id ?? ''), // Asynchronous call
-                  builder: (context, snapshot) {
-                    // Check the state of the future
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return CircularProgressIndicator(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12.0),
+              child: Row(
+                mainAxisSize: MainAxisSize.max,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  if (_favoriteLoading)
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
                         color: Theme.of(context).primaryColor,
-                      );
-                    } else if (snapshot.hasError) {
-                      return const Icon(Icons.error); // Handle errors here
-                    } else {
-                      bool isFavorited =
-                          snapshot.data ?? false; // Default to false if null
-
-                      return TextButton(
-                        style: ButtonStyle(
-                          overlayColor: WidgetStateProperty.resolveWith<Color?>(
-                            (Set<WidgetState> states) {
-                              if (states.contains(WidgetState.pressed)) {
-                                return Theme.of(
-                                  context,
-                                ).primaryColor.withValues(alpha: 0.3);
-                              }
-                              return null;
-                            },
+                      ),
+                    )
+                  else if (_favoriteError)
+                    const Icon(Icons.error)
+                  else
+                    TextButton(
+                      style: ButtonStyle(
+                        overlayColor: WidgetStateProperty.resolveWith<Color?>(
+                          (Set<WidgetState> states) {
+                            if (states.contains(WidgetState.pressed)) {
+                              return Theme.of(
+                                context,
+                              ).primaryColor.withValues(alpha: 0.3);
+                            }
+                            return null;
+                          },
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            _isFavorited
+                                ? Icons.favorite
+                                : Icons.favorite_outline,
+                            size: 32,
+                            semanticLabel: _isFavorited
+                                ? 'Unlove'.i18n
+                                : 'Love'.i18n,
                           ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              isFavorited
-                                  ? Icons.favorite
-                                  : Icons.favorite_outline,
-                              size: 32,
-                              semanticLabel: isFavorited
-                                  ? 'Unlove'.i18n
-                                  : 'Love'.i18n,
-                            ),
-                            Container(width: 4),
-                            Text('Library'.i18n),
-                          ],
-                        ),
-                        onPressed: () async {
-                          // Add to library
-                          if (!isFavorited) {
-                            await PlatformManager.instance
-                                .getPlatform(_show.platformId)
-                                .addFavoriteShow(_show.id!);
-                            setState(() => isFavorited = true);
-                            Fluttertoast.showToast(
-                              msg: 'Added to library'.i18n,
-                              toastLength: Toast.LENGTH_SHORT,
-                              gravity: ToastGravity.BOTTOM,
-                            );
-                          } else {
-                            // Remove
-                            await PlatformManager.instance
-                                .getPlatform(_show.platformId)
-                                .removeFavoriteShow(_show.id!);
-                            setState(() => isFavorited = false);
-                            Fluttertoast.showToast(
-                              msg: 'Show removed from library!'.i18n,
-                              toastLength: Toast.LENGTH_SHORT,
-                              gravity: ToastGravity.BOTTOM,
-                            );
-                          }
-                        },
-                      );
-                    }
-                  },
-                ),
-                PopupMenuButton(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  onSelected: (SortType s) async {
-                    setState(() => _sort.type = s);
-                    if (_hasMore) _loadAllEpisodes();
-                    // Save to cache
-                    int? index = Sorting.index(SortSourceTypes.SHOWS);
-                    if (index == null) {
-                      cache.sorts.add(_sort);
-                    } else {
-                      cache.sorts[index] = _sort;
-                    }
-                    await cache.save();
-                  },
-                  itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-                    PopupMenuItem(
-                      value: SortType.DEFAULT,
-                      child: Text('Default'.i18n, style: popupMenuTextStyle()),
-                    ),
-                    PopupMenuItem(
-                      value: SortType.ALPHABETIC,
-                      child: Text(
-                        'Alphabetic'.i18n,
-                        style: popupMenuTextStyle(),
+                          Container(width: 4),
+                          Text('Library'.i18n),
+                        ],
                       ),
+                      onPressed: () async {
+                        // Add to library
+                        if (!_isFavorited) {
+                          await PlatformManager.instance
+                              .getPlatform(_show.platformId)
+                              .addFavoriteShow(_show.id!);
+                          if (!mounted) return;
+                          setState(() => _isFavorited = true);
+                          Fluttertoast.showToast(
+                            msg: 'Added to library'.i18n,
+                            toastLength: Toast.LENGTH_SHORT,
+                            gravity: ToastGravity.BOTTOM,
+                          );
+                        } else {
+                          // Remove
+                          await PlatformManager.instance
+                              .getPlatform(_show.platformId)
+                              .removeFavoriteShow(_show.id!);
+                          if (!mounted) return;
+                          setState(() => _isFavorited = false);
+                          Fluttertoast.showToast(
+                            msg: 'Show removed from library!'.i18n,
+                            toastLength: Toast.LENGTH_SHORT,
+                            gravity: ToastGravity.BOTTOM,
+                          );
+                        }
+                      },
                     ),
-                  ],
-                  child: Row(
-                    children: [
-                      const Icon(Icons.sort, size: 32.0),
-                      const SizedBox(width: 8),
-                      Text('Sort'.i18n),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  style: ButtonStyle(
-                    overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                      Set<WidgetState> states,
-                    ) {
-                      if (states.contains(WidgetState.pressed)) {
-                        return Theme.of(
-                          context,
-                        ).primaryColor.withValues(alpha: 0.3);
+                  PopupMenuButton(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    onSelected: (SortType s) async {
+                      setState(() => _sort.type = s);
+                      if (_hasMore) _loadAllEpisodes();
+                      // Save to cache
+                      int? index = Sorting.index(SortSourceTypes.SHOWS);
+                      if (index == null) {
+                        cache.sorts.add(_sort);
+                      } else {
+                        cache.sorts[index] = _sort;
                       }
-                      return null;
-                    }),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        _sort.reverse
-                            ? FontAwesome5.sort_alpha_up
-                            : FontAwesome5.sort_alpha_down,
-                        semanticLabel: _sort.reverse
-                            ? 'Sort descending'.i18n
-                            : 'Sort ascending'.i18n,
+                      await cache.save();
+                    },
+                    itemBuilder: (context) => <PopupMenuEntry<SortType>>[
+                      PopupMenuItem(
+                        value: SortType.DEFAULT,
+                        child: Text('Default'.i18n, style: popupMenuTextStyle()),
                       ),
-                      Container(width: 4),
-                      Text(
-                        _sort.reverse
-                            ? 'Sort descending'.i18n
-                            : 'Sort ascending'.i18n,
+                      PopupMenuItem(
+                        value: SortType.ALPHABETIC,
+                        child: Text(
+                          'Alphabetic'.i18n,
+                          style: popupMenuTextStyle(),
+                        ),
                       ),
                     ],
+                    child: Row(
+                      children: [
+                        const Icon(Icons.sort, size: 32.0),
+                        const SizedBox(width: 8),
+                        Text('Sort'.i18n),
+                      ],
+                    ),
                   ),
-                  onPressed: () => _reverse(),
-                ),
-                Container(width: 4.0),
-              ],
+                  TextButton(
+                    style: ButtonStyle(
+                      overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                        Set<WidgetState> states,
+                      ) {
+                        if (states.contains(WidgetState.pressed)) {
+                          return Theme.of(
+                            context,
+                          ).primaryColor.withValues(alpha: 0.3);
+                        }
+                        return null;
+                      }),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          _sort.reverse
+                              ? FontAwesome5.sort_alpha_up
+                              : FontAwesome5.sort_alpha_down,
+                          semanticLabel: _sort.reverse
+                              ? 'Sort descending'.i18n
+                              : 'Sort ascending'.i18n,
+                        ),
+                        Container(width: 4),
+                        Text(
+                          _sort.reverse
+                              ? 'Sort descending'.i18n
+                              : 'Sort ascending'.i18n,
+                        ),
+                      ],
+                    ),
+                    onPressed: () => _reverse(),
+                  ),
+                ],
+              ),
             ),
             const FreezerDivider(),
             // Search

@@ -419,6 +419,95 @@ class _TrackTileState extends State<TrackTile> {
             widget.track.platformId == 'deezer' &&
             widget.track.id?.startsWith('radio:') == true;
 
+        final titleWidget = Text(
+          widget.track.title ?? '',
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: nowPlaying ? Theme.of(context).primaryColor : null,
+          ),
+        );
+        final subtitleWidget = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                if (widget.track.explicit == true && widget.hideDuration)
+                  Container(
+                    margin: const EdgeInsets.only(right: 6.0),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.0,
+                      vertical: 1.0,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(2.0),
+                    ),
+                    child: const Text(
+                      'E',
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                if (widget.track.unavailable == true ||
+                    (widget.subtitleOverride != null
+                        ? widget.subtitleOverride!.trim().isNotEmpty
+                        : (widget.track.artistString?.trim().isNotEmpty ==
+                              true)))
+                  Flexible(
+                    child: widget.track.unavailable == true
+                        ? Text(
+                            'Track is unavailable'.i18n,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : widget.subtitleOverride != null
+                        ? Text(
+                            widget.subtitleOverride!,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : Text(
+                            widget.track.artistString ?? '',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                  ),
+                if (!widget.minimal &&
+                    widget.showPlatformBadge &&
+                    !widget.hidePlatformBadge &&
+                    widget.track.platformId.isNotEmpty &&
+                    widget.track.platformId != 'local') ...[
+                  if (widget.track.unavailable == true ||
+                      (widget.subtitleOverride != null
+                          ? widget.subtitleOverride!.trim().isNotEmpty
+                          : (widget.track.artistString?.trim().isNotEmpty ==
+                                true)))
+                    const SizedBox(width: 6),
+                  PlatformBadge(widget.track.platformId),
+                ],
+              ],
+            ),
+            if (widget.secondarySubtitle?.isNotEmpty == true)
+              Text(
+                widget.secondarySubtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+          ],
+        );
+
         Widget tile = ListTile(
           contentPadding: widget.contentPadding,
           minTileHeight: widget.minTileHeight,
@@ -429,94 +518,23 @@ class _TrackTileState extends State<TrackTile> {
           titleAlignment: ListTileTitleAlignment.center,
           tileColor: widget.tileColor,
           shape: widget.shape,
-          title: Text(
-            widget.track.title ?? '',
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: nowPlaying ? Theme.of(context).primaryColor : null,
-            ),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  if (widget.track.explicit == true && widget.hideDuration)
-                    Container(
-                      margin: const EdgeInsets.only(right: 6.0),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4.0,
-                        vertical: 1.0,
+          title: widget.minTileHeight != null
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    titleWidget,
+                    const SizedBox(height: 2.0),
+                    DefaultTextStyle.merge(
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(2.0),
-                      ),
-                      child: const Text(
-                        'E',
-                        style: TextStyle(
-                          color: Colors.red,
-                          fontSize: 10.0,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                      child: subtitleWidget,
                     ),
-                  if (widget.track.unavailable == true ||
-                      (widget.subtitleOverride != null
-                          ? widget.subtitleOverride!.trim().isNotEmpty
-                          : (widget.track.artistString?.trim().isNotEmpty ==
-                                true)))
-                    Flexible(
-                      child: widget.track.unavailable == true
-                          ? Text(
-                              'Track is unavailable'.i18n,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : widget.subtitleOverride != null
-                          ? Text(
-                              widget.subtitleOverride!,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : Text(
-                              widget.track.artistString ?? '',
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                    ),
-                  if (!widget.minimal &&
-                      widget.showPlatformBadge &&
-                      !widget.hidePlatformBadge &&
-                      widget.track.platformId.isNotEmpty &&
-                      widget.track.platformId != 'local') ...[
-                    if (widget.track.unavailable == true ||
-                        (widget.subtitleOverride != null
-                            ? widget.subtitleOverride!.trim().isNotEmpty
-                            : (widget.track.artistString?.trim().isNotEmpty ==
-                                  true)))
-                      const SizedBox(width: 6),
-                    PlatformBadge(widget.track.platformId),
                   ],
-                ],
-              ),
-              if (widget.secondarySubtitle?.isNotEmpty == true)
-                Text(
-                  widget.secondarySubtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-            ],
-          ),
+                )
+              : titleWidget,
+          subtitle: widget.minTileHeight != null ? null : subtitleWidget,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

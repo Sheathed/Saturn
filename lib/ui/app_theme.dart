@@ -2,6 +2,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../router/app_router.dart' show rootModalRouteActive, rootNavigatorKey;
 import '../settings.dart';
 
 /// Fixed surface palette used by classic Saturn themes.
@@ -245,10 +246,7 @@ class AppTheme {
       cardColor: scheme.surfaceContainer,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: <TargetPlatform, PageTransitionsBuilder>{
-          // Avoid Flutter's global PredictiveBackPageTransitionsBuilder
-          // observer popping both PlayerScreen (root navigator) and the
-          // underlying ShellRoute page on a single Android back gesture.
-          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+          TargetPlatform.android: _ShellSafePredictiveBackBuilder(),
         },
       ),
       dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerHigh),
@@ -274,6 +272,43 @@ class AppTheme {
             ? _ClassicPalette.of(theme, isDark: isDark).bottomBar
             : scheme.surfaceContainer,
       ),
+    );
+  }
+}
+
+/// Preserves Android's native [PredictiveBackPageTransitionsBuilder] while
+/// gating nested `ShellRoute` pages with `PopScope(canPop: false)` whenever a
+/// root-level overlay route (such as `PlayerScreen`) covers the shell, so a
+/// single back gesture never pops both `PlayerScreen` and the page behind it.
+class _ShellSafePredictiveBackBuilder extends PageTransitionsBuilder {
+  const _ShellSafePredictiveBackBuilder();
+
+  static const PredictiveBackPageTransitionsBuilder _inner =
+      PredictiveBackPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final transition = _inner.buildTransitions(
+      route,
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
+    if (identical(route.navigator, rootNavigatorKey.currentState)) {
+      return transition;
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: rootModalRouteActive,
+      builder: (context, blocked, builtChild) =>
+          PopScope(canPop: !blocked, child: builtChild!),
+      child: transition,
     );
   }
 }

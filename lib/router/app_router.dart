@@ -66,6 +66,7 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>(
 final GlobalKey<NavigatorState> bodyOverlayNavigatorKey =
     GlobalKey<NavigatorState>(debugLabel: 'bodyOverlay');
 final ValueNotifier<bool> bodyOverlayActive = ValueNotifier(false);
+final ValueNotifier<bool> rootModalRouteActive = ValueNotifier(false);
 final GlobalKey<NavigatorState> _shellNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'shell',
 );
@@ -509,10 +510,44 @@ class ShellScrollUnderObserver extends NavigatorObserver {
 final ShellScrollUnderObserver shellScrollUnderObserver =
     ShellScrollUnderObserver();
 
+class _RootModalRouteObserver extends NavigatorObserver {
+  void _sync() {
+    final active = rootNavigatorKey.currentState?.canPop() ?? false;
+    if (rootModalRouteActive.value == active) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final next = rootNavigatorKey.currentState?.canPop() ?? false;
+        if (rootModalRouteActive.value != next) {
+          rootModalRouteActive.value = next;
+        }
+      });
+    } else {
+      rootModalRouteActive.value = active;
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _sync();
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _sync();
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _sync();
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      _sync();
+}
+
+final _rootModalRouteObserver = _RootModalRouteObserver();
+
 // GoRouter configuration
 final GoRouter appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
-  observers: [_rootPageTitleObserver],
+  observers: [_rootPageTitleObserver, _rootModalRouteObserver],
   initialLocation: AppRoutes.home,
   debugLogDiagnostics: true,
   routes: [

@@ -119,13 +119,16 @@ class PageCache {
   }
 
   /// One-time removal of superseded cache files (the old single shared
-  /// `homescreen.json`, which mixed up platforms) and stray `.tmp` leftovers.
+  /// `homescreen.json`, which mixed up platforms, and the NeuroKaraoke home
+  /// page's private `nk_explore_cache.json`) and stray `.tmp` leftovers.
   static Future<void> purgeLegacy() async {
     if (kIsWeb) return;
     try {
       final support = await getFlavorSupportDirectory();
-      final legacy = File(p.join(support.path, 'homescreen.json'));
-      if (await legacy.exists()) await legacy.delete();
+      for (final name in const ['homescreen.json', 'nk_explore_cache.json']) {
+        final legacy = File(p.join(support.path, name));
+        if (await legacy.exists()) await legacy.delete();
+      }
       final dir = Directory(p.join(support.path, 'page_cache'));
       if (await dir.exists()) {
         await for (final entity in dir.list()) {

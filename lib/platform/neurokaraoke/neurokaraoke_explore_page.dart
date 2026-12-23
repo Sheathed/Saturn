@@ -1,9 +1,9 @@
-import '../../utils/app_config.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_it/get_it.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../router/app_router.dart';
@@ -11,10 +11,7 @@ import '../../ui/mosaic_image.dart';
 import '../../ui/tiles.dart';
 import '../../ui/menu.dart';
 import 'neurokaraoke_api.dart';
-import 'dart:convert';
 import 'dart:math' as math;
-import 'package:universal_io/io.dart';
-import 'package:path/path.dart' as p;
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 import '../../ui/app_theme.dart';
@@ -115,18 +112,10 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
     _loadData();
   }
 
-  Future<String> _getCachePath() async {
-    Directory d = await getFlavorSupportDirectory();
-    return p.join(d.path, 'nk_explore_cache.json');
-  }
-
   Future<void> _loadCache() async {
     try {
-      final path = await _getCachePath();
-      final file = File(path);
-      if (await file.exists()) {
-        final jsonStr = await file.readAsString();
-        final data = jsonDecode(jsonStr);
+      final data = await PageCache.readJson('home_neurokaraoke');
+      if (data != null) {
         if (mounted) {
           setState(() {
             if (data['recent'] != null) {
@@ -164,7 +153,6 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
 
   Future<void> _saveCache() async {
     try {
-      final path = await _getCachePath();
       final data = {
         'recent': _recent?.toJson(),
         'suggestions': _suggestions.map((e) => e.toJson()).toList(),
@@ -172,7 +160,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
         'stats': _stats?.toJson(),
         'genres': _genres.map((e) => e.toJson()).toList(),
       };
-      await File(path).writeAsString(jsonEncode(data));
+      await PageCache.writeJson('home_neurokaraoke', data);
     } catch (e) {
       if (kDebugMode) {
         appLogger.fine('Failed to save cache', e);

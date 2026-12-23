@@ -21,6 +21,7 @@ import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
 import '../../ui/toast.dart';
 import '../../ui/tiles.dart';
+import '../../utils/page_cache.dart';
 import '../deezer/deezer_widgets.dart';
 import '../../settings.dart' show AudioQuality;
 import '../../settings.dart' as app_settings;
@@ -613,6 +614,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
       app_settings.settings.platformConfigs['youtube_music'] = config;
     }
     await app_settings.settings.save();
+    await PageCache.clearPlatform(platformId);
     await YouTubeDataApiOAuth.instance.disconnect(
       clearClientCredentials: false,
     );

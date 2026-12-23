@@ -193,11 +193,6 @@ class _HomePageScreenState extends State<HomePageScreen> {
         if (hp.sections.isNotEmpty) {
           setState(() => _homePage = hp);
         }
-      } else {
-        HomePage hp = await HomePage().load();
-        if (mounted && !_cancel && hp.sections.isNotEmpty) {
-          setState(() => _homePage = hp);
-        }
       }
     } catch (e) {
       if (kDebugMode) {
@@ -217,7 +212,6 @@ class _HomePageScreenState extends State<HomePageScreen> {
       if (hp.hasMore) _scheduleViewportFillCheck();
       //Save to per-platform cache
       unawaited(PageCache.writeJson(cacheKey, hp.toJson()));
-      await _homePage?.save();
     } catch (e) {
       if (kDebugMode) {
         appLogger.fine('Home content loading failed', e);

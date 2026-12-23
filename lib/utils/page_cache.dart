@@ -90,4 +90,52 @@ class PageCache {
       'items': items.map(toJson).toList(),
     });
   }
+
+  /// Deletes every cached page response belonging to [platformId]
+  /// (home, explore, YTM browse and all library lists). Call on logout or
+  /// when the account/profile changes so stale content is never shown.
+  static Future<void> clearPlatform(String platformId) async {
+    if (kIsWeb) return;
+    try {
+      final dir = Directory(p.dirname(await _pathFor('_')));
+      if (!await dir.exists()) return;
+      final id = _sanitizeKey(platformId);
+      // YouTube Music browse keys don't carry the platform id as a suffix.
+      final ytmPrefix = platformId == 'youtube_music' ? 'ytm_browse_' : null;
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final name = p.basenameWithoutExtension(entity.path);
+        final matches =
+            name.endsWith('_$id') ||
+            name.contains('_${id}_') ||
+            (ytmPrefix != null && name.startsWith(ytmPrefix));
+        if (matches) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// One-time removal of superseded cache files (the old single shared
+  /// `homescreen.json`, which mixed up platforms) and stray `.tmp` leftovers.
+  static Future<void> purgeLegacy() async {
+    if (kIsWeb) return;
+    try {
+      final support = await getFlavorSupportDirectory();
+      final legacy = File(p.join(support.path, 'homescreen.json'));
+      if (await legacy.exists()) await legacy.delete();
+      final dir = Directory(p.join(support.path, 'page_cache'));
+      if (await dir.exists()) {
+        await for (final entity in dir.list()) {
+          if (entity is File && entity.path.endsWith('.tmp')) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
 }

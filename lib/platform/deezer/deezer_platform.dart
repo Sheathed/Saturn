@@ -28,6 +28,7 @@ import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
 import '../../router/app_router.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../../ui/elements.dart';
 import '../../ui/tiles.dart';
 import 'deezer_stream_provider.dart';
@@ -93,6 +94,11 @@ class DeezerPlatform extends MusicPlatform {
       await cache.save();
     } catch (e, st) {
       appLogger.warning('Could not save cache after Deezer profile switch', e, st);
+    }
+    try {
+      await PageCache.clearPlatform(platformId);
+    } catch (e, st) {
+      appLogger.warning('Could not clear Deezer page cache after profile switch', e, st);
     }
     try {
       final hp = HomePage();
@@ -408,6 +414,7 @@ class DeezerPlatform extends MusicPlatform {
     _cachedFamilyProfiles = null;
     deezerAPI = DeezerAPI();
     await g.settings.save();
+    await PageCache.clearPlatform(platformId);
   }
 
   @override

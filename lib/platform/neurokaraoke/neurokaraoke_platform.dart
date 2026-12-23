@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saturn/platform/platform_settings.dart';
 import 'package:intl/intl.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../../translations.i18n.dart';
 import '../../ui/login_components.dart';
 
@@ -191,6 +192,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
   @override
   Future<void> logout() async {
     await _api.logout();
+    await PageCache.clearPlatform(platformId);
   }
 
   @override

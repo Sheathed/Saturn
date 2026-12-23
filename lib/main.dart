@@ -45,6 +45,7 @@ import 'utils/app_config.dart';
 import 'utils/directory_migration.dart';
 import 'utils/desktop_window_state.dart';
 import 'utils/logging.dart';
+import 'utils/page_cache.dart';
 import 'utils/app_http_proxy.dart';
 import 'utils/soundcloud_relay.dart';
 import 'utils/app_webview_proxy.dart';
@@ -170,6 +171,7 @@ Future<void> _runSaturnMain() async {
   if (Platform.isAndroid) await setupServiceLocator();
 
   await prepareRun();
+  unawaited(PageCache.purgeLegacy());
   if (kIsWeb) await setupServiceLocator();
   // Bound Flutter's decoded image cache (default is 100 MB / 1000 images) so
   // browsing large playlists doesn't bloat native RAM/VRAM.

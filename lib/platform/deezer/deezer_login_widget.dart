@@ -7,7 +7,6 @@ import '../../ui/toast.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:logging/logging.dart';
 
-import '../../api/definitions.dart';
 import '../../platform/deezer/deezer_api.dart';
 import '../../platform/deezer/deezer_family_profile_ui.dart';
 import '../../platform/deezer/deezer_login.dart';
@@ -18,6 +17,7 @@ import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../ui/login_components.dart';
 import '../../utils/app_webview_proxy.dart';
+import '../../utils/page_cache.dart';
 import '../../utils/logging.dart';
 import '../platform_manager.dart';
 
@@ -92,11 +92,13 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
       unawaited(GetIt.I<AudioPlayerHandler>().retryPendingListenLogs());
     }
     try {
-      if (!await HomePage().exists()) {
+      if (await PageCache.readJson('home_deezer') == null) {
         final hp = await PlatformManager.instance.active
             .getHomePage()
             .timeout(const Duration(seconds: 15));
-        if (hp.sections.isNotEmpty) await hp.save();
+        if (hp.sections.isNotEmpty) {
+          await PageCache.writeJson('home_deezer', hp.toJson());
+        }
       }
     } catch (e, st) {
       appLogger.warning('Could not pre-cache Deezer home page after login', e, st);

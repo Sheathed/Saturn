@@ -23,6 +23,7 @@ import '../../ui/menu.dart';
 import '../../ui/smooth_scroll_config.dart';
 import '../../ui/tiles.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../deezer/deezer_widgets.dart';
 import '../download_metadata.dart';
 import '../music_platform.dart';
@@ -437,6 +438,7 @@ class SoundCloudPlatform extends MusicPlatform {
     } catch (error) {
       appLogger.warning('Could not clear SoundCloud WebView cookies', error);
     }
+    await PageCache.clearPlatform(platformId);
     await app_settings.settings.save();
   }
 

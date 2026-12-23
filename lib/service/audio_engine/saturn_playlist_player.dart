@@ -747,6 +747,33 @@ class SaturnPlaylistPlayer {
     return engine.stop();
   }
 
+  /// Immediately resets reported playback position and enters the loading
+  /// state when a track jump starts, suppressing stale snapshots from the
+  /// previous track until the new track begins loading.
+  void preparePendingTrack({
+    required Duration position,
+    Duration? duration,
+  }) {
+    if (_disposed) return;
+    _loadingTrack = true;
+    _processingStateSubject.add(AudioProcessingState.loading);
+    _positionSubject.add(position);
+    if (duration != null) {
+      _durationSubject.add(duration);
+    }
+    _playerEventSubject.add(
+      SaturnPlayerEvent(
+        processingState: AudioProcessingState.loading,
+        playing: _desiredPlaying,
+        position: position,
+        bufferedPosition: Duration.zero,
+        duration: duration ?? _durationSubject.value,
+        speed: _speed,
+        currentIndex: _currentIndex,
+      ),
+    );
+  }
+
   Future<void> seek(Duration? position, {int? index, bool? autoPlay}) async {
     final targetPos = position ?? Duration.zero;
     if (index != null && index >= 0 && index < _sources.length) {
@@ -784,12 +811,17 @@ class SaturnPlaylistPlayer {
       }
       final fresh = await _resolveFreshSource(index);
       if (_disposed || gen != _loadGeneration) return;
-      _loadingTrack = false;
-      await _safeSetTrack(
-        fresh,
-        initialPosition: targetPos,
-        autoPlay: _desiredPlaying,
-      );
+      try {
+        await _safeSetTrack(
+          fresh,
+          initialPosition: targetPos,
+          autoPlay: _desiredPlaying,
+        );
+      } finally {
+        if (!_disposed && gen == _loadGeneration) {
+          _loadingTrack = false;
+        }
+      }
       if (_disposed || gen != _loadGeneration) return;
       unawaited(_syncNextDeck(expectedGeneration: gen));
       return;

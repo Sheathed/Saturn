@@ -2354,6 +2354,16 @@ class AudioPlayerHandler {
   Future<void> skipToNext() async {
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
+      int? nextIdx;
+      if (currentQueue.isNotEmpty) {
+        if (currentIndex + 1 < currentQueue.length) {
+          nextIdx = currentIndex + 1;
+        } else if (playbackState.value.repeatMode ==
+            AudioServiceRepeatMode.all) {
+          nextIdx = 0;
+        }
+      }
+      connect.optimisticRemotePlayback(currentIndex: nextIdx, positionMs: 0);
       connect.sendRemoteCommand({'kind': 'next'});
       return;
     }
@@ -2380,6 +2390,14 @@ class AudioPlayerHandler {
   Future<void> skipToPrevious() async {
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
+      if (syncedPosition.inSeconds > 5) {
+        connect.optimisticRemotePlayback(positionMs: 0);
+      } else {
+        final prevIdx = currentQueue.isEmpty
+            ? null
+            : (currentIndex > 0 ? currentIndex - 1 : currentQueue.length - 1);
+        connect.optimisticRemotePlayback(currentIndex: prevIdx, positionMs: 0);
+      }
       connect.sendRemoteCommand({'kind': 'previous'});
       return;
     }
@@ -3820,39 +3838,44 @@ class AudioPlayerHandler {
     _requestedIndex = index;
     _completionArmedIndex = -1;
     currentIndex = index;
-    playbackState.add(
-      playbackState.value.copyWith(
-        queueIndex: index,
-        processingState: AudioProcessingState.loading,
-      ),
-    );
     final item = currentQueue[index];
-    if (isRadioItem(item)) _resetRadioStreamClock();
-    _publishMediaItem(item);
-    // A track jump should not block on a slow previous network load so a newer
-    // selection can immediately replace it.
-    final previousCommand = Future<void>.value();
     var targetPosition = position;
     if (targetPosition == Duration.zero) {
-      final targetItem = currentQueue[index];
       final isEpisode =
-          targetItem.extras?['show'] != null ||
-          targetItem.extras?['showUrl'] != null ||
+          item.extras?['show'] != null ||
+          item.extras?['showUrl'] != null ||
           queueSource?.source?.startsWith('show') == true;
       if (isEpisode) {
-        final rawOffset = targetItem.extras?['offset'];
+        final rawOffset = item.extras?['offset'];
         final offsetSeconds = rawOffset is int
             ? rawOffset
             : (rawOffset is String ? int.tryParse(rawOffset) : null);
-        final isHeard = targetItem.extras?['isHeard'] == true;
+        final isHeard = item.extras?['isHeard'] == true;
         if (!isHeard && offsetSeconds != null && offsetSeconds > 5) {
-          final totalSeconds = targetItem.duration?.inSeconds ?? 0;
+          final totalSeconds = item.duration?.inSeconds ?? 0;
           if (totalSeconds == 0 || offsetSeconds < totalSeconds - 10) {
             targetPosition = Duration(seconds: offsetSeconds);
           }
         }
       }
     }
+    _player.preparePendingTrack(
+      position: targetPosition,
+      duration: item.duration,
+    );
+    playbackState.add(
+      playbackState.value.copyWith(
+        queueIndex: index,
+        processingState: AudioProcessingState.loading,
+        updatePosition: targetPosition,
+        bufferedPosition: Duration.zero,
+      ),
+    );
+    if (isRadioItem(item)) _resetRadioStreamClock();
+    _publishMediaItem(item);
+    // A track jump should not block on a slow previous network load so a newer
+    // selection can immediately replace it.
+    final previousCommand = Future<void>.value();
 
     final command = previousCommand.catchError((_) {}).then((_) async {
       // Media buttons (especially watch controllers) can issue several skips

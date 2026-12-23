@@ -583,14 +583,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
               return PopScope(
                 canPop: false,
-                onPopInvokedWithResult: (bool didPop, Object? result) async {
-                  // Check if we can pop the current route
-                  if (context.canPop()) {
-                    context.pop();
-                    return;
-                  }
-
-                  return;
+                onPopInvokedWithResult: (bool didPop, Object? result) {
+                  // GoRouterDelegate.popRoute() already pops active child
+                  // routes and full-screen routes (such as PlayerScreen)
+                  // before reaching the root ShellRoute. Keeping canPop: false
+                  // here only prevents accidental app exit from top-level tabs
+                  // without double-popping underlying pages.
+                  if (didPop) return;
                 },
                 child: KeyboardListener(
                   focusNode: FocusNode(),

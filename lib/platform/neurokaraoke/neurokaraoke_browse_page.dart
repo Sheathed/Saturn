@@ -70,6 +70,7 @@ class _NeuroKaraokeBrowsePageState extends State<NeuroKaraokeBrowsePage> {
               ? const NeuroKaraokeArtistsGrid()
               : HomePageScreen(
                   key: ValueKey(_selectedTab),
+                  cacheKey: 'explore_neurokaraoke_${_selectedTab.name}',
                   loadPage: () => PlatformManager.instance.active.getChannel(
                     'public_playlists?startIndex=0&isSetlist=${_selectedTab == BrowseTab.setlists}',
                   ),

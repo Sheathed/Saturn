@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
@@ -81,6 +82,45 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
   final _VisualizerFrameState _frameState = _VisualizerFrameState();
   bool _isPlaying = false;
   bool _tickerModeEnabled = true;
+  double _mobileSystemVolume = 1.0;
+  Timer? _mobileVolumeTimer;
+
+  static const _androidAudioChannel = MethodChannel('s.s.saturn/audio_bridge');
+  static const _iosMediaChannel = MethodChannel('s.s.saturn/ios_media_bridge');
+
+  bool get _isMobilePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  Future<void> _refreshMobileSystemVolume() async {
+    if (!_isMobilePlatform || !mounted) return;
+    try {
+      final ch = defaultTargetPlatform == TargetPlatform.android
+          ? _androidAudioChannel
+          : _iosMediaChannel;
+      final res = await ch.invokeMethod<dynamic>('getSystemVolume');
+      if (res is num && res.isFinite) {
+        _mobileSystemVolume = res.toDouble().clamp(0.0, 1.0);
+      }
+    } catch (_) {}
+  }
+
+  void _syncMobileVolumePolling(bool active) {
+    if (!_isMobilePlatform) return;
+    if (active) {
+      if (_mobileVolumeTimer == null) {
+        unawaited(_refreshMobileSystemVolume());
+        _mobileVolumeTimer = Timer.periodic(
+          const Duration(milliseconds: 350),
+          (_) => unawaited(_refreshMobileSystemVolume()),
+        );
+      }
+    } else {
+      _mobileVolumeTimer?.cancel();
+      _mobileVolumeTimer = null;
+    }
+  }
 
   @override
   void initState() {
@@ -134,6 +174,7 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       GetIt.I<AudioPlayerHandler>().setVisualizerVisible(this, shouldRun);
     }
+    _syncMobileVolumePolling(shouldRun);
 
     if (!shouldRun) {
       if (_ticker?.isActive == true) {
@@ -194,10 +235,17 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
     final decay = (0.18 * dtScale).clamp(0.05, 0.5);
     final peakFall = 0.012 * dtScale;
 
+    final volumeScale = _isMobilePlatform
+        ? (_mobileSystemVolume <= 0.001
+              ? 0.0
+              : math.pow(_mobileSystemVolume, 0.75).toDouble())
+        : 1.0;
+
     bool anyActive = false;
     for (int i = 0; i < widget.bandCount; i++) {
-      final target =
-          (raw != null && i < raw.length) ? raw[i].clamp(0.0, 1.0) : 0.0;
+      final target = (raw != null && i < raw.length)
+          ? (raw[i] * volumeScale).clamp(0.0, 1.0)
+          : 0.0;
       final cur = _smoothed[i];
       final next =
           target > cur
@@ -234,6 +282,8 @@ class _SaturnAudioVisualizerState extends State<SaturnAudioVisualizer>
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       GetIt.I<AudioPlayerHandler>().setVisualizerVisible(this, false);
     }
+    _mobileVolumeTimer?.cancel();
+    _mobileVolumeTimer = null;
     _ticker?.dispose();
     _frameState.dispose();
     _playingSub?.cancel();

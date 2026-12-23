@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -19,6 +20,7 @@ import '../../ui/error.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
 import '../../ui/tiles.dart';
+import '../../utils/page_cache.dart';
 import '../platform_registry.dart';
 import 'parsers/item_parsers.dart';
 import 'youtube_music_api.dart';
@@ -190,20 +192,44 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       _error = null;
     });
 
-    try {
-      String cleanBrowseId = widget.browseId;
-      String? cleanParams = widget.params;
-      if (cleanBrowseId.contains('?')) {
-        final uri = Uri.tryParse(cleanBrowseId);
-        if (uri != null) {
-          if (uri.path.isNotEmpty) cleanBrowseId = uri.path;
-          cleanParams ??= uri.queryParameters['params'];
-        }
+    String cleanBrowseId = widget.browseId;
+    String? cleanParams = widget.params;
+    if (cleanBrowseId.contains('?')) {
+      final uri = Uri.tryParse(cleanBrowseId);
+      if (uri != null) {
+        if (uri.path.isNotEmpty) cleanBrowseId = uri.path;
+        cleanParams ??= uri.queryParameters['params'];
       }
-      if (cleanBrowseId.startsWith('/')) {
-        cleanBrowseId = cleanBrowseId.substring(1);
-      }
+    }
+    if (cleanBrowseId.startsWith('/')) {
+      cleanBrowseId = cleanBrowseId.substring(1);
+    }
 
+    final cacheKey =
+        (chipParams == null &&
+            cleanParams == null &&
+            (cleanBrowseId == 'FEmusic_home' ||
+                cleanBrowseId == 'FEmusic_explore'))
+        ? 'ytm_browse_$cleanBrowseId'
+        : null;
+
+    var showedCached = false;
+    if (cacheKey != null) {
+      final cached = await PageCache.readJson(cacheKey);
+      if (cached != null && mounted && generation == _loadGeneration) {
+        try {
+          await _applyBrowseResponse(
+            cached,
+            generation: generation,
+            chipParams: chipParams,
+            fromCache: true,
+          );
+          showedCached = _sections.isNotEmpty;
+        } catch (_) {}
+      }
+    }
+
+    try {
       final body = <String, dynamic>{
         'browseId': cleanBrowseId,
         if (chipParams != null || cleanParams != null)
@@ -213,7 +239,36 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       final res = await _api.client.post('browse', body: body);
       if (!mounted || generation != _loadGeneration) return;
 
-      final contentsMap = res['contents'] as Map<dynamic, dynamic>?;
+      await _applyBrowseResponse(
+        res,
+        generation: generation,
+        chipParams: chipParams,
+      );
+      if (cacheKey != null) {
+        unawaited(PageCache.writeJson(cacheKey, Map<String, dynamic>.from(res)));
+      }
+    } catch (e, stackTrace) {
+      if (kDebugMode) {
+        debugPrintSynchronously(
+          '[YouTube Music Speed dial] Browse parsing failed: $e\n$stackTrace',
+        );
+      }
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          if (!showedCached) _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _applyBrowseResponse(
+    Map<dynamic, dynamic> res, {
+    required int generation,
+    String? chipParams,
+    bool fromCache = false,
+  }) async {
+    final contentsMap = res['contents'] as Map<dynamic, dynamic>?;
       final singleColumn =
           contentsMap?['singleColumnBrowseResultsRenderer']
               as Map<dynamic, dynamic>?;
@@ -377,23 +432,10 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           _sections = displaySections;
           _loading = false;
         });
-        if (_continuationToken != null) {
+        if (!fromCache && _continuationToken != null) {
           _scheduleViewportFillCheck();
         }
       }
-    } catch (e, stackTrace) {
-      if (kDebugMode) {
-        debugPrintSynchronously(
-          '[YouTube Music Speed dial] Browse parsing failed: $e\n$stackTrace',
-        );
-      }
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
   }
 
   /// Walks the raw response looking for Listen-again renderers. A cheap menu

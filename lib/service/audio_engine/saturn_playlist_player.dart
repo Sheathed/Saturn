@@ -265,12 +265,16 @@ class SaturnPlaylistPlayer {
           : !_deckLoaded && _currentIndex != null
               ? AudioProcessingState.ready
               : engine.processingState;
-  Duration get position =>
-      !_deckLoaded && _currentIndex != null
-          ? _pendingInitialPosition
-          : engine.position;
-  Duration get bufferedPosition => engine.bufferedPosition;
-  Duration? get duration => engine.duration ?? audioSource?.tag.duration;
+  Duration get position => _loadingTrack
+      ? _positionSubject.value
+      : (!_deckLoaded && _currentIndex != null
+            ? _pendingInitialPosition
+            : engine.position);
+  Duration get bufferedPosition =>
+      _loadingTrack ? Duration.zero : engine.bufferedPosition;
+  Duration? get duration => _loadingTrack
+      ? (_durationSubject.value ?? audioSource?.tag.duration)
+      : (engine.duration ?? audioSource?.tag.duration);
   double get speed => _speed;
   double get volume => _volume;
   LoopMode get loopMode => _loopMode;

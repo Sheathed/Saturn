@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,6 +22,7 @@ import 'tiles.dart';
 import 'cached_image.dart';
 import '../utils/logging.dart';
 import '../utils/app_config.dart';
+import '../utils/page_cache.dart';
 
 void _openHomeSection(BuildContext context, String path, String? title) {
   Navigator.of(context).push(
@@ -112,7 +114,13 @@ class FreezerTitle extends StatelessWidget {
 class HomePageScreen extends StatefulWidget {
   final HomePage? homePage;
   final Future<HomePage> Function()? loadPage;
-  const HomePageScreen({this.homePage, this.loadPage, super.key});
+  final String? cacheKey;
+  const HomePageScreen({
+    this.homePage,
+    this.loadPage,
+    this.cacheKey,
+    super.key,
+  });
 
   @override
   _HomePageScreenState createState() => _HomePageScreenState();
@@ -126,6 +134,26 @@ class _HomePageScreenState extends State<HomePageScreen> {
   void _loadChannel() async {
     if (widget.loadPage == null) return;
 
+    final cacheKey = widget.cacheKey;
+    if (cacheKey != null) {
+      try {
+        final cached = await PageCache.readJson(cacheKey);
+        if (cached != null && mounted && !_cancel) {
+          final cachedPage = HomePage.fromJson(cached);
+          if (cachedPage.sections.isNotEmpty) {
+            setState(() {
+              _homePage = cachedPage;
+              _error = false;
+            });
+          }
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          appLogger.fine('Home channel cache load failed', e);
+        }
+      }
+    }
+
     HomePage? hp;
     //Fetch page from api
     try {
@@ -136,22 +164,41 @@ class _HomePageScreenState extends State<HomePageScreen> {
         appLogger.fine('Home content loading failed', e);
       }
     }
-    if (!mounted) return;
+    if (!mounted || _cancel) return;
     if (hp == null) {
-      //On error
-      setState(() => _error = true);
+      // Only show error screen if we don't already have cached content.
+      if (_homePage == null) {
+        setState(() => _error = true);
+      }
       return;
     }
-    setState(() => _homePage = hp);
+    setState(() {
+      _homePage = hp;
+      _error = false;
+    });
     if (hp.hasMore) _scheduleViewportFillCheck();
+    if (cacheKey != null && hp.sections.isNotEmpty) {
+      unawaited(PageCache.writeJson(cacheKey, hp.toJson()));
+    }
   }
 
   void _loadHomePage() async {
-    //Load local
+    final cacheKey =
+        widget.cacheKey ?? 'home_${PlatformManager.instance.activePlatformId}';
+    // Load cached per-platform home response first
     try {
-      HomePage hp = await HomePage().load();
-      if (!mounted) return;
-      setState(() => _homePage = hp);
+      final cached = await PageCache.readJson(cacheKey);
+      if (cached != null && mounted && !_cancel) {
+        final hp = HomePage.fromJson(cached);
+        if (hp.sections.isNotEmpty) {
+          setState(() => _homePage = hp);
+        }
+      } else {
+        HomePage hp = await HomePage().load();
+        if (mounted && !_cancel && hp.sections.isNotEmpty) {
+          setState(() => _homePage = hp);
+        }
+      }
     } catch (e) {
       if (kDebugMode) {
         appLogger.fine('Home content loading failed', e);
@@ -168,7 +215,8 @@ class _HomePageScreenState extends State<HomePageScreen> {
       if (!mounted) return;
       setState(() => _homePage = hp);
       if (hp.hasMore) _scheduleViewportFillCheck();
-      //Save to cache
+      //Save to per-platform cache
+      unawaited(PageCache.writeJson(cacheKey, hp.toJson()));
       await _homePage?.save();
     } catch (e) {
       if (kDebugMode) {

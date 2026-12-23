@@ -31,6 +31,7 @@ import '../ui/local_playlists.dart';
 import 'menu.dart';
 import 'mixed_view_helpers.dart';
 import '../utils/logging.dart';
+import '../utils/page_cache.dart';
 import 'mobile_scrollbar.dart';
 
 DateTime? _parseReleaseDate(String? raw) {
@@ -443,6 +444,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
       _selectedPlatformId = platformId;
       _sortVersion++;
       _loading = false;
+      _showingCachedTracks = false;
       tracks.clear();
       trackCount = null;
       if (_isMixedView && _mixedLoaded) {
@@ -472,6 +474,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
           trackCount = tracks.length;
           _makeFavorite();
         } else {
+          _showingCachedTracks = false;
           tracks.clear();
           trackCount = null;
         }
@@ -491,17 +494,47 @@ class _LibraryTracksState extends State<LibraryTracks> {
   }
 
   Future<void> _loadMixed(int version) async {
+    // Hydrate immediately from per-platform disk cache before hitting network.
+    final cachedByPlatform = <String, List<Track>>{};
+    await Future.wait(
+      _platforms.map((platform) async {
+        final cached = await PageCache.readList(
+          'lib_tracks_${platform.platformId}',
+          Track.fromJson,
+        );
+        if (cached != null && cached.isNotEmpty) {
+          for (final t in cached) {
+            t.favorite = true;
+          }
+          cachedByPlatform[platform.platformId] = cached;
+        }
+      }),
+    );
+    if (mounted && version == _sortVersion && cachedByPlatform.isNotEmpty) {
+      _mixedTracksByPlatform
+        ..clear()
+        ..addAll(cachedByPlatform);
+      setState(() {
+        tracks = mergeMixedTracks(
+          _mixedTracksByPlatform.values.toList(),
+          _sort,
+        );
+        trackCount = tracks.length;
+        _makeFavorite();
+      });
+    }
+
     List<ConnectivityResult> connectivity = await Connectivity()
         .checkConnectivity();
     if (connectivity.isEmpty ||
         connectivity.contains(ConnectivityResult.none)) {
-      await _loadOffline();
+      if (tracks.isEmpty) await _loadOffline();
       _loading = false;
       return;
     }
     if (mounted) setState(() {});
 
-    _mixedTracksByPlatform.clear();
+    final freshByPlatform = <String, List<Track>>{};
     await Future.wait(
       _platforms.map((platform) async {
         try {
@@ -510,7 +543,15 @@ class _LibraryTracksState extends State<LibraryTracks> {
           for (final t in list) {
             t.favorite = true;
           }
+          freshByPlatform[platform.platformId] = list;
           _mixedTracksByPlatform[platform.platformId] = list;
+          unawaited(
+            PageCache.writeList(
+              'lib_tracks_${platform.platformId}',
+              list,
+              (t) => t.toJson(),
+            ),
+          );
           setState(() {
             tracks = mergeMixedTracks(
               _mixedTracksByPlatform.values.toList(),
@@ -533,7 +574,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
       return;
     }
     setState(() {
-      _mixedLoaded = true;
+      _mixedLoaded = freshByPlatform.isNotEmpty || _mixedTracksByPlatform.isNotEmpty;
       tracks = mergeMixedTracks(
         _mixedTracksByPlatform.values.toList(),
         _sort,
@@ -543,6 +584,8 @@ class _LibraryTracksState extends State<LibraryTracks> {
       _loading = false;
     });
   }
+
+  bool _showingCachedTracks = false;
 
   Future _load() async {
     if (_loading) return;
@@ -555,7 +598,9 @@ class _LibraryTracksState extends State<LibraryTracks> {
     }
 
     //Already loaded
-    if (trackCount != null && (tracks.length >= (trackCount ?? 0))) {
+    if (!_showingCachedTracks &&
+        trackCount != null &&
+        (tracks.length >= (trackCount ?? 0))) {
       if (cache.activeLibraryTracks.length != trackCount) {
         if (mounted) {
           setState(() {
@@ -568,6 +613,24 @@ class _LibraryTracksState extends State<LibraryTracks> {
       return;
     }
 
+    final platform = _selectedPlatform;
+    if (tracks.isEmpty) {
+      final cached = await PageCache.readList(
+        'lib_tracks_${platform.platformId}',
+        Track.fromJson,
+      );
+      if (cached != null &&
+          cached.isNotEmpty &&
+          mounted &&
+          version == _sortVersion) {
+        setState(() {
+          tracks = List<Track>.from(cached);
+          _showingCachedTracks = true;
+          _makeFavorite();
+        });
+      }
+    }
+
     List<ConnectivityResult> connectivity = await Connectivity()
         .checkConnectivity();
     if (connectivity.isNotEmpty &&
@@ -575,8 +638,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
       if (mounted) setState(() {});
 
       TrackPageResponse? page;
-      final platform = _selectedPlatform;
-      final start = tracks.length;
+      final start = _showingCachedTracks ? 0 : tracks.length;
       try {
         page = await platform.getFavoriteTracks(
           start: start,
@@ -598,9 +660,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
           _load();
           return;
         }
-        // Keep already loaded online favorites if a later page request fails.
-        // Replacing the list with the offline-only library here made tracks
-        // disappear during scroll pagination when that local list was empty.
+        // Keep already loaded online/cached favorites if a later page request fails.
         if (tracks.isEmpty) await _loadOffline();
         _loading = false;
         return;
@@ -612,7 +672,12 @@ class _LibraryTracksState extends State<LibraryTracks> {
       }
       if (mounted) {
         setState(() {
-          tracks.addAll(page!.tracks);
+          if (_showingCachedTracks) {
+            tracks = List<Track>.from(page!.tracks);
+            _showingCachedTracks = false;
+          } else {
+            tracks.addAll(page!.tracks);
+          }
           final cachedCount =
               cache.platformLibraryTracks[platform.platformId]?.length ?? 0;
           if (page.totalCount != null && page.totalCount! >= cachedCount) {
@@ -645,12 +710,21 @@ class _LibraryTracksState extends State<LibraryTracks> {
           cache.notifyTrackFavoritesChanged();
           _loading = false;
         });
+        if (_sort.type == SortType.DEFAULT && !_sort.reverse) {
+          unawaited(
+            PageCache.writeList(
+              'lib_tracks_${platform.platformId}',
+              tracks,
+              (t) => t.toJson(),
+            ),
+          );
+        }
         await cache.save();
       } else {
         _loading = false;
       }
     } else {
-      await _loadOffline();
+      if (tracks.isEmpty) await _loadOffline();
       _loading = false;
     }
   }
@@ -755,6 +829,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                     trackCount = tracks.length;
                     _makeFavorite();
                   } else {
+                    _showingCachedTracks = false;
                     tracks.clear();
                     trackCount = null;
                   }
@@ -1110,12 +1185,42 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
       _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     if (settings.offlineMode) return;
-    final perPlatform = <String, List<Album>>{};
+
+    // Show cached albums immediately while refreshing in the background.
+    final cachedPerPlatform = <String, List<Album>>{};
+    await Future.wait(
+      platforms.map((platform) async {
+        final cached = await PageCache.readList(
+          'lib_albums_${platform.platformId}',
+          Album.fromJson,
+        );
+        if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+      }),
+    );
+    if (!mounted) return;
+    if (cachedPerPlatform.isNotEmpty) {
+      final cachedMerged = <Album>[];
+      for (final p in platforms) {
+        cachedMerged.addAll(cachedPerPlatform[p.platformId] ?? const <Album>[]);
+      }
+      setState(() => _albums = cachedMerged);
+    }
+
+    final perPlatform = Map<String, List<Album>>.from(cachedPerPlatform);
+    var anySuccess = false;
     await Future.wait(
       platforms.map((platform) async {
         try {
           final list = await platform.getUserAlbums();
           perPlatform[platform.platformId] = list;
+          anySuccess = true;
+          unawaited(
+            PageCache.writeList(
+              'lib_albums_${platform.platformId}',
+              list,
+              (a) => a.toJson(),
+            ),
+          );
         } catch (e) {
           Logger.root.severe(
             'Error loading albums for ${platform.platformId}: $e',
@@ -1124,11 +1229,13 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
       }),
     );
     if (!mounted) return;
-    final merged = <Album>[];
-    for (final p in platforms) {
-      merged.addAll(perPlatform[p.platformId] ?? const <Album>[]);
+    if (anySuccess || (_albums?.isEmpty ?? true)) {
+      final merged = <Album>[];
+      for (final p in platforms) {
+        merged.addAll(perPlatform[p.platformId] ?? const <Album>[]);
+      }
+      setState(() => _albums = merged);
     }
-    setState(() => _albums = merged);
   }
 
   @override
@@ -1472,7 +1579,36 @@ class _LibraryArtistsState extends State<LibraryArtists> {
       _platforms = platforms;
       _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
-    final perPlatform = <String, List<Artist>>{};
+
+    // Show cached artists immediately while refreshing in the background.
+    final cachedPerPlatform = <String, List<Artist>>{};
+    await Future.wait(
+      platforms.map((platform) async {
+        final cached = await PageCache.readList(
+          'lib_artists_${platform.platformId}',
+          Artist.fromJson,
+        );
+        if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+      }),
+    );
+    if (!mounted) return;
+    var showedCached = false;
+    if (cachedPerPlatform.isNotEmpty) {
+      final cachedMerged = <Artist>[];
+      for (final p in platforms) {
+        cachedMerged.addAll(
+          cachedPerPlatform[p.platformId] ?? const <Artist>[],
+        );
+      }
+      showedCached = true;
+      setState(() {
+        _artists = cachedMerged;
+        _error = false;
+        _loading = false;
+      });
+    }
+
+    final perPlatform = Map<String, List<Artist>>.from(cachedPerPlatform);
     var anySuccess = false;
     await Future.wait(
       platforms.map((platform) async {
@@ -1480,6 +1616,13 @@ class _LibraryArtistsState extends State<LibraryArtists> {
           final data = await platform.getUserArtists();
           perPlatform[platform.platformId] = data;
           anySuccess = true;
+          unawaited(
+            PageCache.writeList(
+              'lib_artists_${platform.platformId}',
+              data,
+              (a) => a.toJson(),
+            ),
+          );
         } catch (e) {
           if (kDebugMode) {
             appLogger.fine(
@@ -1500,7 +1643,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
         if (anySuccess) {
           _artists = merged;
           _error = false;
-        } else {
+        } else if (!showedCached) {
           _error = true;
         }
         _loading = false;
@@ -1826,12 +1969,53 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
     }
 
     if (_isMixedView) {
-      final perPlatform = <String, List<Playlist>>{};
+      final effectiveSort = _sort.type == SortType.DEFAULT
+          ? Sorting(
+              type: SortType.ALPHABETIC,
+              reverse: _sort.reverse,
+              sourceType: _sort.sourceType,
+            )
+          : _sort;
+
+      final cachedPerPlatform = <String, List<Playlist>>{};
+      await Future.wait(
+        _platforms.map((platform) async {
+          final cached = await PageCache.readList(
+            'lib_playlists_${platform.platformId}',
+            Playlist.fromJson,
+          );
+          if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+        }),
+      );
+      if (!mounted || requestGeneration != _playlistRequestGeneration) return;
+      if (cachedPerPlatform.isNotEmpty) {
+        final cachedMerged = <Playlist>[];
+        for (final p in _platforms) {
+          cachedMerged.addAll(
+            cachedPerPlatform[p.platformId] ?? const <Playlist>[],
+          );
+        }
+        setState(() {
+          _playlists = cachedMerged.applyPlaylistSorting(
+            effectiveSort,
+            query: _filter,
+          );
+        });
+      }
+
+      final perPlatform = Map<String, List<Playlist>>.from(cachedPerPlatform);
       await Future.wait(
         _platforms.map((platform) async {
           try {
             final list = await platform.getUserPlaylists();
             perPlatform[platform.platformId] = list;
+            unawaited(
+              PageCache.writeList(
+                'lib_playlists_${platform.platformId}',
+                list,
+                (pl) => pl.toJson(),
+              ),
+            );
           } catch (error, stackTrace) {
             Logger.root.severe(
               'Error loading playlists for ${platform.platformId}: $error',
@@ -1846,13 +2030,6 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
       for (final p in _platforms) {
         merged.addAll(perPlatform[p.platformId] ?? const <Playlist>[]);
       }
-      final effectiveSort = _sort.type == SortType.DEFAULT
-          ? Sorting(
-              type: SortType.ALPHABETIC,
-              reverse: _sort.reverse,
-              sourceType: _sort.sourceType,
-            )
-          : _sort;
       setState(() {
         _playlists = merged.applyPlaylistSorting(effectiveSort, query: _filter);
         _hasMorePlaylists = false;
@@ -1862,6 +2039,21 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
     }
 
     final platform = PlatformManager.instance.getPlatform(_selectedPlatformId);
+    var showedCached = false;
+    if (reset && _filter.isEmpty) {
+      final cached = await PageCache.readList(
+        'lib_playlists_${platform.platformId}',
+        Playlist.fromJson,
+      );
+      if (cached != null &&
+          mounted &&
+          requestGeneration == _playlistRequestGeneration) {
+        showedCached = true;
+        setState(() {
+          _playlists = cached.applyPlaylistSorting(_sort, query: _filter);
+        });
+      }
+    }
     try {
       final page = await platform.getUserPlaylistsPage(
         start: start,
@@ -1871,18 +2063,28 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
         refresh: reset,
       );
       if (!mounted || requestGeneration != _playlistRequestGeneration) return;
+      final nextList = reset
+          ? page.playlists
+          : [...?_playlists, ...page.playlists];
       setState(() {
-        _playlists = reset
-            ? page.playlists
-            : [...?_playlists, ...page.playlists];
+        _playlists = nextList;
         _hasMorePlaylists = page.hasMore;
         _loadingPlaylistPage = false;
       });
+      if (_filter.isEmpty && _sort.type == SortType.DEFAULT && !_sort.reverse) {
+        unawaited(
+          PageCache.writeList(
+            'lib_playlists_${platform.platformId}',
+            nextList,
+            (pl) => pl.toJson(),
+          ),
+        );
+      }
     } catch (error, stackTrace) {
       Logger.root.severe('Error loading playlists: $error', error, stackTrace);
       if (!mounted || requestGeneration != _playlistRequestGeneration) return;
       setState(() {
-        _playlists = reset ? [] : _playlists;
+        _playlists = (reset && !showedCached) ? [] : _playlists;
         _hasMorePlaylists = false;
         _loadingPlaylistPage = false;
       });
@@ -2361,11 +2563,43 @@ class _LibraryShowsState extends State<LibraryShows> {
       _selectedPlatformId = _resolvePlatformSelection(platforms);
     });
     if (!settings.offlineMode) {
-      final perPlatform = <String, List<Show>>{};
+      // Show cached podcasts immediately while refreshing in the background.
+      final cachedPerPlatform = <String, List<Show>>{};
+      await Future.wait(
+        platforms.map((platform) async {
+          final cached = await PageCache.readList(
+            'lib_shows_${platform.platformId}',
+            Show.fromJson,
+          );
+          if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+        }),
+      );
+      if (!mounted) return;
+      if (cachedPerPlatform.isNotEmpty) {
+        final cachedMerged = <Show>[];
+        for (final p in platforms) {
+          cachedMerged.addAll(
+            cachedPerPlatform[p.platformId] ?? const <Show>[],
+          );
+        }
+        setState(() => _shows = cachedMerged);
+      }
+
+      final perPlatform = Map<String, List<Show>>.from(cachedPerPlatform);
+      var anySuccess = false;
       await Future.wait(
         platforms.map((platform) async {
           try {
-            perPlatform[platform.platformId] = await platform.getUserShows();
+            final shows = await platform.getUserShows();
+            perPlatform[platform.platformId] = shows;
+            anySuccess = true;
+            unawaited(
+              PageCache.writeList(
+                'lib_shows_${platform.platformId}',
+                shows,
+                (s) => s.toJson(),
+              ),
+            );
           } catch (e) {
             Logger.root.severe(
               'Error loading shows for ${platform.platformId}: $e',
@@ -2374,11 +2608,13 @@ class _LibraryShowsState extends State<LibraryShows> {
         }),
       );
       if (!mounted) return;
-      final merged = <Show>[];
-      for (final p in platforms) {
-        merged.addAll(perPlatform[p.platformId] ?? const <Show>[]);
+      if (anySuccess || (_shows?.isEmpty ?? true)) {
+        final merged = <Show>[];
+        for (final p in platforms) {
+          merged.addAll(perPlatform[p.platformId] ?? const <Show>[]);
+        }
+        setState(() => _shows = merged);
       }
-      setState(() => _shows = merged);
     }
   }
 

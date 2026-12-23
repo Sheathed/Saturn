@@ -1344,7 +1344,7 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Widget getHomeWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getHomePage);
+      HomePageScreen(loadPage: getHomePage, cacheKey: 'home_soundcloud');
 
   @override
   Widget? buildPlatformHomeItem(BuildContext context, HomePageItem item) {
@@ -1451,7 +1451,7 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Widget getExploreWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getExplorePage);
+      HomePageScreen(loadPage: getExplorePage, cacheKey: 'explore_soundcloud');
 
   @override
   Future<HomePage> getChannel(String target) async {

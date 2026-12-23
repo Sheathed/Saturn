@@ -164,7 +164,10 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                             hasAudioFocus = false;
                             resumeOnFocusGain = false;
                             awaitingTransientPause = false;
-                            isDucked = false;
+                            if (isDucked) {
+                                isDucked = false;
+                                dispatchControl("unduck", 100);
+                            }
                             if (proxyPlayer != null && proxyPlayer.playing) {
                                 dispatchControl("pause", 0);
                             }

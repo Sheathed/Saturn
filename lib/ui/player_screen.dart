@@ -77,7 +77,7 @@ double _desktopQueueScrollOffset = 0;
 // Queue rows use the compact 48 px artwork tile plus a small vertical inset.
 // Keep the virtual list and its placeholders at this same compact height so
 // windowed rendering does not introduce visible gaps between tracks.
-const double _desktopQueueItemExtent = 56.0;
+const double _desktopQueueItemExtent = 64.0;
 int _desktopQueueAnchorIndex = 0;
 double _desktopQueueAnchorOffset = 0;
 bool _desktopQueueHasAnchor = false;

@@ -76,6 +76,7 @@ class SaturnPlaylistPlayer {
   bool _loadingTrack = false;
   bool _desiredPlaying = false;
   int _loadGeneration = 0;
+  DateTime? _lastSkipJumpAt;
   DateTime? _pausedAt;
   int _streamRecoveryAttempts = 0;
   String? _preloadedNextTrackId;
@@ -805,27 +806,29 @@ class SaturnPlaylistPlayer {
           currentIndex: _currentIndex,
         ),
       );
-      // Publish the selected index immediately, but let rapid button presses
-      // settle before URL resolution, decoder allocation and native I/O.
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (_disposed || gen != _loadGeneration) return;
+      // Start single skips immediately; only debounce rapid consecutive taps so
+      // spam-skipping doesn't allocate throwaway decoders and network requests.
+      final now = DateTime.now();
+      final isRapidSkip =
+          _lastSkipJumpAt != null &&
+          now.difference(_lastSkipJumpAt!) < const Duration(milliseconds: 250);
+      _lastSkipJumpAt = now;
+      if (isRapidSkip) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        if (_disposed || gen != _loadGeneration) return;
+      }
       if (engine.playing) {
         await engine.pause();
         if (_disposed || gen != _loadGeneration) return;
       }
       final fresh = await _resolveFreshSource(index);
       if (_disposed || gen != _loadGeneration) return;
-      try {
-        await _safeSetTrack(
-          fresh,
-          initialPosition: targetPos,
-          autoPlay: _desiredPlaying,
-        );
-      } finally {
-        if (!_disposed && gen == _loadGeneration) {
-          _loadingTrack = false;
-        }
-      }
+      _loadingTrack = false;
+      await _safeSetTrack(
+        fresh,
+        initialPosition: targetPos,
+        autoPlay: _desiredPlaying,
+      );
       if (_disposed || gen != _loadGeneration) return;
       unawaited(_syncNextDeck(expectedGeneration: gen));
       return;

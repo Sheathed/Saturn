@@ -550,6 +550,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
               'lib_tracks_${platform.platformId}',
               list,
               (t) => t.toJson(),
+              maxItems: 150,
             ),
           );
           setState(() {
@@ -716,6 +717,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
               'lib_tracks_${platform.platformId}',
               tracks,
               (t) => t.toJson(),
+              maxItems: 150,
             ),
           );
         }

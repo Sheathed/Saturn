@@ -2288,12 +2288,29 @@ class HomePageItem {
     String t = json['type'];
     bool mix = json['playMix'] ?? false;
     if (t == 'PLATFORM') {
+      final platformType = json['platformType']?.toString();
+      final rawValue = json['value'];
+      dynamic parsedValue = rawValue;
+      if (rawValue is Map) {
+        final valueMap = Map<String, dynamic>.from(rawValue);
+        switch (platformType?.toLowerCase()) {
+          case 'smarttracklist':
+            parsedValue = SmartTrackList.fromJson(valueMap);
+            break;
+          case 'flow':
+            parsedValue = DeezerFlow.fromJson(valueMap);
+            break;
+          case 'channel':
+            parsedValue = DeezerChannel.fromJson(valueMap);
+            break;
+        }
+      }
       return HomePageItem(
         type: HomePageItemType.PLATFORM,
-        value: json['value'],
+        value: parsedValue,
         playMix: mix,
         platformId: json['platformId']?.toString(),
-        platformType: json['platformType']?.toString(),
+        platformType: platformType,
       );
     }
     switch (t) {

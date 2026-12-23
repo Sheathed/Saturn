@@ -243,6 +243,14 @@ class AppTheme {
       scaffoldBackgroundColor: scheme.surface,
       canvasColor: scheme.surface,
       cardColor: scheme.surfaceContainer,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          // Avoid Flutter's global PredictiveBackPageTransitionsBuilder
+          // observer popping both PlayerScreen (root navigator) and the
+          // underlying ShellRoute page on a single Android back gesture.
+          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+        },
+      ),
       dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerHigh),
       popupMenuTheme: PopupMenuThemeData(color: scheme.surfaceContainerHigh),
       sliderTheme: SliderThemeData(),

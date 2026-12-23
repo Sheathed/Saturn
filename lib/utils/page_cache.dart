@@ -6,22 +6,28 @@ import 'package:universal_io/io.dart';
 
 import 'app_config.dart';
 
-String? _readPageCacheFile(String path) {
+Map<String, dynamic>? _readAndDecodePageCacheFile(String path) {
   final file = File(path);
   if (!file.existsSync()) return null;
-  return file.readAsStringSync();
+  final raw = file.readAsStringSync();
+  if (raw.isEmpty) return null;
+  final decoded = jsonDecode(raw);
+  if (decoded is Map<String, dynamic>) return decoded;
+  if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  return null;
 }
 
-void _writePageCacheFile(Map<String, String> args) {
-  final path = args['path']!;
-  final data = args['data']!;
+void _encodeAndWritePageCacheFile(Map<String, dynamic> args) {
+  final path = args['path'] as String;
+  final data = args['data'];
+  final encoded = jsonEncode(data);
   final file = File(path);
   final parent = file.parent;
   if (!parent.existsSync()) {
     parent.createSync(recursive: true);
   }
   final tmp = File('$path.tmp');
-  tmp.writeAsStringSync(data, flush: true);
+  tmp.writeAsStringSync(encoded, flush: true);
   tmp.renameSync(path);
 }
 
@@ -44,11 +50,7 @@ class PageCache {
     if (kIsWeb) return null;
     try {
       final path = await _pathFor(key);
-      final raw = await compute(_readPageCacheFile, path);
-      if (raw == null || raw.isEmpty) return null;
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      return await compute(_readAndDecodePageCacheFile, path);
     } catch (_) {}
     return null;
   }
@@ -57,8 +59,10 @@ class PageCache {
     if (kIsWeb) return;
     try {
       final path = await _pathFor(key);
-      final raw = jsonEncode(data);
-      await compute(_writePageCacheFile, {'path': path, 'data': raw});
+      await compute(_encodeAndWritePageCacheFile, <String, dynamic>{
+        'path': path,
+        'data': data,
+      });
     } catch (_) {}
   }
 
@@ -70,11 +74,16 @@ class PageCache {
     final rawItems = json?['items'];
     if (rawItems is! List) return null;
     final result = <T>[];
-    for (final entry in rawItems) {
+    for (int i = 0; i < rawItems.length; i++) {
+      final entry = rawItems[i];
       if (entry is Map) {
         try {
           result.add(fromJson(Map<String, dynamic>.from(entry)));
         } catch (_) {}
+      }
+      // Yield periodically on large lists so UI frames stay smooth.
+      if (i > 0 && i % 60 == 0) {
+        await Future<void>.delayed(Duration.zero);
       }
     }
     return result;
@@ -83,11 +92,23 @@ class PageCache {
   static Future<void> writeList<T>(
     String key,
     List<T> items,
-    Map<String, dynamic> Function(T) toJson,
-  ) async {
+    Map<String, dynamic> Function(T) toJson, {
+    int? maxItems,
+  }) async {
+    if (kIsWeb) return;
+    final capped = (maxItems != null && items.length > maxItems)
+        ? items.sublist(0, maxItems)
+        : items;
+    final serialized = <Map<String, dynamic>>[];
+    for (int i = 0; i < capped.length; i++) {
+      serialized.add(toJson(capped[i]));
+      if (i > 0 && i % 60 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
     await writeJson(key, {
       'updatedAt': DateTime.now().millisecondsSinceEpoch,
-      'items': items.map(toJson).toList(),
+      'items': serialized,
     });
   }
 

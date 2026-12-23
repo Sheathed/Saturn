@@ -95,12 +95,8 @@ class ConnectDevicesButton extends StatelessWidget {
 
         final cs = Theme.of(context).colorScheme;
         final isRemoteActive = connect.isRemoteOutputSelected;
-        final activeName = connect.activeDevice?.name;
 
         return IconButton(
-          tooltip: isRemoteActive && activeName != null
-              ? '${'Output Devices'.i18n}: $activeName (${'Saturn Connect'.i18n})'
-              : 'Output Devices'.i18n,
           visualDensity: VisualDensity.compact,
           padding: padding ?? EdgeInsets.zero,
           icon: Icon(

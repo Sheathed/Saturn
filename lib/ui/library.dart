@@ -799,7 +799,6 @@ class _LibraryTracksState extends State<LibraryTracks> {
               .capabilities
               .supportsLibraryShuffle)
             IconButton(
-              tooltip: 'Library shuffle'.i18n,
               icon: Icon(Icons.shuffle, semanticLabel: 'Library shuffle'.i18n),
               onPressed: _playLibraryShuffle,
             ),
@@ -817,6 +816,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
             },
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               if (mounted) {
@@ -1283,6 +1283,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             child: const Icon(Icons.sort, size: 32.0),
             onSelected: (SortType s) async {
@@ -1696,6 +1697,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               setState(() => _sort.type = s);
@@ -2165,6 +2167,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               setState(() => _sort.type = s);
@@ -2663,6 +2666,7 @@ class _LibraryShowsState extends State<LibraryShows> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               setState(() => _sort.type = s);

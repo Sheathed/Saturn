@@ -3065,6 +3065,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                                 Row(
                                   children: [
                                     PopupMenuButton(
+                                      tooltip: '',
                                       color: Theme.of(
                                         context,
                                       ).scaffoldBackgroundColor,
@@ -3387,6 +3388,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                         ],
                         if (!isWideScreen) ...[
                           PopupMenuButton(
+                            tooltip: '',
                             color: Theme.of(context).scaffoldBackgroundColor,
                             onSelected: (SortType s) async {
                               setState(() => _sort.type = s);
@@ -4140,6 +4142,7 @@ class _ShowScreenState extends State<ShowScreen> {
                       },
                     ),
                   PopupMenuButton(
+                    tooltip: '',
                     color: Theme.of(context).scaffoldBackgroundColor,
                     onSelected: (SortType s) async {
                       setState(() => _sort.type = s);

@@ -1512,7 +1512,6 @@ class _DesktopTrackActions extends StatelessWidget {
             const _DesktopRepeatButton(),
             ...visibleActions.map(
               (action) => IconButton(
-                tooltip: action.label,
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(
@@ -1583,7 +1582,7 @@ class _DesktopTrackOverflowButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final iconColor = Theme.of(context).colorScheme.onSurfaceVariant;
     return PopupMenuButton<_DesktopPlayerAction>(
-      tooltip: 'Options'.i18n,
+      tooltip: '',
       padding: EdgeInsets.zero,
       child: SizedBox(
         width: 32,
@@ -1632,11 +1631,6 @@ class _DesktopRepeatButtonState extends State<_DesktopRepeatButton> {
         final mode = _handler.getLoopMode();
         final isRepeating = mode != LoopMode.off;
         return IconButton(
-          tooltip: mode == LoopMode.one
-              ? 'Repeat one'.i18n
-              : isRepeating
-              ? 'Repeat'.i18n
-              : 'Repeat off'.i18n,
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints.tightFor(width: 32, height: 36),
@@ -1752,14 +1746,12 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                                       snapshot.data ?? handler.queueState,
                                 ),
                                 IconButton(
-                                  tooltip: 'Scroll to current item'.i18n,
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () => _queueTabKey.currentState
                                       ?.scrollToCurrentItem(),
                                   icon: const Icon(Icons.my_location),
                                 ),
                                 IconButton(
-                                  tooltip: 'Shuffle'.i18n,
                                   visualDensity: VisualDensity.compact,
                                   color: shuffleEnabled
                                       ? Theme.of(context).primaryColor
@@ -1770,7 +1762,6 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                                   icon: const Icon(Icons.shuffle),
                                 ),
                                 IconButton(
-                                  tooltip: 'Clear all'.i18n,
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () async {
                                     final navigator = Navigator.of(context);
@@ -1813,7 +1804,6 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                           children: [
                             if (state.canEditSearchTerms)
                               IconButton(
-                                tooltip: 'Edit lyrics search terms'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 style: IconButton.styleFrom(
                                   foregroundColor: state.isSearchTermsSupported
@@ -1825,14 +1815,12 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                               ),
                             if (state.canChooseLyrics)
                               IconButton(
-                                tooltip: 'Choose lyrics'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: _lyricsController.showLyricsChoices,
                                 icon: const Icon(Icons.lyrics_outlined),
                               ),
                             if (state.hasTranslation)
                               IconButton(
-                                tooltip: 'Translation'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 style: IconButton.styleFrom(
                                   foregroundColor: state.showTranslation
@@ -1844,7 +1832,6 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                               ),
                             if (state.hasRomanization)
                               IconButton(
-                                tooltip: 'Romanization'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 style: IconButton.styleFrom(
                                   foregroundColor: state.showRomanization

@@ -1356,7 +1356,6 @@ class _LyricsScreenState extends State<LyricsScreen>
       required bool selected,
       required ValueChanged<bool> onChanged,
     }) => IconButton(
-      tooltip: label.i18n,
       visualDensity: VisualDensity.compact,
       constraints: const BoxConstraints.tightFor(width: 36, height: 36),
       padding: EdgeInsets.zero,
@@ -1469,7 +1468,6 @@ class _LyricsScreenState extends State<LyricsScreen>
                         if (!handler.isRadio &&
                             !AudioPlayerHandler.isRadioItem(item))
                           IconButton(
-                            tooltip: 'Previous'.i18n,
                             visualDensity: VisualDensity.compact,
                             onPressed: handler.skipToPrevious,
                             icon: const Icon(Icons.skip_previous_rounded),
@@ -1478,7 +1476,6 @@ class _LyricsScreenState extends State<LyricsScreen>
                         if (!handler.isRadio &&
                             !AudioPlayerHandler.isRadioItem(item))
                           IconButton(
-                            tooltip: 'Next'.i18n,
                             visualDensity: VisualDensity.compact,
                             onPressed: handler.skipToNext,
                             icon: const Icon(Icons.skip_next_rounded),
@@ -2484,9 +2481,6 @@ class _LyricsScreenState extends State<LyricsScreen>
                     ),
                   ),
                   IconButton(
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).closeButtonTooltip,
                     onPressed: () => Navigator.pop(sheetContext),
                     icon: const Icon(Icons.close),
                   ),
@@ -3455,12 +3449,10 @@ class _LyricsScreenState extends State<LyricsScreen>
         actions: [
           if (_canChooseLyrics)
             IconButton(
-              tooltip: 'Choose lyrics'.i18n,
               onPressed: _showLyricsCandidateSheet,
               icon: const Icon(Icons.lyrics_outlined),
             ),
           IconButton(
-            tooltip: 'Edit lyrics search terms'.i18n,
             style: IconButton.styleFrom(
               foregroundColor: !_isSearchTermsUnsupported
                   ? null

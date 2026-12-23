@@ -595,9 +595,11 @@ class _TrackDetailsState extends State<TrackDetails> {
   ) {
     final isFavorite = cache.checkTrackFavorite(_track);
 
-    return Row(
-      mainAxisSize: MainAxisSize.max,
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         TextButton(
           style: _saturnButtonStyle(context),
@@ -717,6 +719,7 @@ class _TrackDetailsState extends State<TrackDetails> {
             ),
           ),
       ],
+      ),
     );
   }
 

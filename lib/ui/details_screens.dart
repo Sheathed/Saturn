@@ -587,15 +587,76 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                         ),
                         const FreezerDivider(),
                         //Options (offline, download...)
-                        Row(
-                          mainAxisSize: MainAxisSize.max,
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: <Widget>[
-                            if (PlatformManager
-                                .instance
-                                .active
-                                .capabilities
-                                .supportsAlbums)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.max,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: <Widget>[
+                              if (PlatformManager
+                                  .instance
+                                  .active
+                                  .capabilities
+                                  .supportsAlbums)
+                                TextButton(
+                                  style: ButtonStyle(
+                                    overlayColor:
+                                        WidgetStateProperty.resolveWith<Color?>(
+                                          (Set<WidgetState> states) {
+                                            if (states.contains(
+                                              WidgetState.pressed,
+                                            )) {
+                                              return Theme.of(context)
+                                                  .primaryColor
+                                                  .withValues(alpha: 0.3);
+                                            }
+                                            return null;
+                                          },
+                                        ),
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        (album.library ?? false)
+                                            ? Icons.favorite
+                                            : Icons.favorite_border,
+                                        size: 32,
+                                      ),
+                                      Container(width: 4),
+                                      Text('Library'.i18n),
+                                    ],
+                                  ),
+                                  onPressed: () async {
+                                    //Add to library
+                                    if (!(album.library ?? false)) {
+                                      await PlatformManager.instance
+                                          .getPlatform(album.platformId)
+                                          .addFavoriteAlbum(album.id ?? '');
+                                      Fluttertoast.showToast(
+                                        msg: 'Added to library'.i18n,
+                                        toastLength: Toast.LENGTH_SHORT,
+                                        gravity: ToastGravity.BOTTOM,
+                                      );
+                                      setState(() => album.library = true);
+                                      return;
+                                    }
+                                    //Remove
+                                    await PlatformManager.instance
+                                        .getPlatform(album.platformId)
+                                        .removeFavoriteAlbum(album.id ?? '');
+                                    Fluttertoast.showToast(
+                                      msg: 'Album removed from library!'.i18n,
+                                      toastLength: Toast.LENGTH_SHORT,
+                                      gravity: ToastGravity.BOTTOM,
+                                    );
+                                    setState(() => album.library = false);
+                                  },
+                                ),
+                              MakeAlbumOffline(
+                                album: album,
+                                size: 32.0,
+                                iconOnly: true,
+                              ),
                               TextButton(
                                 style: ButtonStyle(
                                   overlayColor:
@@ -614,81 +675,23 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                                 ),
                                 child: Row(
                                   children: <Widget>[
-                                    Icon(
-                                      (album.library ?? false)
-                                          ? Icons.favorite
-                                          : Icons.favorite_border,
-                                      size: 32,
-                                    ),
+                                    const Icon(Icons.file_download, size: 32.0),
                                     Container(width: 4),
-                                    Text('Library'.i18n),
+                                    Text('Download'.i18n),
                                   ],
                                 ),
                                 onPressed: () async {
-                                  //Add to library
-                                  if (!(album.library ?? false)) {
-                                    await PlatformManager.instance
-                                        .getPlatform(album.platformId)
-                                        .addFavoriteAlbum(album.id ?? '');
-                                    Fluttertoast.showToast(
-                                      msg: 'Added to library'.i18n,
-                                      toastLength: Toast.LENGTH_SHORT,
-                                      gravity: ToastGravity.BOTTOM,
-                                    );
-                                    setState(() => album.library = true);
-                                    return;
+                                  if (await downloadManager.addOfflineAlbum(
+                                        album,
+                                        private: false,
+                                      ) !=
+                                      false) {
+                                    MenuSheet().showDownloadStartedToast();
                                   }
-                                  //Remove
-                                  await PlatformManager.instance
-                                      .getPlatform(album.platformId)
-                                      .removeFavoriteAlbum(album.id ?? '');
-                                  Fluttertoast.showToast(
-                                    msg: 'Album removed from library!'.i18n,
-                                    toastLength: Toast.LENGTH_SHORT,
-                                    gravity: ToastGravity.BOTTOM,
-                                  );
-                                  setState(() => album.library = false);
                                 },
                               ),
-                            MakeAlbumOffline(
-                              album: album,
-                              size: 32.0,
-                              iconOnly: true,
-                            ),
-                            TextButton(
-                              style: ButtonStyle(
-                                overlayColor:
-                                    WidgetStateProperty.resolveWith<Color?>((
-                                      Set<WidgetState> states,
-                                    ) {
-                                      if (states.contains(
-                                        WidgetState.pressed,
-                                      )) {
-                                        return Theme.of(
-                                          context,
-                                        ).primaryColor.withValues(alpha: 0.3);
-                                      }
-                                      return null;
-                                    }),
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  const Icon(Icons.file_download, size: 32.0),
-                                  Container(width: 4),
-                                  Text('Download'.i18n),
-                                ],
-                              ),
-                              onPressed: () async {
-                                if (await downloadManager.addOfflineAlbum(
-                                      album,
-                                      private: false,
-                                    ) !=
-                                    false) {
-                                  MenuSheet().showDownloadStartedToast();
-                                }
-                              },
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     );
@@ -1328,9 +1331,11 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                           ),
                         ],
                         //Actions
-                        Row(
-                          mainAxisSize: MainAxisSize.max,
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.max,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[
                             if (artistPlatform.capabilities.supportsArtists)
                               TextButton(
@@ -1444,6 +1449,7 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                                 },
                               ),
                           ],
+                        ),
                         ),
                       ],
                     );
@@ -3331,9 +3337,11 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 return Column(
                   children: [
                     if (!isWideScreen) const FreezerDivider(),
-                    Row(
-                      mainAxisSize: MainAxisSize.max,
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.max,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
                         if (!isWideScreen) ...[
                           MakePlaylistOffline(
@@ -3444,6 +3452,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                           ),
                         ],
                       ],
+                    ),
                     ),
                   ],
                 );

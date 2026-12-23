@@ -599,7 +599,7 @@ class _TrackDetailsState extends State<TrackDetails> {
       padding: const EdgeInsets.symmetric(horizontal: 12.0),
       child: Row(
         mainAxisSize: MainAxisSize.max,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
         TextButton(
           style: _saturnButtonStyle(context),

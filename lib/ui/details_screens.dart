@@ -591,7 +591,7 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                           padding: const EdgeInsets.symmetric(horizontal: 12.0),
                           child: Row(
                             mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
                             children: <Widget>[
                               if (PlatformManager
                                   .instance
@@ -1335,7 +1335,7 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                           padding: const EdgeInsets.symmetric(horizontal: 12.0),
                           child: Row(
                             mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: <Widget>[
                             if (artistPlatform.capabilities.supportsArtists)
                               TextButton(
@@ -3341,7 +3341,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       padding: const EdgeInsets.symmetric(horizontal: 12.0),
                       child: Row(
                         mainAxisSize: MainAxisSize.max,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: <Widget>[
                         if (!isWideScreen) ...[
                           MakePlaylistOffline(
@@ -4069,7 +4069,7 @@ class _ShowScreenState extends State<ShowScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12.0),
               child: Row(
                 mainAxisSize: MainAxisSize.max,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: <Widget>[
                   if (_favoriteLoading)
                     SizedBox(

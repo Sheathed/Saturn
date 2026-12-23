@@ -889,7 +889,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                         padding: const EdgeInsets.symmetric(horizontal: 12.0),
                         child: Row(
                           mainAxisSize: MainAxisSize.max,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: <Widget>[
                             MakePlaylistOffline(_playlist, size: 32.0),
                             TextButton(

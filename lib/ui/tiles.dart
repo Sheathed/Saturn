@@ -659,9 +659,6 @@ class _TrackTileState extends State<TrackTile> {
                   ValueListenableBuilder<int>(
                     valueListenable: cache.trackFavoriteRevision,
                     builder: (context, _, _) => IconButton(
-                      tooltip: cache.checkTrackFavorite(widget.track)
-                          ? 'Remove from favorites'.i18n
-                          : 'Add to favorites'.i18n,
                       icon: cache.checkTrackFavorite(widget.track)
                           ? const Icon(Icons.favorite)
                           : const Icon(Icons.favorite_border),
@@ -710,7 +707,6 @@ class _TrackTileState extends State<TrackTile> {
                 if (!isDeezerRadioStation &&
                     capabilities?.supportsPlaylistEdit == true)
                   IconButton(
-                    tooltip: 'Add to playlist'.i18n,
                     icon: const Icon(Icons.playlist_add_outlined),
                     onPressed: () async {
                       final selectedTrack = widget.track;
@@ -742,7 +738,6 @@ class _TrackTileState extends State<TrackTile> {
                 Builder(
                   builder: (BuildContext buttonContext) {
                     return IconButton(
-                      tooltip: 'Options'.i18n,
                       icon: const Icon(Icons.more_vert),
                       onPressed: () {
                         // Get button position for popup menu

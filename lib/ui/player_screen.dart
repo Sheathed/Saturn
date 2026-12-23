@@ -1225,9 +1225,6 @@ class PlayerScreenDesktop extends StatelessWidget {
                   child: Row(
                     children: [
                       IconButton(
-                        tooltip: MaterialLocalizations.of(
-                          context,
-                        ).closeButtonTooltip,
                         onPressed: () => Navigator.of(context).maybePop(),
                         icon: const Icon(Icons.close),
                       ),
@@ -2184,7 +2181,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                     );
                     final optionsButton = Builder(
                       builder: (buttonContext) => IconButton(
-                        tooltip: 'Options'.i18n,
                         icon: const Icon(Icons.more_vert),
                         onPressed: () {
                           final button =
@@ -2229,9 +2225,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                                 track,
                               );
                               return IconButton(
-                                tooltip: isFavorite
-                                    ? 'Remove from favorites'.i18n
-                                    : 'Add to favorites'.i18n,
                                 icon: isFavorite
                                     ? const Icon(Icons.favorite)
                                     : const Icon(Icons.favorite_border),
@@ -2274,7 +2267,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                           ),
                         if (showRemove)
                           IconButton(
-                            tooltip: 'Remove from queue'.i18n,
                             icon: const Icon(Icons.close),
                             onPressed: () =>
                                 _handler.removeQueueItemAt(queueIndex),
@@ -2283,7 +2275,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                             !isDeezerRadioStation &&
                             capabilities?.supportsPlaylistEdit == true)
                           IconButton(
-                            tooltip: 'Add to playlist'.i18n,
                             icon: const Icon(Icons.playlist_add_outlined),
                             onPressed: () async {
                               await showDialog(
@@ -3149,7 +3140,6 @@ class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  tooltip: volume == 0 ? 'Unmute'.i18n : 'Mute'.i18n,
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints.tightFor(

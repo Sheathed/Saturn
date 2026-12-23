@@ -789,7 +789,6 @@ class _DesktopPlayerFavoriteButtonState
         final track = _track;
         final isFavorite = track != null && cache.checkTrackFavorite(track);
         return IconButton(
-          tooltip: (isFavorite ? 'Unlove' : 'Love').i18n,
           visualDensity: VisualDensity.compact,
           constraints: const BoxConstraints.tightFor(width: 36, height: 36),
           padding: EdgeInsets.zero,
@@ -1224,7 +1223,6 @@ class DesktopVolumeControl extends StatelessWidget {
               child: Row(
                     children: [
                       IconButton(
-                        tooltip: volume == 0 ? 'Unmute' : 'Mute',
                         visualDensity: VisualDensity.compact,
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints.tightFor(

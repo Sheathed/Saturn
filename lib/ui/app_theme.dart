@@ -251,11 +251,6 @@ class AppTheme {
       ),
       dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerHigh),
       popupMenuTheme: PopupMenuThemeData(color: scheme.surfaceContainerHigh),
-      tooltipTheme: const TooltipThemeData(
-        triggerMode: TooltipTriggerMode.manual,
-        waitDuration: Duration(days: 365),
-        showDuration: Duration.zero,
-      ),
       sliderTheme: SliderThemeData(),
       outlinedButtonTheme: outlinedButtonTheme,
       textButtonTheme: textButtonTheme,

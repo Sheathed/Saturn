@@ -336,6 +336,19 @@ class DeezerPlatform extends MusicPlatform {
         );
       },
     ),
+    BooleanPlatformSetting(
+      id: 'deezer_disable_flac_24',
+      title: 'Disable 24-bit FLAC'.i18n,
+      description:
+          'Only request 16-bit CD-quality FLAC when FLAC quality is selected.'
+              .i18n,
+      icon: Icons.high_quality,
+      currentValue: _config['disableFlac24'] == true,
+      onChanged: (value) async {
+        _config['disableFlac24'] = value;
+        await g.settings.save();
+      },
+    ),
     ActionPlatformSetting(
       id: 'deezer_copy_arl',
       title: 'Copy ARL'.i18n,

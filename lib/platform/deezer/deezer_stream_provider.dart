@@ -820,10 +820,15 @@ class DeezerStreamProvider extends StreamProvider {
   ) async {
     try {
       final isUploadedTrack = trackId.startsWith('-');
+      final deezerCfg = settings.platformConfigs['deezer'];
+      final disableFlac24 =
+          deezerCfg is Map && deezerCfg['disableFlac24'] == true;
       final formats = isUploadedTrack
           ? <String>['MP3_MISC']
           : switch (quality) {
-              9 => <String>['FLAC_24', 'FLAC'],
+              9 => disableFlac24
+                  ? <String>['FLAC']
+                  : <String>['FLAC_24', 'FLAC'],
               3 => <String>['MP3_320'],
               _ => <String>['MP3_128'],
             };

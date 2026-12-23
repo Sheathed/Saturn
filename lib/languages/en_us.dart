@@ -929,5 +929,8 @@ const language_en_US = {
     'Connect Google Account': 'Connect Google Account',
     'Authorize in your browser using a device code':
         'Authorize in your browser using a device code',
+    'Disable 24-bit FLAC': 'Disable 24-bit FLAC',
+    'Only request 16-bit CD-quality FLAC when FLAC quality is selected.':
+        'Only request 16-bit CD-quality FLAC when FLAC quality is selected.',
   },
 };

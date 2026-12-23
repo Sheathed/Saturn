@@ -884,7 +884,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    if (!kIsWeb && !_isMixedView) ...[
+                    if (!kIsWeb) ...[
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12.0),
                         child: Row(

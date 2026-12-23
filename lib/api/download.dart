@@ -1430,6 +1430,32 @@ class DownloadManager {
       return false;
     }
 
+    if (playlist.id == 'favorites_mixed') {
+      final grouped = <String, List<Track>>{};
+      for (final t in playlist.tracks ?? const <Track>[]) {
+        grouped.putIfAbsent(t.platformId, () => <Track>[]).add(t);
+      }
+      final platforms = await _downloadableFavoritePlatforms();
+      if (platforms.isEmpty) return false;
+      var anyQueued = false;
+      for (final p in platforms) {
+        final pTracks = grouped[p.platformId];
+        final res = await addOfflinePlaylist(
+          Playlist(
+            id: 'favorites_${p.platformId}',
+            title: playlist.title,
+            tracks: pTracks,
+            trackCount: pTracks?.length,
+            platformId: p.platformId,
+          ),
+          private: private,
+          quality: quality,
+        );
+        if (res != false) anyQueued = true;
+      }
+      return anyQueued;
+    }
+
     final isLocal =
         playlist.platformId == 'local' ||
         (playlist.id?.startsWith('local_') ?? false);
@@ -2050,7 +2076,30 @@ class DownloadManager {
     await removeOfflineTracks(album.tracks!);
   }
 
+  Future<List<MusicPlatform>> _downloadableFavoritePlatforms() async {
+    final result = <MusicPlatform>[];
+    for (final p in PlatformRegistry.instance.allPlatforms) {
+      if (!p.capabilities.supportsDownload ||
+          !p.capabilities.supportsLibrarySync) {
+        continue;
+      }
+      if (await p.isLoggedIn()) {
+        result.add(p);
+      }
+    }
+    return result;
+  }
+
   Future removeOfflinePlaylist(String id, {String? platformId}) async {
+    if (id == 'favorites_mixed') {
+      for (final p in PlatformRegistry.instance.allPlatforms) {
+        await removeOfflinePlaylist(
+          'favorites_${p.platformId}',
+          platformId: p.platformId,
+        );
+      }
+      return;
+    }
     final isLocal = platformId == 'local' || id.startsWith('local_');
     if (isLocal) {
       final localId = id.startsWith('local_') ? id.substring(6) : id;
@@ -2211,6 +2260,20 @@ class DownloadManager {
         platformId: album.platformId,
       ).then((offlineAlbum) => offlineAlbum != null);
     } else if (playlist != null) {
+      if (playlist.id == 'favorites_mixed') {
+        final platforms = await _downloadableFavoritePlatforms();
+        if (platforms.isEmpty) return false;
+        for (final p in platforms) {
+          final isOff = await checkOffline(
+            playlist: Playlist(
+              id: 'favorites_${p.platformId}',
+              platformId: p.platformId,
+            ),
+          );
+          if (!isOff) return false;
+        }
+        return true;
+      }
       //Playlist
       if (playlist.platformId == 'local' ||
           (playlist.id?.startsWith('local_') ?? false)) {

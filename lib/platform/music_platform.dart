@@ -797,7 +797,7 @@ abstract class MusicPlatform {
     final searchRes = await search(query);
     final tracks = searchRes.tracks;
     if (tracks == null || tracks.isEmpty) return null;
-    return tracks.first;
+    return SongRecognitionMatcher.findBestMatch(tracks, result);
   }
 
   // ---------------------------------------------------------------------------

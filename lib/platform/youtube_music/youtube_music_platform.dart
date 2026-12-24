@@ -1697,7 +1697,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
             }
           }
         }
-        matched ??= tracks.first;
+        matched ??= SongRecognitionMatcher.findBestMatch(tracks, result);
       }
     } catch (e, st) {
       _log.fine('Could not resolve recognized track on YouTube Music', e, st);

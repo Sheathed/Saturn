@@ -58,6 +58,96 @@ class SongRecognitionResult {
   }
 }
 
+/// Shared title/artist matching helper so platforms don't falsely treat an
+/// unrelated fuzzy search result as a recognized track match.
+class SongRecognitionMatcher {
+  static String _normalize(String raw) {
+    var s = raw.toLowerCase();
+    // Strip parenthetical / bracketed suffixes like "(feat. X)", "[Remastered]"
+    s = s.replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ');
+    // Strip punctuation except letters, digits, and whitespace
+    s = s.replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ');
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static Set<String> _tokens(String norm) =>
+      norm.split(' ').where((t) => t.length >= 2).toSet();
+
+  static bool _titlesMatch(String expectedNorm, String candidateNorm) {
+    if (expectedNorm.isEmpty || candidateNorm.isEmpty) return false;
+    if (expectedNorm == candidateNorm) return true;
+    if (expectedNorm.length >= 3 && candidateNorm.contains(expectedNorm)) {
+      return true;
+    }
+    if (candidateNorm.length >= 3 && expectedNorm.contains(candidateNorm)) {
+      return true;
+    }
+    final expectedTokens = _tokens(expectedNorm);
+    final candidateTokens = _tokens(candidateNorm);
+    if (expectedTokens.isEmpty || candidateTokens.isEmpty) return false;
+    final overlap = expectedTokens.intersection(candidateTokens).length;
+    final ratio = overlap / expectedTokens.length;
+    return ratio >= 0.65;
+  }
+
+  static bool _artistsMatch(String expectedArtist, Track candidate) {
+    final expNorm = _normalize(expectedArtist);
+    if (expNorm.isEmpty) return true;
+    final primaryExp = _normalize(
+      expectedArtist
+          .split(RegExp(r'[,&]|feat\.?|ft\.?', caseSensitive: false))
+          .first,
+    );
+    final names = (candidate.artists ?? const <Artist>[])
+        .map((a) => _normalize(a.name ?? ''))
+        .where((n) => n.isNotEmpty)
+        .toList();
+    if (names.isEmpty) return false;
+    for (final name in names) {
+      if (name == expNorm ||
+          name == primaryExp ||
+          (primaryExp.length >= 3 && name.contains(primaryExp)) ||
+          (name.length >= 3 && expNorm.contains(name))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Picks the best matching [Track] from [candidates] for [result], or `null`
+  /// if none of the search results actually match the recognized song.
+  static Track? findBestMatch(
+    List<Track> candidates,
+    SongRecognitionResult result, {
+    bool ignoreArtist = false,
+  }) {
+    if (candidates.isEmpty) return null;
+    final expectedTitle = _normalize(result.title);
+    if (expectedTitle.isEmpty) return null;
+
+    final top = candidates.take(10).toList();
+
+    if (!ignoreArtist && result.artist.trim().isNotEmpty) {
+      for (final track in top) {
+        final candTitle = _normalize(track.title ?? '');
+        if (_titlesMatch(expectedTitle, candTitle) &&
+            _artistsMatch(result.artist, track)) {
+          return track;
+        }
+      }
+    }
+
+    for (final track in top) {
+      final candTitle = _normalize(track.title ?? '');
+      if (_titlesMatch(expectedTitle, candTitle)) {
+        return track;
+      }
+    }
+
+    return null;
+  }
+}
+
 /// Thrown when song recognition finishes cleanly without finding a match.
 class SongRecognitionNoMatchException implements Exception {
   final String message;

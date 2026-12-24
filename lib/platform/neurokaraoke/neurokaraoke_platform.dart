@@ -81,11 +81,16 @@ class NeuroKaraokePlatform extends MusicPlatform {
     // Neuro/Evil's karaoke cover rather than filtering out by original artist.
     if (result.title.trim().isNotEmpty) {
       final byTitle = await search(result.title.trim());
-      if (byTitle.tracks != null && byTitle.tracks!.isNotEmpty) {
-        return byTitle.tracks!.first;
+      final tracks = byTitle.tracks;
+      if (tracks != null && tracks.isNotEmpty) {
+        return SongRecognitionMatcher.findBestMatch(
+          tracks,
+          result,
+          ignoreArtist: true,
+        );
       }
     }
-    return super.resolveRecognizedTrack(result);
+    return null;
   }
 
   @override

@@ -527,13 +527,47 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
                           ),
                         ],
                         const SizedBox(height: 8),
-                        PlatformBadge(_result!.platformId),
+                        if (_result!.matchedTrack != null)
+                          PlatformBadge(_result!.platformId),
                       ],
                     ),
                   ),
                 ],
               ),
             ),
+            if (_result!.matchedTrack == null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: colorScheme.errorContainer.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 18,
+                      color: colorScheme.onErrorContainer,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Found "${_result!.title}"${_result!.artist.isNotEmpty ? ' by ${_result!.artist}' : ''}, but it wasn\'t found on ${widget.platform.platformName}.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             Wrap(
               alignment: WrapAlignment.center,

@@ -60,6 +60,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   OverlayEntry? _suggestionsOverlay;
   final LayerLink _layerLink = LayerLink();
   final GlobalKey _searchBarKey = GlobalKey();
+  final GlobalKey _searchHeaderKey = GlobalKey();
   bool _isClickingSuggestion = false;
   static const Key _playerBarKey = ValueKey('player_bar');
   final GlobalKey _pageViewportKey = GlobalKey();
@@ -691,18 +692,28 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _hideSuggestions();
 
     _suggestionsOverlay = OverlayEntry(
-      builder: (overlayContext) => CompositedTransformFollower(
-        link: _layerLink,
-        showWhenUnlinked: false,
-        offset: const Offset(0, 56),
-        child: LayoutBuilder(
-          builder: (layoutContext, constraints) {
-            // Get the actual width from the search bar's RenderBox dynamically
-            final RenderBox? renderBox =
-                _searchBarKey.currentContext?.findRenderObject() as RenderBox?;
-            final width = renderBox?.size.width ?? 400;
+      builder: (overlayContext) => LayoutBuilder(
+        builder: (layoutContext, constraints) {
+          final RenderBox? searchBox =
+              _searchBarKey.currentContext?.findRenderObject() as RenderBox?;
+          final RenderBox? headerBox =
+              _searchHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+          final searchWidth = searchBox?.size.width ?? 400.0;
+          final expandToBody =
+              searchWidth < 520.0 && headerBox != null && searchBox != null;
+          final double width = expandToBody
+              ? headerBox.size.width
+              : searchWidth;
+          final double offsetX = expandToBody
+              ? headerBox.localToGlobal(Offset.zero).dx -
+                    searchBox.localToGlobal(Offset.zero).dx
+              : 0.0;
 
-            return Align(
+          return CompositedTransformFollower(
+            link: _layerLink,
+            showWhenUnlinked: false,
+            offset: Offset(offsetX, 56),
+            child: Align(
               alignment: Alignment.topLeft,
               child: TapRegion(
                 onTapInside: (_) {
@@ -1056,9 +1067,9 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
 
@@ -1130,6 +1141,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
   Widget _buildSearchBar(BuildContext context) {
     return Container(
+      key: _searchHeaderKey,
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
       decoration: BoxDecoration(
         color: Theme.of(context).scaffoldBackgroundColor,

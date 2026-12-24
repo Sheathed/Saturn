@@ -292,61 +292,59 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
     if (_loadingDevices || _devices.isEmpty) return const SizedBox.shrink();
 
     final colorScheme = theme.colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Material(
         color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<AudioCaptureDevice>(
-          value: _selectedDevice,
-          isExpanded: true,
-          isDense: false,
-          borderRadius: BorderRadius.circular(14),
-          icon: Icon(
-            Icons.keyboard_arrow_down_rounded,
-            color: colorScheme.onSurfaceVariant,
+        clipBehavior: Clip.antiAlias,
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<AudioCaptureDevice>(
+            value: _selectedDevice,
+            isExpanded: true,
+            isDense: false,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            borderRadius: BorderRadius.circular(12),
+            icon: Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: colorScheme.onSurfaceVariant,
+            ),
+            items: _devices.map((dev) {
+              return DropdownMenuItem<AudioCaptureDevice>(
+                value: dev,
+                child: Row(
+                  children: [
+                    Icon(
+                      dev.isOutput ? Icons.volume_up_rounded : Icons.mic_rounded,
+                      size: 18,
+                      color: dev.isOutput
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        dev.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13.5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      dev.isOutput ? 'Output'.i18n : 'Mic'.i18n,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            onChanged: _onSelectDevice,
           ),
-          items: _devices.map((dev) {
-            return DropdownMenuItem<AudioCaptureDevice>(
-              value: dev,
-              child: Row(
-                children: [
-                  Icon(
-                    dev.isOutput ? Icons.volume_up_rounded : Icons.mic_rounded,
-                    size: 18,
-                    color: dev.isOutput
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      dev.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13.5),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    dev.isOutput ? 'Output'.i18n : 'Mic'.i18n,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }).toList(),
-          onChanged: _onSelectDevice,
         ),
       ),
     );

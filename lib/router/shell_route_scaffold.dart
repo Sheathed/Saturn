@@ -15,6 +15,8 @@ import '../ui/login_screen.dart';
 import '../ui/music_link_navigation.dart';
 import '../ui/player_bar.dart';
 import '../ui/elements.dart';
+import '../ui/song_recognition_sheet.dart';
+import '../service/audio_capture_service.dart';
 import '../platform/platform_manager.dart';
 import '../platform/music_platform.dart';
 import '../platform/platform_registry.dart';
@@ -329,9 +331,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       if (!_searchFocusNode.hasFocus && !_isClickingSuggestion) {
         _hideSuggestions();
       } else if (_searchFocusNode.hasFocus && _searchController.text.isEmpty) {
-        if ((cache.searchHistory?.length ?? 0) > 0) {
-          _showSuggestionsOverlay();
-        }
+        _showSuggestionsOverlay();
       }
     });
   }
@@ -645,7 +645,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
   Future<void> _loadSearchSuggestions(String query) async {
     if (query.isEmpty) {
-      if ((cache.searchHistory?.length ?? 0) > 0) {
+      if (_searchFocusNode.hasFocus) {
         _showSuggestionsOverlay();
       } else {
         _hideSuggestions();
@@ -729,141 +729,219 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                   ),
                   child: Container(
                     width: width,
-                    constraints: const BoxConstraints(maxHeight: 300),
+                    constraints: const BoxConstraints(maxHeight: 380),
                     child: Builder(
                       builder: (context) {
-                        if (_searchController.text.isEmpty &&
-                            (cache.searchHistory?.isNotEmpty ?? false)) {
-                          final history = cache.searchHistory!;
+                        if (_searchController.text.isEmpty) {
+                          final active = PlatformManager.instance.active;
+                          final quickItems = active.searchQuickAccessItems;
+                          final history = cache.searchHistory ?? const [];
                           final count = history.length > 10
                               ? 10
                               : history.length;
-                          return SilkyListView.builder(
-                            silkyConfig: silkyScrollConfig,
-                            padding: EdgeInsets.zero,
-                            shrinkWrap: true,
-                            itemCount: count,
-                            itemBuilder: (listContext, index) {
-                              final actualIndex = history.length - 1 - index;
-                              dynamic data = history[actualIndex].data;
 
-                              IconData icon;
-                              String title;
-                              String? subtitle;
-
-                              switch (history[actualIndex].type) {
-                                case SearchHistoryItemType.TRACK:
-                                  icon = Icons.audiotrack;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = data.artistString;
-                                  break;
-                                case SearchHistoryItemType.ALBUM:
-                                  icon = Icons.album;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = data.artistString;
-                                  break;
-                                case SearchHistoryItemType.ARTIST:
-                                  icon = Icons.person;
-                                  title = data.name ?? 'Unknown';
-                                  subtitle = 'Artist';
-                                  break;
-                                case SearchHistoryItemType.PLAYLIST:
-                                  icon = Icons.playlist_play;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = 'Playlist';
-                                  break;
-                                case SearchHistoryItemType.RADIO:
-                                  icon = Icons.radio;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = 'Live Radio';
-                                  break;
-                              }
-
-                              return ListTile(
-                                dense: true,
-                                leading: Icon(
-                                  icon,
-                                  size: 20,
-                                  color: Theme.of(context).hintColor,
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12.0,
+                                  10.0,
+                                  12.0,
+                                  10.0,
                                 ),
-                                title: Text(
-                                  title,
-                                  style: const TextStyle(fontSize: 14),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                child: Wrap(
+                                  spacing: 8.0,
+                                  runSpacing: 8.0,
+                                  children: [
+                                    ...quickItems.map(
+                                      (item) => _buildQuickAccessChip(
+                                        color: item.color,
+                                        icon: item.icon,
+                                        label: item.title,
+                                        onTap: () {
+                                          _hideSuggestions();
+                                          _searchFocusNode.unfocus();
+                                          _isClickingSuggestion = false;
+                                          item.onTap(this.context);
+                                        },
+                                      ),
+                                    ),
+                                    _buildQuickAccessChip(
+                                      color: const Color(0xff2c4ea7),
+                                      icon: Image.asset(
+                                        'assets/browse_icon.png',
+                                        width: 16.0,
+                                      ),
+                                      label: 'Browse'.i18n,
+                                      onTap: () {
+                                        _hideSuggestions();
+                                        _searchFocusNode.unfocus();
+                                        _isClickingSuggestion = false;
+                                        Navigator.of(this.context).push(
+                                          MaterialPageRoute(
+                                            builder: (ctx) => Scaffold(
+                                              appBar: FreezerAppBar(
+                                                'Browse'.i18n,
+                                              ),
+                                              body: PlatformManager
+                                                  .instance
+                                                  .active
+                                                  .getExploreWidget(ctx),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
-                                subtitle: subtitle != null
-                                    ? Text(
-                                        subtitle,
-                                        style: TextStyle(
-                                          fontSize: 12,
+                              ),
+                              if (count > 0) ...[
+                                Divider(
+                                  height: 1.0,
+                                  color: Theme.of(context).dividerColor,
+                                ),
+                                Flexible(
+                                  child: SilkyListView.builder(
+                                    silkyConfig: silkyScrollConfig,
+                                    padding: EdgeInsets.zero,
+                                    shrinkWrap: true,
+                                    itemCount: count,
+                                    itemBuilder: (listContext, index) {
+                                      final actualIndex =
+                                          history.length - 1 - index;
+                                      dynamic data = history[actualIndex].data;
+
+                                      IconData icon;
+                                      String title;
+                                      String? subtitle;
+
+                                      switch (history[actualIndex].type) {
+                                        case SearchHistoryItemType.TRACK:
+                                          icon = Icons.audiotrack;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = data.artistString;
+                                          break;
+                                        case SearchHistoryItemType.ALBUM:
+                                          icon = Icons.album;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = data.artistString;
+                                          break;
+                                        case SearchHistoryItemType.ARTIST:
+                                          icon = Icons.person;
+                                          title = data.name ?? 'Unknown';
+                                          subtitle = 'Artist';
+                                          break;
+                                        case SearchHistoryItemType.PLAYLIST:
+                                          icon = Icons.playlist_play;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = 'Playlist';
+                                          break;
+                                        case SearchHistoryItemType.RADIO:
+                                          icon = Icons.radio;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = 'Live Radio';
+                                          break;
+                                      }
+
+                                      return ListTile(
+                                        dense: true,
+                                        leading: Icon(
+                                          icon,
+                                          size: 20,
                                           color: Theme.of(context).hintColor,
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      )
-                                    : null,
-                                trailing: IconButton(
-                                  icon: Icon(
-                                    Icons.close,
-                                    size: 16,
-                                    color: Theme.of(context).hintColor,
-                                  ),
-                                  onPressed: () {
-                                    cache.searchHistory?.removeAt(actualIndex);
-                                    cache.save();
-                                    // Trigger a rebuild of the overlay by recreating it
-                                    _showSuggestionsOverlay();
-                                  },
-                                ),
-                                onTap: () {
-                                  switch (history[actualIndex].type) {
-                                    case SearchHistoryItemType.TRACK:
-                                      List<Track> queue = history
-                                          .where(
-                                            (h) =>
-                                                h.type ==
-                                                SearchHistoryItemType.TRACK,
-                                          )
-                                          .map<Track>((t) => t.data)
-                                          .toList();
-                                      GetIt.I<AudioPlayerHandler>()
-                                          .playFromTrackList(
-                                            queue,
-                                            data.id,
-                                            QueueSource(
-                                              text: 'Search history'.i18n,
-                                              source: 'searchhistory',
-                                              id: 'searchhistory',
-                                            ),
-                                          );
-                                      break;
-                                    case SearchHistoryItemType.ALBUM:
-                                      pushAlbum(context, data);
-                                      break;
-                                    case SearchHistoryItemType.ARTIST:
-                                      pushArtist(context, data);
-                                      break;
-                                    case SearchHistoryItemType.PLAYLIST:
-                                      pushPlaylist(context, data);
-                                      break;
-                                    case SearchHistoryItemType.RADIO:
-                                      GetIt.I<AudioPlayerHandler>().playRadio(
-                                        id: data.id!,
-                                        title: data.title ?? '',
-                                        description: data.description,
-                                        artUrl:
-                                            data.image?.full ??
-                                            data.image?.thumb,
+                                        title: Text(
+                                          title,
+                                          style: const TextStyle(fontSize: 14),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: subtitle != null
+                                            ? Text(
+                                                subtitle,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: Theme.of(
+                                                    context,
+                                                  ).hintColor,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              )
+                                            : null,
+                                        trailing: IconButton(
+                                          icon: Icon(
+                                            Icons.close,
+                                            size: 16,
+                                            color: Theme.of(context).hintColor,
+                                          ),
+                                          onPressed: () {
+                                            cache.searchHistory?.removeAt(
+                                              actualIndex,
+                                            );
+                                            cache.save();
+                                            // Trigger a rebuild of the overlay by recreating it
+                                            _showSuggestionsOverlay();
+                                          },
+                                        ),
+                                        onTap: () {
+                                          switch (history[actualIndex].type) {
+                                            case SearchHistoryItemType.TRACK:
+                                              List<Track> queue = history
+                                                  .where(
+                                                    (h) =>
+                                                        h.type ==
+                                                        SearchHistoryItemType
+                                                            .TRACK,
+                                                  )
+                                                  .map<Track>((t) => t.data)
+                                                  .toList();
+                                              GetIt.I<AudioPlayerHandler>()
+                                                  .playFromTrackList(
+                                                    queue,
+                                                    data.id,
+                                                    QueueSource(
+                                                      text: 'Search history'
+                                                          .i18n,
+                                                      source: 'searchhistory',
+                                                      id: 'searchhistory',
+                                                    ),
+                                                  );
+                                              break;
+                                            case SearchHistoryItemType.ALBUM:
+                                              pushAlbum(this.context, data);
+                                              break;
+                                            case SearchHistoryItemType.ARTIST:
+                                              pushArtist(this.context, data);
+                                              break;
+                                            case SearchHistoryItemType.PLAYLIST:
+                                              pushPlaylist(this.context, data);
+                                              break;
+                                            case SearchHistoryItemType.RADIO:
+                                              GetIt.I<AudioPlayerHandler>()
+                                                  .playRadio(
+                                                    id: data.id!,
+                                                    title: data.title ?? '',
+                                                    description:
+                                                        data.description,
+                                                    artUrl:
+                                                        data.image?.full ??
+                                                        data.image?.thumb,
+                                                  );
+                                              break;
+                                          }
+                                          _hideSuggestions();
+                                          _searchFocusNode.unfocus();
+                                          _isClickingSuggestion = false;
+                                        },
                                       );
-                                      break;
-                                  }
-                                  _hideSuggestions();
-                                  _searchFocusNode.unfocus();
-                                  _isClickingSuggestion = false;
-                                },
-                              );
-                            },
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ],
                           );
                         } else {
                           return SilkyListView.builder(
@@ -911,6 +989,61 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   void _hideSuggestions() {
     _suggestionsOverlay?.remove();
     _suggestionsOverlay = null;
+  }
+
+  Widget _buildQuickAccessChip({
+    required Color color,
+    required Widget icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    final fg = color.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(10.0),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 7.0),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconTheme(
+                data: IconThemeData(color: fg, size: 16.0),
+                child: icon,
+              ),
+              const SizedBox(width: 6.0),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 13.0,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  MusicPlatform? _resolveSongRecognitionPlatform() {
+    if (!AudioCaptureService.isSupported ||
+        !PlatformManager.instance.isInitialized) {
+      return null;
+    }
+    final active = PlatformManager.instance.active;
+    if (active.capabilities.supportsSongRecognition) {
+      return active;
+    }
+    if (PlatformManager.instance.isAllPlatformsSelected) {
+      for (final p in PlatformRegistry.instance.allPlatforms) {
+        if (p.capabilities.supportsSongRecognition) return p;
+      }
+    }
+    return null;
   }
 
   Widget _buildSearchBar(BuildContext context) {
@@ -982,6 +1115,17 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               ),
             ),
           ),
+          if (_resolveSongRecognitionPlatform() case final recognizer?) ...[
+            const SizedBox(width: 8.0),
+            IconButton(
+              icon: const Icon(Icons.graphic_eq_rounded),
+              onPressed: () {
+                _hideSuggestions();
+                _searchFocusNode.unfocus();
+                showSongRecognitionSheet(context, platform: recognizer);
+              },
+            ),
+          ],
         ],
       ),
     );

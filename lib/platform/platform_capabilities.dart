@@ -95,6 +95,6 @@ class PlatformCapabilities {
     this.preservesLibraryOrder = false,
     this.supportsDislike = false,
     this.supportsTrackPage = false,
-    this.supportsSongRecognition = false,
+    this.supportsSongRecognition = true,
   }) : _supportsDownload = supportsDownload;
 }

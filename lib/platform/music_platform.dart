@@ -763,12 +763,41 @@ abstract class MusicPlatform {
 
   /// Identify a song from 16 kHz mono signed 16-bit little-endian PCM audio.
   ///
-  /// Only called when [capabilities.supportsSongRecognition] is `true`.
+  /// Defaults to the built-in keyless Shazam acoustic fingerprinter and
+  /// resolves the match onto this platform via [resolveRecognizedTrack].
+  /// Platforms with their own native recognition API can override this method.
   Future<SongRecognitionResult> recognizeSong(
     Uint8List pcm16Mono16k, {
     required int sampleDurationMs,
   }) async {
-    throw UnsupportedError('Song recognition is not supported on $platformId');
+    final signature = await ShazamSignatureGenerator.fromI16Async(
+      pcm16Mono16k,
+    );
+    final result = await ShazamRecognitionClient.recognize(
+      signature: signature,
+      sampleDurationMs: sampleDurationMs,
+      platformId: platformId,
+    );
+    Track? matched;
+    try {
+      matched = await resolveRecognizedTrack(result);
+    } catch (_) {}
+    if (matched != null) {
+      matched.platformId = platformId;
+    }
+    return result.copyWith(matchedTrack: matched);
+  }
+
+  /// Resolves a [SongRecognitionResult] to a playable [Track] on this platform.
+  ///
+  /// Defaults to searching this platform for [SongRecognitionResult.searchQuery].
+  Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
+    final query = result.searchQuery;
+    if (query.isEmpty) return null;
+    final searchRes = await search(query);
+    final tracks = searchRes.tracks;
+    if (tracks == null || tracks.isEmpty) return null;
+    return tracks.first;
   }
 
   // ---------------------------------------------------------------------------

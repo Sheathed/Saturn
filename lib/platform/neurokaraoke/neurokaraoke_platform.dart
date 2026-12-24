@@ -15,6 +15,7 @@ import '../../ui/login_components.dart';
 import '../../api/definitions.dart';
 import '../../settings.dart' as app_settings;
 import '../../platform/music_platform.dart';
+import '../../platform/song_recognition.dart';
 import '../../platform/download_metadata.dart';
 import '../../platform/platform_capabilities.dart';
 import '../../platform/stream_provider.dart';
@@ -73,6 +74,19 @@ class NeuroKaraokePlatform extends MusicPlatform {
 
   @override
   String get platformName => 'Neuro Karaoke';
+
+  @override
+  Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
+    // Shazam identifies the original song; search by title first so we match
+    // Neuro/Evil's karaoke cover rather than filtering out by original artist.
+    if (result.title.trim().isNotEmpty) {
+      final byTitle = await search(result.title.trim());
+      if (byTitle.tracks != null && byTitle.tracks!.isNotEmpty) {
+        return byTitle.tracks!.first;
+      }
+    }
+    return super.resolveRecognizedTrack(result);
+  }
 
   @override
   ScrobbleMetadata scrobbleMetadata(MediaItem item) {

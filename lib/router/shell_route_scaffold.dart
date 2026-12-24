@@ -746,101 +746,65 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  16.0,
                                   12.0,
-                                  16.0,
+                                  10.0,
                                   12.0,
+                                  8.0,
                                 ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    Text(
-                                      'Quick access'.i18n,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.4,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8.0),
-                                    Wrap(
-                                      spacing: 8.0,
-                                      runSpacing: 8.0,
-                                      children: [
-                                        ...quickItems.map(
-                                          (item) => _buildQuickAccessChip(
-                                            accentColor: item.color,
-                                            icon: item.icon,
-                                            label: item.title,
+                                    Expanded(
+                                      child: Wrap(
+                                        spacing: 8.0,
+                                        runSpacing: 8.0,
+                                        children: [
+                                          ...quickItems.map(
+                                            (item) => _buildQuickAccessChip(
+                                              accentColor: item.color,
+                                              icon: item.icon,
+                                              label: item.title,
+                                              onTap: () {
+                                                _hideSuggestions();
+                                                _searchFocusNode.unfocus();
+                                                _isClickingSuggestion = false;
+                                                item.onTap(this.context);
+                                              },
+                                            ),
+                                          ),
+                                          _buildQuickAccessChip(
+                                            accentColor: const Color(
+                                              0xff2c4ea7,
+                                            ),
+                                            icon: Image.asset(
+                                              'assets/browse_icon.png',
+                                              width: 15.0,
+                                            ),
+                                            label: 'Browse'.i18n,
                                             onTap: () {
                                               _hideSuggestions();
                                               _searchFocusNode.unfocus();
                                               _isClickingSuggestion = false;
-                                              item.onTap(this.context);
+                                              Navigator.of(this.context).push(
+                                                MaterialPageRoute(
+                                                  builder: (ctx) => Scaffold(
+                                                    appBar: FreezerAppBar(
+                                                      'Browse'.i18n,
+                                                    ),
+                                                    body: PlatformManager
+                                                        .instance
+                                                        .active
+                                                        .getExploreWidget(ctx),
+                                                  ),
+                                                ),
+                                              );
                                             },
                                           ),
-                                        ),
-                                        _buildQuickAccessChip(
-                                          accentColor: const Color(0xff2c4ea7),
-                                          icon: Image.asset(
-                                            'assets/browse_icon.png',
-                                            width: 15.0,
-                                          ),
-                                          label: 'Browse'.i18n,
-                                          onTap: () {
-                                            _hideSuggestions();
-                                            _searchFocusNode.unfocus();
-                                            _isClickingSuggestion = false;
-                                            Navigator.of(this.context).push(
-                                              MaterialPageRoute(
-                                                builder: (ctx) => Scaffold(
-                                                  appBar: FreezerAppBar(
-                                                    'Browse'.i18n,
-                                                  ),
-                                                  body: PlatformManager
-                                                      .instance
-                                                      .active
-                                                      .getExploreWidget(ctx),
-                                                ),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (count > 0) ...[
-                                Divider(
-                                  height: 1.0,
-                                  color: Theme.of(context).dividerColor,
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16.0,
-                                    6.0,
-                                    8.0,
-                                    2.0,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Text(
-                                        'Search history'.i18n,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing: 0.4,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onSurfaceVariant,
-                                        ),
+                                        ],
                                       ),
-                                      const Spacer(),
+                                    ),
+                                    if (count > 0) ...[
+                                      const SizedBox(width: 8.0),
                                       TextButton(
                                         style: TextButton.styleFrom(
                                           visualDensity: VisualDensity.compact,
@@ -863,8 +827,10 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                         ),
                                       ),
                                     ],
-                                  ),
+                                  ],
                                 ),
+                              ),
+                              if (count > 0)
                                 Flexible(
                                   child: SilkyListView.builder(
                                     silkyConfig: silkyScrollConfig,
@@ -879,34 +845,56 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                       IconData icon;
                                       String title;
                                       String? subtitle;
+                                      String? itemPlatformId;
 
                                       switch (history[actualIndex].type) {
                                         case SearchHistoryItemType.TRACK:
                                           icon = Icons.audiotrack;
                                           title = data.title ?? 'Unknown';
                                           subtitle = data.artistString;
+                                          if (data is Track) {
+                                            itemPlatformId = data.platformId;
+                                          }
                                           break;
                                         case SearchHistoryItemType.ALBUM:
                                           icon = Icons.album;
                                           title = data.title ?? 'Unknown';
                                           subtitle = data.artistString;
+                                          if (data is Album) {
+                                            itemPlatformId = data.platformId;
+                                          }
                                           break;
                                         case SearchHistoryItemType.ARTIST:
                                           icon = Icons.person;
                                           title = data.name ?? 'Unknown';
                                           subtitle = 'Artist';
+                                          if (data is Artist) {
+                                            itemPlatformId = data.platformId;
+                                          }
                                           break;
                                         case SearchHistoryItemType.PLAYLIST:
                                           icon = Icons.playlist_play;
                                           title = data.title ?? 'Unknown';
                                           subtitle = 'Playlist';
+                                          if (data is Playlist) {
+                                            itemPlatformId = data.platformId;
+                                          }
                                           break;
                                         case SearchHistoryItemType.RADIO:
                                           icon = Icons.radio;
                                           title = data.title ?? 'Unknown';
                                           subtitle = 'Live Radio';
+                                          if (data is LiveRadio) {
+                                            itemPlatformId = data.platformId;
+                                          }
                                           break;
                                       }
+
+                                      final platformObj = itemPlatformId != null
+                                          ? PlatformRegistry.instance.get(
+                                              itemPlatformId,
+                                            )
+                                          : null;
 
                                       return ListTile(
                                         dense: true,
@@ -934,20 +922,37 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                                 overflow: TextOverflow.ellipsis,
                                               )
                                             : null,
-                                        trailing: IconButton(
-                                          icon: Icon(
-                                            Icons.close,
-                                            size: 16,
-                                            color: Theme.of(context).hintColor,
-                                          ),
-                                          onPressed: () {
-                                            cache.searchHistory?.removeAt(
-                                              actualIndex,
-                                            );
-                                            cache.save();
-                                            // Trigger a rebuild of the overlay by recreating it
-                                            _showSuggestionsOverlay();
-                                          },
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (platformObj != null) ...[
+                                              Opacity(
+                                                opacity: 0.75,
+                                                child: platformObj
+                                                    .buildPlatformIcon(
+                                                      size: 15,
+                                                    ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                            ],
+                                            IconButton(
+                                              icon: Icon(
+                                                Icons.close,
+                                                size: 16,
+                                                color: Theme.of(
+                                                  context,
+                                                ).hintColor,
+                                              ),
+                                              onPressed: () {
+                                                cache.searchHistory?.removeAt(
+                                                  actualIndex,
+                                                );
+                                                cache.save();
+                                                // Trigger a rebuild of the overlay by recreating it
+                                                _showSuggestionsOverlay();
+                                              },
+                                            ),
+                                          ],
                                         ),
                                         onTap: () {
                                           switch (history[actualIndex].type) {
@@ -1003,7 +1008,6 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                     },
                                   ),
                                 ),
-                              ],
                             ],
                           );
                         } else {

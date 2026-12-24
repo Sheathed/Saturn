@@ -8,6 +8,7 @@ pub mod decoder;
 pub mod discord_ipc;
 pub mod dsp;
 pub mod js_runtime;
+pub mod mic_capture;
 pub mod mixer;
 pub mod opus_decoder;
 pub mod os_controls;
@@ -1157,4 +1158,41 @@ pub unsafe extern "C" fn saturn_set_http_proxy(proxy_url: *const c_char) {
         Ok(s) if !s.trim().is_empty() => decoder::set_http_proxy(Some(s.to_string())),
         _ => decoder::set_http_proxy(None),
     }
+}
+
+/// Starts capturing 16 kHz mono signed 16-bit LE PCM from the default desktop microphone.
+/// Returns `0` on success, negative on error.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_start() -> c_int {
+    mic_capture::start() as c_int
+}
+
+/// Returns current normalized microphone RMS amplitude in `[0.0, 1.0]`.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_get_amplitude() -> f32 {
+    mic_capture::get_amplitude()
+}
+
+/// Copies captured 16 kHz mono s16le PCM bytes into `out_ptr` (up to `max_len`).
+/// If `out_ptr` is null or `max_len == 0`, returns the currently available byte count.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_snapshot(out_ptr: *mut u8, max_len: usize) -> usize {
+    if out_ptr.is_null() || max_len == 0 {
+        return mic_capture::snapshot(None);
+    }
+    let dst = slice::from_raw_parts_mut(out_ptr, max_len);
+    mic_capture::snapshot(Some(dst))
+}
+
+/// Stops microphone capture and returns the total captured PCM byte length.
+/// Call `saturn_mic_snapshot` to read the buffer and `saturn_mic_clear` to release it.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_stop() -> usize {
+    mic_capture::stop()
+}
+
+/// Clears the captured microphone PCM buffer.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_clear() {
+    mic_capture::clear();
 }

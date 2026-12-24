@@ -69,6 +69,9 @@
 	<string>Saturn needs access to save album artwork to your photo library.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saturn needs access to save album artwork to your photo library.</string>
+	<!-- Microphone for song recognition -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Saturn uses the microphone to listen to and recognize songs playing nearby.</string>
 	<!-- User Notifications for download progress and completion -->
     <key>NSUserNotificationAlertStyle</key>
     <string>Saturn uses notifications to provide you updates on your downloads.</string>

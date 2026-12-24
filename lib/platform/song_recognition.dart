@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../api/definitions.dart';
+import '../utils/web_backend.dart';
 
 /// Platform-generic result returned by [MusicPlatform.recognizeSong].
 class SongRecognitionResult {
@@ -486,7 +487,7 @@ class ShazamRecognitionClient {
     http.Client? client,
   }) async {
     final ownedClient = client == null;
-    final httpClient = client ?? http.Client();
+    final httpClient = client ?? WebBackend.createHttpClient();
     try {
       for (int attempt = 0; attempt < 3; attempt++) {
         if (_lastRequestAt != null) {

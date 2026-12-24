@@ -11,6 +11,8 @@ import WebKit
   private var formFactorChannel: FlutterMethodChannel?
   private var iosAudioSessionChannel: FlutterMethodChannel?
   private var iosMediaBridgeChannel: FlutterMethodChannel?
+  private var micCaptureChannel: FlutterMethodChannel?
+  private var micRecorder: SaturnIosMicRecorder?
 
   private var nowPlayingInfo: [String: Any] = [:]
   private var currentArtUrl: String = ""
@@ -173,6 +175,39 @@ import WebKit
             self.setIosSystemVolume(max(0.0, min(1.0, vol)))
           }
           result(nil)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+
+      micCaptureChannel = FlutterMethodChannel(
+        name: "s.s.saturn/mic_capture",
+        binaryMessenger: controller.binaryMessenger
+      )
+      micCaptureChannel?.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else {
+          result(nil)
+          return
+        }
+        switch call.method {
+        case "start":
+          let recorder = self.micRecorder ?? SaturnIosMicRecorder()
+          self.micRecorder = recorder
+          recorder.start(ignoreInterruptions: self.ignoreInterruptions) { error in
+            if let error = error {
+              result(FlutterError(code: "MIC_START", message: error, details: nil))
+            } else {
+              result(true)
+            }
+          }
+        case "getAmplitude":
+          result(self.micRecorder?.currentAmplitude ?? 0.0)
+        case "snapshot":
+          let data = self.micRecorder?.snapshot() ?? Data()
+          result(FlutterStandardTypedData(bytes: data))
+        case "stop":
+          let data = self.micRecorder?.stop(ignoreInterruptions: self.ignoreInterruptions) ?? Data()
+          result(FlutterStandardTypedData(bytes: data))
         default:
           result(FlutterMethodNotImplemented)
         }
@@ -391,5 +426,172 @@ import WebKit
         }
       }
     }
+  }
+}
+
+private final class SaturnIosMicRecorder {
+  private static let targetSampleRate: Double = 16000.0
+  private static let maxPcmBytes: Int = 16000 * 2 * 14 // 14s of 16 kHz mono s16le
+
+  private let lock = NSLock()
+  private var engine: AVAudioEngine?
+  private var pcmBuffer = Data()
+  private var amplitude: Double = 0.0
+  private var isRecording = false
+
+  var currentAmplitude: Double {
+    lock.lock()
+    defer { lock.unlock() }
+    return amplitude
+  }
+
+  func start(ignoreInterruptions: Bool, completion: @escaping (String?) -> Void) {
+    let session = AVAudioSession.sharedInstance()
+    session.requestRecordPermission { [weak self] granted in
+      DispatchQueue.main.async {
+        guard let self = self else {
+          completion("Recorder deallocated")
+          return
+        }
+        guard granted else {
+          completion("Microphone permission is required to recognize songs.")
+          return
+        }
+        let err = self.startInternal()
+        completion(err)
+      }
+    }
+  }
+
+  private func startInternal() -> String? {
+    _ = stop(ignoreInterruptions: false)
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(
+        .playAndRecord,
+        mode: .measurement,
+        options: [.defaultToSpeaker, .allowBluetooth]
+      )
+      try session.setActive(true)
+    } catch {
+      return "Failed to configure audio session: \(error.localizedDescription)"
+    }
+
+    let audioEngine = AVAudioEngine()
+    let inputNode = audioEngine.inputNode
+    let inputFormat = inputNode.outputFormat(forBus: 0)
+    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+      return "No active microphone input available."
+    }
+    guard let targetFormat = AVAudioFormat(
+      commonFormat: .pcmFormatInt16,
+      sampleRate: Self.targetSampleRate,
+      channels: 1,
+      interleaved: true
+    ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+      return "Could not initialize 16 kHz PCM audio converter."
+    }
+
+    lock.lock()
+    pcmBuffer.removeAll(keepingCapacity: true)
+    amplitude = 0.0
+    isRecording = true
+    lock.unlock()
+
+    let ratio = Self.targetSampleRate / inputFormat.sampleRate
+    inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
+      guard let self = self else { return }
+      let frameCapacity = AVAudioFrameCount(max(1, Int(ceil(Double(buffer.frameLength) * ratio)) + 16))
+      guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: frameCapacity) else {
+        return
+      }
+      var error: NSError?
+      var consumed = false
+      let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
+        if consumed {
+          outStatus.pointee = .noDataNow
+          return nil
+        }
+        consumed = true
+        outStatus.pointee = .haveData
+        return buffer
+      }
+      converter.convert(to: converted, error: &error, withInputFrom: inputBlock)
+      if error != nil { return }
+
+      let frames = Int(converted.frameLength)
+      guard frames > 0, let int16Ptr = converted.int16ChannelData?[0] else { return }
+
+      var sumSq: Double = 0.0
+      for i in 0..<frames {
+        let norm = Double(int16Ptr[i]) / 32768.0
+        sumSq += norm * norm
+      }
+      let rms = sqrt(sumSq / Double(frames))
+      let amp = min(1.0, max(0.0, rms * 4.5))
+
+      let byteCount = frames * MemoryLayout<Int16>.size
+      let rawBytes = UnsafeRawPointer(int16Ptr)
+
+      self.lock.lock()
+      if self.isRecording {
+        self.amplitude = amp
+        let remaining = Self.maxPcmBytes - self.pcmBuffer.count
+        if remaining > 0 {
+          let toCopy = min(remaining, byteCount) & ~1
+          if toCopy > 0 {
+            self.pcmBuffer.append(rawBytes.assumingMemoryBound(to: UInt8.self), count: toCopy)
+          }
+        }
+      }
+      self.lock.unlock()
+    }
+
+    audioEngine.prepare()
+    do {
+      try audioEngine.start()
+      self.engine = audioEngine
+      return nil
+    } catch {
+      inputNode.removeTap(onBus: 0)
+      lock.lock()
+      isRecording = false
+      lock.unlock()
+      return "Could not start microphone capture: \(error.localizedDescription)"
+    }
+  }
+
+  func snapshot() -> Data {
+    lock.lock()
+    defer { lock.unlock() }
+    let evenLen = pcmBuffer.count & ~1
+    if evenLen == pcmBuffer.count {
+      return pcmBuffer
+    }
+    return pcmBuffer.prefix(evenLen)
+  }
+
+  func stop(ignoreInterruptions: Bool) -> Data {
+    if let eng = engine {
+      eng.inputNode.removeTap(onBus: 0)
+      eng.stop()
+      engine = nil
+    }
+    lock.lock()
+    isRecording = false
+    amplitude = 0.0
+    let evenLen = pcmBuffer.count & ~1
+    let result = evenLen == pcmBuffer.count ? pcmBuffer : pcmBuffer.prefix(evenLen)
+    pcmBuffer.removeAll(keepingCapacity: false)
+    lock.unlock()
+
+    // Restore playback audio session category so background audio & AirPlay keep working
+    let session = AVAudioSession.sharedInstance()
+    if ignoreInterruptions {
+      try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+    } else {
+      try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+    }
+    return result
   }
 }

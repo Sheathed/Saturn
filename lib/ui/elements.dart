@@ -156,18 +156,36 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
     }
 
     Widget? fallbackLeading;
-    if (kIsWeb &&
-        !Navigator.canPop(context) &&
-        ModalRoute.of(context)?.isCurrent == true) {
-      final router = GoRouter.maybeOf(context);
-      if (router != null) {
-        final currentUri = router.routeInformationProvider.value.uri;
-        final isWideScreen = MediaQuery.sizeOf(context).width >= 600;
-        if (shouldShowWebFallbackBack(currentUri, isWideScreen: isWideScreen)) {
-          fallbackLeading = BackButton(
-            onPressed: () =>
-                navigateWebBack(router, currentUri, isWideScreen: isWideScreen),
-          );
+    if (leading == null) {
+      final parentRoute = ModalRoute.of(context);
+      final canPop = parentRoute?.impliesAppBarDismissal ?? false;
+      if (canPop) {
+        final useCloseButton =
+            parentRoute is PageRoute<dynamic> && parentRoute.fullscreenDialog;
+        fallbackLeading = IconButton(
+          icon: useCloseButton
+              ? const Icon(Icons.close)
+              : const BackButtonIcon(),
+          onPressed: () => Navigator.maybePop(context),
+        );
+      } else if (kIsWeb && parentRoute?.isCurrent == true) {
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          final currentUri = router.routeInformationProvider.value.uri;
+          final isWideScreen = MediaQuery.sizeOf(context).width >= 600;
+          if (shouldShowWebFallbackBack(
+            currentUri,
+            isWideScreen: isWideScreen,
+          )) {
+            fallbackLeading = IconButton(
+              icon: const BackButtonIcon(),
+              onPressed: () => navigateWebBack(
+                router,
+                currentUri,
+                isWideScreen: isWideScreen,
+              ),
+            );
+          }
         }
       }
     }
@@ -208,6 +226,7 @@ class FreezerAppBar extends StatelessWidget implements PreferredSizeWidget {
           ),
         AppBar(
           leading: leading ?? fallbackLeading,
+          automaticallyImplyLeading: leading == null && fallbackLeading == null,
           systemOverlayStyle: SystemUiOverlayStyle(
             statusBarBrightness: Theme.of(context).brightness,
           ),

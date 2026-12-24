@@ -215,16 +215,24 @@ Future<void> _runSaturnMain() async {
   });
 
   // Restoring the saved playlist creates every audio source and can perform
-  // platform/filesystem work. Let Flutter paint the app before doing that so a
-  // broken restored queue cannot hold the user on a blank launch screen.
+  // platform/filesystem work. Let Flutter paint the app before doing that when
+  // a FlutterView is attached; during headless Android Media Resumption or
+  // Android Auto boots (no FlutterView), addPostFrameCallback never fires, so
+  // restore the queue immediately so playback can start in the background.
   if (Platform.isAndroid) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(() async {
-        final handler = GetIt.I<AudioPlayerHandler>();
-        await handler.waitForPlayerInitialization();
-        await handler.loadQueueFromFile();
-      }());
-    });
+    Future<void> restoreQueue() async {
+      final handler = GetIt.I<AudioPlayerHandler>();
+      await handler.waitForPlayerInitialization();
+      await handler.loadQueueFromFile();
+    }
+
+    if (PlatformDispatcher.instance.views.isEmpty) {
+      unawaited(restoreQueue());
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(restoreQueue());
+      });
+    }
   }
 }
 

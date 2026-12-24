@@ -740,6 +740,68 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                               ? 10
                               : history.length;
 
+                          final chips = <Widget>[
+                            ...quickItems.map(
+                              (item) => _buildQuickAccessChip(
+                                accentColor: item.color,
+                                icon: item.icon,
+                                label: item.title,
+                                onTap: () {
+                                  _hideSuggestions();
+                                  _searchFocusNode.unfocus();
+                                  _isClickingSuggestion = false;
+                                  item.onTap(this.context);
+                                },
+                              ),
+                            ),
+                            _buildQuickAccessChip(
+                              accentColor: const Color(0xff2c4ea7),
+                              icon: Image.asset(
+                                'assets/browse_icon.png',
+                                width: 15.0,
+                              ),
+                              label: 'Browse'.i18n,
+                              onTap: () {
+                                _hideSuggestions();
+                                _searchFocusNode.unfocus();
+                                _isClickingSuggestion = false;
+                                Navigator.of(this.context).push(
+                                  MaterialPageRoute(
+                                    builder: (ctx) => Scaffold(
+                                      appBar: FreezerAppBar('Browse'.i18n),
+                                      body: PlatformManager.instance.active
+                                          .getExploreWidget(ctx),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ];
+
+                          final clearButton = count > 0
+                              ? TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8.0,
+                                      vertical: 6.0,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    cache.searchHistory = [];
+                                    cache.save();
+                                    _showSuggestionsOverlay();
+                                  },
+                                  child: Text(
+                                    'Clear search history'.i18n,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                )
+                              : null;
+
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -751,84 +813,34 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                   12.0,
                                   8.0,
                                 ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Expanded(
-                                      child: Wrap(
+                                child: width >= 520
+                                    ? Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          Expanded(
+                                            child: Wrap(
+                                              spacing: 8.0,
+                                              runSpacing: 8.0,
+                                              children: chips,
+                                            ),
+                                          ),
+                                          if (clearButton != null) ...[
+                                            const SizedBox(width: 8.0),
+                                            clearButton,
+                                          ],
+                                        ],
+                                      )
+                                    : Wrap(
                                         spacing: 8.0,
                                         runSpacing: 8.0,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
                                         children: [
-                                          ...quickItems.map(
-                                            (item) => _buildQuickAccessChip(
-                                              accentColor: item.color,
-                                              icon: item.icon,
-                                              label: item.title,
-                                              onTap: () {
-                                                _hideSuggestions();
-                                                _searchFocusNode.unfocus();
-                                                _isClickingSuggestion = false;
-                                                item.onTap(this.context);
-                                              },
-                                            ),
-                                          ),
-                                          _buildQuickAccessChip(
-                                            accentColor: const Color(
-                                              0xff2c4ea7,
-                                            ),
-                                            icon: Image.asset(
-                                              'assets/browse_icon.png',
-                                              width: 15.0,
-                                            ),
-                                            label: 'Browse'.i18n,
-                                            onTap: () {
-                                              _hideSuggestions();
-                                              _searchFocusNode.unfocus();
-                                              _isClickingSuggestion = false;
-                                              Navigator.of(this.context).push(
-                                                MaterialPageRoute(
-                                                  builder: (ctx) => Scaffold(
-                                                    appBar: FreezerAppBar(
-                                                      'Browse'.i18n,
-                                                    ),
-                                                    body: PlatformManager
-                                                        .instance
-                                                        .active
-                                                        .getExploreWidget(ctx),
-                                                  ),
-                                                ),
-                                              );
-                                            },
-                                          ),
+                                          ...chips,
+                                          ?clearButton,
                                         ],
                                       ),
-                                    ),
-                                    if (count > 0) ...[
-                                      const SizedBox(width: 8.0),
-                                      TextButton(
-                                        style: TextButton.styleFrom(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8.0,
-                                            vertical: 4.0,
-                                          ),
-                                          minimumSize: Size.zero,
-                                          tapTargetSize:
-                                              MaterialTapTargetSize.shrinkWrap,
-                                        ),
-                                        onPressed: () {
-                                          cache.searchHistory = [];
-                                          cache.save();
-                                          _showSuggestionsOverlay();
-                                        },
-                                        child: Text(
-                                          'Clear search history'.i18n,
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
                               ),
                               if (count > 0)
                                 Flexible(

@@ -30,6 +30,8 @@ import '../utils/logging.dart';
 import '../api/cache.dart';
 import '../main.dart';
 import '../service/audio_service.dart';
+import '../ui/web_profiles_screen.dart';
+import '../utils/web_backend.dart';
 import '../settings.dart';
 import '../platform/platform_registry.dart';
 import '../platform/platform_settings.dart';
@@ -262,6 +264,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: SilkyListView(
         silkyConfig: silkyScrollConfig,
         children: [
+          if (kIsWeb &&
+              WebBackend.profilesEnabled &&
+              WebBackend.activeProfile != null)
+            ListTile(
+              title: Text(WebBackend.activeProfile!.name),
+              subtitle: const Text('Manage or switch web profile'),
+              leading: LeadingIcon(
+                Icons.switch_account_rounded,
+                color: parseProfileColor(WebBackend.activeProfile!.avatarColor),
+              ),
+              onTap: () async {
+                await showWebProfilesManagerDialog(context);
+                if (mounted) setState(() {});
+              },
+            ),
           for (final catIndex in visible)
             ListTile(
               title: Text(_categoryTitle(catIndex)),

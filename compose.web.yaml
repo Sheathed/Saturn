@@ -1,10 +1,8 @@
 # Self-built Saturn Web stack (no prebuilt container image is provided).
 #
-# SECURITY NOTICE:
-# Saturn Web does NOT include built-in multi-user authentication.
-# It binds to 127.0.0.1:8080 by default so it is only reachable from your host
-# or a local reverse proxy. Put it behind Authentik Forward Auth, Authelia,
-# Caddy/Traefik auth, or a private VPN (Tailscale/WireGuard) before exposing it.
+# Built-in multi-user profiles (PIN/password) and optional OIDC SSO are enabled
+# by default. Set the OIDC_* environment variables below to connect Authentik,
+# Authelia, Pocket ID, Keycloak, or any OpenID Connect provider.
 #
 # Usage:
 #   docker compose -f compose.web.yaml up -d --build
@@ -17,7 +15,6 @@ services:
     container_name: saturn-web
     restart: unless-stopped
     ports:
-      # Loopback-only by default — put behind an authenticating reverse proxy
       - "127.0.0.1:8080:8080"
     volumes:
       - ./saturn_web_data:/data
@@ -25,3 +22,12 @@ services:
       - SATURN_PORT=8080
       - SATURN_DATA_DIR=/data
       - SATURN_WEB_DIR=/app/web
+      # Optional: set to true if behind HTTPS without X-Forwarded-Proto
+      # - SATURN_SECURE_COOKIE=true
+      # Optional OIDC / SSO (Authentik, Authelia, Pocket ID, Keycloak, etc.)
+      # Redirect URI: https://your-saturn-domain/api/auth/oidc/callback
+      # - OIDC_ISSUER_URL=https://auth.example.com/application/o/saturn/
+      # - OIDC_CLIENT_ID=your-client-id
+      # - OIDC_CLIENT_SECRET=your-client-secret
+      # - OIDC_DISPLAY_NAME=Authentik
+      # - OIDC_SCOPES=openid profile email

@@ -1,11 +1,21 @@
+mod auth;
 mod blowfish;
 
+use auth::{
+    build_clear_session_cookie, build_session_cookie, decode_jwt_payload,
+    default_oidc_state_expiry, extract_cookie, hash_secret, is_https_request,
+    load_or_create_session_secret, load_profiles, migrate_legacy_state_if_present,
+    pick_avatar_color, pkce_s256_challenge, profile_dir, random_hex, random_urlsafe,
+    save_profiles, sign_session_token, unix_now, verify_secret, verify_session_token, LockType,
+    OidcConfig, OidcDiscoveryDoc, OidcPendingAuth, OidcRuntime, ProfileRecord, PublicProfile,
+    SESSION_COOKIE_NAME,
+};
 use axum::{
     body::Body,
     extract::{Path as AxumPath, Query, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
-    response::{IntoResponse, Response},
-    routing::{any, get},
+    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+    routing::{any, get, post, put},
     Json, Router,
 };
 use base64::Engine as _;
@@ -36,6 +46,11 @@ struct AppState {
     stream_client: Client,
     data_dir: PathBuf,
     shared_mode: bool,
+    force_secure_cookie: bool,
+    session_secret: Arc<Vec<u8>>,
+    profiles: Arc<Mutex<Vec<ProfileRecord>>>,
+    oidc_config: Option<Arc<OidcConfig>>,
+    oidc_runtime: Arc<Mutex<OidcRuntime>>,
     state_lock: Arc<Mutex<()>>,
 }
 
@@ -43,6 +58,12 @@ struct AppState {
 #[serde(rename_all = "camelCase")]
 struct ConfigResponse {
     shared_mode: bool,
+    profiles_enabled: bool,
+    has_profiles: bool,
+    oidc_enabled: bool,
+    oidc_display_name: Option<String>,
+    authenticated: bool,
+    active_profile: Option<PublicProfile>,
     version: &'static str,
     proxy_path: &'static str,
     stream_path: &'static str,
@@ -292,16 +313,780 @@ async fn health_handler() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok" }))
 }
 
-async fn config_handler(State(state): State<AppState>) -> impl IntoResponse {
+async fn resolve_session_profile(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Option<ProfileRecord> {
+    let token = extract_cookie(headers, SESSION_COOKIE_NAME)?;
+    let profile_id = verify_session_token(&token, &state.session_secret)?;
+    let profiles = state.profiles.lock().await;
+    profiles.iter().find(|p| p.id == profile_id).cloned()
+}
+
+fn require_auth_err() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({ "error": "Authentication required" })),
+    )
+        .into_response()
+}
+
+async fn config_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let active_profile = resolve_session_profile(&state, &headers).await;
+    let has_profiles = !state.profiles.lock().await.is_empty();
+    let oidc_enabled = state.oidc_config.is_some();
+    let oidc_display_name = state
+        .oidc_config
+        .as_ref()
+        .map(|c| c.display_name.clone());
+
     Json(ConfigResponse {
         shared_mode: state.shared_mode,
+        profiles_enabled: true,
+        has_profiles,
+        oidc_enabled,
+        oidc_display_name,
+        authenticated: active_profile.is_some(),
+        active_profile: active_profile.as_ref().map(PublicProfile::from),
         version: env!("CARGO_PKG_VERSION"),
         proxy_path: "/api/proxy",
         stream_path: "/api/stream",
     })
 }
 
-async fn get_all_state_handler(State(state): State<AppState>) -> impl IntoResponse {
+async fn list_profiles_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let profiles = state.profiles.lock().await;
+    let public: Vec<PublicProfile> = profiles.iter().map(PublicProfile::from).collect();
+    Json(public)
+}
+
+async fn me_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    match resolve_session_profile(&state, &headers).await {
+        Some(profile) => Json(PublicProfile::from(&profile)).into_response(),
+        None => require_auth_err(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupProfileRequest {
+    name: String,
+    avatar_color: Option<String>,
+    #[serde(default = "default_lock_none")]
+    lock_type: LockType,
+    secret: Option<String>,
+}
+
+fn default_lock_none() -> LockType {
+    LockType::None
+}
+
+async fn setup_admin_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SetupProfileRequest>,
+) -> Response {
+    let name = req.name.trim().to_string();
+    if name.is_empty() || name.len() > 48 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Profile name must be 1-48 characters" })),
+        )
+            .into_response();
+    }
+
+    let secret_hash = match req.lock_type {
+        LockType::None => None,
+        LockType::Pin | LockType::Password => {
+            let s = req.secret.as_deref().unwrap_or("").trim();
+            if s.is_empty() {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "A PIN or password is required for the selected lock type" })),
+                )
+                    .into_response();
+            }
+            match hash_secret(s) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+    };
+
+    let mut profiles = state.profiles.lock().await;
+    if !profiles.is_empty() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "Server is already initialized" })),
+        )
+            .into_response();
+    }
+
+    let id = format!("p_{}", random_hex(8));
+    let record = ProfileRecord {
+        id: id.clone(),
+        name,
+        avatar_color: req
+            .avatar_color
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| pick_avatar_color(0)),
+        avatar_url: None,
+        is_admin: true,
+        lock_type: req.lock_type,
+        secret_hash,
+        oidc_sub: None,
+        oidc_email: None,
+        created_at: unix_now(),
+    };
+
+    profiles.push(record.clone());
+    if let Err(e) = save_profiles(&state.data_dir, &profiles).await {
+        profiles.pop();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response();
+    }
+    drop(profiles);
+
+    migrate_legacy_state_if_present(&state.data_dir, &id).await;
+
+    let token = sign_session_token(&id, &state.session_secret);
+    let secure = is_https_request(&headers, state.force_secure_cookie);
+    let mut resp = Json(PublicProfile::from(&record)).into_response();
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, build_session_cookie(&token, secure));
+    resp
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginRequest {
+    profile_id: String,
+    secret: Option<String>,
+}
+
+async fn login_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<LoginRequest>,
+) -> Response {
+    let profile = {
+        let profiles = state.profiles.lock().await;
+        profiles.iter().find(|p| p.id == req.profile_id).cloned()
+    };
+
+    let Some(profile) = profile else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Profile not found" })),
+        )
+            .into_response();
+    };
+
+    if profile.oidc_sub.is_some() && profile.lock_type == LockType::None {
+        // OIDC-only profiles require OIDC sign-in unless a local PIN/password was set.
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Please sign in with SSO for this profile" })),
+        )
+            .into_response();
+    }
+
+    match profile.lock_type {
+        LockType::None => {}
+        LockType::Pin | LockType::Password => {
+            let provided = req.secret.as_deref().unwrap_or("");
+            let valid = profile
+                .secret_hash
+                .as_deref()
+                .map(|h| verify_secret(provided, h))
+                .unwrap_or(false);
+            if !valid {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({ "error": "Incorrect PIN or password" })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let token = sign_session_token(&profile.id, &state.session_secret);
+    let secure = is_https_request(&headers, state.force_secure_cookie);
+    let mut resp = Json(PublicProfile::from(&profile)).into_response();
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, build_session_cookie(&token, secure));
+    resp
+}
+
+async fn logout_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let secure = is_https_request(&headers, state.force_secure_cookie);
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, build_clear_session_cookie(secure));
+    resp
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateProfileRequest {
+    name: String,
+    avatar_color: Option<String>,
+    #[serde(default = "default_lock_none")]
+    lock_type: LockType,
+    secret: Option<String>,
+    #[serde(default)]
+    is_admin: bool,
+}
+
+async fn create_profile_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateProfileRequest>,
+) -> Response {
+    let Some(caller) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
+    if !caller.is_admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Admin privileges required" })),
+        )
+            .into_response();
+    }
+
+    let name = req.name.trim().to_string();
+    if name.is_empty() || name.len() > 48 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Profile name must be 1-48 characters" })),
+        )
+            .into_response();
+    }
+
+    let secret_hash = match req.lock_type {
+        LockType::None => None,
+        LockType::Pin | LockType::Password => {
+            let s = req.secret.as_deref().unwrap_or("").trim();
+            if s.is_empty() {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "A PIN or password is required" })),
+                )
+                    .into_response();
+            }
+            match hash_secret(s) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+    };
+
+    let mut profiles = state.profiles.lock().await;
+    let id = format!("p_{}", random_hex(8));
+    let record = ProfileRecord {
+        id,
+        name,
+        avatar_color: req
+            .avatar_color
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| pick_avatar_color(profiles.len())),
+        avatar_url: None,
+        is_admin: req.is_admin,
+        lock_type: req.lock_type,
+        secret_hash,
+        oidc_sub: None,
+        oidc_email: None,
+        created_at: unix_now(),
+    };
+
+    profiles.push(record.clone());
+    if let Err(e) = save_profiles(&state.data_dir, &profiles).await {
+        profiles.pop();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response();
+    }
+
+    (StatusCode::CREATED, Json(PublicProfile::from(&record))).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProfileRequest {
+    name: Option<String>,
+    avatar_color: Option<String>,
+    lock_type: Option<LockType>,
+    secret: Option<String>,
+    is_admin: Option<bool>,
+}
+
+async fn update_profile_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(target_id): AxumPath<String>,
+    Json(req): Json<UpdateProfileRequest>,
+) -> Response {
+    let Some(caller) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
+    if !caller.is_admin && caller.id != target_id {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Not allowed to edit this profile" })),
+        )
+            .into_response();
+    }
+
+    let mut profiles = state.profiles.lock().await;
+    let admin_count = profiles.iter().filter(|p| p.is_admin).count();
+    let Some(idx) = profiles.iter().position(|p| p.id == target_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Profile not found" })),
+        )
+            .into_response();
+    };
+
+    let mut updated = profiles[idx].clone();
+    if let Some(name) = req.name {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > 48 {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "Profile name must be 1-48 characters" })),
+            )
+                .into_response();
+        }
+        updated.name = trimmed.to_string();
+    }
+    if let Some(color) = req.avatar_color {
+        if !color.trim().is_empty() {
+            updated.avatar_color = color.trim().to_string();
+        }
+    }
+    if let Some(lock_type) = req.lock_type {
+        match lock_type {
+            LockType::None => {
+                updated.lock_type = LockType::None;
+                updated.secret_hash = None;
+            }
+            LockType::Pin | LockType::Password => {
+                if let Some(sec) = req.secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    match hash_secret(sec) {
+                        Ok(h) => {
+                            updated.lock_type = lock_type;
+                            updated.secret_hash = Some(h);
+                        }
+                        Err(e) => {
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(serde_json::json!({ "error": e })),
+                            )
+                                .into_response();
+                        }
+                    }
+                } else if updated.secret_hash.is_none() {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": "A PIN or password is required" })),
+                    )
+                        .into_response();
+                } else {
+                    updated.lock_type = lock_type;
+                }
+            }
+        }
+    }
+    if let Some(new_admin) = req.is_admin {
+        if caller.is_admin {
+            if !new_admin && updated.is_admin && admin_count <= 1 {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "Cannot remove admin role from the last admin" })),
+                )
+                    .into_response();
+            }
+            updated.is_admin = new_admin;
+        }
+    }
+
+    profiles[idx] = updated.clone();
+    if let Err(e) = save_profiles(&state.data_dir, &profiles).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response();
+    }
+
+    Json(PublicProfile::from(&updated)).into_response()
+}
+
+async fn delete_profile_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(target_id): AxumPath<String>,
+) -> Response {
+    let Some(caller) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
+    if !caller.is_admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Admin privileges required" })),
+        )
+            .into_response();
+    }
+
+    let mut profiles = state.profiles.lock().await;
+    let Some(idx) = profiles.iter().position(|p| p.id == target_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Profile not found" })),
+        )
+            .into_response();
+    };
+
+    let admin_count = profiles.iter().filter(|p| p.is_admin).count();
+    if profiles[idx].is_admin && admin_count <= 1 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Cannot delete the last admin profile" })),
+        )
+            .into_response();
+    }
+
+    let removed = profiles.remove(idx);
+    if let Err(e) = save_profiles(&state.data_dir, &profiles).await {
+        profiles.insert(idx, removed);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response();
+    }
+    drop(profiles);
+
+    let dir = profile_dir(&state.data_dir, &removed.id);
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+
+    let mut resp = StatusCode::NO_CONTENT.into_response();
+    if caller.id == removed.id {
+        let secure = is_https_request(&headers, state.force_secure_cookie);
+        resp.headers_mut()
+            .insert(header::SET_COOKIE, build_clear_session_cookie(secure));
+    }
+    resp
+}
+
+async fn fetch_oidc_discovery(
+    state: &AppState,
+    cfg: &OidcConfig,
+) -> Result<OidcDiscoveryDoc, String> {
+    {
+        let rt = state.oidc_runtime.lock().await;
+        if let Some(doc) = rt.discovery.clone() {
+            return Ok(doc);
+        }
+    }
+    let base = cfg.issuer_url.trim_end_matches('/');
+    let url = format!("{base}/.well-known/openid-configuration");
+    let resp = state
+        .client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("OIDC discovery failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("OIDC discovery HTTP {}", resp.status()));
+    }
+    let doc: OidcDiscoveryDoc = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid OIDC discovery JSON: {e}"))?;
+    let mut rt = state.oidc_runtime.lock().await;
+    rt.discovery = Some(doc.clone());
+    Ok(doc)
+}
+
+fn resolve_oidc_redirect_uri(cfg: &OidcConfig, headers: &HeaderMap) -> Result<String, String> {
+    if let Some(ref explicit) = cfg.redirect_uri {
+        return Ok(explicit.clone());
+    }
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("http");
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get("host"))
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "Missing Host header for OIDC redirect URI".to_string())?;
+    Ok(format!("{proto}://{host}/api/auth/oidc/callback"))
+}
+
+async fn oidc_login_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(cfg) = state.oidc_config.clone() else {
+        return (StatusCode::NOT_FOUND, "OIDC is not configured").into_response();
+    };
+    let discovery = match fetch_oidc_discovery(&state, &cfg).await {
+        Ok(d) => d,
+        Err(e) => return (StatusCode::BAD_GATEWAY, e).into_response(),
+    };
+    let redirect_uri = match resolve_oidc_redirect_uri(&cfg, &headers) {
+        Ok(u) => u,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+
+    let state_param = random_urlsafe(24);
+    let code_verifier = random_urlsafe(48);
+    let code_challenge = pkce_s256_challenge(&code_verifier);
+
+    {
+        let mut rt = state.oidc_runtime.lock().await;
+        rt.prune_expired();
+        rt.pending.insert(
+            state_param.clone(),
+            OidcPendingAuth {
+                code_verifier,
+                redirect_uri: redirect_uri.clone(),
+                expires_at: default_oidc_state_expiry(),
+            },
+        );
+    }
+
+    let Ok(mut auth_url) = Url::parse(&discovery.authorization_endpoint) else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            "Invalid OIDC authorization_endpoint",
+        )
+            .into_response();
+    };
+    auth_url
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &cfg.client_id)
+        .append_pair("redirect_uri", &redirect_uri)
+        .append_pair("scope", &cfg.scopes)
+        .append_pair("state", &state_param)
+        .append_pair("code_challenge", &code_challenge)
+        .append_pair("code_challenge_method", "S256");
+
+    Redirect::temporary(auth_url.as_str()).into_response()
+}
+
+#[derive(Deserialize)]
+struct OidcCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+async fn oidc_callback_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<OidcCallbackQuery>,
+) -> Response {
+    if let Some(err) = query.error {
+        let msg = query.error_description.unwrap_or(err);
+        return (StatusCode::BAD_REQUEST, format!("SSO login failed: {msg}")).into_response();
+    }
+    let Some(cfg) = state.oidc_config.clone() else {
+        return (StatusCode::NOT_FOUND, "OIDC is not configured").into_response();
+    };
+    let (Some(code), Some(state_param)) = (query.code, query.state) else {
+        return (StatusCode::BAD_REQUEST, "Missing OIDC code or state").into_response();
+    };
+
+    let pending = {
+        let mut rt = state.oidc_runtime.lock().await;
+        rt.prune_expired();
+        rt.pending.remove(&state_param)
+    };
+    let Some(pending) = pending else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Invalid or expired SSO state; please try signing in again.",
+        )
+            .into_response();
+    };
+
+    let discovery = match fetch_oidc_discovery(&state, &cfg).await {
+        Ok(d) => d,
+        Err(e) => return (StatusCode::BAD_GATEWAY, e).into_response(),
+    };
+
+    let mut form = vec![
+        ("grant_type", "authorization_code".to_string()),
+        ("code", code),
+        ("redirect_uri", pending.redirect_uri),
+        ("client_id", cfg.client_id.clone()),
+        ("code_verifier", pending.code_verifier),
+    ];
+    if let Some(ref sec) = cfg.client_secret {
+        form.push(("client_secret", sec.clone()));
+    }
+
+    let token_resp = match state
+        .client
+        .post(&discovery.token_endpoint)
+        .form(&form)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                format!("OIDC token exchange failed: {e}"),
+            )
+                .into_response();
+        }
+    };
+    if !token_resp.status().is_success() {
+        let status = token_resp.status();
+        let body = token_resp.text().await.unwrap_or_default();
+        return (
+            StatusCode::BAD_GATEWAY,
+            format!("OIDC token endpoint returned {status}: {body}"),
+        )
+            .into_response();
+    }
+
+    let token_json: serde_json::Value = match token_resp.json().await {
+        Ok(j) => j,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                format!("Invalid OIDC token response: {e}"),
+            )
+                .into_response();
+        }
+    };
+
+    let access_token = token_json
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let id_token_claims = token_json
+        .get("id_token")
+        .and_then(|v| v.as_str())
+        .and_then(decode_jwt_payload);
+
+    let mut userinfo_claims: Option<serde_json::Value> = None;
+    if let (Some(ref endpoint), Some(ref at)) = (&discovery.userinfo_endpoint, &access_token) {
+        if let Ok(resp) = state.client.get(endpoint).bearer_auth(at).send().await {
+            if resp.status().is_success() {
+                userinfo_claims = resp.json().await.ok();
+            }
+        }
+    }
+
+    let pick_claim = |key: &str| -> Option<String> {
+        userinfo_claims
+            .as_ref()
+            .and_then(|c| c.get(key))
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                id_token_claims
+                    .as_ref()
+                    .and_then(|c| c.get(key))
+                    .and_then(|v| v.as_str())
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    let Some(sub) = pick_claim("sub") else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            "OIDC provider did not return a subject (sub) claim",
+        )
+            .into_response();
+    };
+    let email = pick_claim("email");
+    let display_name = pick_claim("preferred_username")
+        .or_else(|| pick_claim("name"))
+        .or_else(|| email.as_ref().and_then(|e| e.split('@').next().map(str::to_string)))
+        .unwrap_or_else(|| "User".to_string());
+    let picture = pick_claim("picture");
+
+    let profile_id = {
+        let mut profiles = state.profiles.lock().await;
+        if let Some(existing) = profiles.iter_mut().find(|p| p.oidc_sub.as_deref() == Some(&sub)) {
+            if existing.avatar_url.is_none() && picture.is_some() {
+                existing.avatar_url = picture.clone();
+            }
+            if existing.oidc_email.is_none() && email.is_some() {
+                existing.oidc_email = email.clone();
+            }
+            let id = existing.id.clone();
+            let _ = save_profiles(&state.data_dir, &profiles).await;
+            id
+        } else {
+            let is_first = profiles.is_empty();
+            let id = format!("p_{}", random_hex(8));
+            let record = ProfileRecord {
+                id: id.clone(),
+                name: display_name.chars().take(48).collect(),
+                avatar_color: pick_avatar_color(profiles.len()),
+                avatar_url: picture,
+                is_admin: is_first,
+                lock_type: LockType::None,
+                secret_hash: None,
+                oidc_sub: Some(sub),
+                oidc_email: email,
+                created_at: unix_now(),
+            };
+            profiles.push(record);
+            if let Err(e) = save_profiles(&state.data_dir, &profiles).await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Failed to save OIDC profile: {e}"),
+                )
+                    .into_response();
+            }
+            if is_first {
+                drop(profiles);
+                migrate_legacy_state_if_present(&state.data_dir, &id).await;
+            }
+            id
+        }
+    };
+
+    let token = sign_session_token(&profile_id, &state.session_secret);
+    let secure = is_https_request(&headers, state.force_secure_cookie);
+    let mut resp = Redirect::temporary("/").into_response();
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, build_session_cookie(&token, secure));
+    resp
+}
+
+async fn get_all_state_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
     if !state.shared_mode {
         return (
             StatusCode::FORBIDDEN,
@@ -309,10 +1094,14 @@ async fn get_all_state_handler(State(state): State<AppState>) -> impl IntoRespon
         )
             .into_response();
     }
+    let Some(profile) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
 
     let _guard = state.state_lock.lock().await;
+    let dir = profile_dir(&state.data_dir, &profile.id);
     let mut map = serde_json::Map::new();
-    if let Ok(mut entries) = tokio::fs::read_dir(&state.data_dir).await {
+    if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
@@ -334,16 +1123,20 @@ async fn get_all_state_handler(State(state): State<AppState>) -> impl IntoRespon
 
 async fn get_state_key_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(key): AxumPath<String>,
 ) -> impl IntoResponse {
     if !state.shared_mode {
         return (StatusCode::FORBIDDEN, "Shared state mode is disabled").into_response();
     }
+    let Some(profile) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
     if !is_valid_state_key(&key) {
         return (StatusCode::BAD_REQUEST, "Invalid state key").into_response();
     }
     let _guard = state.state_lock.lock().await;
-    let path = state.data_dir.join(format!("{key}.json"));
+    let path = profile_dir(&state.data_dir, &profile.id).join(format!("{key}.json"));
     match tokio::fs::read(&path).await {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
@@ -357,12 +1150,16 @@ async fn get_state_key_handler(
 
 async fn put_state_key_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(key): AxumPath<String>,
     body: Bytes,
 ) -> impl IntoResponse {
     if !state.shared_mode {
         return (StatusCode::FORBIDDEN, "Shared state mode is disabled").into_response();
     }
+    let Some(profile) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
     if !is_valid_state_key(&key) {
         return (StatusCode::BAD_REQUEST, "Invalid state key").into_response();
     }
@@ -372,15 +1169,16 @@ async fn put_state_key_handler(
     }
 
     let _guard = state.state_lock.lock().await;
-    if let Err(e) = tokio::fs::create_dir_all(&state.data_dir).await {
+    let dir = profile_dir(&state.data_dir, &profile.id);
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to create data dir: {e}"),
+            format!("Failed to create profile data dir: {e}"),
         )
             .into_response();
     }
-    let path = state.data_dir.join(format!("{key}.json"));
-    let tmp_path = state.data_dir.join(format!("{key}.json.tmp"));
+    let path = dir.join(format!("{key}.json"));
+    let tmp_path = dir.join(format!("{key}.json.tmp"));
     if let Err(e) = tokio::fs::write(&tmp_path, &body).await {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -401,16 +1199,20 @@ async fn put_state_key_handler(
 
 async fn delete_state_key_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath(key): AxumPath<String>,
 ) -> impl IntoResponse {
     if !state.shared_mode {
         return (StatusCode::FORBIDDEN, "Shared state mode is disabled").into_response();
     }
+    let Some(profile) = resolve_session_profile(&state, &headers).await else {
+        return require_auth_err();
+    };
     if !is_valid_state_key(&key) {
         return (StatusCode::BAD_REQUEST, "Invalid state key").into_response();
     }
     let _guard = state.state_lock.lock().await;
-    let path = state.data_dir.join(format!("{key}.json"));
+    let path = profile_dir(&state.data_dir, &profile.id).join(format!("{key}.json"));
     let _ = tokio::fs::remove_file(&path).await;
     StatusCode::NO_CONTENT.into_response()
 }
@@ -420,6 +1222,9 @@ async fn proxy_handler(
     Query(query): Query<ProxyQuery>,
     req: Request,
 ) -> Response {
+    if resolve_session_profile(&state, req.headers()).await.is_none() {
+        return require_auth_err();
+    }
     let target = match validate_upstream_url(&query.url) {
         Ok(u) => u,
         Err((code, msg)) => return (code, msg).into_response(),
@@ -582,6 +1387,9 @@ async fn stream_handler(
     method: Method,
     req_headers: HeaderMap,
 ) -> Response {
+    if resolve_session_profile(&state, &req_headers).await.is_none() {
+        return require_auth_err();
+    }
     let target = match validate_upstream_url(&query.url) {
         Ok(u) => u,
         Err((code, msg)) => return (code, msg).into_response(),
@@ -885,9 +1693,20 @@ async fn main() {
         std::env::var("SATURN_DATA_DIR").unwrap_or_else(|_| "./saturn_web_data".to_string()),
     );
     let shared_mode = env_bool("SATURN_SHARED_MODE", true);
+    let force_secure_cookie = env_bool("SATURN_SECURE_COOKIE", false);
 
     if let Err(e) = tokio::fs::create_dir_all(&data_dir).await {
         warn!("Could not create data dir {}: {e}", data_dir.display());
+    }
+
+    let session_secret = load_or_create_session_secret(&data_dir).await;
+    let profiles = load_profiles(&data_dir).await;
+    let oidc_config = OidcConfig::from_env().map(Arc::new);
+    if let Some(ref cfg) = oidc_config {
+        info!(
+            "OIDC SSO enabled (provider='{}', issuer='{}')",
+            cfg.display_name, cfg.issuer_url
+        );
     }
 
     let client = Client::builder()
@@ -914,6 +1733,11 @@ async fn main() {
         stream_client,
         data_dir: data_dir.clone(),
         shared_mode,
+        force_secure_cookie,
+        session_secret: Arc::new(session_secret),
+        profiles: Arc::new(Mutex::new(profiles)),
+        oidc_config,
+        oidc_runtime: Arc::new(Mutex::new(OidcRuntime::default())),
         state_lock: Arc::new(Mutex::new(())),
     };
 
@@ -923,6 +1747,17 @@ async fn main() {
     let app = Router::new()
         .route("/api/health", get(health_handler))
         .route("/api/config", get(config_handler))
+        .route("/api/profiles", get(list_profiles_handler).post(create_profile_handler))
+        .route(
+            "/api/profiles/{id}",
+            put(update_profile_handler).delete(delete_profile_handler),
+        )
+        .route("/api/auth/setup", post(setup_admin_handler))
+        .route("/api/auth/login", post(login_handler))
+        .route("/api/auth/logout", post(logout_handler))
+        .route("/api/auth/me", get(me_handler))
+        .route("/api/auth/oidc/login", get(oidc_login_handler))
+        .route("/api/auth/oidc/callback", get(oidc_callback_handler))
         .route("/api/state", get(get_all_state_handler))
         .route(
             "/api/state/{key}",

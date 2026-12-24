@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'ui/web_profiles_screen.dart';
 import 'utils/startup_diagnostics.dart';
 import 'package:universal_io/io.dart';
 import 'dart:ui';
@@ -89,6 +90,26 @@ Future<void> _runSaturnMain() async {
 
   if (kIsWeb) {
     await WebBackend.init();
+    if (WebBackend.profilesEnabled && !WebBackend.isAuthenticated) {
+      final completer = Completer<void>();
+      runApp(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData.dark(useMaterial3: true).copyWith(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFFD0BCFF),
+              brightness: Brightness.dark,
+            ),
+          ),
+          home: WebProfilesScreen(
+            onAuthenticated: () {
+              if (!completer.isCompleted) completer.complete();
+            },
+          ),
+        ),
+      );
+      await completer.future;
+    }
   }
 
   // Set up global error handling

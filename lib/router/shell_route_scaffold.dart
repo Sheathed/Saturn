@@ -16,7 +16,9 @@ import '../ui/music_link_navigation.dart';
 import '../ui/player_bar.dart';
 import '../ui/elements.dart';
 import '../ui/song_recognition_sheet.dart';
+import '../ui/web_profiles_screen.dart';
 import '../service/audio_capture_service.dart';
+import '../utils/web_backend.dart';
 import '../platform/platform_manager.dart';
 import '../platform/music_platform.dart';
 import '../platform/platform_registry.dart';
@@ -1220,7 +1222,67 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               },
             ),
           ],
+          if (kIsWeb &&
+              WebBackend.profilesEnabled &&
+              WebBackend.activeProfile != null) ...[
+            const SizedBox(width: 8.0),
+            _buildWebProfileButton(context, WebBackend.activeProfile!),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildWebProfileButton(BuildContext context, WebProfile profile) {
+    final bg = parseProfileColor(profile.avatarColor);
+    final fg = bg.computeLuminance() > 0.5
+        ? const Color(0xFF1C1B1F)
+        : Colors.white;
+    final initial = profile.name.trim().isNotEmpty
+        ? profile.name.trim().substring(0, 1).toUpperCase()
+        : '?';
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () async {
+        _hideSuggestions();
+        _searchFocusNode.unfocus();
+        await showWebProfilesManagerDialog(context);
+        if (mounted) setState(() {});
+      },
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: profile.avatarUrl != null && profile.avatarUrl!.isNotEmpty
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(
+                  profile.avatarUrl!,
+                  width: 34,
+                  height: 34,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Text(
+                    initial,
+                    style: TextStyle(
+                      color: fg,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+              )
+            : Text(
+                initial,
+                style: TextStyle(
+                  color: fg,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
       ),
     );
   }

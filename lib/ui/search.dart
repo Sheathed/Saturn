@@ -309,21 +309,23 @@ class _SearchScreenState extends State<SearchScreen> {
                   final rows = <Widget>[];
                   for (int i = 0; i < allCards.length; i += 2) {
                     rows.add(
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          allCards[i],
-                          if (i + 1 < allCards.length)
-                            allCards[i + 1]
-                          else
-                            SizedBox(
-                              width: MediaQuery.of(context).size.width / 2 - 32,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                        child: Row(
+                          children: [
+                            Expanded(child: allCards[i]),
+                            const SizedBox(width: 8.0),
+                            Expanded(
+                              child: i + 1 < allCards.length
+                                  ? allCards[i + 1]
+                                  : const SizedBox.shrink(),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     );
                     if (i + 2 < allCards.length) {
-                      rows.add(Container(height: 4.0));
+                      rows.add(const SizedBox(height: 4.0));
                     }
                   }
 
@@ -502,31 +504,37 @@ class SearchBrowseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       color: color,
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          width: MediaQuery.of(context).size.width / 2 - 32,
+          width: double.infinity,
           height: 75,
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?icon,
-                if (icon != null) Container(width: 8.0),
-                Text(
-                  text,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 18.0,
-                    fontWeight: FontWeight.bold,
-                    color: (color.computeLuminance() > 0.5)
-                        ? Colors.black
-                        : Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12.0),
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ?icon,
+                  if (icon != null) const SizedBox(width: 8.0),
+                  Flexible(
+                    child: Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18.0,
+                        fontWeight: FontWeight.bold,
+                        color: (color.computeLuminance() > 0.5)
+                            ? Colors.black
+                            : Colors.white,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

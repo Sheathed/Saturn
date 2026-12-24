@@ -26,6 +26,9 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
           (json['normalizationTargetLufs'] as num?)?.toDouble() ?? -14.0
       ..enableExclusiveMode = json['enableExclusiveMode'] as bool? ?? false
       ..audioOutputDevice = json['audioOutputDevice'] as String?
+      ..songRecognitionDeviceId = json['songRecognitionDeviceId'] as String?
+      ..songRecognitionDeviceIsOutput =
+          json['songRecognitionDeviceIsOutput'] as bool?
       ..enableBitPerfectMode = json['enableBitPerfectMode'] as bool? ?? false
       ..enableVisualizer = json['enableVisualizer'] as bool? ?? true
       ..visualizerStyle = json['visualizerStyle'] as String? ?? 'bars'
@@ -199,6 +202,8 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'normalizationTargetLufs': instance.normalizationTargetLufs,
   'enableExclusiveMode': instance.enableExclusiveMode,
   'audioOutputDevice': instance.audioOutputDevice,
+  'songRecognitionDeviceId': instance.songRecognitionDeviceId,
+  'songRecognitionDeviceIsOutput': instance.songRecognitionDeviceIsOutput,
   'enableBitPerfectMode': instance.enableBitPerfectMode,
   'enableVisualizer': instance.enableVisualizer,
   'visualizerStyle': instance.visualizerStyle,

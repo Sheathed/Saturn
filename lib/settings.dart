@@ -51,6 +51,10 @@ class Settings {
   late bool enableExclusiveMode;
   @JsonKey(defaultValue: null)
   String? audioOutputDevice;
+  @JsonKey(defaultValue: null)
+  String? songRecognitionDeviceId;
+  @JsonKey(defaultValue: null)
+  bool? songRecognitionDeviceIsOutput;
   @JsonKey(defaultValue: false)
   late bool enableBitPerfectMode;
   @JsonKey(defaultValue: true)

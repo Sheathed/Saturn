@@ -9,6 +9,7 @@ import '../platform/music_platform.dart';
 import '../platform/song_recognition.dart';
 import '../service/audio_capture_service.dart';
 import '../service/audio_service.dart';
+import '../settings.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
 import 'tiles.dart';
@@ -62,9 +63,6 @@ class _SongRecognitionContent extends StatefulWidget {
 
 class _SongRecognitionContentState extends State<_SongRecognitionContent>
     with SingleTickerProviderStateMixin {
-  static String? _lastSelectedDeviceId;
-  static bool? _lastSelectedIsOutput;
-
   final AudioCaptureService _capture = AudioCaptureService();
   late final AnimationController _pulseController;
 
@@ -104,10 +102,12 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
 
     AudioCaptureDevice? chosen;
     if (devices.isNotEmpty) {
-      if (_lastSelectedDeviceId != null) {
+      final savedId = settings.songRecognitionDeviceId;
+      final savedIsOutput = settings.songRecognitionDeviceIsOutput;
+      if (savedId != null && savedId.isNotEmpty) {
         for (final d in devices) {
-          if (d.id == _lastSelectedDeviceId &&
-              d.isOutput == (_lastSelectedIsOutput ?? false)) {
+          if (d.id == savedId &&
+              (savedIsOutput == null || d.isOutput == savedIsOutput)) {
             chosen = d;
             break;
           }
@@ -256,8 +256,9 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
 
   void _onSelectDevice(AudioCaptureDevice? device) {
     if (device == null || device == _selectedDevice) return;
-    _lastSelectedDeviceId = device.id;
-    _lastSelectedIsOutput = device.isOutput;
+    settings.songRecognitionDeviceId = device.id;
+    settings.songRecognitionDeviceIsOutput = device.isOutput;
+    unawaited(settings.save());
     setState(() => _selectedDevice = device);
     unawaited(_startRecognition());
   }

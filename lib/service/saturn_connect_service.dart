@@ -208,6 +208,8 @@ class SaturnConnectService extends ChangeNotifier {
     'proxyPassword',
     'downloadPath',
     'audioOutputDevice',
+    'songRecognitionDeviceId',
+    'songRecognitionDeviceIsOutput',
     'playerVolume',
     'enableExclusiveMode',
     'enableBitPerfectMode',

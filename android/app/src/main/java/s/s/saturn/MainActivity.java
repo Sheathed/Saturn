@@ -45,6 +45,7 @@ public class MainActivity extends FlutterActivity {
     private static final String FORM_FACTOR_CHANNEL = "s.s.saturn/form_factor";
     private static final String WEBVIEW_PROXY_CHANNEL = "s.s.saturn/webview_proxy";
     private static final String AUDIO_BRIDGE_CHANNEL = "s.s.saturn/audio_bridge";
+    private static final String MIC_CAPTURE_CHANNEL = "s.s.saturn/mic_capture";
     private static final String VOLUME_KEYS_CHANNEL = "s.s.saturn/volume_keys";
     private static volatile MethodChannel sharedVolumeKeys;
     // When true, hardware volume keys are forwarded to Dart (Saturn Connect
@@ -58,6 +59,7 @@ public class MainActivity extends FlutterActivity {
     private static volatile MethodChannel sharedAudioBridge;
     private static volatile SaturnDrmPlayer sharedDrmPlayer;
     private static volatile SaturnDiscordSocialBridge sharedDiscordBridge;
+    private static final SaturnMicRecorder sharedMicRecorder = new SaturnMicRecorder();
 
     private boolean flutterUiDisplayed = false;
     private boolean attachedToRunningCachedEngine = false;
@@ -404,6 +406,39 @@ public class MainActivity extends FlutterActivity {
                 });
 
         // Saturn unified Android Media3 + Widevine DRM + API 34 Bit-Perfect bridge
+        MethodChannel micChannel = new MethodChannel(
+                flutterEngine.getDartExecutor().getBinaryMessenger(),
+                MIC_CAPTURE_CHANNEL
+        );
+        micChannel.setMethodCallHandler((call, result) -> {
+            switch (call.method) {
+                case "start": {
+                    try {
+                        sharedMicRecorder.start();
+                        result.success(true);
+                    } catch (Throwable t) {
+                        result.error("MIC_START_ERROR", t.getMessage(), null);
+                    }
+                    break;
+                }
+                case "snapshot": {
+                    result.success(sharedMicRecorder.snapshot());
+                    break;
+                }
+                case "getAmplitude": {
+                    result.success(sharedMicRecorder.getAmplitude());
+                    break;
+                }
+                case "stop": {
+                    result.success(sharedMicRecorder.stop());
+                    break;
+                }
+                default:
+                    result.notImplemented();
+                    break;
+            }
+        });
+
         MethodChannel audioBridge = new MethodChannel(
                 flutterEngine.getDartExecutor().getBinaryMessenger(),
                 AUDIO_BRIDGE_CHANNEL

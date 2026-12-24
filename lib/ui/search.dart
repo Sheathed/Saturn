@@ -11,14 +11,18 @@ import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/cache.dart';
 import 'music_link_navigation.dart';
+import '../platform/music_platform.dart';
 import '../platform/platform_manager.dart';
+import '../platform/platform_registry.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../service/audio_capture_service.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/menu.dart';
 import './error.dart';
+import './song_recognition_sheet.dart';
 import './tiles.dart';
 import '../utils/logging.dart';
 
@@ -326,6 +330,53 @@ class _SearchScreenState extends State<SearchScreen> {
                   return Column(children: rows);
                 },
               ),
+              if (AudioCaptureService.isSupported)
+                Builder(
+                  builder: (context) {
+                    MusicPlatform? recognizer;
+                    final active = PlatformManager.instance.active;
+                    if (active.capabilities.supportsSongRecognition) {
+                      recognizer = active;
+                    } else if (PlatformManager.instance.isAllPlatformsSelected) {
+                      for (final p in PlatformRegistry.instance.allPlatforms) {
+                        if (p.capabilities.supportsSongRecognition) {
+                          recognizer = p;
+                          break;
+                        }
+                      }
+                    }
+                    if (recognizer == null) return const SizedBox.shrink();
+                    final targetPlatform = recognizer;
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 8.0),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12.0),
+                        ),
+                        tileColor: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainer,
+                        leading: Icon(
+                          Icons.graphic_eq_rounded,
+                          color: Theme.of(context).colorScheme.primary,
+                          size: 28.0,
+                        ),
+                        title: Text(
+                          'Recognize song'.i18n,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          'Listen and identify music playing nearby'.i18n,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => showSongRecognitionSheet(
+                          context,
+                          platform: targetPlatform,
+                        ),
+                      ),
+                    );
+                  },
+                ),
             ],
 
             //History

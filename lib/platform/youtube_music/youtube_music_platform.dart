@@ -29,6 +29,7 @@ import '../download_metadata.dart';
 import '../music_platform.dart';
 import '../platform_capabilities.dart';
 import '../platform_settings.dart';
+import '../song_recognition.dart';
 import '../stream_provider.dart';
 import 'youtube_data_api_oauth.dart';
 import 'youtube_enhanced_login_screen.dart';
@@ -1665,6 +1666,67 @@ class YouTubeMusicPlatform extends MusicPlatform {
     } catch (_) {
       return [];
     }
+  }
+
+  @override
+  Future<SongRecognitionResult> recognizeSong(
+    Uint8List pcm16Mono16k, {
+    required int sampleDurationMs,
+  }) async {
+    final signature = await ShazamSignatureGenerator.fromI16Async(
+      pcm16Mono16k,
+    );
+    final result = await ShazamRecognitionClient.recognize(
+      signature: signature,
+      sampleDurationMs: sampleDurationMs,
+      platformId: platformId,
+      hl: _api.client.hl,
+      gl: _api.client.gl,
+    );
+
+    Track? matched;
+    try {
+      final searchResults = await _api.search(result.searchQuery);
+      final tracks = searchResults.tracks ?? const <Track>[];
+      if (tracks.isNotEmpty) {
+        if (result.youtubeVideoId != null) {
+          for (final t in tracks) {
+            if (t.id == result.youtubeVideoId) {
+              matched = t;
+              break;
+            }
+          }
+        }
+        matched ??= tracks.first;
+      }
+    } catch (e, st) {
+      _log.fine('Could not resolve recognized track on YouTube Music', e, st);
+    }
+
+    if (matched == null &&
+        result.youtubeVideoId != null &&
+        result.youtubeVideoId!.isNotEmpty) {
+      matched = Track(
+        id: result.youtubeVideoId,
+        title: result.title,
+        artists: [
+          if (result.artist.isNotEmpty)
+            Artist(name: result.artist, platformId: platformId),
+        ],
+        album: result.album != null
+            ? Album(title: result.album, platformId: platformId)
+            : null,
+        albumArt: result.coverArtUrl != null
+            ? ImageDetails(
+                fullUrl: result.coverArtUrl,
+                thumbUrl: result.coverArtUrl,
+              )
+            : null,
+        platformId: platformId,
+      );
+    }
+
+    return result.copyWith(matchedTrack: matched);
   }
 
   @override

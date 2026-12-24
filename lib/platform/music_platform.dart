@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/definitions.dart';
 import 'download_metadata.dart';
 import 'platform_capabilities.dart';
+import 'song_recognition.dart';
 import 'stream_provider.dart';
 import 'platform_settings.dart';
 
@@ -757,6 +760,16 @@ abstract class MusicPlatform {
   Future<bool> isFavoriteShow(String id);
   Future<void> addFavoriteShow(String id);
   Future<void> removeFavoriteShow(String id);
+
+  /// Identify a song from 16 kHz mono signed 16-bit little-endian PCM audio.
+  ///
+  /// Only called when [capabilities.supportsSongRecognition] is `true`.
+  Future<SongRecognitionResult> recognizeSong(
+    Uint8List pcm16Mono16k, {
+    required int sampleDurationMs,
+  }) async {
+    throw UnsupportedError('Song recognition is not supported on $platformId');
+  }
 
   // ---------------------------------------------------------------------------
   // Streaming

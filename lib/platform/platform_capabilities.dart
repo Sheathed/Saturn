@@ -69,6 +69,9 @@ class PlatformCapabilities {
   /// Show the separate singles tab on artist discography.
   final bool supportsSingles;
 
+  /// Audio-fingerprint song recognition (Shazam-style "identify playing song").
+  final bool supportsSongRecognition;
+
   const PlatformCapabilities({
     this.supportsSearch = true,
     this.supportsLyrics = false,
@@ -92,5 +95,6 @@ class PlatformCapabilities {
     this.preservesLibraryOrder = false,
     this.supportsDislike = false,
     this.supportsTrackPage = false,
+    this.supportsSongRecognition = false,
   }) : _supportsDownload = supportsDownload;
 }

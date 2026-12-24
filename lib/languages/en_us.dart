@@ -932,5 +932,18 @@ const language_en_US = {
     'Disable 24-bit FLAC': 'Disable 24-bit FLAC',
     'Only request 16-bit CD-quality FLAC when FLAC quality is selected.':
         'Only request 16-bit CD-quality FLAC when FLAC quality is selected.',
+    'Recognize song': 'Recognize song',
+    'Listen and identify music playing nearby':
+        'Listen and identify music playing nearby',
+    'Listening...': 'Listening...',
+    'Identifying...': 'Identifying...',
+    'Hold your device near the music': 'Hold your device near the music',
+    'No matching song found': 'No matching song found',
+    'Recognition failed': 'Recognition failed',
+    'Make sure the music is loud enough and try again.':
+        'Make sure the music is loud enough and try again.',
+    'Could not identify the song.': 'Could not identify the song.',
+    'No audio was captured from the microphone.':
+        'No audio was captured from the microphone.',
   },
 };

@@ -746,53 +746,71 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
+                                  16.0,
                                   12.0,
-                                  10.0,
+                                  16.0,
                                   12.0,
-                                  10.0,
                                 ),
-                                child: Wrap(
-                                  spacing: 8.0,
-                                  runSpacing: 8.0,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    ...quickItems.map(
-                                      (item) => _buildQuickAccessChip(
-                                        color: item.color,
-                                        icon: item.icon,
-                                        label: item.title,
-                                        onTap: () {
-                                          _hideSuggestions();
-                                          _searchFocusNode.unfocus();
-                                          _isClickingSuggestion = false;
-                                          item.onTap(this.context);
-                                        },
+                                    Text(
+                                      'Quick access'.i18n,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.4,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
                                       ),
                                     ),
-                                    _buildQuickAccessChip(
-                                      color: const Color(0xff2c4ea7),
-                                      icon: Image.asset(
-                                        'assets/browse_icon.png',
-                                        width: 16.0,
-                                      ),
-                                      label: 'Browse'.i18n,
-                                      onTap: () {
-                                        _hideSuggestions();
-                                        _searchFocusNode.unfocus();
-                                        _isClickingSuggestion = false;
-                                        Navigator.of(this.context).push(
-                                          MaterialPageRoute(
-                                            builder: (ctx) => Scaffold(
-                                              appBar: FreezerAppBar(
-                                                'Browse'.i18n,
-                                              ),
-                                              body: PlatformManager
-                                                  .instance
-                                                  .active
-                                                  .getExploreWidget(ctx),
-                                            ),
+                                    const SizedBox(height: 8.0),
+                                    Wrap(
+                                      spacing: 8.0,
+                                      runSpacing: 8.0,
+                                      children: [
+                                        ...quickItems.map(
+                                          (item) => _buildQuickAccessChip(
+                                            accentColor: item.color,
+                                            icon: item.icon,
+                                            label: item.title,
+                                            onTap: () {
+                                              _hideSuggestions();
+                                              _searchFocusNode.unfocus();
+                                              _isClickingSuggestion = false;
+                                              item.onTap(this.context);
+                                            },
                                           ),
-                                        );
-                                      },
+                                        ),
+                                        _buildQuickAccessChip(
+                                          accentColor: const Color(0xff2c4ea7),
+                                          icon: Image.asset(
+                                            'assets/browse_icon.png',
+                                            width: 15.0,
+                                          ),
+                                          label: 'Browse'.i18n,
+                                          onTap: () {
+                                            _hideSuggestions();
+                                            _searchFocusNode.unfocus();
+                                            _isClickingSuggestion = false;
+                                            Navigator.of(this.context).push(
+                                              MaterialPageRoute(
+                                                builder: (ctx) => Scaffold(
+                                                  appBar: FreezerAppBar(
+                                                    'Browse'.i18n,
+                                                  ),
+                                                  body: PlatformManager
+                                                      .instance
+                                                      .active
+                                                      .getExploreWidget(ctx),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
@@ -801,6 +819,51 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                 Divider(
                                   height: 1.0,
                                   color: Theme.of(context).dividerColor,
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16.0,
+                                    6.0,
+                                    8.0,
+                                    2.0,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Text(
+                                        'Search history'.i18n,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.4,
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8.0,
+                                            vertical: 4.0,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        onPressed: () {
+                                          cache.searchHistory = [];
+                                          cache.save();
+                                          _showSuggestionsOverlay();
+                                        },
+                                        child: Text(
+                                          'Clear search history'.i18n,
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                                 Flexible(
                                   child: SilkyListView.builder(
@@ -992,34 +1055,37 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   }
 
   Widget _buildQuickAccessChip({
-    required Color color,
+    required Color accentColor,
     required Widget icon,
     required String label,
     required VoidCallback onTap,
   }) {
-    final fg = color.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+    final colorScheme = Theme.of(context).colorScheme;
     return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(10.0),
+      color: colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(8.0),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 7.0),
+          padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.5),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               IconTheme(
-                data: IconThemeData(color: fg, size: 16.0),
+                data: IconThemeData(
+                  color: colorScheme.onSurfaceVariant,
+                  size: 15.0,
+                ),
                 child: icon,
               ),
-              const SizedBox(width: 6.0),
+              const SizedBox(width: 7.0),
               Text(
                 label,
                 style: TextStyle(
-                  color: fg,
+                  color: colorScheme.onSurface,
                   fontSize: 13.0,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],

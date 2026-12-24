@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../settings.dart';
 import 'music_platform.dart';
 
 /// Central registry of compiled-in platform plugins.
@@ -51,11 +54,32 @@ class PlatformRegistry {
   /// All registered platforms.
   List<MusicPlatform> get allPlatforms => _platforms.values.toList();
 
+  static bool _hasSavedCredentials(String platformId) {
+    final cfg = settings.platformConfigs[platformId];
+    if (cfg is! Map || cfg.isEmpty) return false;
+    return cfg.values.any((v) => v != null && v != false && v != '');
+  }
+
   /// Platforms the user is currently authenticated with.
+  ///
+  /// Checks all platforms in parallel with a bounded timeout so a slow or
+  /// freshly-booted network cannot stall app startup for 30–60+ seconds.
   Future<List<MusicPlatform>> get loggedInPlatforms async {
+    final platforms = _platforms.values.toList();
+    final statuses = await Future.wait<bool>(
+      platforms.map((p) async {
+        try {
+          return await p.isLoggedIn().timeout(const Duration(seconds: 4));
+        } on TimeoutException {
+          return _hasSavedCredentials(p.platformId);
+        } catch (_) {
+          return false;
+        }
+      }),
+    );
     final result = <MusicPlatform>[];
-    for (final p in _platforms.values) {
-      if (await p.isLoggedIn()) result.add(p);
+    for (int i = 0; i < platforms.length; i++) {
+      if (statuses[i]) result.add(platforms[i]);
     }
     return result;
   }

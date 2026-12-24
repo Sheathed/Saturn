@@ -2,6 +2,20 @@ import 'dart:typed_data';
 
 import '../platform/song_recognition.dart';
 
+class AudioCaptureDevice {
+  final String id;
+  final String name;
+  final bool isOutput;
+  final bool isDefault;
+
+  const AudioCaptureDevice({
+    required this.id,
+    required this.name,
+    required this.isOutput,
+    this.isDefault = false,
+  });
+}
+
 /// Web stub for [AudioCaptureService] — song recognition is disabled on Web.
 class AudioCaptureService {
   static const int sampleRate = 16000;
@@ -10,7 +24,9 @@ class AudioCaptureService {
 
   static bool get isSupported => false;
 
-  Future<void> start() async {
+  static Future<List<AudioCaptureDevice>> listDevices() async => const [];
+
+  Future<void> start({AudioCaptureDevice? device}) async {
     throw const SongRecognitionException(
       'Song recognition is not supported on Web.',
     );

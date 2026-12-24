@@ -1167,6 +1167,30 @@ pub unsafe extern "C" fn saturn_mic_start() -> c_int {
     mic_capture::start() as c_int
 }
 
+/// Starts capturing 16 kHz mono signed 16-bit LE PCM from a specific desktop audio input
+/// or output loopback device (when `is_output != 0`). Pass null/empty `device_id` for default.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_start_device(device_id: *const c_char, is_output: u8) -> c_int {
+    let id = cstr_to_string(device_id).filter(|s| !s.trim().is_empty());
+    mic_capture::start_device(id, is_output != 0) as c_int
+}
+
+/// Writes a JSON array of selectable desktop audio capture devices (inputs + output loopback
+/// devices where supported) into `out_buf` (UTF-8, null-terminated). Returns byte length written.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_mic_list_devices(out_buf: *mut c_char, max_len: usize) -> usize {
+    let devices = mic_capture::list_devices();
+    let json = serde_json::to_string(&devices).unwrap_or_else(|_| "[]".to_string());
+    let bytes = json.as_bytes();
+    if out_buf.is_null() || max_len == 0 {
+        return bytes.len();
+    }
+    let copy_len = bytes.len().min(max_len.saturating_sub(1));
+    ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, copy_len);
+    *(out_buf.add(copy_len)) = 0;
+    copy_len
+}
+
 /// Returns current normalized microphone RMS amplitude in `[0.0, 1.0]`.
 #[no_mangle]
 pub unsafe extern "C" fn saturn_mic_get_amplitude() -> f32 {

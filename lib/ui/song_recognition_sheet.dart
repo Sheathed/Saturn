@@ -13,7 +13,8 @@ import '../translations.i18n.dart';
 import 'cached_image.dart';
 import 'tiles.dart';
 
-/// Opens the platform-generic Shazam-style song recognition sheet/dialog.
+/// Opens the platform-generic Shazam-style song recognition dialog (desktop)
+/// or bottom sheet (mobile).
 Future<void> showSongRecognitionSheet(
   BuildContext context, {
   required MusicPlatform platform,
@@ -23,9 +24,11 @@ Future<void> showSongRecognitionSheet(
     return showDialog<void>(
       context: context,
       builder: (_) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        insetPadding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
-          child: _SongRecognitionContent(platform: platform),
+          child: _SongRecognitionContent(platform: platform, isDialog: true),
         ),
       ),
     );
@@ -36,7 +39,7 @@ Future<void> showSongRecognitionSheet(
     showDragHandle: true,
     builder: (_) => SafeArea(
       top: false,
-      child: _SongRecognitionContent(platform: platform),
+      child: _SongRecognitionContent(platform: platform, isDialog: false),
     ),
   );
 }
@@ -45,8 +48,12 @@ enum _RecognitionPhase { listening, identifying, matched, noMatch, error }
 
 class _SongRecognitionContent extends StatefulWidget {
   final MusicPlatform platform;
+  final bool isDialog;
 
-  const _SongRecognitionContent({required this.platform});
+  const _SongRecognitionContent({
+    required this.platform,
+    required this.isDialog,
+  });
 
   @override
   State<_SongRecognitionContent> createState() =>
@@ -55,8 +62,15 @@ class _SongRecognitionContent extends StatefulWidget {
 
 class _SongRecognitionContentState extends State<_SongRecognitionContent>
     with SingleTickerProviderStateMixin {
+  static String? _lastSelectedDeviceId;
+  static bool? _lastSelectedIsOutput;
+
   final AudioCaptureService _capture = AudioCaptureService();
   late final AnimationController _pulseController;
+
+  List<AudioCaptureDevice> _devices = const [];
+  AudioCaptureDevice? _selectedDevice;
+  bool _loadingDevices = true;
 
   Timer? _amplitudeTimer;
   _RecognitionPhase _phase = _RecognitionPhase.listening;
@@ -72,7 +86,7 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     )..repeat();
-    _startRecognition();
+    _initAndStart();
   }
 
   @override
@@ -82,6 +96,36 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
     _pulseController.dispose();
     unawaited(_capture.stop());
     super.dispose();
+  }
+
+  Future<void> _initAndStart() async {
+    final devices = await AudioCaptureService.listDevices();
+    if (!mounted) return;
+
+    AudioCaptureDevice? chosen;
+    if (devices.isNotEmpty) {
+      if (_lastSelectedDeviceId != null) {
+        for (final d in devices) {
+          if (d.id == _lastSelectedDeviceId &&
+              d.isOutput == (_lastSelectedIsOutput ?? false)) {
+            chosen = d;
+            break;
+          }
+        }
+      }
+      chosen ??= devices.firstWhere(
+        (d) => !d.isOutput && d.isDefault,
+        orElse: () => devices.first,
+      );
+    }
+
+    setState(() {
+      _devices = devices;
+      _selectedDevice = chosen;
+      _loadingDevices = false;
+    });
+
+    await _startRecognition();
   }
 
   Future<void> _startRecognition() async {
@@ -94,7 +138,7 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
       _amplitude = 0.0;
     });
 
-    // Pause active playback so the microphone doesn't capture Saturn's own audio.
+    // Pause active playback so Saturn doesn't identify its own track.
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       final handler = GetIt.I<AudioPlayerHandler>();
       if (handler.playbackState.value.playing) {
@@ -103,7 +147,7 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
     }
 
     try {
-      await _capture.start();
+      await _capture.start(device: _selectedDevice);
     } catch (e) {
       if (!mounted || session != _sessionId) return;
       setState(() {
@@ -122,7 +166,7 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
       unawaited(_pollAmplitude(session));
     });
 
-    // Stage 1: try an early match after ~4.5 seconds while keeping the mic open.
+    // Stage 1: try an early match after ~4.5 seconds while keeping capture open.
     await Future<void>.delayed(const Duration(milliseconds: 4500));
     if (!mounted || session != _sessionId) return;
 
@@ -170,7 +214,9 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
     if (fullPcm.length < AudioCaptureService.sampleRate * 2) {
       setState(() {
         _phase = _RecognitionPhase.error;
-        _errorMessage = 'No audio was captured from the microphone.'.i18n;
+        _errorMessage = _selectedDevice?.isOutput == true
+            ? 'No audio was captured from the selected output.'.i18n
+            : 'No audio was captured from the microphone.'.i18n;
       });
       return;
     }
@@ -208,6 +254,14 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
     setState(() => _amplitude = _amplitude * 0.55 + amp * 0.45);
   }
 
+  void _onSelectDevice(AudioCaptureDevice? device) {
+    if (device == null || device == _selectedDevice) return;
+    _lastSelectedDeviceId = device.id;
+    _lastSelectedIsOutput = device.isOutput;
+    setState(() => _selectedDevice = device);
+    unawaited(_startRecognition());
+  }
+
   void _playMatchedTrack(SongRecognitionResult result) {
     final track = result.matchedTrack;
     if (track == null || track.id == null) return;
@@ -227,20 +281,107 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
     final query = result.searchQuery;
     Navigator.of(context).pop();
     if (query.isNotEmpty) {
-      context.push('/search/results?q=${Uri.encodeComponent(query)}&offline=false');
+      context.push(
+        '/search/results?q=${Uri.encodeComponent(query)}&offline=false',
+      );
     }
+  }
+
+  Widget _buildDeviceSelector(ThemeData theme) {
+    if (_loadingDevices || _devices.isEmpty) return const SizedBox.shrink();
+
+    final colorScheme = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<AudioCaptureDevice>(
+          value: _selectedDevice,
+          isExpanded: true,
+          isDense: false,
+          borderRadius: BorderRadius.circular(14),
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          items: _devices.map((dev) {
+            return DropdownMenuItem<AudioCaptureDevice>(
+              value: dev,
+              child: Row(
+                children: [
+                  Icon(
+                    dev.isOutput ? Icons.volume_up_rounded : Icons.mic_rounded,
+                    size: 18,
+                    color: dev.isOutput
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      dev.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    dev.isOutput ? 'Output'.i18n : 'Mic'.i18n,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+          onChanged: _onSelectDevice,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final primary = theme.colorScheme.primary;
+    final colorScheme = theme.colorScheme;
+    final primary = colorScheme.primary;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+      padding: EdgeInsets.fromLTRB(24, widget.isDialog ? 18 : 8, 24, 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (widget.isDialog) ...[
+            Row(
+              children: [
+                Text(
+                  'Recognize song'.i18n,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          _buildDeviceSelector(theme),
           if (_phase == _RecognitionPhase.listening ||
               _phase == _RecognitionPhase.identifying) ...[
             const SizedBox(height: 8),
@@ -290,7 +431,7 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
                     _phase == _RecognitionPhase.listening
                         ? Icons.graphic_eq_rounded
                         : Icons.hourglass_top_rounded,
-                    color: theme.colorScheme.onPrimary,
+                    color: colorScheme.onPrimary,
                     size: 36,
                   ),
                 ),
@@ -301,123 +442,146 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
               _phase == _RecognitionPhase.listening
                   ? 'Listening...'.i18n
                   : 'Identifying...'.i18n,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: 6),
             Text(
-              'Hold your device near the music'.i18n,
+              _selectedDevice?.isOutput == true
+                  ? 'Listening to system audio'.i18n
+                  : 'Hold your device near the music'.i18n,
               textAlign: TextAlign.center,
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              style: TextStyle(color: colorScheme.onSurfaceVariant),
             ),
-            const SizedBox(height: 20),
-            TextButton(
+            const SizedBox(height: 24),
+            OutlinedButton(
               onPressed: () => Navigator.of(context).pop(),
               child: Text('Cancel'.i18n),
             ),
           ] else if (_phase == _RecognitionPhase.matched &&
               _result != null) ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (_result!.coverArtUrl != null) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: CachedImage(
-                      url: _result!.coverArtUrl!,
-                      width: 76,
-                      height: 76,
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (_result!.coverArtUrl != null) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: CachedImage(
+                        url: _result!.coverArtUrl!,
+                        width: 76,
+                        height: 76,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _result!.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        if (_result!.artist.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            _result!.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        if (_result!.album != null ||
+                            _result!.releaseDate != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            [
+                              if (_result!.album?.isNotEmpty == true)
+                                _result!.album!,
+                              if (_result!.releaseDate?.isNotEmpty == true)
+                                _result!.releaseDate!,
+                            ].join(' • '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: theme.disabledColor,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        PlatformBadge(_result!.platformId),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 16),
                 ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _result!.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      if (_result!.artist.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          _result!.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      if (_result!.album != null ||
-                          _result!.releaseDate != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          [
-                            if (_result!.album?.isNotEmpty == true)
-                              _result!.album!,
-                            if (_result!.releaseDate?.isNotEmpty == true)
-                              _result!.releaseDate!,
-                          ].join(' • '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: theme.disabledColor,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 6),
-                      PlatformBadge(_result!.platformId),
-                    ],
-                  ),
-                ),
-              ],
+              ),
             ),
             const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
               children: [
-                TextButton(
-                  onPressed: _startRecognition,
-                  child: Text('Listen again'.i18n),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: () => _searchMatchedTrack(_result!),
-                  child: Text('Search'.i18n),
-                ),
-                if (_result!.matchedTrack != null) ...[
-                  const SizedBox(width: 8),
+                if (_result!.matchedTrack != null)
                   FilledButton.icon(
                     onPressed: () => _playMatchedTrack(_result!),
                     icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     label: Text('Play'.i18n),
                   ),
-                ],
+                OutlinedButton(
+                  onPressed: () => _searchMatchedTrack(_result!),
+                  child: Text('Search'.i18n),
+                ),
+                TextButton(
+                  onPressed: _startRecognition,
+                  child: Text('Listen again'.i18n),
+                ),
               ],
             ),
           ] else ...[
-            const SizedBox(height: 8),
-            Icon(
-              _phase == _RecognitionPhase.noMatch
-                  ? Icons.music_off_rounded
-                  : Icons.error_outline_rounded,
-              size: 48,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
             const SizedBox(height: 12),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: colorScheme.surfaceContainerHighest,
+              ),
+              child: Icon(
+                _phase == _RecognitionPhase.noMatch
+                    ? Icons.music_off_rounded
+                    : Icons.error_outline_rounded,
+                size: 30,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
             Text(
               _phase == _RecognitionPhase.noMatch
                   ? 'No matching song found'.i18n
                   : 'Recognition failed'.i18n,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: 6),
             Text(
@@ -425,17 +589,17 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
                   ? 'Make sure the music is loud enough and try again.'.i18n
                   : (_errorMessage ?? 'Could not identify the song.'.i18n),
               textAlign: TextAlign.center,
-              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              style: TextStyle(color: colorScheme.onSurfaceVariant),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
             Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                TextButton(
+                OutlinedButton(
                   onPressed: () => Navigator.of(context).pop(),
                   child: Text('Close'.i18n),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 12),
                 FilledButton(
                   onPressed: _startRecognition,
                   child: Text('Try again'.i18n),

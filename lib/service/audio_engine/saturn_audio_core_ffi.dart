@@ -155,8 +155,10 @@ class SaturnAudioCoreFfi {
   late final void Function(Pointer<Utf8>)? setHttpProxy;
   void Function(Pointer<Utf8>)? setRelayBypassHost;
 
-  // Native desktop microphone capture (16 kHz mono s16le PCM via cpal)
+  // Native desktop microphone & loopback capture (16 kHz mono s16le PCM via cpal)
   int Function()? micStart;
+  int Function(Pointer<Utf8>, int)? micStartDevice;
+  int Function(Pointer<Utf8>, int)? micListDevices;
   double Function()? micGetAmplitude;
   int Function(Pointer<Uint8>, int)? micSnapshot;
   int Function()? micStop;
@@ -467,6 +469,18 @@ class SaturnAudioCoreFfi {
       micClear = _lib.lookupFunction<Void Function(), void Function()>(
         'saturn_mic_clear',
       );
+      if (_lib.providesSymbol('saturn_mic_start_device')) {
+        micStartDevice = _lib.lookupFunction<
+          Int32 Function(Pointer<Utf8>, Uint8),
+          int Function(Pointer<Utf8>, int)
+        >('saturn_mic_start_device');
+      }
+      if (_lib.providesSymbol('saturn_mic_list_devices')) {
+        micListDevices = _lib.lookupFunction<
+          IntPtr Function(Pointer<Utf8>, IntPtr),
+          int Function(Pointer<Utf8>, int)
+        >('saturn_mic_list_devices');
+      }
     }
   }
 

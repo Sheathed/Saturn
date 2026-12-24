@@ -1,13 +1,15 @@
-//! Cross-platform desktop microphone capture (Linux, Windows, macOS) using `cpal`.
+//! Cross-platform desktop microphone & system-audio loopback capture (Linux, Windows, macOS)
+//! using `cpal`.
 //!
-//! Captures from the OS default input device, downmixes to mono, linearly resamples
-//! to 16,000 Hz signed 16-bit little-endian PCM, and tracks normalized RMS amplitude
-//! for Shazam-style song recognition.
+//! Captures from a selected or default input device (or output loopback device on Windows WASAPI),
+//! downmixes to mono, linearly resamples to 16,000 Hz signed 16-bit little-endian PCM, and tracks
+//! normalized RMS amplitude for Shazam-style song recognition.
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod imp {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::SampleFormat;
+    use serde::Serialize;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{mpsc, Arc, Mutex, OnceLock};
     use std::thread::{self, JoinHandle};
@@ -15,6 +17,73 @@ mod imp {
 
     const TARGET_SAMPLE_RATE: f64 = 16_000.0;
     const MAX_PCM_BYTES: usize = 16_000 * 2 * 14; // 14 seconds of 16 kHz mono s16le
+
+    #[derive(Clone, Debug, Serialize)]
+    pub struct CaptureDeviceInfo {
+        pub id: String,
+        pub name: String,
+        #[serde(rename = "isOutput")]
+        pub is_output: bool,
+        #[serde(rename = "isDefault")]
+        pub is_default: bool,
+    }
+
+    pub fn list_devices() -> Vec<CaptureDeviceInfo> {
+        let host = cpal::default_host();
+        let mut out = Vec::new();
+
+        let default_in_name = host
+            .default_input_device()
+            .and_then(|d| d.description().ok())
+            .map(|d| d.name().to_string());
+
+        if let Ok(devices) = host.input_devices() {
+            for dev in devices {
+                if let Ok(desc) = dev.description() {
+                    let name = desc.name().to_string();
+                    if name.is_empty() || out.iter().any(|d: &CaptureDeviceInfo| !d.is_output && d.id == name) {
+                        continue;
+                    }
+                    let is_default = default_in_name.as_deref() == Some(name.as_str());
+                    out.push(CaptureDeviceInfo {
+                        id: name.clone(),
+                        name,
+                        is_output: false,
+                        is_default,
+                    });
+                }
+            }
+        }
+
+        // On Windows (WASAPI), cpal supports native loopback capture directly on output devices.
+        #[cfg(target_os = "windows")]
+        {
+            let default_out_name = host
+                .default_output_device()
+                .and_then(|d| d.description().ok())
+                .map(|d| d.name().to_string());
+
+            if let Ok(devices) = host.output_devices() {
+                for dev in devices {
+                    if let Ok(desc) = dev.description() {
+                        let name = desc.name().to_string();
+                        if name.is_empty() || out.iter().any(|d: &CaptureDeviceInfo| d.is_output && d.id == name) {
+                            continue;
+                        }
+                        let is_default = default_out_name.as_deref() == Some(name.as_str());
+                        out.push(CaptureDeviceInfo {
+                            id: name.clone(),
+                            name,
+                            is_output: true,
+                            is_default,
+                        });
+                    }
+                }
+            }
+        }
+
+        out
+    }
 
     struct ResamplerState {
         src_rate: f64,
@@ -138,7 +207,7 @@ mod imp {
                 .store(0.0f32.to_bits(), Ordering::Relaxed);
         }
 
-        fn start(&mut self) -> Result<(), String> {
+        fn start(&mut self, device_id: Option<String>, is_output: bool) -> Result<(), String> {
             self.stop_worker();
             if let Ok(mut buf) = self.pcm.lock() {
                 buf.clear();
@@ -154,16 +223,67 @@ mod imp {
                 .name("saturn-mic-capture".into())
                 .spawn(move || {
                     let host = cpal::default_host();
-                    let Some(device) = host.default_input_device() else {
-                        let _ = ready_tx.send(Err("No default microphone input device found".into()));
-                        return;
-                    };
-                    let config = match device.default_input_config() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(format!("Failed to query input config: {e}")));
+
+                    let (device, config) = if is_output {
+                        let dev = if let Some(ref target) = device_id {
+                            host.output_devices()
+                                .ok()
+                                .and_then(|mut devs| {
+                                    devs.find(|d| {
+                                        d.description()
+                                            .ok()
+                                            .map(|desc| desc.name() == target.as_str())
+                                            .unwrap_or(false)
+                                    })
+                                })
+                                .or_else(|| host.default_output_device())
+                        } else {
+                            host.default_output_device()
+                        };
+                        let Some(dev) = dev else {
+                            let _ = ready_tx
+                                .send(Err("No audio output device available for loopback".into()));
                             return;
-                        }
+                        };
+                        let cfg = match dev.default_output_config() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                let _ = ready_tx
+                                    .send(Err(format!("Failed to query output config: {e}")));
+                                return;
+                            }
+                        };
+                        (dev, cfg)
+                    } else {
+                        let dev = if let Some(ref target) = device_id {
+                            host.input_devices()
+                                .ok()
+                                .and_then(|mut devs| {
+                                    devs.find(|d| {
+                                        d.description()
+                                            .ok()
+                                            .map(|desc| desc.name() == target.as_str())
+                                            .unwrap_or(false)
+                                    })
+                                })
+                                .or_else(|| host.default_input_device())
+                        } else {
+                            host.default_input_device()
+                        };
+                        let Some(dev) = dev else {
+                            let _ = ready_tx
+                                .send(Err("No default microphone input device found".into()));
+                            return;
+                        };
+                        let cfg = match dev.default_input_config() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                let _ = ready_tx
+                                    .send(Err(format!("Failed to query input config: {e}")));
+                                return;
+                            }
+                        };
+                        (dev, cfg)
                     };
 
                     let sample_format = config.sample_format();
@@ -256,7 +376,8 @@ mod imp {
                     let stream = match stream_result {
                         Ok(s) => s,
                         Err(e) => {
-                            let _ = ready_tx.send(Err(format!("Failed to build input stream: {e}")));
+                            let _ =
+                                ready_tx.send(Err(format!("Failed to build input stream: {e}")));
                             return;
                         }
                     };
@@ -302,10 +423,14 @@ mod imp {
     }
 
     pub fn start() -> i32 {
+        start_device(None, false)
+    }
+
+    pub fn start_device(device_id: Option<String>, is_output: bool) -> i32 {
         let Ok(mut mgr) = manager().lock() else {
             return -1;
         };
-        match mgr.start() {
+        match mgr.start(device_id, is_output) {
             Ok(()) => 0,
             Err(_) => -1,
         }
@@ -358,7 +483,27 @@ mod imp {
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 mod imp {
+    use serde::Serialize;
+
+    #[derive(Clone, Debug, Serialize)]
+    pub struct CaptureDeviceInfo {
+        pub id: String,
+        pub name: String,
+        #[serde(rename = "isOutput")]
+        pub is_output: bool,
+        #[serde(rename = "isDefault")]
+        pub is_default: bool,
+    }
+
+    pub fn list_devices() -> Vec<CaptureDeviceInfo> {
+        Vec::new()
+    }
+
     pub fn start() -> i32 {
+        -1
+    }
+
+    pub fn start_device(_device_id: Option<String>, _is_output: bool) -> i32 {
         -1
     }
 
@@ -377,4 +522,4 @@ mod imp {
     pub fn clear() {}
 }
 
-pub use imp::{clear, get_amplitude, snapshot, start, stop};
+pub use imp::{clear, get_amplitude, list_devices, snapshot, start, start_device, stop};

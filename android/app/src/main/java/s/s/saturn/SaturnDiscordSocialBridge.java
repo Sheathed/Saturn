@@ -35,9 +35,24 @@ public class SaturnDiscordSocialBridge {
         return false;
     }
 
+    private boolean hasSdkContext() {
+        try {
+            Class<?> initCls = Class.forName("com.discord.socialsdk.DiscordSocialSdkInit");
+            Object appCtx = initCls.getMethod("getApplicationContext").invoke(null);
+            return appCtx != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public boolean initialize(String applicationId) {
-        if (!isDiscordInstalled()) {
+        if (!isDiscordInstalled() || !hasSdkContext()) {
+            // During headless background boots (e.g. Android Media Resumption or
+            // Android Auto without MainActivity), DiscordSocialSdkInit has no
+            // engine Activity/Context yet and calling Client/connect crashes
+            // DiscordRpcClient.resolveServiceIntent() with a fatal NPE on main.
             initialized = false;
+            clientInstance = null;
             return false;
         }
         try {

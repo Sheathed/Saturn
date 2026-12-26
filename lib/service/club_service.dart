@@ -809,7 +809,7 @@ class ClubService extends ChangeNotifier {
           _lastQueueKey =
               '${_queueItems.map((t) => t['id']).join(',')}:$_queueIndex';
           if (msg['fromMemberId']?.toString() != _selfMemberId) {
-            unawaited(_syncLocalAudioToClub(syncUpcomingQueue: true));
+            unawaited(_syncUpcomingQueueOnly());
           }
           notifyListeners();
         }
@@ -981,6 +981,8 @@ class ClubService extends ChangeNotifier {
     final queueKey = '${queueWire.map((t) => t['id']).join(',')}:$safeIdx';
     if (force || queueKey != _lastQueueKey) {
       _lastQueueKey = queueKey;
+      _queueItems = queueWire;
+      _queueIndex = safeIdx;
       _sendWs({
         'type': 'club_queue_update',
         'queue': {
@@ -1015,22 +1017,83 @@ class ClubService extends ChangeNotifier {
       _lastSentPosMs = posMs;
       _lastSentWallMs = nowWallMs;
       _lastSentPlaying = pb.playing;
+      final snapshot = <String, dynamic>{
+        'playing': pb.playing,
+        'buffering': isBuffering,
+        'positionMs': posMs,
+        'serverTimestampMs': serverNow,
+        'pausedAtServerMs': pb.playing ? null : serverNow,
+        'speed': effectiveSpeed,
+        'volume': 1.0,
+        'shuffle': false,
+        'repeatMode': 'none',
+        'currentIndex': safeIdx,
+        'queueRev': _playback.queueRev + 1,
+        'currentTrack': activeTrackWire,
+      };
+      // Keep local _playback in sync on the Host/DJ too (server excludes sender).
+      _playback = ConnectPlaybackState.fromJson(snapshot);
       _sendWs({
         'type': 'club_playback_update',
-        'snapshot': {
-          'playing': pb.playing,
-          'buffering': isBuffering,
-          'positionMs': posMs,
-          'serverTimestampMs': serverNow,
-          'pausedAtServerMs': pb.playing ? null : serverNow,
-          'speed': effectiveSpeed,
-          'volume': 1.0,
-          'shuffle': false,
-          'repeatMode': 'none',
-          'currentIndex': safeIdx,
-          'queueRev': _playback.queueRev + 1,
-          'currentTrack': activeTrackWire,
-        },
+        'snapshot': snapshot,
+      });
+    }
+  }
+
+  /// Syncs newly added/approved upcoming tracks into the local player queue
+  /// WITHOUT ever restarting, seeking, or switching the currently playing track.
+  Future<void> _syncUpcomingQueueOnly() async {
+    if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    if (_queueItems.isEmpty) return;
+    final handler = GetIt.I<AudioPlayerHandler>();
+
+    final localCurrentId = handler.mediaItem.value?.id;
+    final localQueue = handler.queue.value;
+    if (localCurrentId == null || localQueue.isEmpty) return;
+
+    var localIdx = localQueue.indexWhere((i) => i.id == localCurrentId);
+    if (localIdx < 0) {
+      localIdx = (handler.playbackState.value.queueIndex ?? 0).clamp(
+        0,
+        localQueue.length - 1,
+      );
+    }
+
+    var clubActiveIdx = _queueItems.indexWhere(
+      (w) => w['id']?.toString() == localCurrentId,
+    );
+    if (clubActiveIdx < 0) {
+      clubActiveIdx = _queueIndex.clamp(0, _queueItems.length - 1);
+    }
+
+    final tracks = _queueItems.map(_wireToTrack).toList();
+    final existingIds = localQueue.map((i) => i.id).toSet();
+
+    _applyingRemoteSync = true;
+    try {
+      for (var i = clubActiveIdx + 1; i < tracks.length; i++) {
+        final t = tracks[i];
+        if (t.id == null || t.id!.isEmpty || existingIds.contains(t.id)) {
+          continue;
+        }
+        final mediaItem = t.toMediaItem();
+        // Strictly insert AFTER the currently playing track (never at index 0 / top).
+        final desiredPos = (localIdx + (i - clubActiveIdx)).clamp(
+          localIdx + 1,
+          handler.queue.value.length,
+        );
+        if (desiredPos < handler.queue.value.length) {
+          await handler.insertQueueItem(desiredPos, mediaItem);
+        } else {
+          await handler.addQueueItem(mediaItem);
+        }
+        existingIds.add(t.id!);
+      }
+    } catch (e) {
+      _log.warning('Club upcoming queue sync failed: $e');
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        _applyingRemoteSync = false;
       });
     }
   }

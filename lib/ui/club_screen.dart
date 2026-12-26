@@ -1590,6 +1590,97 @@ class _ClubScreenState extends State<ClubScreen>
                         final countLabel = club.maxMembers > 0
                             ? '${club.memberCount}/${club.maxMembers} listening'
                             : '${club.memberCount} listening';
+                        final platformIcons = Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final pid in club.allowedPlatforms)
+                              if (PlatformRegistry.instance.get(pid) != null)
+                                PlatformRegistry.instance
+                                    .get(pid)!
+                                    .buildPlatformIcon(
+                                      size: 16,
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                          ],
+                        );
+                        final joinButton = FilledButton.tonal(
+                          onPressed: _busy
+                              ? null
+                              : () => _quickJoinPublicClub(club),
+                          child: const Text('Join'),
+                        );
+                        final artwork = (artUrl != null && artUrl.isNotEmpty)
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: CachedImage(
+                                  url: artUrl,
+                                  width: 52,
+                                  height: 52,
+                                ),
+                              )
+                            : Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: colorScheme.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  Icons.groups_rounded,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              );
+                        final infoColumn = Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    club.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (club.hasPassword) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    Icons.lock_outline_rounded,
+                                    size: 15,
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Hosted by ${club.hostName} • $countLabel',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (track != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                '${track['title'] ?? 'Unknown'}${track['artist'] != null && track['artist'].toString().isNotEmpty ? ' • ${track['artist']}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        );
                         return Card(
                           margin: EdgeInsets.zero,
                           child: InkWell(
@@ -1599,112 +1690,44 @@ class _ClubScreenState extends State<ClubScreen>
                                 : () => _quickJoinPublicClub(club),
                             child: Padding(
                               padding: const EdgeInsets.all(14),
-                              child: Row(
-                                children: [
-                                  if (artUrl != null && artUrl.isNotEmpty)
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: CachedImage(
-                                        url: artUrl,
-                                        width: 52,
-                                        height: 52,
-                                      ),
-                                    )
-                                  else
-                                    Container(
-                                      width: 52,
-                                      height: 52,
-                                      decoration: BoxDecoration(
-                                        color:
-                                            colorScheme.surfaceContainerHighest,
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Icon(
-                                        Icons.groups_rounded,
-                                        color: colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final compact = constraints.maxWidth < 460;
+                                  if (compact) {
+                                    return Column(
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                          CrossAxisAlignment.stretch,
                                       children: [
                                         Row(
                                           children: [
-                                            Flexible(
-                                              child: Text(
-                                                club.name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ),
-                                            if (club.hasPassword) ...[
-                                              const SizedBox(width: 6),
-                                              Icon(
-                                                Icons.lock_outline_rounded,
-                                                size: 15,
-                                                color: colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
-                                            ],
+                                            artwork,
+                                            const SizedBox(width: 12),
+                                            Expanded(child: infoColumn),
                                           ],
                                         ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          'Hosted by ${club.hostName} • $countLabel',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: colorScheme.onSurfaceVariant,
-                                          ),
+                                        const SizedBox(height: 12),
+                                        Row(
+                                          children: [
+                                            joinButton,
+                                            const Spacer(),
+                                            platformIcons,
+                                          ],
                                         ),
-                                        if (track != null) ...[
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            '${track['title'] ?? 'Unknown'}${track['artist'] != null && track['artist'].toString().isNotEmpty ? ' • ${track['artist']}' : ''}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: colorScheme.primary,
-                                            ),
-                                          ),
-                                        ],
                                       ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Wrap(
-                                    spacing: 6,
+                                    );
+                                  }
+                                  return Row(
                                     children: [
-                                      for (final pid in club.allowedPlatforms)
-                                        if (PlatformRegistry.instance.get(
-                                              pid,
-                                            ) !=
-                                            null)
-                                          PlatformRegistry.instance
-                                              .get(pid)!
-                                              .buildPlatformIcon(
-                                                size: 16,
-                                                color: colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
+                                      artwork,
+                                      const SizedBox(width: 14),
+                                      Expanded(child: infoColumn),
+                                      const SizedBox(width: 12),
+                                      platformIcons,
+                                      const SizedBox(width: 14),
+                                      joinButton,
                                     ],
-                                  ),
-                                  const SizedBox(width: 14),
-                                  FilledButton.tonal(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _quickJoinPublicClub(club),
-                                    child: const Text('Join'),
-                                  ),
-                                ],
+                                  );
+                                },
                               ),
                             ),
                           ),

@@ -3,7 +3,6 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fluttericon/octicons_icons.dart';
 import 'package:get_it/get_it.dart';
 import '../router/app_router.dart';
 import 'package:saturn/api/cache.dart';
@@ -41,8 +40,14 @@ Widget _pinnedBadge() => Tooltip(
 );
 
 const Widget _offlineDot = Padding(
-  padding: EdgeInsets.symmetric(horizontal: 2.0),
-  child: Icon(Octicons.primitive_dot, color: Colors.green, size: 12.0),
+  padding: EdgeInsets.symmetric(horizontal: 4.0),
+  child: SizedBox(
+    width: 8.0,
+    height: 8.0,
+    child: DecoratedBox(
+      decoration: BoxDecoration(color: Colors.green, shape: BoxShape.circle),
+    ),
+  ),
 );
 
 String _trackArtworkUrl(Track track) {

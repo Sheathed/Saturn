@@ -350,6 +350,39 @@ class DiscordRPCService {
   }
 
   Future<void> clearRPC() async {
+    final club = ClubService.instance;
+    if (settings.enableDiscordRPC &&
+        club.isConnected &&
+        club.clubCode != null) {
+      // Keep Discord Rich Presence party alive while in an active Club so
+      // previously sent Discord Game Invitation cards don't immediately mark
+      // themselves as "Ended" whenever playback is paused.
+      final prev = _lastActivity;
+      final pausedActivity = DiscordPresenceActivity(
+        name: prev?.name,
+        details: prev?.details ?? (club.clubName ?? 'Listen Together'),
+        state: 'Paused • Club: ${club.clubName ?? club.clubCode}',
+        assets: prev?.assets,
+        party: RPCParty(
+          id: 'saturn_club_${club.clubCode}',
+          currentSize: club.members.isEmpty ? 1 : club.members.length,
+          maxSize: club.maxMembers,
+        ),
+        secrets: club.discordJoinSecret != null
+            ? RPCSecrets(join: club.discordJoinSecret)
+            : null,
+        activityType: DiscordActivityType.playing,
+        statusDisplayType:
+            prev?.statusDisplayType ??
+            statusDisplayTypeFromSetting(settings.discordRpcDisplayMode),
+      );
+      _lastActivity = pausedActivity;
+      if (_backend.isConnected) {
+        await _backend.setActivity(pausedActivity);
+      }
+      return;
+    }
+
     _lastActivity = null;
     await _backend.clearActivity();
     if (!settings.enableDiscordRPC) {

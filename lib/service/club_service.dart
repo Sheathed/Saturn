@@ -262,13 +262,20 @@ class ClubService extends ChangeNotifier {
   int _queueIndex = 0;
 
   int _clockOffsetMs = 0;
+  int _bestClockRttMs = 1 << 30;
   bool _connected = false;
   bool _connecting = false;
   bool _applyingRemoteSync = false;
+  bool _lastPlaybackFromSelf = false;
+  double? _appliedNudgeSpeed;
+  int _lastCorrectiveSeekWallMs = 0;
   String? _lastError;
 
   final List<StreamSubscription<dynamic>> _audioSubs = [];
   Timer? _outboundDebounce;
+  Timer? _clockSyncTimer;
+  Timer? _driftTimer;
+  Timer? _postStartCatchUpTimer;
   String? _lastQueueKey;
   String? _lastPlaybackKey;
   int _lastSentPosMs = 0;
@@ -532,10 +539,8 @@ class ClubService extends ChangeNotifier {
         },
         cancelOnError: false,
       );
-      _sendWs({
-        'type': 'clock_sync',
-        'clientSendMs': DateTime.now().millisecondsSinceEpoch,
-      });
+      _startClockSync();
+      _startDriftCorrectionLoop();
     } catch (e) {
       _lastError = e.toString();
       _teardownSession();
@@ -543,9 +548,74 @@ class ClubService extends ChangeNotifier {
     }
   }
 
+  void _sendClockSyncPing() {
+    if (_ws == null) return;
+    _sendWs({
+      'type': 'clock_sync',
+      'clientSendMs': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  void _startClockSync() {
+    _clockSyncTimer?.cancel();
+    _bestClockRttMs = 1 << 30;
+    // 3 quick samples on connect so we lock onto the minimum-RTT path, then
+    // refresh every 30s to counter clock drift.
+    _sendClockSyncPing();
+    Future<void>.delayed(const Duration(milliseconds: 160), _sendClockSyncPing);
+    Future<void>.delayed(const Duration(milliseconds: 360), _sendClockSyncPing);
+    _clockSyncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _sendClockSyncPing();
+    });
+  }
+
+  void _startDriftCorrectionLoop() {
+    _driftTimer?.cancel();
+    _driftTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+      unawaited(_checkAndCorrectDrift());
+    });
+  }
+
+  void _restoreNudgedSpeed({double? targetSpeed}) {
+    if (_appliedNudgeSpeed == null) return;
+    _appliedNudgeSpeed = null;
+    if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    final handler = GetIt.I<AudioPlayerHandler>();
+    final speed = (targetSpeed ?? _playback.speed).clamp(0.5, 2.0);
+    unawaited(handler.player.setSpeed(speed).catchError((_) {}));
+  }
+
+  /// Live estimated club playback position right now, accounting for clock
+  /// offset and elapsed wall time since the host's snapshot.
+  int _estimatedClubPositionMs() {
+    var posMs = _playback.positionMs;
+    if (_playback.playing &&
+        !_playback.buffering &&
+        _playback.serverTimestampMs > 0) {
+      final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+      final elapsed =
+          ((serverNow - _playback.serverTimestampMs) * _playback.speed).round();
+      if (elapsed > 0 && elapsed < 300_000) {
+        posMs += elapsed;
+      }
+    }
+    final durMs = (_playback.currentTrack?['durationMs'] as num?)?.toInt();
+    if (durMs != null && durMs > 0) {
+      return posMs.clamp(0, durMs);
+    }
+    return posMs.clamp(0, 0x7fffffff);
+  }
+
   Future<void> leaveClub({bool notify = true}) async {
     _outboundDebounce?.cancel();
     _outboundDebounce = null;
+    _clockSyncTimer?.cancel();
+    _clockSyncTimer = null;
+    _driftTimer?.cancel();
+    _driftTimer = null;
+    _postStartCatchUpTimer?.cancel();
+    _postStartCatchUpTimer = null;
+    _restoreNudgedSpeed(targetSpeed: 1.0);
     for (final sub in _audioSubs) {
       unawaited(sub.cancel());
     }
@@ -556,6 +626,8 @@ class ClubService extends ChangeNotifier {
     _ws = null;
     _connected = false;
     _connecting = false;
+    _lastPlaybackFromSelf = false;
+    _bestClockRttMs = 1 << 30;
     _clubCode = null;
     _clubName = null;
     _serverUrl = null;
@@ -584,6 +656,13 @@ class ClubService extends ChangeNotifier {
   void _teardownSession() {
     _outboundDebounce?.cancel();
     _outboundDebounce = null;
+    _clockSyncTimer?.cancel();
+    _clockSyncTimer = null;
+    _driftTimer?.cancel();
+    _driftTimer = null;
+    _postStartCatchUpTimer?.cancel();
+    _postStartCatchUpTimer = null;
+    _restoreNudgedSpeed(targetSpeed: 1.0);
     for (final sub in _audioSubs) {
       unawaited(sub.cancel());
     }
@@ -591,6 +670,7 @@ class ClubService extends ChangeNotifier {
     _ws = null;
     _connected = false;
     _connecting = false;
+    _lastPlaybackFromSelf = false;
     _clubCode = null;
     _refreshDiscordPresence();
     notifyListeners();
@@ -618,7 +698,18 @@ class ClubService extends ChangeNotifier {
         final t1 = (msg['serverRecvMs'] as num?)?.toInt() ?? 0;
         final t2 = (msg['serverSendMs'] as num?)?.toInt() ?? 0;
         final t3 = DateTime.now().millisecondsSinceEpoch;
-        _clockOffsetMs = (((t1 - t0) + (t2 - t3)) / 2).round();
+        final rtt = ((t3 - t0) - (t2 - t1)).clamp(0, 60000);
+        final sampleOffset = (((t1 - t0) + (t2 - t3)) / 2).round();
+        if (rtt <= _bestClockRttMs + 20) {
+          // Lowest-RTT path wins directly; otherwise blend gently to track drift.
+          if (rtt < _bestClockRttMs) {
+            _bestClockRttMs = rtt;
+            _clockOffsetMs = sampleOffset;
+          } else {
+            _clockOffsetMs = ((_clockOffsetMs * 0.7) + (sampleOffset * 0.3))
+                .round();
+          }
+        }
         break;
 
       case 'club_hello':
@@ -630,9 +721,11 @@ class ClubService extends ChangeNotifier {
         }
         _attachAudioListeners();
         if (isHost) {
+          _lastPlaybackFromSelf = true;
           // Publish host's current queue & playback immediately if allowed
           unawaited(_publishLocalStateToClub(force: true));
         } else {
+          _lastPlaybackFromSelf = false;
           unawaited(_syncLocalAudioToClub());
         }
         _refreshDiscordPresence();
@@ -707,7 +800,9 @@ class ClubService extends ChangeNotifier {
           _playback = ConnectPlaybackState.fromJson(
             Map<String, dynamic>.from(msg['playback'] as Map),
           );
-          if (msg['fromMemberId']?.toString() != _selfMemberId) {
+          final fromSelf = msg['fromMemberId']?.toString() == _selfMemberId;
+          _lastPlaybackFromSelf = fromSelf;
+          if (!fromSelf) {
             unawaited(_syncLocalAudioToClub());
           }
           _refreshDiscordPresence();
@@ -775,7 +870,7 @@ class ClubService extends ChangeNotifier {
     void schedulePublish() {
       if (!_connected || !isDjOrHost || _applyingRemoteSync) return;
       _outboundDebounce?.cancel();
-      _outboundDebounce = Timer(const Duration(milliseconds: 220), () {
+      _outboundDebounce = Timer(const Duration(milliseconds: 120), () {
         unawaited(_publishLocalStateToClub());
       });
     }
@@ -876,16 +971,24 @@ class ClubService extends ChangeNotifier {
       });
     }
 
-    // 2. Only publish playback_update when track/playing/speed/index changes OR
-    // when a manual seek jumped position by > 2 seconds relative to elapsed time.
+    // 2. Only publish playback_update when track/playing/buffering/speed/index
+    // changes OR when a manual seek jumped position by > 2 seconds relative to
+    // elapsed time. Ignore micro-nudged playback speed while following another DJ.
+    final effectiveSpeed = _appliedNudgeSpeed != null
+        ? _playback.speed
+        : pb.speed;
+    final isBuffering = pb.processingState == AudioProcessingState.buffering;
     final playbackKey =
-        '${activeTrackWire?['id']}:${pb.playing}:${pb.speed}:$safeIdx';
+        '${activeTrackWire?['id']}:${pb.playing}:$isBuffering:$effectiveSpeed:$safeIdx';
     final expectedPosMs = _lastSentPlaying && _lastSentWallMs > 0
-        ? _lastSentPosMs + ((nowWallMs - _lastSentWallMs) * pb.speed).round()
+        ? _lastSentPosMs +
+              ((nowWallMs - _lastSentWallMs) * effectiveSpeed).round()
         : _lastSentPosMs;
     final positionJumped = (posMs - expectedPosMs).abs() > 2000;
 
     if (force || playbackKey != _lastPlaybackKey || positionJumped) {
+      _lastPlaybackFromSelf = true;
+      _restoreNudgedSpeed(targetSpeed: effectiveSpeed);
       _lastPlaybackKey = playbackKey;
       _lastSentPosMs = posMs;
       _lastSentWallMs = nowWallMs;
@@ -894,11 +997,11 @@ class ClubService extends ChangeNotifier {
         'type': 'club_playback_update',
         'snapshot': {
           'playing': pb.playing,
-          'buffering': pb.processingState == AudioProcessingState.buffering,
+          'buffering': isBuffering,
           'positionMs': posMs,
           'serverTimestampMs': serverNow,
           'pausedAtServerMs': pb.playing ? null : serverNow,
-          'speed': pb.speed,
+          'speed': effectiveSpeed,
           'volume': 1.0,
           'shuffle': false,
           'repeatMode': 'none',
@@ -930,20 +1033,14 @@ class ClubService extends ChangeNotifier {
       if (found != -1) targetIdx = found;
     }
 
-    int targetPosMs = _playback.positionMs;
-    if (_playback.playing && _playback.serverTimestampMs > 0) {
-      final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
-      final elapsed =
-          ((serverNow - _playback.serverTimestampMs) * _playback.speed).round();
-      if (elapsed > 0 && elapsed < 300_000) {
-        targetPosMs += elapsed;
-      }
-    }
-    final targetPos = Duration(milliseconds: targetPosMs.clamp(0, 0x7fffffff));
+    final targetPosMs = _estimatedClubPositionMs();
+    final targetPos = Duration(milliseconds: targetPosMs);
 
     final localCurrentId = handler.mediaItem.value?.id;
     final needsTrackChange = localCurrentId != tracks[targetIdx].id;
 
+    _postStartCatchUpTimer?.cancel();
+    _postStartCatchUpTimer = null;
     _applyingRemoteSync = true;
     try {
       final source = QueueSource(
@@ -952,6 +1049,7 @@ class ClubService extends ChangeNotifier {
         text: _clubName ?? 'Listen Together',
       );
       if (needsTrackChange) {
+        _restoreNudgedSpeed(targetSpeed: _playback.speed);
         if (_playback.playing) {
           await handler.playFromTrackList(
             tracks,
@@ -959,6 +1057,11 @@ class ClubService extends ChangeNotifier {
             source,
             fromConnect: true,
             initialPosition: targetPos,
+          );
+          // Compensate for stream-fetch & buffering latency once audio is ready.
+          _schedulePostStartCatchUp(
+            expectedTrackId: tracks[targetIdx].id!,
+            waitForReady: true,
           );
         } else {
           await handler.restoreQueueFromTrackList(
@@ -987,22 +1090,201 @@ class ClubService extends ChangeNotifier {
             existingIds.add(t.id!);
           }
         }
+
+        final wasPlaying = handler.player.playing;
+        final isResuming = _playback.playing && !wasPlaying;
         final localPosMs = handler.player.position.inMilliseconds;
-        if ((localPosMs - targetPosMs).abs() > 2500) {
-          await handler.seek(targetPos);
-        }
-        if (_playback.playing && !handler.player.playing) {
+
+        if (!_playback.playing) {
+          _restoreNudgedSpeed(targetSpeed: _playback.speed);
+          if (wasPlaying) {
+            await handler.pauseLocalPlayback();
+          }
+          // Snap paused playhead cleanly to host's paused position so the next
+          // resume starts from the exact same spot.
+          if ((localPosMs - targetPosMs).abs() > 250) {
+            await handler.seek(targetPos);
+          }
+        } else if (isResuming) {
+          // Resuming from pause: snap to live position (including transit
+          // latency) first, start audio, then run a one-shot post-resume
+          // catch-up to cancel out audio-sink wakeup / resume latency.
+          _restoreNudgedSpeed(targetSpeed: _playback.speed);
+          final freshTargetMs = _estimatedClubPositionMs();
+          if ((localPosMs - freshTargetMs).abs() > 250) {
+            await handler.seek(Duration(milliseconds: freshTargetMs));
+          }
           await handler.play();
-        } else if (!_playback.playing && handler.player.playing) {
-          await handler.pauseLocalPlayback();
+          _schedulePostStartCatchUp(
+            expectedTrackId: tracks[targetIdx].id!,
+            waitForReady: false,
+          );
+        } else {
+          // Already playing the same track: hard-seek only on large jumps (>1.2s);
+          // smaller drift is corrected smoothly by the speed micro-nudger.
+          final freshTargetMs = _estimatedClubPositionMs();
+          if ((localPosMs - freshTargetMs).abs() > 1200) {
+            _restoreNudgedSpeed(targetSpeed: _playback.speed);
+            await handler.seek(Duration(milliseconds: freshTargetMs + 60));
+            _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
+          }
         }
       }
     } catch (e) {
       _log.warning('Club audio sync failed: $e');
     } finally {
-      Future<void>.delayed(const Duration(milliseconds: 400), () {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
         _applyingRemoteSync = false;
       });
+    }
+  }
+
+  /// Runs a one-shot post-resume / post-buffer catch-up so the time spent
+  /// opening the stream or waking the audio output doesn't leave the listener
+  /// permanently behind the host.
+  void _schedulePostStartCatchUp({
+    required String expectedTrackId,
+    required bool waitForReady,
+  }) {
+    _postStartCatchUpTimer?.cancel();
+    var attempts = 0;
+    const maxAttempts = 40; // up to ~8s while stream fetches/buffers
+
+    _postStartCatchUpTimer = Timer.periodic(
+      const Duration(milliseconds: 200),
+      (timer) async {
+        attempts++;
+        if (!_connected ||
+            _lastPlaybackFromSelf ||
+            !_playback.playing ||
+            _playback.buffering ||
+            !GetIt.I.isRegistered<AudioPlayerHandler>()) {
+          timer.cancel();
+          return;
+        }
+        final handler = GetIt.I<AudioPlayerHandler>();
+        if (handler.mediaItem.value?.id != expectedTrackId) {
+          timer.cancel();
+          return;
+        }
+        final isReady =
+            handler.player.processingState == AudioProcessingState.ready &&
+            handler.player.playing;
+        if (waitForReady && !isReady) {
+          if (attempts >= maxAttempts) timer.cancel();
+          return;
+        }
+        if (!waitForReady && !isReady && attempts < 8) {
+          return;
+        }
+        timer.cancel();
+
+        // Give the audio pipeline a brief moment to start advancing frames.
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+        if (!_connected ||
+            _lastPlaybackFromSelf ||
+            !_playback.playing ||
+            _playback.buffering ||
+            handler.mediaItem.value?.id != expectedTrackId) {
+          return;
+        }
+
+        final liveTargetMs = _estimatedClubPositionMs();
+        final localPosMs = handler.player.position.inMilliseconds;
+        final driftMs = liveTargetMs - localPosMs;
+
+        if (driftMs.abs() > 350) {
+          _applyingRemoteSync = true;
+          try {
+            // Add a small 60ms lead when seeking forward to account for seek settle.
+            final seekTargetMs =
+                (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(0, 0x7fffffff);
+            await handler.seek(Duration(milliseconds: seekTargetMs));
+            _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
+          } catch (_) {} finally {
+            Future<void>.delayed(const Duration(milliseconds: 300), () {
+              _applyingRemoteSync = false;
+            });
+          }
+        } else if (driftMs.abs() > 110) {
+          // Small residual latency: smoothly pull in with click-free speed nudge.
+          await _checkAndCorrectDrift();
+        }
+      },
+    );
+  }
+
+  /// Periodic click-free drift correction for listeners.
+  /// - Large drift (> 1400ms): single hard seek (rate-limited to once per 4s).
+  /// - Moderate drift (110ms..1400ms): subtle ±2%..±5% playback-rate micro-nudge
+  ///   so audio catches up seamlessly with zero re-buffering or clicks.
+  /// - Locked (< 55ms): restore exact club playback speed.
+  Future<void> _checkAndCorrectDrift() async {
+    if (!_connected ||
+        _lastPlaybackFromSelf ||
+        _applyingRemoteSync ||
+        !_playback.playing ||
+        _playback.buffering ||
+        !GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      return;
+    }
+    final handler = GetIt.I<AudioPlayerHandler>();
+    if (!handler.player.playing ||
+        handler.player.processingState != AudioProcessingState.ready) {
+      return;
+    }
+    final targetTrackId = _playback.currentTrack?['id']?.toString();
+    if (targetTrackId != null &&
+        handler.mediaItem.value?.id != targetTrackId) {
+      return;
+    }
+
+    final liveTargetMs = _estimatedClubPositionMs();
+    final localPosMs = handler.player.position.inMilliseconds;
+    final driftMs = liveTargetMs - localPosMs;
+    final absDrift = driftMs.abs();
+
+    if (absDrift > 1400) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - _lastCorrectiveSeekWallMs < 4000) return;
+      _lastCorrectiveSeekWallMs = now;
+      _restoreNudgedSpeed(targetSpeed: _playback.speed);
+      _applyingRemoteSync = true;
+      try {
+        await handler.seek(
+          Duration(
+            milliseconds: (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(
+              0,
+              0x7fffffff,
+            ),
+          ),
+        );
+      } catch (_) {} finally {
+        Future<void>.delayed(const Duration(milliseconds: 300), () {
+          _applyingRemoteSync = false;
+        });
+      }
+      return;
+    }
+
+    if (absDrift > 110) {
+      final magnitude = absDrift > 450
+          ? 0.05
+          : (absDrift > 220 ? 0.035 : 0.02);
+      final desiredSpeed =
+          (_playback.speed + (driftMs > 0 ? magnitude : -magnitude)).clamp(
+            0.92,
+            1.08,
+          );
+      if (_appliedNudgeSpeed == null ||
+          (_appliedNudgeSpeed! - desiredSpeed).abs() >= 0.005) {
+        _appliedNudgeSpeed = desiredSpeed;
+        try {
+          await handler.player.setSpeed(desiredSpeed);
+        } catch (_) {}
+      }
+    } else if (absDrift < 55 && _appliedNudgeSpeed != null) {
+      _restoreNudgedSpeed(targetSpeed: _playback.speed);
     }
   }
 

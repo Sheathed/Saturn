@@ -446,8 +446,37 @@ class DiscordRPCService {
         ? '$songName • $artist'
         : songName;
 
+    // Discord ignores `status_display_type` (state/details) on `type: 0`
+    // (Playing) activities, so map the user's chosen display mode directly into
+    // `name` with `statusDisplayType: name` to preserve their member-list text.
+    final String? effectiveName;
+    final DiscordStatusDisplayType effectiveDisplayType;
+    if (canShareInvite) {
+      effectiveDisplayType = DiscordStatusDisplayType.name;
+      switch (settings.discordRpcDisplayMode) {
+        case 'custom':
+          effectiveName = customName;
+          break;
+        case 'name':
+          effectiveName = null;
+          break;
+        case 'state':
+          effectiveName = artist.trim().isNotEmpty ? artist.trim() : null;
+          break;
+        case 'details':
+        default:
+          effectiveName = songName.trim().isNotEmpty ? songName.trim() : null;
+          break;
+      }
+    } else {
+      effectiveName = customName;
+      effectiveDisplayType = statusDisplayTypeFromSetting(
+        settings.discordRpcDisplayMode,
+      );
+    }
+
     final activity = DiscordPresenceActivity(
-      name: customName,
+      name: effectiveName,
       state: canShareInvite ? 'Club: $clubLabel' : artist,
       details: canShareInvite ? playingDetails : songName,
       timestamps: timestamps,
@@ -481,9 +510,7 @@ class DiscordRPCService {
       activityType: canShareInvite
           ? DiscordActivityType.playing
           : DiscordActivityType.listening,
-      statusDisplayType: statusDisplayTypeFromSetting(
-        settings.discordRpcDisplayMode,
-      ),
+      statusDisplayType: effectiveDisplayType,
     );
     _lastActivity = activity;
     if (!_backend.isConnected) await _maintainConnection();

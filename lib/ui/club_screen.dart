@@ -13,7 +13,6 @@ import '../service/saturn_connect_service.dart';
 import '../settings.dart';
 import 'cached_image.dart';
 import 'elements.dart';
-import 'tiles.dart';
 import 'toast.dart';
 
 /// Opens the Listen Together / Clubs screen, optionally pre-populated with an
@@ -2105,7 +2104,6 @@ class _ClubScreenState extends State<ClubScreen>
   Widget _buildActiveClubRoom(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final track = _club.playback.currentTrack;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2156,68 +2154,6 @@ class _ClubScreenState extends State<ClubScreen>
                   ],
                 ),
               ),
-              if (isWide && track != null) ...[
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 320),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainer,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (track['artUrl'] != null) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: CachedImage(
-                              url: track['artUrl'].toString(),
-                              width: 32,
-                              height: 32,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        Flexible(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                track['title']?.toString() ?? 'Unknown',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                track['artist']?.toString() ?? '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (track['platformId'] != null) ...[
-                          const SizedBox(width: 8),
-                          PlatformBadge(track['platformId'].toString()),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
               if (_club.isDjOrHost)
                 IconButton(
                   icon: const Icon(Icons.tune_rounded, size: 20),
@@ -2379,55 +2315,6 @@ class _ClubScreenState extends State<ClubScreen>
                 child: Column(
               children: [
                 headerBar,
-                if (track != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    color: colorScheme.surfaceContainer,
-                    child: Row(
-                      children: [
-                        if (track['artUrl'] != null) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: CachedImage(
-                              url: track['artUrl'].toString(),
-                              width: 44,
-                              height: 44,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                        ],
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track['title']?.toString() ?? 'Unknown',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                track['artist']?.toString() ?? '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (track['platformId'] != null)
-                          PlatformBadge(track['platformId'].toString()),
-                      ],
-                    ),
-                  ),
                 TabBar(
                   controller: _tabController,
                   tabs: [

@@ -4860,50 +4860,27 @@ class AudioPlayerHandler {
     };
   }
 
-  final Map<String, String?> _rpcArtistPicCache = <String, String?>{};
-
-  Future<String?> _resolveRpcArtistImage(
-    MediaItem item,
-    MusicPlatform? platform,
-  ) async {
+  String? _resolveRpcArtistImage(MediaItem item) {
     if (!settings.discordRpcShowArtistPic) return null;
     final raw = item.extras?['artists'];
     if (raw is! String || raw.isEmpty || raw == 'null') return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List || decoded.isEmpty) return null;
-      final first = decoded.first;
-      if (first is! Map) return null;
-
-      // Use picture directly if already present on the Artist JSON.
-      final pic = first['picture'];
-      if (pic is Map) {
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final pic = entry['picture'];
+        if (pic is! Map) continue;
         final direct =
             (pic['thumbUrl'] ?? pic['fullUrl'])?.toString().trim() ?? '';
         if (direct.isNotEmpty && direct != 'null') {
           final uri = Uri.tryParse(direct);
-          return uri == null ? direct : SoundCloudRelay.publicUri(uri).toString();
+          return uri == null
+              ? direct
+              : SoundCloudRelay.publicUri(uri).toString();
         }
       }
-
-      // Otherwise look up via platform adapter (cached per artist ID).
-      final artistId = first['id']?.toString().trim() ?? '';
-      if (artistId.isEmpty || platform == null) return null;
-      final cacheKey = '${platform.platformId}:$artistId';
-      if (_rpcArtistPicCache.containsKey(cacheKey)) {
-        return _rpcArtistPicCache[cacheKey];
-      }
-      final artist = await platform.getArtist(artistId);
-      final fetched = (artist.picture?.thumb ?? artist.picture?.full)?.trim();
-      String? resolved;
-      if (fetched != null && fetched.isNotEmpty && fetched != 'null') {
-        final uri = Uri.tryParse(fetched);
-        resolved =
-            uri == null ? fetched : SoundCloudRelay.publicUri(uri).toString();
-      }
-      if (_rpcArtistPicCache.length > 200) _rpcArtistPicCache.clear();
-      _rpcArtistPicCache[cacheKey] = resolved;
-      return resolved;
+      return null;
     } catch (_) {
       return null;
     }
@@ -4929,7 +4906,7 @@ class AudioPlayerHandler {
         return;
       }
 
-      final artistImage = await _resolveRpcArtistImage(item, platform);
+      final artistImage = _resolveRpcArtistImage(item);
       final rpcArtUri = Uri.tryParse(
         (item.extras?['saturnOriginalArtUri'] as String?) ??
             item.artUri?.toString() ??

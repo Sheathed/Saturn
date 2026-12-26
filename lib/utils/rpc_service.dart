@@ -421,32 +421,43 @@ class DiscordRPCService {
     final club = ClubService.instance;
     final inClub = club.isConnected && club.clubCode != null;
     final canShareInvite = inClub && club.canInvite;
-    final clubParty = inClub
+    final memberCount = club.members.isEmpty ? 1 : club.members.length;
+    final clubLabel = club.clubName ?? club.clubCode ?? 'Club';
+    final clubCountLabel = club.maxMembers > 0
+        ? '$memberCount/${club.maxMembers} listening'
+        : '$memberCount listening';
+
+    // Only use `Playing` (type 0) + party/secrets when this member is allowed
+    // to send Discord invites. Non-inviters keep the normal `Listening` (type 2)
+    // card with progress bar and show the Club + listener count on the 3rd line.
+    final clubParty = canShareInvite
         ? RPCParty(
             id: 'saturn_club_${club.clubCode}',
-            currentSize: club.members.isEmpty ? 1 : club.members.length,
+            currentSize: memberCount,
             maxSize: club.maxMembers,
-            // Only advertise Public/joinable privacy for members allowed to invite;
-            // non-inviters keep Private without secrets so they never get Ask to Join.
-            isPublic: canShareInvite && club.isPublic,
+            isPublic: club.isPublic,
           )
         : null;
     final clubSecrets = canShareInvite && club.discordJoinSecret != null
         ? RPCSecrets(join: club.discordJoinSecret)
         : null;
 
+    final playingDetails = (artist.trim().isNotEmpty)
+        ? '$songName • $artist'
+        : songName;
+
     final activity = DiscordPresenceActivity(
       name: customName,
-      state: inClub
-          ? '$artist • Club: ${club.clubName ?? club.clubCode}'
-          : artist,
-      details: songName,
+      state: canShareInvite ? 'Club: $clubLabel' : artist,
+      details: canShareInvite ? playingDetails : songName,
       timestamps: timestamps,
       assets: RPCAssets(
         largeImage:
             (albumArt.isEmpty || albumArt == 'null') ? null : albumArt,
         largeText: inClub
-            ? 'Listening together in ${club.clubName ?? club.clubCode}'
+            ? (canShareInvite
+                  ? 'Listening together in $clubLabel'
+                  : 'Club: $clubLabel ($clubCountLabel)')
             : (platformName != null
                 ? (album.isEmpty ? platformName : '$album on $platformName')
                 : (album.isEmpty ? null : album)),
@@ -467,7 +478,7 @@ class DiscordRPCService {
                 url: shareUrl ?? 'https://saturn.kim/',
               ),
             ],
-      activityType: inClub
+      activityType: canShareInvite
           ? DiscordActivityType.playing
           : DiscordActivityType.listening,
       statusDisplayType: statusDisplayTypeFromSetting(

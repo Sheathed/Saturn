@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:saturn/ui/elements.dart';
 import 'package:silky_scroll/silky_scroll.dart';
@@ -11,7 +12,9 @@ import '../translations.i18n.dart';
 import 'home_screen.dart';
 import 'login_components.dart';
 import 'settings_screen.dart';
+import 'web_profiles_screen.dart';
 import '../utils/logging.dart';
+import '../utils/web_backend.dart';
 
 /// The main login screen that allows users to pick a platform
 /// and renders that platform's specific login UI.
@@ -54,6 +57,49 @@ class _PlatformLoginScreenState extends State<PlatformLoginScreen> {
       appBar: FreezerAppBar(
         'Accounts & Platforms'.i18n,
         actions: [
+          if (kIsWeb &&
+              WebBackend.profilesEnabled &&
+              WebBackend.activeProfile != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4.0),
+              child: TextButton.icon(
+                onPressed: () async {
+                  await showWebProfilesManagerDialog(context);
+                  if (mounted) setState(() {});
+                },
+                icon: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: parseProfileColor(
+                      WebBackend.activeProfile!.avatarColor,
+                    ),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    WebBackend.activeProfile!.name.trim().isNotEmpty
+                        ? WebBackend.activeProfile!.name
+                              .trim()
+                              .substring(0, 1)
+                              .toUpperCase()
+                        : '?',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color:
+                          parseProfileColor(
+                                WebBackend.activeProfile!.avatarColor,
+                              ).computeLuminance() >
+                              0.5
+                          ? const Color(0xFF1C1B1F)
+                          : Colors.white,
+                    ),
+                  ),
+                ),
+                label: Text(WebBackend.activeProfile!.name),
+              ),
+            ),
           IconButton(
             icon: const UpdateAwareSettingsIcon(),
             tooltip: 'Settings'.i18n,

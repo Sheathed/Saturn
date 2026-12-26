@@ -234,6 +234,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ),
+                    if (kIsWeb &&
+                        WebBackend.profilesEnabled &&
+                        WebBackend.activeProfile != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          title: Text(
+                            WebBackend.activeProfile!.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: const Text(
+                            'Switch or manage profile',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          leading: LeadingIcon(
+                            Icons.switch_account_rounded,
+                            color: parseProfileColor(
+                              WebBackend.activeProfile!.avatarColor,
+                            ),
+                          ),
+                          onTap: () async {
+                            await showWebProfilesManagerDialog(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      ),
                     Expanded(
                       child: SilkyListView.builder(
                         silkyConfig: silkyScrollConfig,

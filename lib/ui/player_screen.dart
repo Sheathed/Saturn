@@ -2147,18 +2147,23 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           final loadedItemCount = state.queue.length;
           _restoreQueueScrollOffsetWhenReady(state);
           final showPlatformBadges = _queueHasMixedPlatforms(state.queue);
-          final canReorder = state.shuffleMode != AudioServiceShuffleMode.all;
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              // Gradually shed queue row actions as the panel narrows:
-              // 1) Add to playlist (< 560), 2) Remove/Close (< 500), 3) Favorite (< 440).
-              // Priority to keep: Favorite 1st, Close 2nd, Add to playlist 3rd.
-              // Options (⋮) is always kept right before the drag handle (=),
-              // and includes all actions (including any hidden row buttons).
-              final queueWidth = constraints.maxWidth - 28;
-              final showFavorite = queueWidth >= 440;
-              final showRemove = queueWidth >= 500;
-              final showAddToPlaylist = queueWidth >= 560;
+          return ListenableBuilder(
+            listenable: ClubService.instance,
+            builder: (context, _) {
+              final clubLocked = ClubService.instance.isClubListener;
+              final canReorder =
+                  !clubLocked && state.shuffleMode != AudioServiceShuffleMode.all;
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  // Gradually shed queue row actions as the panel narrows:
+                  // 1) Add to playlist (< 560), 2) Remove/Close (< 500), 3) Favorite (< 440).
+                  // Priority to keep: Favorite 1st, Close 2nd, Add to playlist 3rd.
+                  // Options (⋮) is always kept right before the drag handle (=),
+                  // and includes all actions (including any hidden row buttons).
+                  final queueWidth = constraints.maxWidth - 28;
+                  final showFavorite = queueWidth >= 440;
+                  final showRemove = !clubLocked && queueWidth >= 500;
+                  final showAddToPlaylist = queueWidth >= 560;
               return SilkyScroll.fromConfig(
                 config: silkyScrollConfig,
                 controller: _scrollController,
@@ -2213,7 +2218,9 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                             track,
                             context: context,
                             position: position,
-                            leadingOptions: [removeFromQueueOption],
+                            leadingOptions: clubLocked
+                                ? const []
+                                : [removeFromQueueOption],
                           );
                         },
                       ),
@@ -2366,6 +2373,8 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                   return _buildQueueViewport(controller, queueList);
                 },
               );
+            },
+          );
             },
           );
         },
@@ -4823,39 +4832,48 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: ListTileTheme(
-        data: ListTileTheme.of(
-          context,
-        ).copyWith(minVerticalPadding: 0, visualDensity: VisualDensity.compact),
-        child: SilkyScroll.fromConfig(
-          config: silkyScrollConfig,
-          controller: _scrollController,
-          builder: (context, controller, physics, _) => shuffleModeEnabled
-              ? ListView.builder(
-                  controller: controller,
-                  physics: physics,
-                  padding: EdgeInsets.zero,
-                  itemExtent: _queueItemExtent,
-                  itemCount: itemCount,
-                  itemBuilder: buildQueueRow,
-                )
-              : ReorderableListView.builder(
-                  scrollController: controller,
-                  physics: physics,
-                  padding: EdgeInsets.zero,
-                  itemExtent: _queueItemExtent,
-                  itemCount: itemCount,
-                  onReorderItem: (int oldIndex, int newIndex) async {
-                    if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
-                      return;
-                    }
-                    newIndex = newIndex.clamp(0, loadedItemCount - 1);
-                    if (oldIndex == newIndex) return;
-                    await audioHandler.moveQueueItem(oldIndex, newIndex);
-                  },
-                  itemBuilder: buildQueueRow,
-                ),
-        ),
+      body: ListenableBuilder(
+        listenable: ClubService.instance,
+        builder: (context, _) {
+          final disableReorder =
+              shuffleModeEnabled || ClubService.instance.isClubListener;
+          return ListTileTheme(
+            data: ListTileTheme.of(context).copyWith(
+              minVerticalPadding: 0,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: SilkyScroll.fromConfig(
+              config: silkyScrollConfig,
+              controller: _scrollController,
+              builder: (context, controller, physics, _) => disableReorder
+                  ? ListView.builder(
+                      controller: controller,
+                      physics: physics,
+                      padding: EdgeInsets.zero,
+                      itemExtent: _queueItemExtent,
+                      itemCount: itemCount,
+                      itemBuilder: buildQueueRow,
+                    )
+                  : ReorderableListView.builder(
+                      scrollController: controller,
+                      physics: physics,
+                      padding: EdgeInsets.zero,
+                      itemExtent: _queueItemExtent,
+                      itemCount: itemCount,
+                      onReorderItem: (int oldIndex, int newIndex) async {
+                        if (oldIndex >= loadedItemCount ||
+                            loadedItemCount == 0) {
+                          return;
+                        }
+                        newIndex = newIndex.clamp(0, loadedItemCount - 1);
+                        if (oldIndex == newIndex) return;
+                        await audioHandler.moveQueueItem(oldIndex, newIndex);
+                      },
+                      itemBuilder: buildQueueRow,
+                    ),
+            ),
+          );
+        },
       ),
     );
   }

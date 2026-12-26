@@ -64,6 +64,7 @@ class RPCButton {
 class RPCParty {
   final String id;
   final int currentSize;
+  /// `0` means unlimited (omits `size` from Discord payload so no empty slots render).
   final int maxSize;
 
   const RPCParty({
@@ -74,7 +75,7 @@ class RPCParty {
 
   Map<String, dynamic> toJson() => {
     'id': id,
-    'size': [currentSize, maxSize],
+    if (maxSize > 0) 'size': [currentSize, maxSize],
   };
 }
 

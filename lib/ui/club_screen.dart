@@ -52,6 +52,7 @@ class _ClubScreenState extends State<ClubScreen>
   List<MusicPlatform> _eligibleHostPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
+  bool _unlimitedMembers = true;
   int _maxMembers = 8;
   bool _serverSupportsClubs = false;
   bool _checkingServer = true;
@@ -252,7 +253,7 @@ class _ClubScreenState extends State<ClubScreen>
         allowedPlatforms: _selectedPlatforms.toList(),
         allowGuests: _allowGuests,
         allowSongRequests: _allowSongRequests,
-        maxMembers: _maxMembers,
+        maxMembers: _unlimitedMembers ? 0 : _maxMembers,
         displayName: displayName,
         avatarUrl: _selectedAvatarUrl,
       );
@@ -752,31 +753,42 @@ class _ClubScreenState extends State<ClubScreen>
                             onChanged: (v) =>
                                 setState(() => _allowSongRequests = v),
                           ),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Member limit: $_maxMembers',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Slider(
-                                  value: _maxMembers.toDouble(),
-                                  min: 2,
-                                  max: 32,
-                                  divisions: 30,
-                                  label: '$_maxMembers',
-                                  onChanged: (v) => setState(
-                                    () => _maxMembers = v.round(),
-                                  ),
-                                ),
-                              ),
-                            ],
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Unlimited members'),
+                            subtitle: const Text(
+                              'Allow any number of listeners to join',
+                            ),
+                            value: _unlimitedMembers,
+                            onChanged: (v) =>
+                                setState(() => _unlimitedMembers = v),
                           ),
+                          if (!_unlimitedMembers)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Member limit: $_maxMembers',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  flex: 2,
+                                  child: Slider(
+                                    value: _maxMembers.toDouble(),
+                                    min: 2,
+                                    max: 100,
+                                    divisions: 98,
+                                    label: '$_maxMembers',
+                                    onChanged: (v) => setState(
+                                      () => _maxMembers = v.round(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           const SizedBox(height: 10),
                           SizedBox(
                             width: double.infinity,

@@ -252,7 +252,7 @@ class ClubService extends ChangeNotifier {
   List<String> _allowedPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
-  int _maxMembers = 32;
+  int _maxMembers = 0; // 0 = unlimited
 
   List<ClubMember> _members = const [];
   List<ClubChatMessage> _chat = const [];
@@ -402,7 +402,7 @@ class ClubService extends ChangeNotifier {
     required List<String> allowedPlatforms,
     required bool allowGuests,
     required bool allowSongRequests,
-    int maxMembers = 8,
+    int maxMembers = 0, // 0 = unlimited
     required String displayName,
     String? avatarUrl,
   }) async {
@@ -425,7 +425,7 @@ class ClubService extends ChangeNotifier {
             'allowedPlatforms': allowedPlatforms,
             'allowGuests': allowGuests,
             'allowSongRequests': allowSongRequests,
-            'maxMembers': maxMembers.clamp(2, 32),
+            'maxMembers': maxMembers <= 0 ? 0 : maxMembers.clamp(2, 500),
             'displayName': displayName.trim(),
             'avatarUrl': avatarUrl,
           }),
@@ -725,7 +725,7 @@ class ClubService extends ChangeNotifier {
         .toList();
     _allowGuests = raw['allowGuests'] != false;
     _allowSongRequests = raw['allowSongRequests'] != false;
-    _maxMembers = (raw['maxMembers'] as num?)?.toInt() ?? 32;
+    _maxMembers = (raw['maxMembers'] as num?)?.toInt() ?? 0;
     _members = (raw['members'] as List? ?? const [])
         .whereType<Map>()
         .map((m) => ClubMember.fromJson(Map<String, dynamic>.from(m)))

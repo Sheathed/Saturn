@@ -938,28 +938,20 @@ class _ClubScreenState extends State<ClubScreen>
     required List<Widget> children,
   }) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          padding: const EdgeInsets.only(bottom: 6),
           child: Text(
             title,
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
-              color: colorScheme.onSurfaceVariant,
+              color: colorScheme.primary,
             ),
           ),
         ),
-        Material(
-          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.28),
-          borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
-        ),
+        ...children,
       ],
     );
   }
@@ -972,9 +964,10 @@ class _ClubScreenState extends State<ClubScreen>
     required ValueChanged<bool> onChanged,
   }) {
     return InkWell(
+      borderRadius: BorderRadius.circular(10),
       onTap: () => onChanged(!value),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         child: Row(
           children: [
             Expanded(
@@ -1013,13 +1006,8 @@ class _ClubScreenState extends State<ClubScreen>
     );
   }
 
-  Widget _buildDialogDivider(ColorScheme colorScheme) => Divider(
-    height: 1,
-    thickness: 1,
-    indent: 14,
-    endIndent: 14,
-    color: colorScheme.outlineVariant.withValues(alpha: 0.14),
-  );
+  Widget _buildDialogDivider(ColorScheme colorScheme) =>
+      const SizedBox(height: 2);
 
   InputDecoration _filledInputDecoration(
     ColorScheme colorScheme, {
@@ -1053,15 +1041,6 @@ class _ClubScreenState extends State<ClubScreen>
         final colorScheme = Theme.of(ctx).colorScheme;
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
-            final loginRequiredNames = _eligibleHostPlatforms
-                .where(
-                  (p) =>
-                      _selectedPlatforms.contains(p.platformId) &&
-                      !p.capabilities.supportsGuestStreaming,
-                )
-                .map((p) => p.platformName)
-                .toList();
-
             return Dialog(
               insetPadding: const EdgeInsets.symmetric(
                 horizontal: 20,
@@ -1119,83 +1098,59 @@ class _ClubScreenState extends State<ClubScreen>
                               colorScheme,
                               title: 'Platforms',
                               children: [
-                                Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        children: _eligibleHostPlatforms.map((
-                                          p,
-                                        ) {
-                                          final selected = _selectedPlatforms
-                                              .contains(p.platformId);
-                                          final needsLogin = !p
-                                              .capabilities
-                                              .supportsGuestStreaming;
-                                          return FilterChip(
-                                            selected: selected,
-                                            showCheckmark: false,
-                                            avatar: p.buildPlatformIcon(
-                                              size: 15,
-                                              color: selected
-                                                  ? colorScheme
-                                                        .onSecondaryContainer
-                                                  : colorScheme
-                                                        .onSurfaceVariant,
-                                            ),
-                                            label: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  p.platformName,
-                                                  style: const TextStyle(
-                                                    fontSize: 12.5,
-                                                  ),
-                                                ),
-                                                if (needsLogin) ...[
-                                                  const SizedBox(width: 4),
-                                                  Icon(
-                                                    Icons
-                                                        .person_outline_rounded,
-                                                    size: 13,
-                                                    color: colorScheme
-                                                        .onSurfaceVariant,
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                            onSelected: (v) {
-                                              setDialogState(() {
-                                                if (v) {
-                                                  _selectedPlatforms.add(
-                                                    p.platformId,
-                                                  );
-                                                } else {
-                                                  _selectedPlatforms.remove(
-                                                    p.platformId,
-                                                  );
-                                                }
-                                              });
-                                            },
-                                          );
-                                        }).toList(),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: _eligibleHostPlatforms.map((p) {
+                                    final selected = _selectedPlatforms
+                                        .contains(p.platformId);
+                                    final needsLogin = !p
+                                        .capabilities
+                                        .supportsGuestStreaming;
+                                    return FilterChip(
+                                      selected: selected,
+                                      showCheckmark: false,
+                                      avatar: p.buildPlatformIcon(
+                                        size: 15,
+                                        color: selected
+                                            ? colorScheme.onSecondaryContainer
+                                            : colorScheme.onSurfaceVariant,
                                       ),
-                                      if (loginRequiredNames.isNotEmpty) ...[
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          '${loginRequiredNames.join(', ')} requires listeners to be signed in; other platforms stream automatically.',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: colorScheme.onSurfaceVariant,
+                                      label: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            p.platformName,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                            ),
                                           ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
+                                          if (needsLogin) ...[
+                                            const SizedBox(width: 4),
+                                            Icon(
+                                              Icons.person_outline_rounded,
+                                              size: 13,
+                                              color:
+                                                  colorScheme.onSurfaceVariant,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      onSelected: (v) {
+                                        setDialogState(() {
+                                          if (v) {
+                                            _selectedPlatforms.add(
+                                              p.platformId,
+                                            );
+                                          } else {
+                                            _selectedPlatforms.remove(
+                                              p.platformId,
+                                            );
+                                          }
+                                        });
+                                      },
+                                    );
+                                  }).toList(),
                                 ),
                               ],
                             ),
@@ -1227,10 +1182,10 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogDivider(colorScheme),
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(
-                                    14,
-                                    10,
-                                    14,
-                                    12,
+                                    4,
+                                    8,
+                                    4,
+                                    8,
                                   ),
                                   child: Column(
                                     crossAxisAlignment:
@@ -1310,7 +1265,10 @@ class _ClubScreenState extends State<ClubScreen>
                                   ),
                                 _buildDialogDivider(colorScheme),
                                 Padding(
-                                  padding: const EdgeInsets.all(12),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 6,
+                                  ),
                                   child: TextField(
                                     controller: _createPasswordCtrl,
                                     obscureText: _obscureCreatePassword,
@@ -1856,10 +1814,10 @@ class _ClubScreenState extends State<ClubScreen>
                               _buildDialogDivider(colorScheme),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  14,
-                                  10,
-                                  14,
-                                  12,
+                                  4,
+                                  8,
+                                  4,
+                                  8,
                                 ),
                                 child: Column(
                                   crossAxisAlignment:
@@ -1936,7 +1894,10 @@ class _ClubScreenState extends State<ClubScreen>
                                 ),
                               _buildDialogDivider(colorScheme),
                               Padding(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 6,
+                                ),
                                 child: TextField(
                                   controller: passwordCtrl,
                                   obscureText: obscurePw,

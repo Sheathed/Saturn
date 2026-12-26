@@ -1329,7 +1329,6 @@ class _ClubScreenState extends State<ClubScreen>
             vertical: 10,
           ),
           decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerLow,
             border: Border(
               bottom: BorderSide(
                 color: colorScheme.outlineVariant.withValues(alpha: 0.35),
@@ -1457,13 +1456,21 @@ class _ClubScreenState extends State<ClubScreen>
           ),
         );
 
+        final noScrollEffectsBehavior = ScrollConfiguration.of(
+          context,
+        ).copyWith(overscroll: false);
+
         if (isWide) {
           return Scaffold(
-            body: Column(
-              children: [
-                headerBar,
-                Expanded(
-                  child: Row(
+            body: NotificationListener<ScrollNotification>(
+              onNotification: (_) => true,
+              child: ScrollConfiguration(
+                behavior: noScrollEffectsBehavior,
+                child: Column(
+                  children: [
+                    headerBar,
+                    Expanded(
+                      child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
@@ -1526,16 +1533,22 @@ class _ClubScreenState extends State<ClubScreen>
                     ],
                   ),
                 ),
-              ],
+                  ],
+                ),
+              ),
             ),
           );
         }
 
         // Narrow / mobile layout: icon tabs
         return Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: Column(
+          body: NotificationListener<ScrollNotification>(
+            onNotification: (_) => true,
+            child: ScrollConfiguration(
+              behavior: noScrollEffectsBehavior,
+              child: SafeArea(
+                bottom: false,
+                child: Column(
               children: [
                 headerBar,
                 if (track != null)
@@ -1640,6 +1653,8 @@ class _ClubScreenState extends State<ClubScreen>
                   ),
                 ),
               ],
+            ),
+              ),
             ),
           ),
         );

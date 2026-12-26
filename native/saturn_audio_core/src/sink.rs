@@ -1004,33 +1004,83 @@ fn start_windows_wasapi_exclusive(
                 }
             };
 
-            let desired = WaveFormat::new(32, 32, &SampleType::Float, target_sr as usize, 2, None);
-            let actual_fmt = match audio_client.is_supported_exclusive_with_quirks(&desired) {
-                Ok(fmt) => fmt,
-                Err(_) => {
-                    let fallback =
-                        WaveFormat::new(16, 16, &SampleType::Int, target_sr as usize, 2, None);
-                    audio_client
-                        .is_supported_exclusive_with_quirks(&fallback)
-                        .unwrap_or(fallback)
+            // Negotiate the best exclusive hardware format supported by this DAC.
+            // Most Windows DACs / Realtek / USB audio drivers reject 32-bit float
+            // in exclusive mode and expect 32-bit int, 24-in-32 int, 24-bit packed,
+            // or 16-bit int.
+            let mut candidate_rates = Vec::with_capacity(4);
+            for sr in [target_sr, 48000, 44100, 96000] {
+                if !candidate_rates.contains(&sr) {
+                    candidate_rates.push(sr);
+                }
+            }
+            let format_specs: &[(usize, usize, SampleType)] = &[
+                (32, 32, SampleType::Float),
+                (32, 32, SampleType::Int),
+                (32, 24, SampleType::Int),
+                (24, 24, SampleType::Int),
+                (16, 16, SampleType::Int),
+            ];
+            let mut negotiated: Option<WaveFormat> = None;
+            'probe: for &sr in &candidate_rates {
+                for &(store_bits, valid_bits, ref stype) in format_specs {
+                    let cand = WaveFormat::new(store_bits, valid_bits, stype, sr as usize, 2, None);
+                    if let Ok(fmt) = audio_client.is_supported_exclusive_with_quirks(&cand) {
+                        negotiated = Some(fmt);
+                        break 'probe;
+                    }
+                }
+            }
+            let actual_fmt = match negotiated {
+                Some(fmt) => fmt,
+                None => {
+                    let _ = ready_tx.send(Err(format!(
+                        "No supported WASAPI exclusive format found (preferred {target_sr} Hz)"
+                    )));
+                    return;
                 }
             };
             let actual_sr = actual_fmt.get_samplespersec();
-            let (def_time, _min_time) = match audio_client.get_periods() {
+            let (def_time, min_time) = match audio_client.get_periods() {
                 Ok(p) => p,
                 Err(e) => {
                     let _ = ready_tx.send(Err(format!("WASAPI periods failed: {e}")));
                     return;
                 }
             };
+
             // `convert` MUST be `false` in `ShareMode::Exclusive` (wasapi 0.16 rejects `true`).
-            if let Err(e) = audio_client.initialize_client(
+            // Many Windows HDA/USB drivers return `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`
+            // on the first Initialize call and require reading `GetBufferSize()`,
+            // computing the aligned 100ns period, and re-initializing a fresh IAudioClient.
+            let mut init_res = audio_client.initialize_client(
                 &actual_fmt,
                 def_time,
                 &Direction::Render,
                 &ShareMode::Exclusive,
                 false,
-            ) {
+            );
+            if init_res.is_err() {
+                let aligned_hns = audio_client
+                    .get_bufferframecount()
+                    .ok()
+                    .filter(|&frames| frames > 0)
+                    .map(|frames| {
+                        ((10_000_000.0 * frames as f64) / actual_sr as f64 + 0.5) as i64
+                    })
+                    .unwrap_or(min_time);
+                if let Ok(fresh_client) = device.get_iaudioclient() {
+                    audio_client = fresh_client;
+                    init_res = audio_client.initialize_client(
+                        &actual_fmt,
+                        aligned_hns,
+                        &Direction::Render,
+                        &ShareMode::Exclusive,
+                        false,
+                    );
+                }
+            }
+            if let Err(e) = init_res {
                 let _ = ready_tx.send(Err(format!("WASAPI exclusive init failed: {e}")));
                 return;
             }
@@ -1060,20 +1110,27 @@ fn start_windows_wasapi_exclusive(
                     return;
                 }
             };
+
+            let bits = actual_fmt.get_bitspersample();
+            let subfmt = actual_fmt.get_subformat().unwrap_or(SampleType::Int);
+            let bytes_per_sample = (bits as usize) / 8;
+            let mut f32_buf = vec![0.0_f32; buffer_frames * 2];
+            let mut out_bytes = vec![0_u8; buffer_frames * 2 * bytes_per_sample];
+
+            // Pre-fill one silent buffer before starting the exclusive stream.
+            let _ = render_client.write_to_device(buffer_frames, &out_bytes, None);
+
             if let Err(e) = audio_client.start_stream() {
                 let _ = ready_tx.send(Err(format!("WASAPI start_stream failed: {e}")));
                 return;
             }
 
+            eprintln!(
+                "[saturn_audio_core] Windows WASAPI exclusive active: {} Hz, {}-bit {:?}, {} frames",
+                actual_sr, bits, subfmt, buffer_frames
+            );
             let _ = ready_tx.send(Ok(actual_sr));
 
-            let is_float = actual_fmt.get_bitspersample() == 32;
-            let mut f32_buf = vec![0.0_f32; buffer_frames * 2];
-            let mut i16_buf = if is_float {
-                Vec::new()
-            } else {
-                vec![0_i16; buffer_frames * 2]
-            };
             while !t_stop.load(Ordering::Acquire) {
                 if h_event.wait_for_event(100).is_err() {
                     continue;
@@ -1083,26 +1140,35 @@ fn start_windows_wasapi_exclusive(
                 } else {
                     f32_buf.fill(0.0);
                 }
-                if is_float {
-                    let bytes: &[u8] = unsafe {
-                        std::slice::from_raw_parts(
-                            f32_buf.as_ptr() as *const u8,
-                            f32_buf.len() * 4,
-                        )
-                    };
-                    let _ = render_client.write_to_device(buffer_frames, bytes, None);
-                } else {
-                    for (dst, src) in i16_buf.iter_mut().zip(f32_buf.iter()) {
-                        *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                match (subfmt, bits) {
+                    (SampleType::Float, 32) => {
+                        for (dst, &src) in out_bytes.chunks_exact_mut(4).zip(f32_buf.iter()) {
+                            dst.copy_from_slice(&src.to_le_bytes());
+                        }
                     }
-                    let bytes: &[u8] = unsafe {
-                        std::slice::from_raw_parts(
-                            i16_buf.as_ptr() as *const u8,
-                            i16_buf.len() * 2,
-                        )
-                    };
-                    let _ = render_client.write_to_device(buffer_frames, bytes, None);
+                    (SampleType::Int, 32) => {
+                        for (dst, &src) in out_bytes.chunks_exact_mut(4).zip(f32_buf.iter()) {
+                            let s = (src.clamp(-1.0, 1.0) * 2147483647.0) as i32;
+                            dst.copy_from_slice(&s.to_le_bytes());
+                        }
+                    }
+                    (SampleType::Int, 24) => {
+                        for (dst, &src) in out_bytes.chunks_exact_mut(3).zip(f32_buf.iter()) {
+                            let s = (src.clamp(-1.0, 1.0) * 8388607.0) as i32;
+                            let b = s.to_le_bytes();
+                            dst[0] = b[0];
+                            dst[1] = b[1];
+                            dst[2] = b[2];
+                        }
+                    }
+                    _ => {
+                        for (dst, &src) in out_bytes.chunks_exact_mut(2).zip(f32_buf.iter()) {
+                            let s = (src.clamp(-1.0, 1.0) * 32767.0) as i16;
+                            dst.copy_from_slice(&s.to_le_bytes());
+                        }
+                    }
                 }
+                let _ = render_client.write_to_device(buffer_frames, &out_bytes, None);
             }
             let _ = audio_client.stop_stream();
         })

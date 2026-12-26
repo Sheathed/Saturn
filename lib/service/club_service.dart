@@ -269,7 +269,11 @@ class ClubService extends ChangeNotifier {
 
   final List<StreamSubscription<dynamic>> _audioSubs = [];
   Timer? _outboundDebounce;
-  String? _lastBroadcastKey;
+  String? _lastQueueKey;
+  String? _lastPlaybackKey;
+  int _lastSentPosMs = 0;
+  int _lastSentWallMs = 0;
+  bool _lastSentPlaying = false;
 
   bool get isInClub => _clubCode != null && (_connected || _connecting);
   bool get isConnected => _connected;
@@ -562,7 +566,11 @@ class ClubService extends ChangeNotifier {
     _requests = const [];
     _queueItems = const [];
     _allowedPlatforms = const [];
-    _lastBroadcastKey = null;
+    _lastQueueKey = null;
+    _lastPlaybackKey = null;
+    _lastSentPosMs = 0;
+    _lastSentWallMs = 0;
+    _lastSentPlaying = false;
     _refreshDiscordPresence();
     if (notify) notifyListeners();
   }
@@ -684,8 +692,11 @@ class ClubService extends ChangeNotifier {
               .whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
+          // Update _lastQueueKey so Host doesn't immediately re-broadcast and overwrite.
+          _lastQueueKey =
+              '${_queueItems.map((t) => t['id']).join(',')}:$_queueIndex';
           if (msg['fromMemberId']?.toString() != _selfMemberId) {
-            unawaited(_syncLocalAudioToClub(forceQueue: true));
+            unawaited(_syncLocalAudioToClub(syncUpcomingQueue: true));
           }
           notifyListeners();
         }
@@ -848,49 +859,67 @@ class ClubService extends ChangeNotifier {
     final safeIdx = idx < 0 ? 0 : idx;
 
     final posMs = handler.player.position.inMilliseconds;
-    final key =
-        '${activeTrackWire?['id']}:${pb.playing}:${posMs ~/ 1000}:${queueWire.length}:$safeIdx';
-    if (!force && key == _lastBroadcastKey) return;
-    _lastBroadcastKey = key;
+    final nowWallMs = DateTime.now().millisecondsSinceEpoch;
+    final serverNow = nowWallMs + _clockOffsetMs;
 
-    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+    // 1. Only publish queue_update when queue items or active index actually changed.
+    final queueKey = '${queueWire.map((t) => t['id']).join(',')}:$safeIdx';
+    if (force || queueKey != _lastQueueKey) {
+      _lastQueueKey = queueKey;
+      _sendWs({
+        'type': 'club_queue_update',
+        'queue': {
+          'queueRev': _playback.queueRev + 1,
+          'currentIndex': safeIdx,
+          'items': queueWire,
+        },
+      });
+    }
 
-    _sendWs({
-      'type': 'club_queue_update',
-      'queue': {
-        'queueRev': _playback.queueRev + 1,
-        'currentIndex': safeIdx,
-        'items': queueWire,
-      },
-    });
+    // 2. Only publish playback_update when track/playing/speed/index changes OR
+    // when a manual seek jumped position by > 2 seconds relative to elapsed time.
+    final playbackKey =
+        '${activeTrackWire?['id']}:${pb.playing}:${pb.speed}:$safeIdx';
+    final expectedPosMs = _lastSentPlaying && _lastSentWallMs > 0
+        ? _lastSentPosMs + ((nowWallMs - _lastSentWallMs) * pb.speed).round()
+        : _lastSentPosMs;
+    final positionJumped = (posMs - expectedPosMs).abs() > 2000;
 
-    _sendWs({
-      'type': 'club_playback_update',
-      'snapshot': {
-        'playing': pb.playing,
-        'buffering': pb.processingState == AudioProcessingState.buffering,
-        'positionMs': posMs,
-        'serverTimestampMs': serverNow,
-        'pausedAtServerMs': pb.playing ? null : serverNow,
-        'speed': pb.speed,
-        'volume': 1.0,
-        'shuffle': false,
-        'repeatMode': 'none',
-        'currentIndex': safeIdx,
-        'queueRev': _playback.queueRev + 1,
-        'currentTrack': activeTrackWire,
-      },
-    });
+    if (force || playbackKey != _lastPlaybackKey || positionJumped) {
+      _lastPlaybackKey = playbackKey;
+      _lastSentPosMs = posMs;
+      _lastSentWallMs = nowWallMs;
+      _lastSentPlaying = pb.playing;
+      _sendWs({
+        'type': 'club_playback_update',
+        'snapshot': {
+          'playing': pb.playing,
+          'buffering': pb.processingState == AudioProcessingState.buffering,
+          'positionMs': posMs,
+          'serverTimestampMs': serverNow,
+          'pausedAtServerMs': pb.playing ? null : serverNow,
+          'speed': pb.speed,
+          'volume': 1.0,
+          'shuffle': false,
+          'repeatMode': 'none',
+          'currentIndex': safeIdx,
+          'queueRev': _playback.queueRev + 1,
+          'currentTrack': activeTrackWire,
+        },
+      });
+    }
   }
 
-  Future<void> _syncLocalAudioToClub({bool forceQueue = false}) async {
+  Future<void> _syncLocalAudioToClub({bool syncUpcomingQueue = false}) async {
     if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final handler = GetIt.I<AudioPlayerHandler>();
 
     final currentTrackWire = _playback.currentTrack;
     final tracks = _queueItems.isNotEmpty
         ? _queueItems.map(_wireToTrack).toList()
-        : (currentTrackWire != null ? [_wireToTrack(currentTrackWire)] : <Track>[]);
+        : (currentTrackWire != null
+              ? [_wireToTrack(currentTrackWire)]
+              : <Track>[]);
 
     if (tracks.isEmpty) return;
 
@@ -904,8 +933,8 @@ class ClubService extends ChangeNotifier {
     int targetPosMs = _playback.positionMs;
     if (_playback.playing && _playback.serverTimestampMs > 0) {
       final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
-      final elapsed = ((serverNow - _playback.serverTimestampMs) * _playback.speed)
-          .round();
+      final elapsed =
+          ((serverNow - _playback.serverTimestampMs) * _playback.speed).round();
       if (elapsed > 0 && elapsed < 300_000) {
         targetPosMs += elapsed;
       }
@@ -913,8 +942,7 @@ class ClubService extends ChangeNotifier {
     final targetPos = Duration(milliseconds: targetPosMs.clamp(0, 0x7fffffff));
 
     final localCurrentId = handler.mediaItem.value?.id;
-    final needsTrackChange =
-        forceQueue || localCurrentId != tracks[targetIdx].id;
+    final needsTrackChange = localCurrentId != tracks[targetIdx].id;
 
     _applyingRemoteSync = true;
     try {
@@ -941,8 +969,26 @@ class ClubService extends ChangeNotifier {
           );
         }
       } else {
+        // Same track is already loaded — NEVER restart the stream!
+        // Sync any newly added/approved upcoming tracks into the local queue seamlessly.
+        if (syncUpcomingQueue) {
+          final existingIds = handler.queue.value.map((i) => i.id).toSet();
+          final localIdx = handler.playbackState.value.queueIndex ?? 0;
+          for (var i = targetIdx + 1; i < tracks.length; i++) {
+            final t = tracks[i];
+            if (t.id == null || existingIds.contains(t.id)) continue;
+            final mediaItem = t.toMediaItem();
+            final desiredPos = localIdx + (i - targetIdx);
+            if (desiredPos >= 0 && desiredPos <= handler.queue.value.length) {
+              await handler.insertQueueItem(desiredPos, mediaItem);
+            } else {
+              await handler.addQueueItem(mediaItem);
+            }
+            existingIds.add(t.id!);
+          }
+        }
         final localPosMs = handler.player.position.inMilliseconds;
-        if ((localPosMs - targetPosMs).abs() > 1800) {
+        if ((localPosMs - targetPosMs).abs() > 2500) {
           await handler.seek(targetPos);
         }
         if (_playback.playing && !handler.player.playing) {
@@ -954,7 +1000,7 @@ class ClubService extends ChangeNotifier {
     } catch (e) {
       _log.warning('Club audio sync failed: $e');
     } finally {
-      Future<void>.delayed(const Duration(milliseconds: 350), () {
+      Future<void>.delayed(const Duration(milliseconds: 400), () {
         _applyingRemoteSync = false;
       });
     }

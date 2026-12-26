@@ -2003,6 +2003,36 @@ class _ClubScreenState extends State<ClubScreen>
     });
   }
 
+  Widget _buildWideColumnCard(
+    ColorScheme colorScheme, {
+    required IconData icon,
+    required String title,
+    int? badgeCount,
+    required Widget child,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.22),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          _buildPanelHeader(
+            colorScheme,
+            icon: icon,
+            title: title,
+            badgeCount: badgeCount,
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPanelHeader(
     ColorScheme colorScheme, {
     required IconData icon,
@@ -2060,16 +2090,18 @@ class _ClubScreenState extends State<ClubScreen>
 
         final headerBar = Container(
           padding: EdgeInsets.symmetric(
-            horizontal: isWide ? 16 : 8,
-            vertical: 10,
+            horizontal: isWide ? 20 : 8,
+            vertical: isWide ? 12 : 10,
           ),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.35),
-              ),
-            ),
-          ),
+          decoration: isWide
+              ? null
+              : BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+                    ),
+                  ),
+                ),
           child: Row(
             children: [
               if (!isWide && Navigator.of(context).canPop())
@@ -2205,64 +2237,41 @@ class _ClubScreenState extends State<ClubScreen>
                   children: [
                     headerBar,
                     Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              children: [
-                                _buildPanelHeader(
-                                  colorScheme,
-                                  icon: Icons.chat_bubble_outline_rounded,
-                                  title: 'Chat',
-                                ),
-                                Expanded(child: _buildChatTab(colorScheme)),
-                              ],
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _buildWideColumnCard(
+                                colorScheme,
+                                icon: Icons.chat_bubble_outline_rounded,
+                                title: 'Chat',
+                                child: _buildChatTab(colorScheme),
+                              ),
                             ),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: colorScheme.outlineVariant.withValues(
-                              alpha: 0.35,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildWideColumnCard(
+                                colorScheme,
+                                icon: Icons.playlist_add_rounded,
+                                title: 'Requests',
+                                badgeCount: _club.requests.length,
+                                child: _buildRequestsTab(colorScheme),
+                              ),
                             ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              children: [
-                                _buildPanelHeader(
-                                  colorScheme,
-                                  icon: Icons.playlist_add_rounded,
-                                  title: 'Requests',
-                                  badgeCount: _club.requests.length,
-                                ),
-                                Expanded(
-                                  child: _buildRequestsTab(colorScheme),
-                                ),
-                              ],
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: _buildWideColumnCard(
+                                colorScheme,
+                                icon: Icons.people_outline_rounded,
+                                title: 'Members',
+                                badgeCount: _club.members.length,
+                                child: _buildMembersTab(colorScheme),
+                              ),
                             ),
-                          ),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: colorScheme.outlineVariant.withValues(
-                              alpha: 0.35,
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              children: [
-                                _buildPanelHeader(
-                                  colorScheme,
-                                  icon: Icons.people_outline_rounded,
-                                  title: 'Members',
-                                  badgeCount: _club.members.length,
-                                ),
-                                Expanded(child: _buildMembersTab(colorScheme)),
-                              ],
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ],

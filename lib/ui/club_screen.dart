@@ -2206,19 +2206,83 @@ class _ClubScreenState extends State<ClubScreen>
                   label: const Text('Invite'),
                   onPressed: _showInviteDialog,
                 ),
-              TextButton(
-                onPressed: () {
-                  if (_club.isHost) {
-                    _club.closeClub();
-                  } else {
-                    _club.leaveClub();
-                  }
-                },
-                child: Text(
-                  _club.isHost ? 'End' : 'Leave',
-                  style: TextStyle(color: colorScheme.error),
+              if (_club.isHost && _club.members.length > 1)
+                PopupMenuButton<String>(
+                  onSelected: (action) {
+                    if (action == 'leave') {
+                      _club.leaveClub();
+                    } else if (action == 'end') {
+                      _club.closeClub();
+                    }
+                  },
+                  itemBuilder: (ctx) => [
+                    const PopupMenuItem(
+                      value: 'leave',
+                      child: Row(
+                        children: [
+                          Icon(Icons.exit_to_app_rounded, size: 18),
+                          SizedBox(width: 10),
+                          Text('Leave & pass host'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'end',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: colorScheme.error,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            'End club for everyone',
+                            style: TextStyle(color: colorScheme.error),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Leave',
+                          style: TextStyle(
+                            color: colorScheme.error,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 18,
+                          color: colorScheme.error,
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                TextButton(
+                  onPressed: () {
+                    if (_club.isHost) {
+                      _club.closeClub();
+                    } else {
+                      _club.leaveClub();
+                    }
+                  },
+                  child: Text(
+                    _club.isHost ? 'End' : 'Leave',
+                    style: TextStyle(color: colorScheme.error),
+                  ),
                 ),
-              ),
             ],
           ),
         );

@@ -153,6 +153,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
           json['discordRpcDisplayMode'] as String? ?? 'details'
       ..discordRpcCustomTemplate =
           json['discordRpcCustomTemplate'] as String? ?? '%title% — %artist%'
+      ..discordRpcShowArtistPic =
+          json['discordRpcShowArtistPic'] as bool? ?? false
       ..noPremium = json['noPremium'] as bool? ?? false
       ..tier = json['tier'] as String?
       ..activePlatformId = json['activePlatformId'] as String? ?? 'deezer'
@@ -272,6 +274,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'enableDiscordRPC': instance.enableDiscordRPC,
   'discordRpcDisplayMode': instance.discordRpcDisplayMode,
   'discordRpcCustomTemplate': instance.discordRpcCustomTemplate,
+  'discordRpcShowArtistPic': instance.discordRpcShowArtistPic,
   'noPremium': instance.noPremium,
   'tier': instance.tier,
   'activePlatformId': instance.activePlatformId,

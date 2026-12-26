@@ -2221,6 +2221,25 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               settings.enableDiscordRPC &&
               settings.discordRpcDisplayMode == 'custom')
             const _DiscordCustomTemplateEditor(),
+          if (!kIsWeb && !Platform.isIOS && settings.enableDiscordRPC)
+            ListTile(
+              title: Text('Show artist picture in Discord RPC'.i18n),
+              subtitle: Text(
+                'Use the artist photo as the small badge icon when available'
+                    .i18n,
+              ),
+              leading: const Icon(Icons.account_circle_outlined),
+              trailing: Switch(
+                value: settings.discordRpcShowArtistPic,
+                onChanged: (v) async {
+                  setState(() => settings.discordRpcShowArtistPic = v);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+                  }
+                },
+              ),
+            ),
           if (!kIsWeb)
             ListTile(
               title: Text('Crop artwork for media controls'.i18n),

@@ -279,6 +279,10 @@ class Settings {
   @JsonKey(defaultValue: '%title% — %artist%')
   String discordRpcCustomTemplate = '%title% — %artist%';
 
+  /// Show the track's artist picture as the Discord RPC small icon when available.
+  @JsonKey(defaultValue: false)
+  bool discordRpcShowArtistPic = false;
+
   //premium
   @JsonKey(defaultValue: false)
   bool noPremium = false;

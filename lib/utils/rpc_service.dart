@@ -391,6 +391,11 @@ class DiscordRPCService {
     }
   }
 
+  static String get _flavorAssetKey =>
+      (appBuildFlavor == 'canary' || appBuildFlavor == 'dev')
+          ? 'canary'
+          : 'stable';
+
   Future<void> updateRPC(
     String songName,
     String artist,
@@ -399,6 +404,7 @@ class DiscordRPCService {
     RPCTimestamps? timestamps,
     String? platformName,
     String? shareUrl,
+    String? artistImage,
     Map<String, String> extraValues = const {},
   }) async {
     if (!settings.enableDiscordRPC) {
@@ -483,16 +489,25 @@ class DiscordRPCService {
       );
     }
 
-    const saturnIconUrl =
-        'https://cdn.discordapp.com/app-assets/$_applicationId/1274666303168188476.png';
+    final flavorIconKey = _flavorAssetKey;
     final hasArt = albumArt.isNotEmpty && albumArt != 'null';
+    final hasArtistPic = settings.discordRpcShowArtistPic &&
+        artistImage != null &&
+        artistImage.isNotEmpty &&
+        artistImage != 'null';
+    final smallImage = hasArtistPic
+        ? artistImage
+        : (hasArt ? flavorIconKey : null);
+    final smallText = hasArtistPic
+        ? (artist.trim().isNotEmpty ? artist : '$appTitle v$_cachedAppVersion')
+        : (hasArt ? '$appTitle v$_cachedAppVersion' : null);
     final activity = DiscordPresenceActivity(
       name: effectiveName,
       state: canShareInvite ? 'Club: $clubLabel' : artist,
       details: canShareInvite ? playingDetails : songName,
       timestamps: timestamps,
       assets: RPCAssets(
-        largeImage: hasArt ? albumArt : saturnIconUrl,
+        largeImage: hasArt ? albumArt : flavorIconKey,
         largeText: inClub
             ? (canShareInvite
                   ? 'Listening together in $clubLabel'
@@ -500,8 +515,8 @@ class DiscordRPCService {
             : (platformName != null
                 ? (album.isEmpty ? platformName : '$album on $platformName')
                 : (album.isEmpty ? null : album)),
-        smallImage: hasArt ? saturnIconUrl : null,
-        smallText: hasArt ? '$appTitle v$_cachedAppVersion' : null,
+        smallImage: smallImage,
+        smallText: smallText,
       ),
       party: clubParty,
       secrets: clubSecrets,

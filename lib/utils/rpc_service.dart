@@ -391,10 +391,16 @@ class DiscordRPCService {
     }
   }
 
-  static String get _flavorAssetKey =>
-      (appBuildFlavor == 'canary' || appBuildFlavor == 'dev')
-          ? 'canary'
-          : 'stable';
+  static String get _flavorAssetKey {
+    switch (appBuildFlavor) {
+      case 'canary':
+        return 'canary';
+      case 'dev':
+        return 'dev';
+      default:
+        return 'small';
+    }
+  }
 
   Future<void> updateRPC(
     String songName,

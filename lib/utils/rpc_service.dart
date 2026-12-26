@@ -423,7 +423,12 @@ class DiscordRPCService {
         : null;
     final club = ClubService.instance;
     final inClub = club.isConnected && club.clubCode != null;
-    final canShareInvite = inClub && club.canInvite;
+    // Android's Social SDK backend doesn't wire party/secrets yet, so only
+    // desktop clients switch to `Playing` + Discord Game Invite party mode.
+    final supportsDiscordPartyInvites =
+        !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+    final canShareInvite =
+        inClub && club.canInvite && supportsDiscordPartyInvites;
     final memberCount = club.members.isEmpty ? 1 : club.members.length;
     final clubLabel = club.clubName ?? club.clubCode ?? 'Club';
     final clubCountLabel = club.maxMembers > 0
@@ -539,13 +544,17 @@ class DiscordRPCService {
       return;
     }
     final inClub = club.isConnected && club.clubCode != null;
+    final supportsDiscordPartyInvites =
+        !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+    final canShareInvite =
+        inClub && club.canInvite && supportsDiscordPartyInvites;
     final updated = DiscordPresenceActivity(
       name: prev.name,
       details: prev.details,
       state: prev.state,
       timestamps: prev.timestamps,
       assets: prev.assets,
-      party: inClub
+      party: canShareInvite
           ? RPCParty(
               id: 'saturn_club_${club.clubCode}',
               currentSize: club.members.isEmpty ? 1 : club.members.length,
@@ -553,13 +562,15 @@ class DiscordRPCService {
               isPublic: club.isPublic,
             )
           : null,
-      secrets: inClub && club.discordJoinSecret != null
+      secrets: canShareInvite && club.discordJoinSecret != null
           ? RPCSecrets(join: club.discordJoinSecret)
           : null,
-      buttons: inClub && club.inviteUrl != null
-          ? [RPCButton(label: 'Join Club', url: club.inviteUrl!)]
-          : prev.buttons,
-      activityType: inClub
+      buttons: canShareInvite && club.discordJoinSecret != null
+          ? null
+          : (inClub && club.inviteUrl != null
+                ? [RPCButton(label: 'Join Club', url: club.inviteUrl!)]
+                : prev.buttons),
+      activityType: canShareInvite
           ? DiscordActivityType.playing
           : DiscordActivityType.listening,
       statusDisplayType: prev.statusDisplayType,
@@ -572,9 +583,13 @@ class DiscordRPCService {
 
   Future<void> clearRPC() async {
     final club = ClubService.instance;
+    final supportsDiscordPartyInvites =
+        !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
     if (settings.enableDiscordRPC &&
+        supportsDiscordPartyInvites &&
         club.isConnected &&
-        club.clubCode != null) {
+        club.clubCode != null &&
+        club.canInvite) {
       // Keep Discord Rich Presence party alive while in an active Club so
       // previously sent Discord Game Invitation cards don't immediately mark
       // themselves as "Ended" whenever playback is paused.

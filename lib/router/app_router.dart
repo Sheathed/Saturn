@@ -772,9 +772,13 @@ final GoRouter appRouter = GoRouter(
 
         GoRoute(
           path: AppRoutes.club,
-          builder: (context, state) => ClubScreen(
-            focusCreate: state.uri.queryParameters['create'] == '1',
-          ),
+          builder: (context, state) {
+            final createParam = state.uri.queryParameters['create'];
+            return ClubScreen(
+              focusCreate: createParam != null && createParam.isNotEmpty,
+              createNonce: createParam,
+            );
+          },
         ),
 
         GoRoute(

@@ -4,6 +4,8 @@ import 'package:windows_single_instance/windows_single_instance.dart';
 import 'package:unix_single_instance/unix_single_instance.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'desktop_window_state.dart';
+
 class SingleInstanceService {
   static SingleInstanceService? _instance;
   static void Function(String url)? onExternalUrl;
@@ -27,9 +29,10 @@ class SingleInstanceService {
     try {
       final window = WindowManager.instance.getCurrent();
       if (window != null) {
-        window.show();
         if (window.isMinimized) window.restore();
+        window.show();
         window.focus();
+        DesktopWindowState.instance.markVisible();
       }
     } catch (_) {}
   }

@@ -40,8 +40,14 @@ Future<void> openClubScreen(
 class ClubScreen extends StatefulWidget {
   final ClubInviteTarget? initialInvite;
   final bool focusCreate;
+  final String? createNonce;
 
-  const ClubScreen({super.key, this.initialInvite, this.focusCreate = false});
+  const ClubScreen({
+    super.key,
+    this.initialInvite,
+    this.focusCreate = false,
+    this.createNonce,
+  });
 
   @override
   State<ClubScreen> createState() => _ClubScreenState();
@@ -121,7 +127,11 @@ class _ClubScreenState extends State<ClubScreen>
   @override
   void didUpdateWidget(covariant ClubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.focusCreate && !oldWidget.focusCreate && !_club.isInClub) {
+    final triggerCreate =
+        widget.focusCreate &&
+        (!oldWidget.focusCreate ||
+            widget.createNonce != oldWidget.createNonce);
+    if (triggerCreate && !_club.isInClub) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_club.isInClub) _showHostDialog();
       });

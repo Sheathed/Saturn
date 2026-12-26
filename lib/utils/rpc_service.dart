@@ -436,21 +436,22 @@ class DiscordRPCService {
     final club = ClubService.instance;
     final inClub = club.isConnected && club.clubCode != null;
     // Android's Social SDK backend doesn't wire party/secrets yet, so only
-    // desktop clients switch to `Playing` + Discord Game Invite party mode.
+    // desktop clients switch to `Playing` + Discord party mode.
     final supportsDiscordPartyInvites =
         !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
-    final canShareInvite =
-        inClub && club.canInvite && supportsDiscordPartyInvites;
+    final inDesktopClub = inClub && supportsDiscordPartyInvites;
+    final canShareInvite = inDesktopClub && club.canInvite;
     final memberCount = club.members.isEmpty ? 1 : club.members.length;
     final clubLabel = club.clubName ?? club.clubCode ?? 'Club';
     final clubCountLabel = club.maxMembers > 0
         ? '$memberCount/${club.maxMembers} listening'
         : '$memberCount listening';
 
-    // Only use `Playing` (type 0) + party/secrets when this member is allowed
-    // to send Discord invites. Non-inviters keep the normal `Listening` (type 2)
-    // card with progress bar and show the Club + listener count on the 3rd line.
-    final clubParty = canShareInvite
+    // All desktop club members publish `Playing` (type 0) + `party` so Discord
+    // groups them into the same party and renders their avatars in invite slots.
+    // Only members allowed to invite publish `secrets.join`, so non-inviters
+    // cannot send Discord invites or receive Ask-to-Join requests.
+    final clubParty = inDesktopClub
         ? RPCParty(
             id: 'saturn_club_${club.clubCode}',
             currentSize: memberCount,
@@ -471,7 +472,7 @@ class DiscordRPCService {
     // `name` with `statusDisplayType: name` to preserve their member-list text.
     final String? effectiveName;
     final DiscordStatusDisplayType effectiveDisplayType;
-    if (canShareInvite) {
+    if (inDesktopClub) {
       effectiveDisplayType = DiscordStatusDisplayType.name;
       switch (settings.discordRpcDisplayMode) {
         case 'custom':
@@ -509,13 +510,13 @@ class DiscordRPCService {
         : (hasArt ? '$appTitle v$_cachedAppVersion' : null);
     final activity = DiscordPresenceActivity(
       name: effectiveName,
-      state: canShareInvite ? 'Club: $clubLabel' : artist,
-      details: canShareInvite ? playingDetails : songName,
+      state: inDesktopClub ? 'Club: $clubLabel' : artist,
+      details: inDesktopClub ? playingDetails : songName,
       timestamps: timestamps,
       assets: RPCAssets(
         largeImage: hasArt ? albumArt : flavorIconKey,
         largeText: inClub
-            ? (canShareInvite
+            ? (inDesktopClub
                   ? 'Listening together in $clubLabel'
                   : 'Club: $clubLabel ($clubCountLabel)')
             : (platformName != null
@@ -537,7 +538,7 @@ class DiscordRPCService {
                 url: shareUrl ?? 'https://saturn.kim/',
               ),
             ],
-      activityType: canShareInvite
+      activityType: inDesktopClub
           ? DiscordActivityType.playing
           : DiscordActivityType.listening,
       statusDisplayType: effectiveDisplayType,
@@ -579,15 +580,15 @@ class DiscordRPCService {
     final inClub = club.isConnected && club.clubCode != null;
     final supportsDiscordPartyInvites =
         !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
-    final canShareInvite =
-        inClub && club.canInvite && supportsDiscordPartyInvites;
+    final inDesktopClub = inClub && supportsDiscordPartyInvites;
+    final canShareInvite = inDesktopClub && club.canInvite;
     final updated = DiscordPresenceActivity(
       name: prev.name,
       details: prev.details,
       state: prev.state,
       timestamps: prev.timestamps,
       assets: prev.assets,
-      party: canShareInvite
+      party: inDesktopClub
           ? RPCParty(
               id: 'saturn_club_${club.clubCode}',
               currentSize: club.members.isEmpty ? 1 : club.members.length,
@@ -600,10 +601,10 @@ class DiscordRPCService {
           : null,
       buttons: canShareInvite && club.discordJoinSecret != null
           ? null
-          : (inClub && club.inviteUrl != null
+          : (inClub && !inDesktopClub && club.inviteUrl != null
                 ? [RPCButton(label: 'Join Club', url: club.inviteUrl!)]
                 : prev.buttons),
-      activityType: canShareInvite
+      activityType: inDesktopClub
           ? DiscordActivityType.playing
           : DiscordActivityType.listening,
       statusDisplayType: prev.statusDisplayType,
@@ -621,11 +622,11 @@ class DiscordRPCService {
     if (settings.enableDiscordRPC &&
         supportsDiscordPartyInvites &&
         club.isConnected &&
-        club.clubCode != null &&
-        club.canInvite) {
+        club.clubCode != null) {
       // Keep Discord Rich Presence party alive while in an active Club so
       // previously sent Discord Game Invitation cards don't immediately mark
-      // themselves as "Ended" whenever playback is paused.
+      // themselves as "Ended" whenever playback is paused, and keep all club
+      // members' avatars visible in the party slots.
       final prev = _lastActivity;
       final pausedActivity = DiscordPresenceActivity(
         name: prev?.name,
@@ -638,7 +639,7 @@ class DiscordRPCService {
           maxSize: club.maxMembers,
           isPublic: club.isPublic,
         ),
-        secrets: club.discordJoinSecret != null
+        secrets: club.canInvite && club.discordJoinSecret != null
             ? RPCSecrets(join: club.discordJoinSecret)
             : null,
         activityType: DiscordActivityType.playing,

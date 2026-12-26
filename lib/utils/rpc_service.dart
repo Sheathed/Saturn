@@ -304,6 +304,9 @@ class DiscordRPCService {
           desktopName,
           'x-scheme-handler/$scheme',
         ]);
+        try {
+          await Process.run('update-desktop-database', [appsDir.path]);
+        } catch (_) {}
       } else if (Platform.isWindows) {
         final key = 'HKCU\\Software\\Classes\\$scheme';
         await Process.run('reg', [

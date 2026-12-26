@@ -585,12 +585,22 @@ class ClubService extends ChangeNotifier {
     unawaited(handler.player.setSpeed(speed).catchError((_) {}));
   }
 
+  /// Whether the host's `buffering` flag is still fresh. Guards against an
+  /// older host client (or missed transition) leaving `buffering: true` stuck
+  /// for the whole track and disabling listener drift correction.
+  bool get _isHostActivelyBuffering {
+    if (!_playback.buffering) return false;
+    if (_playback.serverTimestampMs <= 0) return false;
+    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+    return (serverNow - _playback.serverTimestampMs) < 2000;
+  }
+
   /// Live estimated club playback position right now, accounting for clock
   /// offset and elapsed wall time since the host's snapshot.
   int _estimatedClubPositionMs() {
     var posMs = _playback.positionMs;
     if (_playback.playing &&
-        !_playback.buffering &&
+        !_isHostActivelyBuffering &&
         _playback.serverTimestampMs > 0) {
       final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
       final elapsed =
@@ -977,7 +987,9 @@ class ClubService extends ChangeNotifier {
     final effectiveSpeed = _appliedNudgeSpeed != null
         ? _playback.speed
         : pb.speed;
-    final isBuffering = pb.processingState == AudioProcessingState.buffering;
+    final isBuffering =
+        pb.processingState == AudioProcessingState.buffering ||
+        pb.processingState == AudioProcessingState.loading;
     final playbackKey =
         '${activeTrackWire?['id']}:${pb.playing}:$isBuffering:$effectiveSpeed:$safeIdx';
     final expectedPosMs = _lastSentPlaying && _lastSentWallMs > 0
@@ -1039,8 +1051,10 @@ class ClubService extends ChangeNotifier {
     final localCurrentId = handler.mediaItem.value?.id;
     final needsTrackChange = localCurrentId != tracks[targetIdx].id;
 
-    _postStartCatchUpTimer?.cancel();
-    _postStartCatchUpTimer = null;
+    if (needsTrackChange || !syncUpcomingQueue) {
+      _postStartCatchUpTimer?.cancel();
+      _postStartCatchUpTimer = null;
+    }
     _applyingRemoteSync = true;
     try {
       final source = QueueSource(
@@ -1157,9 +1171,12 @@ class ClubService extends ChangeNotifier {
         if (!_connected ||
             _lastPlaybackFromSelf ||
             !_playback.playing ||
-            _playback.buffering ||
             !GetIt.I.isRegistered<AudioPlayerHandler>()) {
           timer.cancel();
+          return;
+        }
+        if (_isHostActivelyBuffering) {
+          if (attempts >= maxAttempts) timer.cancel();
           return;
         }
         final handler = GetIt.I<AudioPlayerHandler>();
@@ -1184,7 +1201,7 @@ class ClubService extends ChangeNotifier {
         if (!_connected ||
             _lastPlaybackFromSelf ||
             !_playback.playing ||
-            _playback.buffering ||
+            _isHostActivelyBuffering ||
             handler.mediaItem.value?.id != expectedTrackId) {
           return;
         }
@@ -1224,7 +1241,7 @@ class ClubService extends ChangeNotifier {
         _lastPlaybackFromSelf ||
         _applyingRemoteSync ||
         !_playback.playing ||
-        _playback.buffering ||
+        _isHostActivelyBuffering ||
         !GetIt.I.isRegistered<AudioPlayerHandler>()) {
       return;
     }

@@ -19,5 +19,6 @@ const soundCloudCapabilities = PlatformCapabilities(
   supportsTrackPage: true,
   supportsListenLogging: true,
   supportsHistory: true,
+  supportsGuestStreaming: true,
   audienceLabel: 'followers',
 );

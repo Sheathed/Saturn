@@ -1580,6 +1580,13 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
     String path, {
     Map<String, dynamic>? queryParameters,
   }) async {
+    // When not signed into SoundCloud (e.g. guest streaming in a Club), fall
+    // back to SoundCloud's public web API (api-v2.soundcloud.com + scraped
+    // client_id) without requiring login or marking the user as a guest.
+    if (oauthToken == null || oauthToken!.isEmpty) {
+      if (path == '/me') return <String, dynamic>{};
+      return super.get(path, queryParameters: queryParameters);
+    }
     final query = queryParameters ?? const <String, dynamic>{};
     if (path == '/me') return (await accountForToken(oauthToken ?? '')) ?? {};
     if (path == '/tracks') {

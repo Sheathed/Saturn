@@ -500,6 +500,21 @@ class ClubService extends ChangeNotifier {
     }
   }
 
+  /// Lists currently active public clubs on [serverUrl].
+  Future<List<ClubSummary>> fetchPublicClubs(String serverUrl) async {
+    final base = _normalizeServerUrl(serverUrl);
+    final resp = await http
+        .get(Uri.parse('$base/api/clubs'))
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return const [];
+    final decoded = jsonDecode(resp.body);
+    if (decoded is! Map || decoded['clubs'] is! List) return const [];
+    return (decoded['clubs'] as List)
+        .whereType<Map>()
+        .map((c) => ClubSummary.fromJson(Map<String, dynamic>.from(c)))
+        .toList();
+  }
+
   /// Fetches public preview info for a club on [serverUrl].
   Future<ClubSummary> fetchClubSummary({
     required String serverUrl,

@@ -932,6 +932,126 @@ class _ClubScreenState extends State<ClubScreen>
     );
   }
 
+  Widget _buildDialogSection(
+    ColorScheme colorScheme, {
+    required String title,
+    required List<Widget> children,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: Text(
+            title.toUpperCase(),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.7,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDialogSwitchRow(
+    ColorScheme colorScheme, {
+    required String title,
+    String? subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return InkWell(
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 1.5),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Transform.scale(
+              scale: 0.86,
+              alignment: Alignment.centerRight,
+              child: Switch(value: value, onChanged: onChanged),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDialogDivider(ColorScheme colorScheme) => Divider(
+    height: 1,
+    thickness: 1,
+    indent: 14,
+    endIndent: 14,
+    color: colorScheme.outlineVariant.withValues(alpha: 0.22),
+  );
+
+  InputDecoration _filledInputDecoration(
+    ColorScheme colorScheme, {
+    required String hintText,
+    IconData? prefixIcon,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      hintText: hintText,
+      filled: true,
+      fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.8),
+      prefixIcon: prefixIcon != null ? Icon(prefixIcon, size: 18) : null,
+      suffixIcon: suffixIcon,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
+      ),
+    );
+  }
+
   void _showHostDialog() {
     showDialog<void>(
       context: context,
@@ -948,257 +1068,371 @@ class _ClubScreenState extends State<ClubScreen>
                 .map((p) => p.platformName)
                 .toList();
 
-            return AlertDialog(
-              title: const Text('Host a Club'),
-              content: SizedBox(
-                width: 460,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        controller: _clubNameCtrl,
-                        focusNode: _clubNameFocusNode,
-                        autofocus: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Club name',
-                          hintText: 'Late Night Listening',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        'Allowed platforms',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: _eligibleHostPlatforms.map((p) {
-                          final selected = _selectedPlatforms.contains(
-                            p.platformId,
-                          );
-                          final needsLogin =
-                              !p.capabilities.supportsGuestStreaming;
-                          return FilterChip(
-                            selected: selected,
-                            showCheckmark: false,
-                            avatar: p.buildPlatformIcon(
-                              size: 16,
-                              color: selected
-                                  ? colorScheme.onSecondaryContainer
-                                  : colorScheme.onSurfaceVariant,
+            return Dialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 24,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 480,
+                  maxHeight: 680,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            label: Row(
-                              mainAxisSize: MainAxisSize.min,
+                            child: Icon(
+                              Icons.groups_rounded,
+                              size: 20,
+                              color: colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          const Expanded(
+                            child: Text(
+                              'Host a Club',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 20),
+                            onPressed: () => Navigator.of(ctx).pop(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextField(
+                              controller: _clubNameCtrl,
+                              focusNode: _clubNameFocusNode,
+                              autofocus: true,
+                              decoration: _filledInputDecoration(
+                                colorScheme,
+                                hintText: 'Club name (e.g. Late Night Listening)',
+                                prefixIcon: Icons.edit_outlined,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            _buildDialogSection(
+                              colorScheme,
+                              title: 'Platforms',
                               children: [
-                                Text(p.platformName),
-                                if (needsLogin) ...[
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    Icons.person_outline_rounded,
-                                    size: 14,
-                                    color: colorScheme.onSurfaceVariant,
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: _eligibleHostPlatforms.map((
+                                          p,
+                                        ) {
+                                          final selected = _selectedPlatforms
+                                              .contains(p.platformId);
+                                          final needsLogin = !p
+                                              .capabilities
+                                              .supportsGuestStreaming;
+                                          return FilterChip(
+                                            selected: selected,
+                                            showCheckmark: false,
+                                            avatar: p.buildPlatformIcon(
+                                              size: 15,
+                                              color: selected
+                                                  ? colorScheme
+                                                        .onSecondaryContainer
+                                                  : colorScheme
+                                                        .onSurfaceVariant,
+                                            ),
+                                            label: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  p.platformName,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                  ),
+                                                ),
+                                                if (needsLogin) ...[
+                                                  const SizedBox(width: 4),
+                                                  Icon(
+                                                    Icons
+                                                        .person_outline_rounded,
+                                                    size: 13,
+                                                    color: colorScheme
+                                                        .onSurfaceVariant,
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                            onSelected: (v) {
+                                              setDialogState(() {
+                                                if (v) {
+                                                  _selectedPlatforms.add(
+                                                    p.platformId,
+                                                  );
+                                                } else {
+                                                  _selectedPlatforms.remove(
+                                                    p.platformId,
+                                                  );
+                                                }
+                                              });
+                                            },
+                                          );
+                                        }).toList(),
+                                      ),
+                                      if (loginRequiredNames.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          '${loginRequiredNames.join(', ')} requires listeners to be signed in; other platforms stream automatically.',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            _buildDialogSection(
+                              colorScheme,
+                              title: 'Access & Privacy',
+                              children: [
+                                _buildDialogSwitchRow(
+                                  colorScheme,
+                                  title: 'Public party',
+                                  subtitle: _isPublic
+                                      ? 'Listed in Clubs & shows direct Join on Discord'
+                                      : 'Private — Ask to Join or invite link only',
+                                  value: _isPublic,
+                                  onChanged: (v) =>
+                                      setDialogState(() => _isPublic = v),
+                                ),
+                                _buildDialogDivider(colorScheme),
+                                _buildDialogSwitchRow(
+                                  colorScheme,
+                                  title: 'Allow guest links',
+                                  subtitle:
+                                      'Friends without a Connect account can join',
+                                  value: _allowGuests,
+                                  onChanged: (v) =>
+                                      setDialogState(() => _allowGuests = v),
+                                ),
+                                _buildDialogDivider(colorScheme),
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    10,
+                                    14,
+                                    12,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const Text(
+                                        'Who can invite others',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      SegmentedButton<ClubInvitePermission>(
+                                        showSelectedIcon: false,
+                                        style: SegmentedButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                          textStyle: const TextStyle(
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                        segments: const [
+                                          ButtonSegment(
+                                            value:
+                                                ClubInvitePermission.everyone,
+                                            label: Text('Everyone'),
+                                          ),
+                                          ButtonSegment(
+                                            value: ClubInvitePermission.djs,
+                                            label: Text('Host & DJs'),
+                                          ),
+                                          ButtonSegment(
+                                            value: ClubInvitePermission.host,
+                                            label: Text('Host only'),
+                                          ),
+                                        ],
+                                        selected: {_invitePermission},
+                                        onSelectionChanged: (sel) =>
+                                            setDialogState(
+                                              () =>
+                                                  _invitePermission = sel.first,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                _buildDialogDivider(colorScheme),
+                                _buildDialogSwitchRow(
+                                  colorScheme,
+                                  title: 'Unlimited members',
+                                  subtitle: _unlimitedMembers
+                                      ? 'No listener cap'
+                                      : 'Capped at $_maxMembers listeners',
+                                  value: _unlimitedMembers,
+                                  onChanged: (v) => setDialogState(
+                                    () => _unlimitedMembers = v,
+                                  ),
+                                ),
+                                if (!_unlimitedMembers)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      14,
+                                      0,
+                                      14,
+                                      8,
+                                    ),
+                                    child: Slider(
+                                      value: _maxMembers.toDouble(),
+                                      min: 2,
+                                      max: 100,
+                                      divisions: 98,
+                                      label: '$_maxMembers',
+                                      onChanged: (v) => setDialogState(
+                                        () => _maxMembers = v.round(),
+                                      ),
+                                    ),
+                                  ),
+                                _buildDialogDivider(colorScheme),
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: TextField(
+                                    controller: _createPasswordCtrl,
+                                    obscureText: _obscureCreatePassword,
+                                    decoration: _filledInputDecoration(
+                                      colorScheme,
+                                      hintText: 'Password (optional)',
+                                      prefixIcon: Icons.lock_outline_rounded,
+                                      suffixIcon: IconButton(
+                                        icon: Icon(
+                                          _obscureCreatePassword
+                                              ? Icons.visibility_outlined
+                                              : Icons.visibility_off_outlined,
+                                          size: 18,
+                                        ),
+                                        onPressed: () => setDialogState(
+                                          () => _obscureCreatePassword =
+                                              !_obscureCreatePassword,
+                                        ),
+                                      ),
+                                    ),
+                                    onChanged: (_) => setDialogState(() {}),
+                                  ),
+                                ),
+                                if (_createPasswordCtrl.text
+                                    .trim()
+                                    .isNotEmpty) ...[
+                                  _buildDialogDivider(colorScheme),
+                                  _buildDialogSwitchRow(
+                                    colorScheme,
+                                    title:
+                                        'Include password in Discord invites',
+                                    subtitle:
+                                        'Discord invitees bypass typing the password',
+                                    value: _includePasswordInDiscordInvite,
+                                    onChanged: (v) => setDialogState(
+                                      () =>
+                                          _includePasswordInDiscordInvite = v,
+                                    ),
                                   ),
                                 ],
                               ],
                             ),
-                            onSelected: (v) {
-                              setDialogState(() {
-                                if (v) {
-                                  _selectedPlatforms.add(p.platformId);
-                                } else {
-                                  _selectedPlatforms.remove(p.platformId);
-                                }
-                              });
-                            },
-                          );
-                        }).toList(),
-                      ),
-                      if (loginRequiredNames.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          '${loginRequiredNames.join(', ')} requires listeners to be signed in; other platforms stream automatically.',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Public party'),
-                        subtitle: Text(
-                          _isPublic
-                              ? 'Listed in Clubs and shows direct Join on Discord'
-                              : 'Private — Ask to Join or invite link only',
-                        ),
-                        value: _isPublic,
-                        onChanged: (v) => setDialogState(() => _isPublic = v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Allow guest links'),
-                        subtitle: const Text(
-                          'Friends without a Connect account can join via link',
-                        ),
-                        value: _allowGuests,
-                        onChanged: (v) =>
-                            setDialogState(() => _allowGuests = v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Allow song requests'),
-                        value: _allowSongRequests,
-                        onChanged: (v) =>
-                            setDialogState(() => _allowSongRequests = v),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Shared playback controls'),
-                        subtitle: const Text(
-                          'Everyone can control playback & queue (DJs still manage settings)',
-                        ),
-                        value: _sharedPlayback,
-                        onChanged: (v) =>
-                            setDialogState(() => _sharedPlayback = v),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Who can invite others',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      SegmentedButton<ClubInvitePermission>(
-                        segments: const [
-                          ButtonSegment(
-                            value: ClubInvitePermission.everyone,
-                            label: Text('Everyone'),
-                          ),
-                          ButtonSegment(
-                            value: ClubInvitePermission.djs,
-                            label: Text('Host & DJs'),
-                          ),
-                          ButtonSegment(
-                            value: ClubInvitePermission.host,
-                            label: Text('Host only'),
-                          ),
-                        ],
-                        selected: {_invitePermission},
-                        onSelectionChanged: (sel) => setDialogState(
-                          () => _invitePermission = sel.first,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _createPasswordCtrl,
-                        obscureText: _obscureCreatePassword,
-                        decoration: InputDecoration(
-                          labelText: 'Password (optional)',
-                          hintText: 'Leave blank for no password',
-                          prefixIcon: const Icon(
-                            Icons.lock_outline_rounded,
-                            size: 18,
-                          ),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscureCreatePassword
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                              size: 18,
-                            ),
-                            onPressed: () => setDialogState(
-                              () => _obscureCreatePassword =
-                                  !_obscureCreatePassword,
-                            ),
-                          ),
-                          border: const OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        onChanged: (_) => setDialogState(() {}),
-                      ),
-                      if (_createPasswordCtrl.text.trim().isNotEmpty)
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text(
-                            'Include password in Discord invites',
-                          ),
-                          subtitle: const Text(
-                            'Friends joining via Discord bypass typing the password',
-                          ),
-                          value: _includePasswordInDiscordInvite,
-                          onChanged: (v) => setDialogState(
-                            () => _includePasswordInDiscordInvite = v,
-                          ),
-                        ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Unlimited members'),
-                        value: _unlimitedMembers,
-                        onChanged: (v) =>
-                            setDialogState(() => _unlimitedMembers = v),
-                      ),
-                      if (!_unlimitedMembers)
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Limit: $_maxMembers',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w500,
+                            const SizedBox(height: 16),
+                            _buildDialogSection(
+                              colorScheme,
+                              title: 'Playback & Queue',
+                              children: [
+                                _buildDialogSwitchRow(
+                                  colorScheme,
+                                  title: 'Allow song requests',
+                                  subtitle:
+                                      'Listeners can suggest tracks to queue',
+                                  value: _allowSongRequests,
+                                  onChanged: (v) => setDialogState(
+                                    () => _allowSongRequests = v,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Slider(
-                                value: _maxMembers.toDouble(),
-                                min: 2,
-                                max: 100,
-                                divisions: 98,
-                                label: '$_maxMembers',
-                                onChanged: (v) => setDialogState(
-                                  () => _maxMembers = v.round(),
+                                _buildDialogDivider(colorScheme),
+                                _buildDialogSwitchRow(
+                                  colorScheme,
+                                  title: 'Shared playback controls',
+                                  subtitle:
+                                      'Everyone can control playback & queue (DJs still manage settings)',
+                                  value: _sharedPlayback,
+                                  onChanged: (v) =>
+                                      setDialogState(() => _sharedPlayback = v),
                                 ),
-                              ),
+                              ],
                             ),
                           ],
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            child: const Text('Cancel'),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: (_busy || _selectedPlatforms.isEmpty)
+                                ? null
+                                : () async {
+                                    await _handleCreate();
+                                    if (ctx.mounted && _club.isInClub) {
+                                      Navigator.of(ctx).pop();
+                                    } else if (ctx.mounted) {
+                                      setDialogState(() {});
+                                    }
+                                  },
+                            icon: const Icon(Icons.group_add_rounded, size: 18),
+                            label: const Text('Start Club'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton.icon(
-                  onPressed: (_busy || _selectedPlatforms.isEmpty)
-                      ? null
-                      : () async {
-                          await _handleCreate();
-                          if (ctx.mounted && _club.isInClub) {
-                            Navigator.of(ctx).pop();
-                          } else if (ctx.mounted) {
-                            setDialogState(() {});
-                          }
-                        },
-                  icon: const Icon(Icons.group_add_rounded, size: 18),
-                  label: const Text('Start Club'),
-                ),
-              ],
             );
           },
         );
@@ -1565,184 +1799,281 @@ class _ClubScreenState extends State<ClubScreen>
 
     showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Club Settings'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
+      builder: (ctx) {
+        final colorScheme = Theme.of(ctx).colorScheme;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => Dialog(
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 24,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460, maxHeight: 660),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Club name',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Public party'),
-                    subtitle: Text(
-                      isPublic
-                          ? 'Direct Join button on Discord profile'
-                          : 'Private — Ask to Join / invite link only',
-                    ),
-                    value: isPublic,
-                    onChanged: (v) => setDialogState(() => isPublic = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Allow guest links'),
-                    value: allowGuests,
-                    onChanged: (v) => setDialogState(() => allowGuests = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Allow song requests'),
-                    value: allowSongRequests,
-                    onChanged: (v) =>
-                        setDialogState(() => allowSongRequests = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Shared playback controls'),
-                    subtitle: const Text(
-                      'Everyone can control playback & queue (DJs still manage settings)',
-                    ),
-                    value: sharedPlayback,
-                    onChanged: (v) =>
-                        setDialogState(() => sharedPlayback = v),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Who can invite others',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  SegmentedButton<ClubInvitePermission>(
-                    segments: const [
-                      ButtonSegment(
-                        value: ClubInvitePermission.everyone,
-                        label: Text('Everyone'),
-                      ),
-                      ButtonSegment(
-                        value: ClubInvitePermission.djs,
-                        label: Text('Host & DJs'),
-                      ),
-                      ButtonSegment(
-                        value: ClubInvitePermission.host,
-                        label: Text('Host only'),
-                      ),
-                    ],
-                    selected: {invitePermission},
-                    onSelectionChanged: (sel) =>
-                        setDialogState(() => invitePermission = sel.first),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Unlimited members'),
-                    value: unlimited,
-                    onChanged: (v) => setDialogState(() => unlimited = v),
-                  ),
-                  if (!unlimited)
-                    Row(
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+                    child: Row(
                       children: [
-                        Expanded(
-                          child: Text(
-                            'Limit: $maxMembers',
-                            style: const TextStyle(fontWeight: FontWeight.w500),
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: colorScheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            Icons.tune_rounded,
+                            size: 20,
+                            color: colorScheme.onPrimaryContainer,
                           ),
                         ),
-                        Expanded(
-                          flex: 2,
-                          child: Slider(
-                            value: maxMembers.toDouble().clamp(2, 100),
-                            min: 2,
-                            max: 100,
-                            divisions: 98,
-                            label: '$maxMembers',
-                            onChanged: (v) =>
-                                setDialogState(() => maxMembers = v.round()),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Text(
+                            'Club Settings',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: () => Navigator.of(ctx).pop(),
                         ),
                       ],
                     ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: passwordCtrl,
-                    obscureText: obscurePw,
-                    decoration: InputDecoration(
-                      labelText: 'Club password (optional)',
-                      hintText: 'Leave blank to remove password',
-                      prefixIcon: const Icon(
-                        Icons.lock_outline_rounded,
-                        size: 18,
-                      ),
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          obscurePw
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 18,
-                        ),
-                        onPressed: () =>
-                            setDialogState(() => obscurePw = !obscurePw),
-                      ),
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    onChanged: (_) => setDialogState(() {}),
                   ),
-                  if (passwordCtrl.text.trim().isNotEmpty)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Include password in Discord invites'),
-                      subtitle: const Text(
-                        'Embeds password in Discord Join secrets',
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: nameCtrl,
+                            decoration: _filledInputDecoration(
+                              colorScheme,
+                              hintText: 'Club name',
+                              prefixIcon: Icons.edit_outlined,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          _buildDialogSection(
+                            colorScheme,
+                            title: 'Access & Privacy',
+                            children: [
+                              _buildDialogSwitchRow(
+                                colorScheme,
+                                title: 'Public party',
+                                subtitle: isPublic
+                                    ? 'Listed in Clubs & shows direct Join on Discord'
+                                    : 'Private — Ask to Join or invite link only',
+                                value: isPublic,
+                                onChanged: (v) =>
+                                    setDialogState(() => isPublic = v),
+                              ),
+                              _buildDialogDivider(colorScheme),
+                              _buildDialogSwitchRow(
+                                colorScheme,
+                                title: 'Allow guest links',
+                                value: allowGuests,
+                                onChanged: (v) =>
+                                    setDialogState(() => allowGuests = v),
+                              ),
+                              _buildDialogDivider(colorScheme),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  10,
+                                  14,
+                                  12,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const Text(
+                                      'Who can invite others',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SegmentedButton<ClubInvitePermission>(
+                                      showSelectedIcon: false,
+                                      style: SegmentedButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        textStyle: const TextStyle(
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: ClubInvitePermission.everyone,
+                                          label: Text('Everyone'),
+                                        ),
+                                        ButtonSegment(
+                                          value: ClubInvitePermission.djs,
+                                          label: Text('Host & DJs'),
+                                        ),
+                                        ButtonSegment(
+                                          value: ClubInvitePermission.host,
+                                          label: Text('Host only'),
+                                        ),
+                                      ],
+                                      selected: {invitePermission},
+                                      onSelectionChanged: (sel) =>
+                                          setDialogState(
+                                            () => invitePermission = sel.first,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              _buildDialogDivider(colorScheme),
+                              _buildDialogSwitchRow(
+                                colorScheme,
+                                title: 'Unlimited members',
+                                subtitle: unlimited
+                                    ? 'No listener cap'
+                                    : 'Capped at $maxMembers listeners',
+                                value: unlimited,
+                                onChanged: (v) =>
+                                    setDialogState(() => unlimited = v),
+                              ),
+                              if (!unlimited)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    0,
+                                    14,
+                                    8,
+                                  ),
+                                  child: Slider(
+                                    value: maxMembers.toDouble().clamp(2, 100),
+                                    min: 2,
+                                    max: 100,
+                                    divisions: 98,
+                                    label: '$maxMembers',
+                                    onChanged: (v) => setDialogState(
+                                      () => maxMembers = v.round(),
+                                    ),
+                                  ),
+                                ),
+                              _buildDialogDivider(colorScheme),
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: TextField(
+                                  controller: passwordCtrl,
+                                  obscureText: obscurePw,
+                                  decoration: _filledInputDecoration(
+                                    colorScheme,
+                                    hintText:
+                                        'Club password (leave blank to clear)',
+                                    prefixIcon: Icons.lock_outline_rounded,
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        obscurePw
+                                            ? Icons.visibility_outlined
+                                            : Icons.visibility_off_outlined,
+                                        size: 18,
+                                      ),
+                                      onPressed: () => setDialogState(
+                                        () => obscurePw = !obscurePw,
+                                      ),
+                                    ),
+                                  ),
+                                  onChanged: (_) => setDialogState(() {}),
+                                ),
+                              ),
+                              if (passwordCtrl.text.trim().isNotEmpty) ...[
+                                _buildDialogDivider(colorScheme),
+                                _buildDialogSwitchRow(
+                                  colorScheme,
+                                  title: 'Include password in Discord invites',
+                                  subtitle:
+                                      'Embeds password in Discord Join secrets',
+                                  value: includePwInDiscord,
+                                  onChanged: (v) => setDialogState(
+                                    () => includePwInDiscord = v,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          _buildDialogSection(
+                            colorScheme,
+                            title: 'Playback & Queue',
+                            children: [
+                              _buildDialogSwitchRow(
+                                colorScheme,
+                                title: 'Allow song requests',
+                                value: allowSongRequests,
+                                onChanged: (v) =>
+                                    setDialogState(() => allowSongRequests = v),
+                              ),
+                              _buildDialogDivider(colorScheme),
+                              _buildDialogSwitchRow(
+                                colorScheme,
+                                title: 'Shared playback controls',
+                                subtitle:
+                                    'Everyone can control playback & queue (DJs still manage settings)',
+                                value: sharedPlayback,
+                                onChanged: (v) =>
+                                    setDialogState(() => sharedPlayback = v),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      value: includePwInDiscord,
-                      onChanged: (v) =>
-                          setDialogState(() => includePwInDiscord = v),
                     ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Cancel'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () {
+                            _club.updateClubSettings(
+                              name: nameCtrl.text.trim(),
+                              isPublic: isPublic,
+                              allowGuests: allowGuests,
+                              allowSongRequests: allowSongRequests,
+                              sharedPlayback: sharedPlayback,
+                              invitePermission: invitePermission,
+                              maxMembers: unlimited ? 0 : maxMembers,
+                              password: passwordCtrl.text.trim(),
+                              includePasswordInDiscordInvite:
+                                  passwordCtrl.text.trim().isNotEmpty &&
+                                  includePwInDiscord,
+                            );
+                            Navigator.of(ctx).pop();
+                            Fluttertoast.showToast(msg: 'Club settings updated');
+                          },
+                          child: const Text('Save'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                _club.updateClubSettings(
-                  name: nameCtrl.text.trim(),
-                  isPublic: isPublic,
-                  allowGuests: allowGuests,
-                  allowSongRequests: allowSongRequests,
-                  sharedPlayback: sharedPlayback,
-                  invitePermission: invitePermission,
-                  maxMembers: unlimited ? 0 : maxMembers,
-                  password: passwordCtrl.text.trim(),
-                  includePasswordInDiscordInvite:
-                      passwordCtrl.text.trim().isNotEmpty && includePwInDiscord,
-                );
-                Navigator.of(ctx).pop();
-                Fluttertoast.showToast(msg: 'Club settings updated');
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     ).whenComplete(() {
       nameCtrl.dispose();
       passwordCtrl.dispose();

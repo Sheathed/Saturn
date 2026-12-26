@@ -64,7 +64,9 @@ class RPCButton {
 class RPCParty {
   final String id;
   final int currentSize;
-  /// `0` means unlimited (omits `size` from Discord payload so no empty slots render).
+  /// `0` means unlimited in Saturn; Discord requires a `size: [current, max]`
+  /// pair with `current < max` to render the "Join" button on Game Invitations,
+  /// so unlimited clubs report a generous cap (99, or `currentSize + 1` if larger).
   final int maxSize;
   /// `true` (`1`) = Public (shows direct "Join" button on Discord profile),
   /// `false` (`0`) = Private (shows "Ask to Join" on Discord profile).
@@ -77,11 +79,17 @@ class RPCParty {
     this.isPublic = true,
   });
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    if (maxSize > 0) 'size': [currentSize, maxSize],
-    'privacy': isPublic ? 1 : 0,
-  };
+  Map<String, dynamic> toJson() {
+    final safeCurrent = currentSize < 1 ? 1 : currentSize;
+    final effectiveMax = maxSize > 0
+        ? (maxSize < safeCurrent ? safeCurrent : maxSize)
+        : (safeCurrent < 99 ? 99 : safeCurrent + 1);
+    return {
+      'id': id,
+      'size': [safeCurrent, effectiveMax],
+      'privacy': isPublic ? 1 : 0,
+    };
+  }
 }
 
 class DiscordJoinRequest {

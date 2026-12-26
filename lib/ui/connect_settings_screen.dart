@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../service/club_service.dart';
 import '../service/saturn_connect_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
+import 'club_screen.dart';
 import 'elements.dart';
 
 class SaturnConnectSettingsScreen extends StatefulWidget {
@@ -490,6 +492,8 @@ class _SaturnConnectSettingsScreenState
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: Text(_statusMessage!, style: TextStyle(color: cs.primary)),
               ),
+            const FreezerDivider(),
+            _buildJoinClubTile(),
           ] else ...[
             ListTile(
               leading: Icon(
@@ -544,6 +548,7 @@ class _SaturnConnectSettingsScreenState
               trailing: const Icon(Icons.chevron_right),
               onTap: _showApproveDeviceDialog,
             ),
+            _buildJoinClubTile(),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -649,6 +654,32 @@ class _SaturnConnectSettingsScreenState
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildJoinClubTile() {
+    final club = ClubService.instance;
+    final inClub = club.isInClub;
+    return ListTile(
+      leading: const Icon(Icons.groups_rounded),
+      title: Text(
+        inClub
+            ? (club.clubName ?? 'Open Club'.i18n)
+            : 'Join a Club'.i18n,
+      ),
+      subtitle: Text(
+        inClub
+            ? 'Currently listening together'.i18n
+            : 'Enter a Club code or invite link from any Connect server'.i18n,
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ClubScreen(focusJoin: !inClub),
+          ),
+        );
+      },
     );
   }
 

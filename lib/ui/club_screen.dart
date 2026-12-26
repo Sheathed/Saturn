@@ -40,12 +40,14 @@ Future<void> openClubScreen(
 class ClubScreen extends StatefulWidget {
   final ClubInviteTarget? initialInvite;
   final bool focusCreate;
+  final bool focusJoin;
   final String? createNonce;
 
   const ClubScreen({
     super.key,
     this.initialInvite,
     this.focusCreate = false,
+    this.focusJoin = false,
     this.createNonce,
   });
 
@@ -209,6 +211,10 @@ class _ClubScreenState extends State<ClubScreen>
       if (mounted && !_club.isInClub) {
         _showJoinDialog();
       }
+    } else if (widget.focusJoin) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_club.isInClub) _showJoinDialog();
+      });
     } else if (widget.focusCreate && serverEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_club.isInClub) _showHostDialog();

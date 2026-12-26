@@ -1499,12 +1499,12 @@ class _ClubScreenState extends State<ClubScreen>
                           children: [
                             _buildPanelHeader(
                               colorScheme,
-                              icon: Icons.queue_music_rounded,
-                              title: 'Queue',
+                              icon: Icons.playlist_add_rounded,
+                              title: 'Requests',
                               badgeCount: _club.requests.length,
                             ),
                             Expanded(
-                              child: _buildQueueAndRequestsTab(colorScheme),
+                              child: _buildRequestsTab(colorScheme),
                             ),
                           ],
                         ),
@@ -1621,12 +1621,12 @@ class _ClubScreenState extends State<ClubScreen>
                             isLabelVisible: _club.requests.isNotEmpty,
                             label: Text('${_club.requests.length}'),
                             child: const Icon(
-                              Icons.queue_music_rounded,
+                              Icons.playlist_add_rounded,
                               size: 18,
                             ),
                           ),
                           const SizedBox(width: 6),
-                          const Text('Queue'),
+                          const Text('Requests'),
                         ],
                       ),
                     ),
@@ -1647,7 +1647,7 @@ class _ClubScreenState extends State<ClubScreen>
                     controller: _tabController,
                     children: [
                       _buildChatTab(colorScheme),
-                      _buildQueueAndRequestsTab(colorScheme),
+                      _buildRequestsTab(colorScheme),
                       _buildMembersTab(colorScheme),
                     ],
                   ),
@@ -1746,33 +1746,45 @@ class _ClubScreenState extends State<ClubScreen>
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _chatCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'Message the club...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+            child: Container(
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              padding: const EdgeInsets.only(left: 16, right: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _chatCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Message the club...',
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      onSubmitted: (v) {
+                        if (v.trim().isEmpty) return;
+                        _club.sendChat(v);
+                        _chatCtrl.clear();
+                      },
                     ),
-                    onSubmitted: (v) {
-                      if (v.trim().isEmpty) return;
-                      _club.sendChat(v);
+                  ),
+                  IconButton(
+                    icon: Icon(
+                      Icons.send_rounded,
+                      size: 19,
+                      color: colorScheme.primary,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      if (_chatCtrl.text.trim().isEmpty) return;
+                      _club.sendChat(_chatCtrl.text);
                       _chatCtrl.clear();
                     },
                   ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  icon: const Icon(Icons.send_rounded, size: 18),
-                  onPressed: () {
-                    if (_chatCtrl.text.trim().isEmpty) return;
-                    _club.sendChat(_chatCtrl.text);
-                    _chatCtrl.clear();
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1780,8 +1792,8 @@ class _ClubScreenState extends State<ClubScreen>
     );
   }
 
-  Widget _buildQueueAndRequestsTab(ColorScheme colorScheme) {
-    final canRequest = _club.allowSongRequests || _club.isDjOrHost;
+  Widget _buildRequestsTab(ColorScheme colorScheme) {
+    final canRequest = _club.allowSongRequests || _club.canControlPlayback;
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -1790,19 +1802,43 @@ class _ClubScreenState extends State<ClubScreen>
             padding: const EdgeInsets.only(bottom: 12),
             child: FilledButton.tonalIcon(
               onPressed: _openSongRequestSearch,
-              icon: const Icon(Icons.queue_music_rounded),
+              icon: const Icon(Icons.playlist_add_rounded),
               label: const Text('Request a song'),
             ),
           ),
-        if (_club.requests.isNotEmpty) ...[
-          Text(
-            'Song Requests',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: colorScheme.primary,
+        if (_club.requests.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+            child: Column(
+              children: [
+                Icon(
+                  Icons.playlist_add_rounded,
+                  size: 36,
+                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.45),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'No song requests yet',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w500,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _club.allowSongRequests
+                      ? 'Use "Request a song" or tap any track to suggest it.'
+                      : 'Song requests are currently disabled in this club.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 6),
+          )
+        else
           for (final req in _club.requests)
             Card(
               child: ListTile(
@@ -1859,38 +1895,6 @@ class _ClubScreenState extends State<ClubScreen>
                     : null,
               ),
             ),
-          const SizedBox(height: 16),
-        ],
-        Text(
-          'Club Queue (${_club.queueItems.length})',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 6),
-        for (int i = 0; i < _club.queueItems.length; i++)
-          ListTile(
-            dense: true,
-            selected: i == _club.queueIndex,
-            leading: _club.queueItems[i]['artUrl'] != null
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: CachedImage(
-                      url: _club.queueItems[i]['artUrl'].toString(),
-                      width: 40,
-                      height: 40,
-                    ),
-                  )
-                : const Icon(Icons.audiotrack_rounded),
-            title: Text(
-              _club.queueItems[i]['title']?.toString() ?? 'Unknown',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              _club.queueItems[i]['artist']?.toString() ?? '',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
       ],
     );
   }

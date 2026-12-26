@@ -67,6 +67,7 @@ class _ClubScreenState extends State<ClubScreen>
   bool _allowGuests = true;
   bool _allowSongRequests = true;
   bool _sharedPlayback = false;
+  ClubInvitePermission _invitePermission = ClubInvitePermission.everyone;
   bool _isPublic = true;
   bool _includePasswordInDiscordInvite = false;
   bool _obscureCreatePassword = true;
@@ -314,6 +315,7 @@ class _ClubScreenState extends State<ClubScreen>
         allowGuests: _allowGuests,
         allowSongRequests: _allowSongRequests,
         sharedPlayback: _sharedPlayback,
+        invitePermission: _invitePermission,
         isPublic: _isPublic,
         password: _createPasswordCtrl.text.trim().isNotEmpty
             ? _createPasswordCtrl.text.trim()
@@ -938,6 +940,35 @@ class _ClubScreenState extends State<ClubScreen>
                                 setState(() => _sharedPlayback = v),
                           ),
                           const SizedBox(height: 8),
+                          Text(
+                            'Who can invite others',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          SegmentedButton<ClubInvitePermission>(
+                            segments: const [
+                              ButtonSegment(
+                                value: ClubInvitePermission.everyone,
+                                label: Text('Everyone'),
+                              ),
+                              ButtonSegment(
+                                value: ClubInvitePermission.djs,
+                                label: Text('Host & DJs'),
+                              ),
+                              ButtonSegment(
+                                value: ClubInvitePermission.host,
+                                label: Text('Host only'),
+                              ),
+                            ],
+                            selected: {_invitePermission},
+                            onSelectionChanged: (sel) => setState(
+                              () => _invitePermission = sel.first,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
                           TextField(
                             controller: _createPasswordCtrl,
                             obscureText: _obscureCreatePassword,
@@ -1045,6 +1076,7 @@ class _ClubScreenState extends State<ClubScreen>
     var allowGuests = _club.allowGuests;
     var allowSongRequests = _club.allowSongRequests;
     var sharedPlayback = _club.sharedPlayback;
+    var invitePermission = _club.invitePermission;
     var unlimited = _club.maxMembers <= 0;
     var maxMembers = _club.maxMembers > 0 ? _club.maxMembers : 8;
     var includePwInDiscord = _club.includePasswordInDiscordInvite;
@@ -1104,6 +1136,34 @@ class _ClubScreenState extends State<ClubScreen>
                     value: sharedPlayback,
                     onChanged: (v) =>
                         setDialogState(() => sharedPlayback = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Who can invite others',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SegmentedButton<ClubInvitePermission>(
+                    segments: const [
+                      ButtonSegment(
+                        value: ClubInvitePermission.everyone,
+                        label: Text('Everyone'),
+                      ),
+                      ButtonSegment(
+                        value: ClubInvitePermission.djs,
+                        label: Text('Host & DJs'),
+                      ),
+                      ButtonSegment(
+                        value: ClubInvitePermission.host,
+                        label: Text('Host only'),
+                      ),
+                    ],
+                    selected: {invitePermission},
+                    onSelectionChanged: (sel) =>
+                        setDialogState(() => invitePermission = sel.first),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -1188,6 +1248,7 @@ class _ClubScreenState extends State<ClubScreen>
                   allowGuests: allowGuests,
                   allowSongRequests: allowSongRequests,
                   sharedPlayback: sharedPlayback,
+                  invitePermission: invitePermission,
                   maxMembers: unlimited ? 0 : maxMembers,
                   password: passwordCtrl.text.trim(),
                   includePasswordInDiscordInvite:
@@ -1373,11 +1434,12 @@ class _ClubScreenState extends State<ClubScreen>
                   icon: const Icon(Icons.tune_rounded, size: 20),
                   onPressed: _showClubSettingsDialog,
                 ),
-              TextButton.icon(
-                icon: const Icon(Icons.share_rounded, size: 18),
-                label: const Text('Invite'),
-                onPressed: _showInviteDialog,
-              ),
+              if (_club.canInvite)
+                TextButton.icon(
+                  icon: const Icon(Icons.share_rounded, size: 18),
+                  label: const Text('Invite'),
+                  onPressed: _showInviteDialog,
+                ),
               TextButton(
                 onPressed: () {
                   if (_club.isHost) {

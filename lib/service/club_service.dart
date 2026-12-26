@@ -16,6 +16,29 @@ import 'connect/connect_ws.dart';
 import 'saturn_connect_service.dart';
 
 enum ClubRole { host, dj, guest }
+enum ClubInvitePermission { everyone, djs, host }
+
+ClubInvitePermission clubInvitePermissionFromString(String? raw) {
+  switch (raw) {
+    case 'host':
+      return ClubInvitePermission.host;
+    case 'djs':
+      return ClubInvitePermission.djs;
+    default:
+      return ClubInvitePermission.everyone;
+  }
+}
+
+String clubInvitePermissionToString(ClubInvitePermission perm) {
+  switch (perm) {
+    case ClubInvitePermission.host:
+      return 'host';
+    case ClubInvitePermission.djs:
+      return 'djs';
+    case ClubInvitePermission.everyone:
+      return 'everyone';
+  }
+}
 
 ClubRole clubRoleFromString(String? raw) {
   switch (raw) {
@@ -269,6 +292,7 @@ class ClubService extends ChangeNotifier {
   bool _allowGuests = true;
   bool _allowSongRequests = true;
   bool _sharedPlayback = false;
+  ClubInvitePermission _invitePermission = ClubInvitePermission.everyone;
   bool _isPublic = true;
   bool _hasPassword = false;
   bool _includePasswordInDiscordInvite = false;
@@ -321,6 +345,7 @@ class ClubService extends ChangeNotifier {
   bool get allowGuests => _allowGuests;
   bool get allowSongRequests => _allowSongRequests;
   bool get sharedPlayback => _sharedPlayback;
+  ClubInvitePermission get invitePermission => _invitePermission;
   bool get isPublic => _isPublic;
   bool get hasPassword => _hasPassword;
   bool get includePasswordInDiscordInvite => _includePasswordInDiscordInvite;
@@ -347,6 +372,16 @@ class ClubService extends ChangeNotifier {
   bool get isHost => selfRole == ClubRole.host;
   bool get isDjOrHost => selfRole == ClubRole.host || selfRole == ClubRole.dj;
   bool get canControlPlayback => isDjOrHost || _sharedPlayback;
+  bool get canInvite {
+    switch (_invitePermission) {
+      case ClubInvitePermission.everyone:
+        return true;
+      case ClubInvitePermission.djs:
+        return isDjOrHost;
+      case ClubInvitePermission.host:
+        return isHost;
+    }
+  }
   bool get isClubListener => _connected && !canControlPlayback;
   bool get isListenerPlaybackLocked => isClubListener && !_applyingRemoteSync;
   bool get isListenerLocallyPaused => _listenerLocallyPaused;
@@ -498,6 +533,7 @@ class ClubService extends ChangeNotifier {
     required bool allowGuests,
     required bool allowSongRequests,
     bool sharedPlayback = false,
+    ClubInvitePermission invitePermission = ClubInvitePermission.everyone,
     bool isPublic = true,
     String? password,
     bool includePasswordInDiscordInvite = false,
@@ -526,6 +562,7 @@ class ClubService extends ChangeNotifier {
             'allowGuests': allowGuests,
             'allowSongRequests': allowSongRequests,
             'sharedPlayback': sharedPlayback,
+            'invitePermission': clubInvitePermissionToString(invitePermission),
             'isPublic': isPublic,
             if (cleanPassword != null && cleanPassword.isNotEmpty)
               'password': cleanPassword,
@@ -750,6 +787,7 @@ class ClubService extends ChangeNotifier {
     _allowedPlatforms = const [];
     _isPublic = true;
     _sharedPlayback = false;
+    _invitePermission = ClubInvitePermission.everyone;
     _hasPassword = false;
     _includePasswordInDiscordInvite = false;
     _clubPassword = null;
@@ -954,6 +992,9 @@ class ClubService extends ChangeNotifier {
     if (_sharedPlayback) {
       _listenerLocallyPaused = false;
     }
+    _invitePermission = clubInvitePermissionFromString(
+      raw['invitePermission']?.toString(),
+    );
     _isPublic = raw['isPublic'] != false;
     _hasPassword = raw['hasPassword'] == true;
     _includePasswordInDiscordInvite =
@@ -1636,6 +1677,7 @@ class ClubService extends ChangeNotifier {
     bool? allowGuests,
     bool? allowSongRequests,
     bool? sharedPlayback,
+    ClubInvitePermission? invitePermission,
     bool? isPublic,
     String? password,
     bool? includePasswordInDiscordInvite,
@@ -1648,6 +1690,8 @@ class ClubService extends ChangeNotifier {
       'allowGuests': ?allowGuests,
       'allowSongRequests': ?allowSongRequests,
       'sharedPlayback': ?sharedPlayback,
+      if (invitePermission != null)
+        'invitePermission': clubInvitePermissionToString(invitePermission),
       'isPublic': ?isPublic,
       if (password != null) 'password': password.trim(),
       'includePasswordInDiscordInvite': ?includePasswordInDiscordInvite,

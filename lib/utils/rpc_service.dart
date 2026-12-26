@@ -174,6 +174,10 @@ class DiscordRPCService {
   }
 
   Future<void> _handleDiscordJoinRequest(DiscordJoinRequest req) async {
+    if (!ClubService.instance.isConnected || !ClubService.instance.canInvite) {
+      await _backend.declineJoinRequest(req.id);
+      return;
+    }
     SingleInstanceService.focusMainWindow();
     final context = appRouter.routerDelegate.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
@@ -416,15 +420,18 @@ class DiscordRPCService {
         : null;
     final club = ClubService.instance;
     final inClub = club.isConnected && club.clubCode != null;
+    final canShareInvite = inClub && club.canInvite;
     final clubParty = inClub
         ? RPCParty(
             id: 'saturn_club_${club.clubCode}',
             currentSize: club.members.isEmpty ? 1 : club.members.length,
             maxSize: club.maxMembers,
-            isPublic: club.isPublic,
+            // Only advertise Public/joinable privacy for members allowed to invite;
+            // non-inviters keep Private without secrets so they never get Ask to Join.
+            isPublic: canShareInvite && club.isPublic,
           )
         : null;
-    final clubSecrets = inClub && club.discordJoinSecret != null
+    final clubSecrets = canShareInvite && club.discordJoinSecret != null
         ? RPCSecrets(join: club.discordJoinSecret)
         : null;
 

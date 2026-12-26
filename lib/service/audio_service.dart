@@ -4810,9 +4810,16 @@ class AudioPlayerHandler {
     _lastRpcTrackId = null;
     _lastRpcPlaying = null;
     _lastRpcStartTimeMs = null;
+    final rpc = await DiscordRPCService.getInstance();
+    if (!settings.enableDiscordRPC) {
+      await rpc.clearRPC();
+      return;
+    }
+    // Ensure IPC connection + ACTIVITY_JOIN subscription is active even when
+    // nothing is playing yet (e.g. right after toggling Enable Discord RPC on).
+    rpc.initialize();
     final item = mediaItem.value;
-    if (!settings.enableDiscordRPC || item == null || !_player.playing) {
-      final rpc = await DiscordRPCService.getInstance();
+    if (item == null || !_player.playing) {
       await rpc.clearRPC();
       return;
     }

@@ -550,6 +550,7 @@ class DiscordRPCService {
               id: 'saturn_club_${club.clubCode}',
               currentSize: club.members.isEmpty ? 1 : club.members.length,
               maxSize: club.maxMembers,
+              isPublic: club.isPublic,
             )
           : null,
       secrets: inClub && club.discordJoinSecret != null
@@ -587,6 +588,7 @@ class DiscordRPCService {
           id: 'saturn_club_${club.clubCode}',
           currentSize: club.members.isEmpty ? 1 : club.members.length,
           maxSize: club.maxMembers,
+          isPublic: club.isPublic,
         ),
         secrets: club.discordJoinSecret != null
             ? RPCSecrets(join: club.discordJoinSecret)

@@ -328,7 +328,65 @@ impl DiscordIpcClient {
         }
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    pub fn poll_incoming(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn PeekNamedPipe(
+                h_named_pipe: *mut std::ffi::c_void,
+                lp_buffer: *mut std::ffi::c_void,
+                n_buffer_size: u32,
+                lp_bytes_read: *mut u32,
+                lp_total_bytes_avail: *mut u32,
+                lp_bytes_left_this_message: *mut u32,
+            ) -> i32;
+        }
+
+        let mut disconnected = false;
+        if let Some(ref mut file) = self.transport {
+            let handle = file.as_raw_handle();
+            for _ in 0..8 {
+                let mut avail: u32 = 0;
+                let ok = unsafe {
+                    PeekNamedPipe(
+                        handle,
+                        std::ptr::null_mut(),
+                        0,
+                        std::ptr::null_mut(),
+                        &mut avail,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    disconnected = true;
+                    break;
+                }
+                if avail < 8 {
+                    break;
+                }
+                match read_packet(file) {
+                    Ok((opcode, raw)) => {
+                        if opcode == OP_CLOSE {
+                            disconnected = true;
+                            break;
+                        }
+                        record_incoming_frame(&raw);
+                    }
+                    Err(_) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.transport = None;
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub fn poll_incoming(&mut self) {}
 }
 

@@ -5,11 +5,13 @@
 //! channel so FFI calls from Flutter's UI thread NEVER block (< 1 µs).
 
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -43,6 +45,29 @@ struct DiscordWorkerHandle {
 }
 
 static WORKER: Mutex<Option<DiscordWorkerHandle>> = Mutex::new(None);
+static JOIN_SECRETS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+fn record_incoming_frame(raw: &str) {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    if val.get("evt").and_then(|v| v.as_str()) == Some("ACTIVITY_JOIN") {
+        if let Some(secret) = val
+            .get("data")
+            .and_then(|d| d.get("secret"))
+            .and_then(|s| s.as_str())
+        {
+            let trimmed = secret.trim();
+            if !trimmed.is_empty() {
+                if let Ok(mut q) = JOIN_SECRETS.lock() {
+                    if q.len() < 16 {
+                        q.push_back(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+}
 
 fn ensure_worker() -> (Sender<DiscordCmd>, Arc<AtomicBool>) {
     let mut guard = WORKER.lock().unwrap();
@@ -57,26 +82,32 @@ fn ensure_worker() -> (Sender<DiscordCmd>, Arc<AtomicBool>) {
         .name("saturn-discord-ipc".into())
         .spawn(move || {
             let mut client = DiscordIpcClient::new(String::new());
-            while let Ok(cmd) = rx.recv() {
-                match cmd {
-                    DiscordCmd::Connect(app_id) => {
-                        client.app_id = app_id;
-                        let ok = client.connect().is_ok();
-                        t_connected.store(ok, Ordering::Relaxed);
+            loop {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(cmd) => match cmd {
+                        DiscordCmd::Connect(app_id) => {
+                            client.app_id = app_id;
+                            let ok = client.connect().is_ok();
+                            t_connected.store(ok, Ordering::Relaxed);
+                        }
+                        DiscordCmd::SetActivity(json_str) => {
+                            let ok = client.set_activity(&json_str).is_ok();
+                            t_connected.store(client.is_connected(), Ordering::Relaxed);
+                            let _ = ok;
+                        }
+                        DiscordCmd::ClearActivity => {
+                            let _ = client.clear_activity();
+                            t_connected.store(client.is_connected(), Ordering::Relaxed);
+                        }
+                        DiscordCmd::Disconnect => {
+                            client.disconnect();
+                            t_connected.store(false, Ordering::Relaxed);
+                        }
+                    },
+                    Err(RecvTimeoutError::Timeout) => {
+                        client.poll_incoming();
                     }
-                    DiscordCmd::SetActivity(json_str) => {
-                        let ok = client.set_activity(&json_str).is_ok();
-                        t_connected.store(client.is_connected(), Ordering::Relaxed);
-                        let _ = ok;
-                    }
-                    DiscordCmd::ClearActivity => {
-                        let _ = client.clear_activity();
-                        t_connected.store(client.is_connected(), Ordering::Relaxed);
-                    }
-                    DiscordCmd::Disconnect => {
-                        client.disconnect();
-                        t_connected.store(false, Ordering::Relaxed);
-                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
         });
@@ -118,8 +149,18 @@ impl DiscordIpcClient {
             "client_id": self.app_id,
         });
         write_packet(&mut stream, OP_HANDSHAKE, &handshake.to_string())?;
-        let _ = read_packet(&mut stream)?;
+        if let Ok((_, raw)) = read_packet(&mut stream) {
+            record_incoming_frame(&raw);
+        }
         self.transport = Some(stream);
+        // Subscribe to Discord ACTIVITY_JOIN events for Listen Together invites.
+        self.nonce += 1;
+        let sub = json!({
+            "cmd": "SUBSCRIBE",
+            "evt": "ACTIVITY_JOIN",
+            "nonce": format!("saturn-sub-{}", self.nonce),
+        });
+        let _ = self.send_frame(&sub.to_string());
         Ok(())
     }
 
@@ -175,9 +216,27 @@ impl DiscordIpcClient {
             io::Error::new(io::ErrorKind::NotConnected, "Discord IPC not connected")
         })?;
         write_packet(stream, OP_FRAME, body)?;
-        let _ = read_packet(stream);
+        if let Ok((_, raw)) = read_packet(stream) {
+            record_incoming_frame(&raw);
+        }
         Ok(())
     }
+
+    #[cfg(unix)]
+    pub fn poll_incoming(&mut self) {
+        let Some(ref mut stream) = self.transport else {
+            return;
+        };
+        let _ = stream.set_nonblocking(true);
+        let res = read_packet(stream);
+        let _ = stream.set_nonblocking(false);
+        if let Ok((_, raw)) = res {
+            record_incoming_frame(&raw);
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub fn poll_incoming(&mut self) {}
 }
 
 pub fn encode_packet(opcode: u32, payload: &str) -> Vec<u8> {
@@ -306,6 +365,10 @@ pub fn global_clear_activity() -> bool {
 pub fn global_disconnect() {
     let (tx, _) = ensure_worker();
     let _ = tx.send(DiscordCmd::Disconnect);
+}
+
+pub fn global_poll_join_secret() -> Option<String> {
+    JOIN_SECRETS.lock().ok()?.pop_front()
 }
 
 #[cfg(test)]

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:logging/logging.dart';
+import 'package:saturn/service/club_service.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
+import 'package:saturn/ui/music_link_navigation.dart';
 import 'package:saturn/settings.dart';
 import 'package:saturn/utils/app_config.dart';
 import 'package:saturn/utils/desktop_window_state.dart';
@@ -24,6 +26,7 @@ class DiscordRPCService {
 
   final DiscordPresenceBackend _backend = createDiscordPresenceBackend();
   Timer? _reconnectTimer;
+  Timer? _joinPollTimer;
   StreamSubscription<void>? _backendReadySubscription;
   String? _cachedAppVersion;
   DiscordPresenceActivity? _lastActivity;
@@ -149,6 +152,13 @@ class DiscordRPCService {
       }
       await _maintainConnection();
     });
+    _joinPollTimer?.cancel();
+    _joinPollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+      final secret = _backend.pollJoinSecret();
+      if (secret != null && secret.isNotEmpty) {
+        unawaited(openScreenByURL(secret));
+      }
+    });
   }
 
   Future<void> _maintainConnection() async {
@@ -232,30 +242,51 @@ class DiscordRPCService {
             extraValues: {...extraValues, 'url': shareUrl ?? ''},
           )
         : null;
+    final club = ClubService.instance;
+    final inClub = club.isConnected && club.clubCode != null;
+    final clubParty = inClub
+        ? RPCParty(
+            id: 'saturn_club_${club.clubCode}',
+            currentSize: club.members.isEmpty ? 1 : club.members.length,
+            maxSize: club.maxMembers,
+          )
+        : null;
+    final clubSecrets = inClub && club.discordJoinSecret != null
+        ? RPCSecrets(join: club.discordJoinSecret)
+        : null;
+
     final activity = DiscordPresenceActivity(
       name: customName,
-      state: artist,
+      state: inClub
+          ? '$artist • Club: ${club.clubName ?? club.clubCode}'
+          : artist,
       details: songName,
       timestamps: timestamps,
       assets: RPCAssets(
         largeImage:
             (albumArt.isEmpty || albumArt == 'null') ? null : albumArt,
-        largeText:
-            platformName != null
+        largeText: inClub
+            ? 'Listening together in ${club.clubName ?? club.clubCode}'
+            : (platformName != null
                 ? (album.isEmpty ? platformName : '$album on $platformName')
-                : (album.isEmpty ? null : album),
+                : (album.isEmpty ? null : album)),
         smallImage:
             'https://cdn.discordapp.com/app-assets/$_applicationId/1274666303168188476.png',
         smallText: '$appTitle v$_cachedAppVersion',
       ),
+      party: clubParty,
+      secrets: clubSecrets,
       buttons: [
-        RPCButton(
-          label:
-              platformName != null
-                  ? 'Listen on $platformName'
-                  : 'Download Saturn',
-          url: shareUrl ?? 'https://saturn.kim/',
-        ),
+        if (inClub && club.inviteUrl != null)
+          RPCButton(label: 'Join Club', url: club.inviteUrl!)
+        else
+          RPCButton(
+            label:
+                platformName != null
+                    ? 'Listen on $platformName'
+                    : 'Download Saturn',
+            url: shareUrl ?? 'https://saturn.kim/',
+          ),
       ],
       activityType: DiscordActivityType.listening,
       statusDisplayType: statusDisplayTypeFromSetting(
@@ -268,12 +299,60 @@ class DiscordRPCService {
     await _backend.setActivity(activity);
   }
 
+  /// Re-publishes the latest activity (e.g. when joining/leaving a Club or
+  /// when club member count changes).
+  Future<void> refreshActivity() async {
+    if (!settings.enableDiscordRPC) return;
+    final prev = _lastActivity;
+    final club = ClubService.instance;
+    if (prev == null) {
+      if (club.isConnected && club.clubCode != null) {
+        await updateRPC(
+          club.clubName ?? 'Listen Together',
+          '${club.members.length} listening',
+          'Saturn Club',
+          '',
+        );
+      }
+      return;
+    }
+    final inClub = club.isConnected && club.clubCode != null;
+    final updated = DiscordPresenceActivity(
+      name: prev.name,
+      details: prev.details,
+      state: prev.state,
+      timestamps: prev.timestamps,
+      assets: prev.assets,
+      party: inClub
+          ? RPCParty(
+              id: 'saturn_club_${club.clubCode}',
+              currentSize: club.members.isEmpty ? 1 : club.members.length,
+              maxSize: club.maxMembers,
+            )
+          : null,
+      secrets: inClub && club.discordJoinSecret != null
+          ? RPCSecrets(join: club.discordJoinSecret)
+          : null,
+      buttons: inClub && club.inviteUrl != null
+          ? [RPCButton(label: 'Join Club', url: club.inviteUrl!)]
+          : prev.buttons,
+      activityType: prev.activityType,
+      statusDisplayType: prev.statusDisplayType,
+    );
+    _lastActivity = updated;
+    if (!_backend.isConnected) await _maintainConnection();
+    if (!_backend.isConnected) return;
+    await _backend.setActivity(updated);
+  }
+
   Future<void> clearRPC() async {
     _lastActivity = null;
     await _backend.clearActivity();
     if (!settings.enableDiscordRPC) {
       _reconnectTimer?.cancel();
       _reconnectTimer = null;
+      _joinPollTimer?.cancel();
+      _joinPollTimer = null;
       _started = false;
     }
   }

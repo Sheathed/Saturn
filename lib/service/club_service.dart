@@ -1,0 +1,1032 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:get_it/get_it.dart';
+import 'package:http/http.dart' as http;
+import 'package:logging/logging.dart';
+
+import '../api/definitions.dart';
+import '../platform/platform_registry.dart';
+import '../settings.dart';
+import '../utils/rpc_service.dart';
+import 'audio_service.dart';
+import 'connect/connect_ws.dart';
+import 'saturn_connect_service.dart';
+
+enum ClubRole { host, dj, guest }
+
+ClubRole clubRoleFromString(String? raw) {
+  switch (raw) {
+    case 'host':
+      return ClubRole.host;
+    case 'dj':
+      return ClubRole.dj;
+    default:
+      return ClubRole.guest;
+  }
+}
+
+class ClubMember {
+  final String id;
+  final String? userId;
+  final String displayName;
+  final String? avatarUrl;
+  final ClubRole role;
+  final bool isGuestAccount;
+  final int joinedAtMs;
+
+  const ClubMember({
+    required this.id,
+    this.userId,
+    required this.displayName,
+    this.avatarUrl,
+    required this.role,
+    required this.isGuestAccount,
+    required this.joinedAtMs,
+  });
+
+  factory ClubMember.fromJson(Map<String, dynamic> json) => ClubMember(
+    id: json['id']?.toString() ?? '',
+    userId: json['userId']?.toString(),
+    displayName: json['displayName']?.toString() ?? 'Guest',
+    avatarUrl: json['avatarUrl']?.toString(),
+    role: clubRoleFromString(json['role']?.toString()),
+    isGuestAccount: json['isGuestAccount'] == true,
+    joinedAtMs: (json['joinedAtMs'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class ClubChatMessage {
+  final String id;
+  final String senderId;
+  final String senderName;
+  final String? senderAvatarUrl;
+  final ClubRole senderRole;
+  final String text;
+  final bool system;
+  final int timestampMs;
+
+  const ClubChatMessage({
+    required this.id,
+    required this.senderId,
+    required this.senderName,
+    this.senderAvatarUrl,
+    required this.senderRole,
+    required this.text,
+    required this.system,
+    required this.timestampMs,
+  });
+
+  factory ClubChatMessage.fromJson(Map<String, dynamic> json) =>
+      ClubChatMessage(
+        id: json['id']?.toString() ?? '',
+        senderId: json['senderId']?.toString() ?? '',
+        senderName: json['senderName']?.toString() ?? 'Guest',
+        senderAvatarUrl: json['senderAvatarUrl']?.toString(),
+        senderRole: clubRoleFromString(json['senderRole']?.toString()),
+        text: json['text']?.toString() ?? '',
+        system: json['system'] == true,
+        timestampMs: (json['timestampMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class ClubSongRequest {
+  final String id;
+  final Map<String, dynamic> trackWire;
+  final String requestedById;
+  final String requestedByName;
+  final String? requestedByAvatarUrl;
+  final int createdAtMs;
+
+  const ClubSongRequest({
+    required this.id,
+    required this.trackWire,
+    required this.requestedById,
+    required this.requestedByName,
+    this.requestedByAvatarUrl,
+    required this.createdAtMs,
+  });
+
+  String get title => trackWire['title']?.toString() ?? 'Unknown';
+  String get artist => trackWire['artist']?.toString() ?? '';
+  String get platformId => trackWire['platformId']?.toString() ?? '';
+  String? get artUrl => trackWire['artUrl']?.toString();
+
+  factory ClubSongRequest.fromJson(Map<String, dynamic> json) =>
+      ClubSongRequest(
+        id: json['id']?.toString() ?? '',
+        trackWire: json['track'] is Map
+            ? Map<String, dynamic>.from(json['track'] as Map)
+            : const {},
+        requestedById: json['requestedById']?.toString() ?? '',
+        requestedByName: json['requestedByName']?.toString() ?? 'Guest',
+        requestedByAvatarUrl: json['requestedByAvatarUrl']?.toString(),
+        createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class ClubSummary {
+  final String code;
+  final String name;
+  final String hostName;
+  final List<String> allowedPlatforms;
+  final bool allowGuests;
+  final bool allowSongRequests;
+  final int memberCount;
+  final int maxMembers;
+  final Map<String, dynamic>? currentTrack;
+  final bool playing;
+
+  const ClubSummary({
+    required this.code,
+    required this.name,
+    required this.hostName,
+    required this.allowedPlatforms,
+    required this.allowGuests,
+    required this.allowSongRequests,
+    required this.memberCount,
+    required this.maxMembers,
+    this.currentTrack,
+    required this.playing,
+  });
+
+  factory ClubSummary.fromJson(Map<String, dynamic> json) => ClubSummary(
+    code: json['code']?.toString() ?? '',
+    name: json['name']?.toString() ?? 'Club',
+    hostName: json['hostName']?.toString() ?? 'Host',
+    allowedPlatforms: (json['allowedPlatforms'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList(),
+    allowGuests: json['allowGuests'] != false,
+    allowSongRequests: json['allowSongRequests'] != false,
+    memberCount: (json['memberCount'] as num?)?.toInt() ?? 0,
+    maxMembers: (json['maxMembers'] as num?)?.toInt() ?? 32,
+    currentTrack: json['currentTrack'] is Map
+        ? Map<String, dynamic>.from(json['currentTrack'] as Map)
+        : null,
+    playing: json['playing'] == true,
+  );
+}
+
+class ClubInviteTarget {
+  final String code;
+  final String? serverUrl;
+
+  const ClubInviteTarget({required this.code, this.serverUrl});
+
+  /// Parses `saturn://club/<CODE>?server=<url>`, `https://<host>/club/<CODE>`,
+  /// `<serverUrl>|<CODE>` (Discord join secret), or a raw 6-char club code.
+  static ClubInviteTarget? parse(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+
+    if (trimmed.contains('|')) {
+      final parts = trimmed.split('|');
+      if (parts.length == 2 &&
+          parts[0].startsWith('http') &&
+          parts[1].trim().isNotEmpty) {
+        return ClubInviteTarget(
+          serverUrl: parts[0].trim().replaceAll(RegExp(r'/+$'), ''),
+          code: parts[1].trim().toUpperCase(),
+        );
+      }
+    }
+
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.hasScheme) {
+      if (uri.scheme == 'saturn' && uri.host == 'club') {
+        final seg = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : '';
+        if (seg.isNotEmpty) {
+          final srv = uri.queryParameters['server']?.trim();
+          return ClubInviteTarget(
+            code: seg.toUpperCase(),
+            serverUrl: (srv != null && srv.isNotEmpty)
+                ? srv.replaceAll(RegExp(r'/+$'), '')
+                : null,
+          );
+        }
+      }
+      if ((uri.scheme == 'http' || uri.scheme == 'https') &&
+          uri.pathSegments.length >= 2 &&
+          uri.pathSegments[0] == 'club') {
+        final origin = Uri(
+          scheme: uri.scheme,
+          host: uri.host,
+          port: uri.hasPort ? uri.port : null,
+        ).toString().replaceAll(RegExp(r'/+$'), '');
+        return ClubInviteTarget(
+          code: uri.pathSegments[1].toUpperCase(),
+          serverUrl: origin,
+        );
+      }
+    }
+
+    final cleanedCode = trimmed.toUpperCase().replaceAll(
+      RegExp(r'[^A-Z0-9]'),
+      '',
+    );
+    if (cleanedCode.length >= 4 && cleanedCode.length <= 10) {
+      return ClubInviteTarget(code: cleanedCode);
+    }
+    return null;
+  }
+}
+
+/// Real-time Listen Together / Clubs client service.
+///
+/// Built on top of Saturn Connect's WebSocket sync protocol (`/api/clubs/ws`),
+/// while allowing guests to join a club on ANY Connect server strictly for that
+/// session without modifying their own Saturn Connect account or server URL.
+class ClubService extends ChangeNotifier {
+  ClubService._();
+  static final ClubService instance = ClubService._();
+  static final Logger _log = Logger('ClubService');
+
+  ConnectWsClient? _ws;
+  String? _serverUrl;
+  String? _clubCode;
+  String? _clubName;
+  String? _hostMemberId;
+  String? _selfMemberId;
+  List<String> _allowedPlatforms = const [];
+  bool _allowGuests = true;
+  bool _allowSongRequests = true;
+  int _maxMembers = 32;
+
+  List<ClubMember> _members = const [];
+  List<ClubChatMessage> _chat = const [];
+  List<ClubSongRequest> _requests = const [];
+  ConnectPlaybackState _playback = const ConnectPlaybackState();
+  List<Map<String, dynamic>> _queueItems = const [];
+  int _queueIndex = 0;
+
+  int _clockOffsetMs = 0;
+  bool _connected = false;
+  bool _connecting = false;
+  bool _applyingRemoteSync = false;
+  String? _lastError;
+
+  final List<StreamSubscription<dynamic>> _audioSubs = [];
+  Timer? _outboundDebounce;
+  String? _lastBroadcastKey;
+
+  bool get isInClub => _clubCode != null && (_connected || _connecting);
+  bool get isConnected => _connected;
+  bool get isConnecting => _connecting;
+  String? get serverUrl => _serverUrl;
+  String? get clubCode => _clubCode;
+  String? get clubName => _clubName;
+  String? get hostMemberId => _hostMemberId;
+  String? get selfMemberId => _selfMemberId;
+  List<String> get allowedPlatforms => List.unmodifiable(_allowedPlatforms);
+  bool get allowGuests => _allowGuests;
+  bool get allowSongRequests => _allowSongRequests;
+  int get maxMembers => _maxMembers;
+  List<ClubMember> get members => List.unmodifiable(_members);
+  List<ClubChatMessage> get chat => List.unmodifiable(_chat);
+  List<ClubSongRequest> get requests => List.unmodifiable(_requests);
+  ConnectPlaybackState get playback => _playback;
+  List<Map<String, dynamic>> get queueItems => List.unmodifiable(_queueItems);
+  int get queueIndex => _queueIndex;
+  String? get lastError => _lastError;
+
+  ClubMember? get selfMember {
+    final id = _selfMemberId;
+    if (id == null) return null;
+    for (final m in _members) {
+      if (m.id == id) return m;
+    }
+    return null;
+  }
+
+  ClubRole get selfRole => selfMember?.role ?? ClubRole.guest;
+  bool get isHost => selfRole == ClubRole.host;
+  bool get isDjOrHost => selfRole == ClubRole.host || selfRole == ClubRole.dj;
+
+  String? get inviteUrl => (_serverUrl != null && _clubCode != null)
+      ? '${_serverUrl!.replaceAll(RegExp(r'/+$'), '')}/club/$_clubCode'
+      : null;
+
+  String? get deepLinkUrl => (_serverUrl != null && _clubCode != null)
+      ? 'saturn://club/$_clubCode?server=${Uri.encodeComponent(_serverUrl!)}'
+      : null;
+
+  /// Join secret embedded in Discord Rich Presence (`<serverUrl>|<clubCode>`).
+  String? get discordJoinSecret =>
+      (_serverUrl != null && _clubCode != null) ? '$_serverUrl|$_clubCode' : null;
+
+  /// Collects available profile picture URLs from all logged-in platforms.
+  static Future<Map<String, String>> collectPlatformAvatars() async {
+    final out = <String, String>{};
+    final loggedIn = await PlatformRegistry.instance.loggedInPlatforms;
+    await Future.wait(
+      loggedIn.map((p) async {
+        try {
+          final url = await p.getUserAvatarUrl().timeout(
+            const Duration(seconds: 4),
+          );
+          if (url != null && url.trim().isNotEmpty) {
+            out[p.platformId] = url.trim();
+          }
+        } catch (_) {}
+      }),
+    );
+    return out;
+  }
+
+  /// Checks which platforms from [requiredPlatforms] the local user cannot stream.
+  /// Platforms with `capabilities.supportsGuestStreaming == true` are always allowed.
+  static Future<List<String>> checkMissingPlatforms(
+    List<String> requiredPlatforms,
+  ) async {
+    final missing = <String>[];
+    for (final pid in requiredPlatforms) {
+      final platform = PlatformRegistry.instance.get(pid);
+      if (platform == null) {
+        missing.add(pid);
+        continue;
+      }
+      if (platform.capabilities.supportsGuestStreaming) continue;
+      final loggedIn = await platform.isLoggedIn();
+      if (!loggedIn) missing.add(pid);
+    }
+    return missing;
+  }
+
+  String _normalizeServerUrl(String raw) =>
+      raw.trim().replaceAll(RegExp(r'/+$'), '');
+
+  /// Fetches server config to check whether Clubs are enabled on [serverUrl].
+  Future<bool> checkServerClubsEnabled(String serverUrl) async {
+    try {
+      final uri = Uri.parse('${_normalizeServerUrl(serverUrl)}/api/config');
+      final resp = await http.get(uri).timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return false;
+      final map = jsonDecode(resp.body);
+      return map is Map && map['clubsEnabled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Fetches public preview info for a club on [serverUrl].
+  Future<ClubSummary> fetchClubSummary({
+    required String serverUrl,
+    required String code,
+  }) async {
+    final base = _normalizeServerUrl(serverUrl);
+    final cleanCode = code.trim().toUpperCase();
+    final resp = await http
+        .get(Uri.parse('$base/api/clubs/$cleanCode'))
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) {
+      String msg = 'Club not found';
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['error'] != null) {
+          msg = decoded['error'].toString();
+        }
+      } catch (_) {}
+      throw Exception(msg);
+    }
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    return ClubSummary.fromJson(
+      Map<String, dynamic>.from(decoded['club'] as Map),
+    );
+  }
+
+  /// Creates a new club on the user's signed-in Saturn Connect server and joins it as Host.
+  Future<void> createAndJoinClub({
+    required String name,
+    required List<String> allowedPlatforms,
+    required bool allowGuests,
+    required bool allowSongRequests,
+    required String displayName,
+    String? avatarUrl,
+  }) async {
+    final connect = SaturnConnectService.instance;
+    if (!connect.isSignedIn ||
+        settings.connectServerUrl == null ||
+        settings.connectDeviceToken == null) {
+      throw Exception('Sign in to Saturn Connect first to host a club.');
+    }
+    final base = _normalizeServerUrl(settings.connectServerUrl!);
+    final resp = await http
+        .post(
+          Uri.parse('$base/api/clubs'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${settings.connectDeviceToken}',
+          },
+          body: jsonEncode({
+            'name': name.trim(),
+            'allowedPlatforms': allowedPlatforms,
+            'allowGuests': allowGuests,
+            'allowSongRequests': allowSongRequests,
+            'displayName': displayName.trim(),
+            'avatarUrl': avatarUrl,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      String msg = 'Could not create club';
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['error'] != null) {
+          msg = decoded['error'].toString();
+        }
+      } catch (_) {}
+      throw Exception(msg);
+    }
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final code = decoded['code']?.toString() ?? '';
+    if (code.isEmpty) throw Exception('Server did not return a club code');
+
+    await joinClub(
+      serverUrl: base,
+      code: code,
+      displayName: displayName,
+      avatarUrl: avatarUrl,
+      skipPlatformCheck: true,
+    );
+  }
+
+  /// Joins an existing club on [serverUrl] (can be a different Connect server
+  /// strictly for this session!).
+  Future<void> joinClub({
+    required String serverUrl,
+    required String code,
+    required String displayName,
+    String? avatarUrl,
+    bool skipPlatformCheck = false,
+  }) async {
+    final base = _normalizeServerUrl(serverUrl);
+    final cleanCode = code.trim().toUpperCase();
+
+    if (!skipPlatformCheck) {
+      final summary = await fetchClubSummary(serverUrl: base, code: cleanCode);
+      final missing = await checkMissingPlatforms(summary.allowedPlatforms);
+      if (missing.isNotEmpty) {
+        throw Exception(
+          'Missing required platform login(s): ${missing.join(', ')}',
+        );
+      }
+    }
+
+    await leaveClub(notify: false);
+
+    // Save chosen Club profile prefs locally
+    settings.clubDisplayName = displayName.trim();
+    settings.clubAvatarUrl = avatarUrl;
+    unawaited(settings.save());
+
+    _serverUrl = base;
+    _clubCode = cleanCode;
+    _connecting = true;
+    _lastError = null;
+    notifyListeners();
+
+    final wsBase = base.startsWith('https://')
+        ? base.replaceFirst('https://', 'wss://')
+        : base.replaceFirst('http://', 'ws://');
+
+    // Only attach Connect device token if joining our OWN configured Connect server!
+    final ownServer = settings.connectServerUrl != null
+        ? _normalizeServerUrl(settings.connectServerUrl!)
+        : null;
+    final token = (ownServer == base && SaturnConnectService.instance.isSignedIn)
+        ? settings.connectDeviceToken
+        : null;
+
+    final queryParams = <String, String>{
+      'code': cleanCode,
+      'displayName': displayName.trim().isNotEmpty ? displayName.trim() : 'Guest',
+      if (avatarUrl != null && avatarUrl.trim().isNotEmpty)
+        'avatarUrl': avatarUrl.trim(),
+      if (token != null && token.isNotEmpty) 'token': token,
+    };
+
+    final wsUri = Uri.parse(
+      '$wsBase/api/clubs/ws',
+    ).replace(queryParameters: queryParams);
+
+    try {
+      final ws = await openConnectWebSocket(wsUri);
+      _ws = ws;
+      ws.messages.listen(
+        _onWsMessage,
+        onError: (Object err) {
+          _log.warning('Club WS error: $err');
+          _lastError = err.toString();
+          _teardownSession();
+        },
+        onDone: () {
+          _teardownSession();
+        },
+        cancelOnError: false,
+      );
+      _sendWs({
+        'type': 'clock_sync',
+        'clientSendMs': DateTime.now().millisecondsSinceEpoch,
+      });
+    } catch (e) {
+      _lastError = e.toString();
+      _teardownSession();
+      rethrow;
+    }
+  }
+
+  Future<void> leaveClub({bool notify = true}) async {
+    _outboundDebounce?.cancel();
+    _outboundDebounce = null;
+    for (final sub in _audioSubs) {
+      unawaited(sub.cancel());
+    }
+    _audioSubs.clear();
+    try {
+      await _ws?.close();
+    } catch (_) {}
+    _ws = null;
+    _connected = false;
+    _connecting = false;
+    _clubCode = null;
+    _clubName = null;
+    _serverUrl = null;
+    _hostMemberId = null;
+    _selfMemberId = null;
+    _members = const [];
+    _chat = const [];
+    _requests = const [];
+    _queueItems = const [];
+    _allowedPlatforms = const [];
+    _lastBroadcastKey = null;
+    _refreshDiscordPresence();
+    if (notify) notifyListeners();
+  }
+
+  void closeClub() {
+    if (!isHost) return;
+    _sendWs({'type': 'club_close'});
+    unawaited(leaveClub());
+  }
+
+  void _teardownSession() {
+    _outboundDebounce?.cancel();
+    _outboundDebounce = null;
+    for (final sub in _audioSubs) {
+      unawaited(sub.cancel());
+    }
+    _audioSubs.clear();
+    _ws = null;
+    _connected = false;
+    _connecting = false;
+    _clubCode = null;
+    _refreshDiscordPresence();
+    notifyListeners();
+  }
+
+  void _sendWs(Map<String, dynamic> payload) {
+    final ws = _ws;
+    if (ws == null) return;
+    try {
+      ws.send(jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  void _onWsMessage(dynamic raw) {
+    Map<String, dynamic> msg;
+    try {
+      msg = Map<String, dynamic>.from(jsonDecode(raw.toString()) as Map);
+    } catch (_) {
+      return;
+    }
+
+    switch (msg['type']) {
+      case 'clock_sync_ack':
+        final t0 = (msg['clientSendMs'] as num?)?.toInt() ?? 0;
+        final t1 = (msg['serverRecvMs'] as num?)?.toInt() ?? 0;
+        final t2 = (msg['serverSendMs'] as num?)?.toInt() ?? 0;
+        final t3 = DateTime.now().millisecondsSinceEpoch;
+        _clockOffsetMs = (((t1 - t0) + (t2 - t3)) / 2).round();
+        break;
+
+      case 'club_hello':
+        _selfMemberId = msg['selfMemberId']?.toString();
+        _connected = true;
+        _connecting = false;
+        if (msg['club'] is Map) {
+          _applyClubState(Map<String, dynamic>.from(msg['club'] as Map));
+        }
+        _attachAudioListeners();
+        if (isHost) {
+          // Publish host's current queue & playback immediately if allowed
+          unawaited(_publishLocalStateToClub(force: true));
+        } else {
+          unawaited(_syncLocalAudioToClub());
+        }
+        _refreshDiscordPresence();
+        notifyListeners();
+        break;
+
+      case 'club_state':
+        if (msg['club'] is Map) {
+          _applyClubState(Map<String, dynamic>.from(msg['club'] as Map));
+        }
+        _refreshDiscordPresence();
+        notifyListeners();
+        break;
+
+      case 'club_members_update':
+        _hostMemberId = msg['hostMemberId']?.toString() ?? _hostMemberId;
+        if (msg['members'] is List) {
+          _members = (msg['members'] as List)
+              .whereType<Map>()
+              .map((m) => ClubMember.fromJson(Map<String, dynamic>.from(m)))
+              .toList();
+        }
+        _refreshDiscordPresence();
+        notifyListeners();
+        break;
+
+      case 'club_chat_message':
+        if (msg['message'] is Map) {
+          final chatMsg = ClubChatMessage.fromJson(
+            Map<String, dynamic>.from(msg['message'] as Map),
+          );
+          _chat = [..._chat, chatMsg];
+          if (_chat.length > 150) {
+            _chat = _chat.sublist(_chat.length - 150);
+          }
+          notifyListeners();
+        }
+        break;
+
+      case 'club_requests_update':
+        if (msg['requests'] is List) {
+          _requests = (msg['requests'] as List)
+              .whereType<Map>()
+              .map(
+                (r) => ClubSongRequest.fromJson(Map<String, dynamic>.from(r)),
+              )
+              .toList();
+          notifyListeners();
+        }
+        break;
+
+      case 'club_queue_state':
+        if (msg['queue'] is Map) {
+          final q = Map<String, dynamic>.from(msg['queue'] as Map);
+          _queueIndex = (q['currentIndex'] as num?)?.toInt() ?? 0;
+          _queueItems = (q['items'] as List? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (msg['fromMemberId']?.toString() != _selfMemberId) {
+            unawaited(_syncLocalAudioToClub(forceQueue: true));
+          }
+          notifyListeners();
+        }
+        break;
+
+      case 'club_playback_state':
+        if (msg['playback'] is Map) {
+          _playback = ConnectPlaybackState.fromJson(
+            Map<String, dynamic>.from(msg['playback'] as Map),
+          );
+          if (msg['fromMemberId']?.toString() != _selfMemberId) {
+            unawaited(_syncLocalAudioToClub());
+          }
+          _refreshDiscordPresence();
+          notifyListeners();
+        }
+        break;
+
+      case 'club_closed':
+        _lastError = msg['reason']?.toString() ?? 'Club ended';
+        _teardownSession();
+        break;
+
+      case 'club_error':
+        _lastError = msg['message']?.toString();
+        notifyListeners();
+        break;
+    }
+  }
+
+  void _applyClubState(Map<String, dynamic> raw) {
+    _clubCode = raw['code']?.toString() ?? _clubCode;
+    _clubName = raw['name']?.toString() ?? _clubName;
+    _hostMemberId = raw['hostMemberId']?.toString() ?? _hostMemberId;
+    _allowedPlatforms = (raw['allowedPlatforms'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
+    _allowGuests = raw['allowGuests'] != false;
+    _allowSongRequests = raw['allowSongRequests'] != false;
+    _maxMembers = (raw['maxMembers'] as num?)?.toInt() ?? 32;
+    _members = (raw['members'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => ClubMember.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+    _chat = (raw['chat'] as List? ?? const [])
+        .whereType<Map>()
+        .map((m) => ClubChatMessage.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+    _requests = (raw['requests'] as List? ?? const [])
+        .whereType<Map>()
+        .map((r) => ClubSongRequest.fromJson(Map<String, dynamic>.from(r)))
+        .toList();
+    if (raw['playback'] is Map) {
+      _playback = ConnectPlaybackState.fromJson(
+        Map<String, dynamic>.from(raw['playback'] as Map),
+      );
+    }
+    if (raw['queue'] is Map) {
+      final q = Map<String, dynamic>.from(raw['queue'] as Map);
+      _queueIndex = (q['currentIndex'] as num?)?.toInt() ?? 0;
+      _queueItems = (q['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+  }
+
+  void _attachAudioListeners() {
+    for (final sub in _audioSubs) {
+      unawaited(sub.cancel());
+    }
+    _audioSubs.clear();
+    if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    final handler = GetIt.I<AudioPlayerHandler>();
+
+    void schedulePublish() {
+      if (!_connected || !isDjOrHost || _applyingRemoteSync) return;
+      _outboundDebounce?.cancel();
+      _outboundDebounce = Timer(const Duration(milliseconds: 220), () {
+        unawaited(_publishLocalStateToClub());
+      });
+    }
+
+    _audioSubs.add(handler.playbackState.listen((_) => schedulePublish()));
+    _audioSubs.add(handler.mediaItem.listen((_) => schedulePublish()));
+    _audioSubs.add(handler.queue.listen((_) => schedulePublish()));
+  }
+
+  Map<String, dynamic> _mediaItemToWire(MediaItem item) => {
+    'id': item.id,
+    'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
+    'title': item.title,
+    'artist': item.artist ?? '',
+    if (item.album != null) 'album': item.album,
+    if (item.artUri != null) 'artUrl': item.artUri.toString(),
+    if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+  };
+
+  Map<String, dynamic> _trackToWire(Track track) => {
+    'id': track.id ?? '',
+    'platformId': track.platformId,
+    'title': track.title ?? 'Unknown',
+    'artist': track.artistString,
+    if (track.album?.title != null) 'album': track.album!.title,
+    if (track.albumArt?.full != null || track.albumArt?.thumb != null)
+      'artUrl': track.albumArt?.full ?? track.albumArt?.thumb,
+    if (track.duration != null) 'durationMs': track.duration!.inMilliseconds,
+  };
+
+  Track _wireToTrack(Map<String, dynamic> wire) {
+    final art = wire['artUrl']?.toString();
+    final durMs = (wire['durationMs'] as num?)?.toInt();
+    final artistStr = wire['artist']?.toString() ?? '';
+    final pid = wire['platformId']?.toString() ?? 'deezer';
+    return Track(
+      id: wire['id']?.toString() ?? '',
+      platformId: pid,
+      title: wire['title']?.toString() ?? 'Unknown',
+      artists: artistStr.isNotEmpty
+          ? [Artist(name: artistStr, platformId: pid)]
+          : const [],
+      album: wire['album'] != null
+          ? Album(
+              title: wire['album']?.toString(),
+              platformId: pid,
+            )
+          : null,
+      albumArt: art != null && art.isNotEmpty
+          ? ImageDetails(fullUrl: art, thumbUrl: art)
+          : null,
+      duration: durMs != null ? Duration(milliseconds: durMs) : null,
+    );
+  }
+
+  Future<void> _publishLocalStateToClub({bool force = false}) async {
+    if (!_connected || !isDjOrHost || _applyingRemoteSync) return;
+    if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    final handler = GetIt.I<AudioPlayerHandler>();
+
+    final activeItem = handler.mediaItem.value;
+    final pb = handler.playbackState.value;
+    final q = handler.queue.value;
+
+    final filteredQueue = q.where((item) {
+      final pid = item.extras?['platformId']?.toString().toLowerCase() ?? '';
+      return _allowedPlatforms.contains(pid);
+    }).toList();
+
+    final activeAllowed =
+        activeItem != null &&
+        _allowedPlatforms.contains(
+          activeItem.extras?['platformId']?.toString().toLowerCase() ?? '',
+        );
+
+    final activeTrackWire = activeAllowed ? _mediaItemToWire(activeItem) : null;
+    final queueWire = filteredQueue.map(_mediaItemToWire).toList();
+    final idx = activeItem != null
+        ? filteredQueue.indexWhere((i) => i.id == activeItem.id)
+        : 0;
+    final safeIdx = idx < 0 ? 0 : idx;
+
+    final posMs = handler.player.position.inMilliseconds;
+    final key =
+        '${activeTrackWire?['id']}:${pb.playing}:${posMs ~/ 1000}:${queueWire.length}:$safeIdx';
+    if (!force && key == _lastBroadcastKey) return;
+    _lastBroadcastKey = key;
+
+    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+
+    _sendWs({
+      'type': 'club_queue_update',
+      'queue': {
+        'queueRev': _playback.queueRev + 1,
+        'currentIndex': safeIdx,
+        'items': queueWire,
+      },
+    });
+
+    _sendWs({
+      'type': 'club_playback_update',
+      'snapshot': {
+        'playing': pb.playing,
+        'buffering': pb.processingState == AudioProcessingState.buffering,
+        'positionMs': posMs,
+        'serverTimestampMs': serverNow,
+        'pausedAtServerMs': pb.playing ? null : serverNow,
+        'speed': pb.speed,
+        'volume': 1.0,
+        'shuffle': false,
+        'repeatMode': 'none',
+        'currentIndex': safeIdx,
+        'queueRev': _playback.queueRev + 1,
+        'currentTrack': activeTrackWire,
+      },
+    });
+  }
+
+  Future<void> _syncLocalAudioToClub({bool forceQueue = false}) async {
+    if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    final handler = GetIt.I<AudioPlayerHandler>();
+
+    final currentTrackWire = _playback.currentTrack;
+    final tracks = _queueItems.isNotEmpty
+        ? _queueItems.map(_wireToTrack).toList()
+        : (currentTrackWire != null ? [_wireToTrack(currentTrackWire)] : <Track>[]);
+
+    if (tracks.isEmpty) return;
+
+    final targetTrackId = currentTrackWire?['id']?.toString();
+    var targetIdx = _playback.currentIndex.clamp(0, tracks.length - 1);
+    if (targetTrackId != null && tracks[targetIdx].id != targetTrackId) {
+      final found = tracks.indexWhere((t) => t.id == targetTrackId);
+      if (found != -1) targetIdx = found;
+    }
+
+    int targetPosMs = _playback.positionMs;
+    if (_playback.playing && _playback.serverTimestampMs > 0) {
+      final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+      final elapsed = ((serverNow - _playback.serverTimestampMs) * _playback.speed)
+          .round();
+      if (elapsed > 0 && elapsed < 300_000) {
+        targetPosMs += elapsed;
+      }
+    }
+    final targetPos = Duration(milliseconds: targetPosMs.clamp(0, 0x7fffffff));
+
+    final localCurrentId = handler.mediaItem.value?.id;
+    final needsTrackChange =
+        forceQueue || localCurrentId != tracks[targetIdx].id;
+
+    _applyingRemoteSync = true;
+    try {
+      final source = QueueSource(
+        id: 'club:$_clubCode',
+        source: 'club',
+        text: _clubName ?? 'Listen Together',
+      );
+      if (needsTrackChange) {
+        if (_playback.playing) {
+          await handler.playFromTrackList(
+            tracks,
+            tracks[targetIdx].id!,
+            source,
+            fromConnect: true,
+            initialPosition: targetPos,
+          );
+        } else {
+          await handler.restoreQueueFromTrackList(
+            tracks,
+            targetIdx,
+            source,
+            position: targetPos,
+          );
+        }
+      } else {
+        final localPosMs = handler.player.position.inMilliseconds;
+        if ((localPosMs - targetPosMs).abs() > 1800) {
+          await handler.seek(targetPos);
+        }
+        if (_playback.playing && !handler.player.playing) {
+          await handler.play();
+        } else if (!_playback.playing && handler.player.playing) {
+          await handler.pauseLocalPlayback();
+        }
+      }
+    } catch (e) {
+      _log.warning('Club audio sync failed: $e');
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        _applyingRemoteSync = false;
+      });
+    }
+  }
+
+  // ---- Chat, Song Requests, Roles & Club Actions ----
+
+  void sendChat(String text) {
+    if (!_connected || text.trim().isEmpty) return;
+    _sendWs({'type': 'club_chat_send', 'text': text.trim()});
+  }
+
+  void requestSong(Track track) {
+    if (!_connected) return;
+    _sendWs({'type': 'club_request_song', 'track': _trackToWire(track)});
+  }
+
+  void resolveSongRequest(String requestId, String action) {
+    if (!_connected || !isDjOrHost) return;
+    _sendWs({
+      'type': 'club_request_resolve',
+      'requestId': requestId,
+      'action': action, // 'approve_append' | 'approve_next' | 'reject'
+    });
+  }
+
+  void setMemberRole(String memberId, ClubRole role) {
+    if (!_connected || !isHost) return;
+    _sendWs({
+      'type': 'club_set_role',
+      'targetMemberId': memberId,
+      'role': role == ClubRole.dj ? 'dj' : 'guest',
+    });
+  }
+
+  void kickMember(String memberId) {
+    if (!_connected || !isHost) return;
+    _sendWs({'type': 'club_kick', 'targetMemberId': memberId});
+  }
+
+  void updateMyProfile({String? displayName, String? avatarUrl}) {
+    if (displayName != null && displayName.trim().isNotEmpty) {
+      settings.clubDisplayName = displayName.trim();
+    }
+    settings.clubAvatarUrl = avatarUrl;
+    unawaited(settings.save());
+    if (!_connected) return;
+    _sendWs({
+      'type': 'club_update_profile',
+      if (displayName != null) 'displayName': displayName.trim(),
+      'avatarUrl': avatarUrl,
+    });
+  }
+
+  void updateClubSettings({
+    String? name,
+    bool? allowGuests,
+    bool? allowSongRequests,
+  }) {
+    if (!_connected || !isHost) return;
+    _sendWs({
+      'type': 'club_update_settings',
+      if (name != null) 'name': name.trim(),
+      'allowGuests': ?allowGuests,
+      'allowSongRequests': ?allowSongRequests,
+    });
+  }
+
+  void _refreshDiscordPresence() {
+    unawaited(() async {
+      try {
+        final rpc = await DiscordRPCService.getInstance();
+        await rpc.refreshActivity();
+      } catch (_) {}
+    }());
+  }
+}

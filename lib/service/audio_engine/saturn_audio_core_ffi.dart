@@ -141,6 +141,7 @@ class SaturnAudioCoreFfi {
   late final int Function(Pointer<Utf8>) discordSetActivity;
   late final int Function() discordClearActivity;
   late final void Function() discordDisconnect;
+  int Function(Pointer<Utf8>, int)? discordPollJoinSecret;
 
   // Embedded QuickJS-NG JavaScript runtime
   late final Pointer<Void> Function() jsCreate;
@@ -406,6 +407,12 @@ class SaturnAudioCoreFfi {
     discordDisconnect = _lib.lookupFunction<Void Function(), void Function()>(
       'saturn_discord_disconnect',
     );
+    if (_lib.providesSymbol('saturn_discord_poll_join_secret')) {
+      discordPollJoinSecret = _lib.lookupFunction<
+        IntPtr Function(Pointer<Utf8>, IntPtr),
+        int Function(Pointer<Utf8>, int)
+      >('saturn_discord_poll_join_secret');
+    }
 
     jsCreate = _lib
         .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(

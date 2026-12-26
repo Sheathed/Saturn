@@ -55,6 +55,10 @@ class Settings {
   String? songRecognitionDeviceId;
   @JsonKey(defaultValue: null)
   bool? songRecognitionDeviceIsOutput;
+  @JsonKey(defaultValue: null)
+  String? clubDisplayName;
+  @JsonKey(defaultValue: null)
+  String? clubAvatarUrl;
   @JsonKey(defaultValue: false)
   late bool enableBitPerfectMode;
   @JsonKey(defaultValue: true)

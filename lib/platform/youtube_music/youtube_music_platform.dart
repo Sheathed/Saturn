@@ -298,6 +298,16 @@ class YouTubeMusicPlatform extends MusicPlatform {
   String get platformName => 'YouTube Music';
 
   @override
+  Future<String?> getUserAvatarUrl() async {
+    final cfg = app_settings.settings.platformConfigs[platformId];
+    if (cfg is Map) {
+      final photo = cfg['accountPhoto']?.toString().trim();
+      if (photo != null && photo.isNotEmpty) return photo;
+    }
+    return null;
+  }
+
+  @override
   IconData get platformIcon => SimpleIcons.youtubemusic;
 
   @override

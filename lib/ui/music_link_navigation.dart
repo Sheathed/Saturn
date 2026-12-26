@@ -7,13 +7,29 @@ import '../platform/music_platform.dart';
 import '../platform/platform_manager.dart';
 import '../platform/platform_registry.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../router/app_router.dart';
+import 'club_screen.dart';
 
 /// Resolves a pasted or external music link through the registered platforms
 /// and opens the matching item in the app.
 Future<void> openScreenByURL(String url) async {
+  // Handle Listen Together / Club invite links (`saturn://club/...`,
+  // `https://<connect>/club/<CODE>`, or Discord join secret `<server>|<CODE>`).
+  final clubInvite = ClubInviteTarget.parse(url);
+  if (clubInvite != null &&
+      (url.startsWith('saturn://club/') ||
+          url.contains('/club/') ||
+          url.contains('|'))) {
+    final context = appRouter.routerDelegate.navigatorKey.currentContext;
+    if (context != null && context.mounted) {
+      await openClubScreen(context, initialInvite: clubInvite);
+    }
+    return;
+  }
+
   final active = PlatformManager.instance.active;
   final response = await PlatformRegistry.instance.parseMusicLink(
     url,

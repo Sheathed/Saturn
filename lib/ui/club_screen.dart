@@ -1,0 +1,1336 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../api/definitions.dart';
+import '../platform/music_platform.dart';
+import '../platform/platform_registry.dart';
+import '../service/club_service.dart';
+import '../service/saturn_connect_service.dart';
+import '../settings.dart';
+import 'cached_image.dart';
+import 'elements.dart';
+import 'tiles.dart';
+import 'toast.dart';
+
+/// Opens the Listen Together / Clubs screen, optionally pre-populated with an
+/// incoming invite target (from a deep link, pasted URL, or Discord invite).
+Future<void> openClubScreen(
+  BuildContext context, {
+  ClubInviteTarget? initialInvite,
+}) {
+  return Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => ClubScreen(initialInvite: initialInvite),
+    ),
+  );
+}
+
+class ClubScreen extends StatefulWidget {
+  final ClubInviteTarget? initialInvite;
+
+  const ClubScreen({super.key, this.initialInvite});
+
+  @override
+  State<ClubScreen> createState() => _ClubScreenState();
+}
+
+class _ClubScreenState extends State<ClubScreen>
+    with SingleTickerProviderStateMixin {
+  final ClubService _club = ClubService.instance;
+  late final TabController _tabController;
+
+  // Profile state
+  late final TextEditingController _displayNameCtrl;
+  Map<String, String> _platformAvatars = const {};
+  String? _selectedAvatarUrl;
+
+  // Create club state
+  final TextEditingController _clubNameCtrl = TextEditingController();
+  final Set<String> _selectedPlatforms = {};
+  List<MusicPlatform> _eligibleHostPlatforms = const [];
+  bool _allowGuests = true;
+  bool _allowSongRequests = true;
+  bool _serverSupportsClubs = false;
+  bool _checkingServer = true;
+
+  // Join club state
+  final TextEditingController _joinInputCtrl = TextEditingController();
+  ClubSummary? _joinPreview;
+  String? _joinPreviewServer;
+  List<String> _joinMissingPlatforms = const [];
+  bool _loadingPreview = false;
+  bool _busy = false;
+  String? _error;
+
+  // Chat state
+  final TextEditingController _chatCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    final defaultName =
+        settings.clubDisplayName?.trim().isNotEmpty == true
+            ? settings.clubDisplayName!.trim()
+            : (settings.connectUsername?.trim().isNotEmpty == true
+                ? settings.connectUsername!.trim()
+                : 'Listener');
+    _displayNameCtrl = TextEditingController(text: defaultName);
+    _selectedAvatarUrl = settings.clubAvatarUrl;
+
+    if (widget.initialInvite != null) {
+      final inv = widget.initialInvite!;
+      _joinInputCtrl.text = inv.serverUrl != null
+          ? '${inv.serverUrl}/club/${inv.code}'
+          : inv.code;
+    }
+
+    _club.addListener(_onClubChanged);
+    _initLobbyData();
+  }
+
+  @override
+  void dispose() {
+    _club.removeListener(_onClubChanged);
+    _tabController.dispose();
+    _displayNameCtrl.dispose();
+    _clubNameCtrl.dispose();
+    _joinInputCtrl.dispose();
+    _chatCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onClubChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _initLobbyData() async {
+    final avatarsFuture = ClubService.collectPlatformAvatars();
+    final loggedInFuture = PlatformRegistry.instance.loggedInPlatforms;
+    final connect = SaturnConnectService.instance;
+    final clubsEnabledFuture =
+        connect.isSignedIn && settings.connectServerUrl != null
+            ? _club.checkServerClubsEnabled(settings.connectServerUrl!)
+            : Future<bool>.value(false);
+
+    final results = await Future.wait([
+      avatarsFuture,
+      loggedInFuture,
+      clubsEnabledFuture,
+    ]);
+
+    if (!mounted) return;
+    final avatars = results[0] as Map<String, String>;
+    final loggedIn = results[1] as List<MusicPlatform>;
+    final serverEnabled = results[2] as bool;
+
+    final eligible = <MusicPlatform>[];
+    for (final p in PlatformRegistry.instance.allPlatforms) {
+      if (p.capabilities.supportsGuestStreaming ||
+          loggedIn.any((l) => l.platformId == p.platformId)) {
+        eligible.add(p);
+      }
+    }
+
+    setState(() {
+      _platformAvatars = avatars;
+      if (_selectedAvatarUrl == null && avatars.isNotEmpty) {
+        _selectedAvatarUrl = avatars.values.first;
+      }
+      _eligibleHostPlatforms = eligible;
+      if (_selectedPlatforms.isEmpty) {
+        for (final p in eligible) {
+          _selectedPlatforms.add(p.platformId);
+        }
+      }
+      _serverSupportsClubs = serverEnabled;
+      _checkingServer = false;
+    });
+
+    if (widget.initialInvite != null && !_club.isInClub) {
+      await _previewJoin();
+    }
+  }
+
+  Future<void> _previewJoin() async {
+    final target = ClubInviteTarget.parse(_joinInputCtrl.text);
+    if (target == null) {
+      setState(() => _error = 'Enter a valid club code or invite link.');
+      return;
+    }
+    final server = target.serverUrl ?? settings.connectServerUrl?.trim();
+    if (server == null || server.isEmpty) {
+      setState(
+        () => _error =
+            'Paste the full invite link (https://.../club/CODE) or connect to a Saturn Connect server first.',
+      );
+      return;
+    }
+    setState(() {
+      _loadingPreview = true;
+      _error = null;
+      _joinPreview = null;
+      _joinMissingPlatforms = const [];
+    });
+    try {
+      final summary = await _club.fetchClubSummary(
+        serverUrl: server,
+        code: target.code,
+      );
+      final missing = await ClubService.checkMissingPlatforms(
+        summary.allowedPlatforms,
+      );
+      if (!mounted) return;
+      setState(() {
+        _joinPreview = summary;
+        _joinPreviewServer = server;
+        _joinMissingPlatforms = missing;
+        _loadingPreview = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPreview = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _handleJoin() async {
+    final preview = _joinPreview;
+    final server = _joinPreviewServer;
+    if (preview == null || server == null) {
+      await _previewJoin();
+      return;
+    }
+    if (_joinMissingPlatforms.isNotEmpty) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await _club.joinClub(
+        serverUrl: server,
+        code: preview.code,
+        displayName: _displayNameCtrl.text.trim().isEmpty
+            ? 'Guest'
+            : _displayNameCtrl.text.trim(),
+        avatarUrl: _selectedAvatarUrl,
+        skipPlatformCheck: true,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleCreate() async {
+    if (_selectedPlatforms.isEmpty) {
+      setState(() => _error = 'Select at least one platform for the club.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final displayName = _displayNameCtrl.text.trim().isEmpty
+          ? 'Host'
+          : _displayNameCtrl.text.trim();
+      await _club.createAndJoinClub(
+        name: _clubNameCtrl.text.trim().isEmpty
+            ? "$displayName's Club"
+            : _clubNameCtrl.text.trim(),
+        allowedPlatforms: _selectedPlatforms.toList(),
+        allowGuests: _allowGuests,
+        allowSongRequests: _allowSongRequests,
+        displayName: displayName,
+        avatarUrl: _selectedAvatarUrl,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openSongRequestSearch() async {
+    final track = await showDialog<Track>(
+      context: context,
+      builder: (_) => _ClubSongSearchDialog(
+        allowedPlatforms: _club.allowedPlatforms,
+      ),
+    );
+    if (track != null) {
+      _club.requestSong(track);
+      Fluttertoast.showToast(msg: 'Requested "${track.title}"');
+    }
+  }
+
+  void _showInviteDialog() {
+    final code = _club.clubCode ?? '';
+    final link = _club.inviteUrl ?? '';
+    final deep = _club.deepLinkUrl ?? '';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Invite to Club'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Share this code or link — friends on other Connect servers can join for this session too.',
+              style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Center(
+              child: SelectableText(
+                code,
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 4,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (link.isNotEmpty)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.link_rounded),
+                title: const Text('Copy invite link'),
+                subtitle: Text(
+                  link,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: link));
+                  Fluttertoast.showToast(msg: 'Invite link copied');
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            if (deep.isNotEmpty)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('Copy saturn:// deep link'),
+                subtitle: Text(
+                  deep,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: deep));
+                  Fluttertoast.showToast(msg: 'Deep link copied');
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            const SizedBox(height: 8),
+            Text(
+              'Discord Rich Presence is also advertising this club so friends can click Join directly in Discord.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_club.isInClub) {
+      return _buildActiveClubRoom(context);
+    }
+    return _buildLobby(context);
+  }
+
+  Widget _buildAvatar(String? url, String name, {double size = 40}) {
+    final initial = name.trim().isNotEmpty
+        ? name.trim().substring(0, 1).toUpperCase()
+        : '?';
+    if (url != null && url.isNotEmpty) {
+      return ClipOval(
+        child: CachedImage(url: url, width: size, height: size),
+      );
+    }
+    return CircleAvatar(
+      radius: size / 2,
+      child: Text(
+        initial,
+        style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
+  Widget _buildLobby(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Scaffold(
+      appBar: FreezerAppBar('Listen Together'),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_error != null || _club.lastError != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: colorScheme.errorContainer.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _error ?? _club.lastError ?? '',
+                      style: TextStyle(color: colorScheme.onErrorContainer),
+                    ),
+                  ),
+                ],
+
+                // 1. Club Profile Card
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Your Club Profile',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            _buildAvatar(
+                              _selectedAvatarUrl,
+                              _displayNameCtrl.text,
+                              size: 48,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: TextField(
+                                controller: _displayNameCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Display name',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_platformAvatars.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'Profile picture from your logged-in platforms',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () =>
+                                    setState(() => _selectedAvatarUrl = null),
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: _selectedAvatarUrl == null
+                                          ? colorScheme.primary
+                                          : Colors.transparent,
+                                      width: 2.5,
+                                    ),
+                                  ),
+                                  child: _buildAvatar(
+                                    null,
+                                    _displayNameCtrl.text,
+                                    size: 36,
+                                  ),
+                                ),
+                              ),
+                              for (final entry in _platformAvatars.entries)
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () => setState(
+                                    () => _selectedAvatarUrl = entry.value,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(2),
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: _selectedAvatarUrl == entry.value
+                                            ? colorScheme.primary
+                                            : Colors.transparent,
+                                        width: 2.5,
+                                      ),
+                                    ),
+                                    child: _buildAvatar(
+                                      entry.value,
+                                      entry.key,
+                                      size: 36,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // 2. Join a Club Card
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Join a Club',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _joinInputCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Club code or invite link',
+                                  hintText: 'K7M9P2 or https://.../club/K7M9P2',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                                onSubmitted: (_) => _previewJoin(),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton.tonal(
+                              onPressed: _loadingPreview ? null : _previewJoin,
+                              child: _loadingPreview
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Text('Check'),
+                            ),
+                          ],
+                        ),
+                        if (_joinPreview != null) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _joinPreview!.name,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Hosted by ${_joinPreview!.hostName} • ${_joinPreview!.memberCount} listening',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: _joinPreview!.allowedPlatforms.map((
+                                    pid,
+                                  ) {
+                                    final missing = _joinMissingPlatforms
+                                        .contains(pid);
+                                    return Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: Icon(
+                                        missing
+                                            ? Icons.error_outline_rounded
+                                            : Icons.check_circle_outline_rounded,
+                                        size: 16,
+                                        color: missing
+                                            ? colorScheme.error
+                                            : Colors.green,
+                                      ),
+                                      label: Text(
+                                        PlatformRegistry.instance
+                                                .get(pid)
+                                                ?.platformName ??
+                                            pid,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                                if (_joinMissingPlatforms.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Log into the missing platform(s) above to join this club.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: colorScheme.error,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 12),
+                                FilledButton.icon(
+                                  onPressed:
+                                      (_busy || _joinMissingPlatforms.isNotEmpty)
+                                          ? null
+                                          : _handleJoin,
+                                  icon: const Icon(Icons.headphones_rounded),
+                                  label: const Text('Join Club'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // 3. Create a Club Card
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Host a Club',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (_checkingServer)
+                          const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        else if (!SaturnConnectService.instance.isSignedIn)
+                          Text(
+                            'Sign in to a Saturn Connect server in Settings to host a Listen Together club.',
+                            style: TextStyle(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          )
+                        else if (!_serverSupportsClubs)
+                          Text(
+                            'Clubs are disabled on your Saturn Connect server.',
+                            style: TextStyle(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          )
+                        else ...[
+                          TextField(
+                            controller: _clubNameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Club name',
+                              hintText: 'Late Night Listening',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Allowed platforms (listeners must have these or guest streaming)',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: _eligibleHostPlatforms.map((p) {
+                              final selected = _selectedPlatforms.contains(
+                                p.platformId,
+                              );
+                              return FilterChip(
+                                selected: selected,
+                                label: Text(
+                                  p.capabilities.supportsGuestStreaming
+                                      ? '${p.platformName} (Guest OK)'
+                                      : p.platformName,
+                                ),
+                                onSelected: (v) {
+                                  setState(() {
+                                    if (v) {
+                                      _selectedPlatforms.add(p.platformId);
+                                    } else {
+                                      _selectedPlatforms.remove(p.platformId);
+                                    }
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 8),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Allow guest links'),
+                            subtitle: const Text(
+                              'Friends without an account on your Connect server can join via invite link',
+                            ),
+                            value: _allowGuests,
+                            onChanged: (v) => setState(() => _allowGuests = v),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Allow song requests'),
+                            subtitle: const Text(
+                              'Guests can request tracks for the host or DJs to approve',
+                            ),
+                            value: _allowSongRequests,
+                            onChanged: (v) =>
+                                setState(() => _allowSongRequests = v),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: _busy ? null : _handleCreate,
+                              icon: const Icon(Icons.group_add_rounded),
+                              label: const Text('Start Club'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveClubRoom(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final track = _club.playback.currentTrack;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _club.clubName ?? 'Listen Together',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            Text(
+              '${_club.members.length} listening • ${_club.selfRole.name.toUpperCase()}',
+              style: TextStyle(
+                fontSize: 12,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.share_rounded),
+            onPressed: _showInviteDialog,
+          ),
+          TextButton(
+            onPressed: () {
+              if (_club.isHost) {
+                _club.closeClub();
+              } else {
+                _club.leaveClub();
+              }
+            },
+            child: Text(
+              _club.isHost ? 'End' : 'Leave',
+              style: TextStyle(color: colorScheme.error),
+            ),
+          ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: [
+            const Tab(text: 'Chat'),
+            Tab(
+              text: _club.requests.isEmpty
+                  ? 'Queue'
+                  : 'Queue (${_club.requests.length})',
+            ),
+            Tab(text: 'Members (${_club.members.length})'),
+          ],
+        ),
+      ),
+      body: Column(
+        children: [
+          if (track != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: colorScheme.surfaceContainer,
+              child: Row(
+                children: [
+                  if (track['artUrl'] != null) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: CachedImage(
+                        url: track['artUrl'].toString(),
+                        width: 44,
+                        height: 44,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          track['title']?.toString() ?? 'Unknown',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          track['artist']?.toString() ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (track['platformId'] != null)
+                    PlatformBadge(track['platformId'].toString()),
+                ],
+              ),
+            ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildChatTab(colorScheme),
+                _buildQueueAndRequestsTab(colorScheme),
+                _buildMembersTab(colorScheme),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChatTab(ColorScheme colorScheme) {
+    final messages = _club.chat;
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: messages.length,
+            itemBuilder: (_, i) {
+              final m = messages[i];
+              if (m.system) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Center(
+                    child: Text(
+                      m.text,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildAvatar(m.senderAvatarUrl, m.senderName, size: 32),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                m.senderName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              if (m.senderRole != ClubRole.guest) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colorScheme.primaryContainer,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    m.senderRole == ClubRole.host
+                                        ? 'HOST'
+                                        : 'DJ',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: colorScheme.onPrimaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(m.text),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _chatCtrl,
+                    decoration: const InputDecoration(
+                      hintText: 'Message the club...',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onSubmitted: (v) {
+                      if (v.trim().isEmpty) return;
+                      _club.sendChat(v);
+                      _chatCtrl.clear();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  icon: const Icon(Icons.send_rounded, size: 18),
+                  onPressed: () {
+                    if (_chatCtrl.text.trim().isEmpty) return;
+                    _club.sendChat(_chatCtrl.text);
+                    _chatCtrl.clear();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQueueAndRequestsTab(ColorScheme colorScheme) {
+    final canRequest = _club.allowSongRequests || _club.isDjOrHost;
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        if (canRequest)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: FilledButton.tonalIcon(
+              onPressed: _openSongRequestSearch,
+              icon: const Icon(Icons.queue_music_rounded),
+              label: const Text('Request a song'),
+            ),
+          ),
+        if (_club.requests.isNotEmpty) ...[
+          Text(
+            'Song Requests',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: colorScheme.primary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final req in _club.requests)
+            Card(
+              child: ListTile(
+                leading: req.artUrl != null
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: CachedImage(
+                          url: req.artUrl!,
+                          width: 44,
+                          height: 44,
+                        ),
+                      )
+                    : const Icon(Icons.music_note_rounded),
+                title: Text(
+                  req.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${req.artist} • by ${req.requestedByName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: _club.isDjOrHost
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.playlist_play_rounded),
+                            tooltip: 'Play next',
+                            onPressed: () => _club.resolveSongRequest(
+                              req.id,
+                              'approve_next',
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.check_rounded),
+                            tooltip: 'Add to queue',
+                            onPressed: () => _club.resolveSongRequest(
+                              req.id,
+                              'approve_append',
+                            ),
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              Icons.close_rounded,
+                              color: colorScheme.error,
+                            ),
+                            onPressed: () =>
+                                _club.resolveSongRequest(req.id, 'reject'),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
+            ),
+          const SizedBox(height: 16),
+        ],
+        Text(
+          'Club Queue (${_club.queueItems.length})',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 6),
+        for (int i = 0; i < _club.queueItems.length; i++)
+          ListTile(
+            dense: true,
+            selected: i == _club.queueIndex,
+            leading: _club.queueItems[i]['artUrl'] != null
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: CachedImage(
+                      url: _club.queueItems[i]['artUrl'].toString(),
+                      width: 40,
+                      height: 40,
+                    ),
+                  )
+                : const Icon(Icons.audiotrack_rounded),
+            title: Text(
+              _club.queueItems[i]['title']?.toString() ?? 'Unknown',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              _club.queueItems[i]['artist']?.toString() ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMembersTab(ColorScheme colorScheme) {
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: _club.members.length,
+      itemBuilder: (_, i) {
+        final m = _club.members[i];
+        final isSelf = m.id == _club.selfMemberId;
+        return ListTile(
+          leading: _buildAvatar(m.avatarUrl, m.displayName, size: 40),
+          title: Text(isSelf ? '${m.displayName} (You)' : m.displayName),
+          subtitle: Text(
+            m.role == ClubRole.host
+                ? 'Host'
+                : m.role == ClubRole.dj
+                    ? 'DJ'
+                    : (m.isGuestAccount ? 'Guest (Invite)' : 'Listener'),
+          ),
+          trailing: _club.isHost && !isSelf
+              ? PopupMenuButton<String>(
+                  onSelected: (action) {
+                    if (action == 'dj') {
+                      _club.setMemberRole(m.id, ClubRole.dj);
+                    } else if (action == 'guest') {
+                      _club.setMemberRole(m.id, ClubRole.guest);
+                    } else if (action == 'kick') {
+                      _club.kickMember(m.id);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (m.role != ClubRole.dj)
+                      const PopupMenuItem(value: 'dj', child: Text('Make DJ'))
+                    else
+                      const PopupMenuItem(
+                        value: 'guest',
+                        child: Text('Remove DJ'),
+                      ),
+                    const PopupMenuItem(value: 'kick', child: Text('Remove')),
+                  ],
+                )
+              : null,
+        );
+      },
+    );
+  }
+}
+
+class _ClubSongSearchDialog extends StatefulWidget {
+  final List<String> allowedPlatforms;
+
+  const _ClubSongSearchDialog({required this.allowedPlatforms});
+
+  @override
+  State<_ClubSongSearchDialog> createState() => _ClubSongSearchDialogState();
+}
+
+class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+  late String _platformId;
+  List<Track> _results = const [];
+  bool _searching = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _platformId = widget.allowedPlatforms.isNotEmpty
+        ? widget.allowedPlatforms.first
+        : PlatformRegistry.instance.allPlatforms.first.platformId;
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final q = _ctrl.text.trim();
+    if (q.isEmpty) return;
+    final platform = PlatformRegistry.instance.get(_platformId);
+    if (platform == null) return;
+    setState(() => _searching = true);
+    try {
+      final res = await platform.search(q);
+      if (!mounted) return;
+      setState(() {
+        _results = res.tracks ?? const [];
+        _searching = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    'Request a song',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              if (widget.allowedPlatforms.length > 1) ...[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: widget.allowedPlatforms.map((pid) {
+                      final name =
+                          PlatformRegistry.instance.get(pid)?.platformName ??
+                          pid;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(name),
+                          selected: pid == _platformId,
+                          onSelected: (_) => setState(() => _platformId = pid),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ctrl,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        hintText: 'Search tracks...',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onSubmitted: (_) => _search(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _searching ? null : _search,
+                    child: const Text('Search'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (_searching)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                )
+              else
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _results.length,
+                    itemBuilder: (_, i) {
+                      final t = _results[i];
+                      final art = t.albumArt?.thumb ?? t.albumArt?.full;
+                      return ListTile(
+                        dense: true,
+                        leading: art != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: CachedImage(
+                                  url: art,
+                                  width: 40,
+                                  height: 40,
+                                ),
+                              )
+                            : const Icon(Icons.music_note_rounded),
+                        title: Text(
+                          t.title ?? 'Unknown',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          t.artistString ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () {
+                          if (t.platformId.isEmpty) {
+                            t.platformId = _platformId;
+                          }
+                          Navigator.of(context).pop(t);
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

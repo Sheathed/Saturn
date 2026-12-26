@@ -176,6 +176,25 @@ class DeezerPlatform extends MusicPlatform {
   String get platformName => 'Deezer';
 
   @override
+  Future<String?> getUserAvatarUrl() async {
+    try {
+      final profiles = await getFamilyProfiles();
+      final uid = _api.userId?.toString();
+      if (uid != null && uid.isNotEmpty) {
+        for (final p in profiles) {
+          if (p.id == uid && p.avatarUrl != null) {
+            return p.avatarUrl;
+          }
+        }
+      }
+      for (final p in profiles) {
+        if (p.avatarUrl != null) return p.avatarUrl;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
   IconData get platformIcon => SimpleIcons.deezer;
 
   @override

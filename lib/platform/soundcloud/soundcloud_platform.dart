@@ -195,6 +195,16 @@ class SoundCloudPlatform extends MusicPlatform {
   String get platformName => 'SoundCloud';
 
   @override
+  Future<String?> getUserAvatarUrl() async {
+    final cfg = app_settings.settings.platformConfigs[platformId];
+    if (cfg is Map) {
+      final saved = cfg['avatar_url']?.toString().trim();
+      if (saved != null && saved.isNotEmpty) return saved;
+    }
+    return null;
+  }
+
+  @override
   ScrobbleMetadata scrobbleMetadata(MediaItem item) {
     var title = item.title.trim();
     var artist = (item.artist ?? item.displaySubtitle ?? '').trim();

@@ -18,6 +18,9 @@ class _NoopDiscordPresenceBackend implements DiscordPresenceBackend {
 
   @override
   Future<void> disconnect() async {}
+
+  @override
+  String? pollJoinSecret() => null;
 }
 
 DiscordPresenceBackend createPlatformDiscordPresenceBackend() =>

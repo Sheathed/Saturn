@@ -60,6 +60,21 @@ class DesktopRustDiscordBackend implements DiscordPresenceBackend {
   Future<void> disconnect() async {
     _ffi?.discordDisconnect();
   }
+
+  @override
+  String? pollJoinSecret() {
+    final poll = _ffi?.discordPollJoinSecret;
+    if (poll == null) return null;
+    const maxLen = 512;
+    final buf = calloc<Uint8>(maxLen);
+    try {
+      final written = poll(buf.cast<Utf8>(), maxLen);
+      if (written <= 0) return null;
+      return buf.cast<Utf8>().toDartString(length: written);
+    } finally {
+      calloc.free(buf);
+    }
+  }
 }
 
 /// Android backend using Discord Social SDK (`libdiscord_partner_sdk.so` C ABI)
@@ -76,6 +91,9 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   @override
   bool get isConnected => _initialized && _client != null;
+
+  @override
+  String? pollJoinSecret() => null;
 
   @override
   Stream<void> get onReady => const Stream<void>.empty();

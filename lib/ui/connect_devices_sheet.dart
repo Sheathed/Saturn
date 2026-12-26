@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../service/club_service.dart';
 import '../service/saturn_connect_service.dart';
 import '../translations.i18n.dart';
+import 'club_screen.dart';
 import 'elements.dart';
 
 /// Banner shown when another tab/window using the same device ID took over the
@@ -242,6 +244,41 @@ class _ConnectDevicesSheetContent extends StatelessWidget {
                           );
                         },
                       ),
+                  const FreezerDivider(),
+                  ListenableBuilder(
+                    listenable: ClubService.instance,
+                    builder: (context, _) {
+                      final club = ClubService.instance;
+                      return ListTile(
+                        leading: Icon(
+                          Icons.groups_rounded,
+                          color: club.isInClub ? primaryColor : null,
+                        ),
+                        title: Text(
+                          club.isInClub
+                              ? (club.clubName ?? 'Listen Together')
+                              : 'Listen Together',
+                          style: club.isInClub
+                              ? TextStyle(
+                                  color: primaryColor,
+                                  fontWeight: FontWeight.w600,
+                                )
+                              : null,
+                        ),
+                        subtitle: Text(
+                          club.isInClub
+                              ? '${club.members.length} listening • ${club.clubCode}'
+                              : 'Host or join a synced listening club',
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () {
+                          final nav = Navigator.of(context);
+                          nav.pop();
+                          openClubScreen(nav.context);
+                        },
+                      );
+                    },
+                  ),
                 ],
               ),
             ),

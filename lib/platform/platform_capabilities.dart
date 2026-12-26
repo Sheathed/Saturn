@@ -72,6 +72,10 @@ class PlatformCapabilities {
   /// Audio-fingerprint song recognition (Shazam-style "identify playing song").
   final bool supportsSongRecognition;
 
+  /// Platform can stream tracks without requiring a user account login
+  /// (e.g. Neuro Karaoke — allows guests in Listen Together clubs without logging in).
+  final bool supportsGuestStreaming;
+
   const PlatformCapabilities({
     this.supportsSearch = true,
     this.supportsLyrics = false,
@@ -96,5 +100,6 @@ class PlatformCapabilities {
     this.supportsDislike = false,
     this.supportsTrackPage = false,
     this.supportsSongRecognition = true,
+    this.supportsGuestStreaming = false,
   }) : _supportsDownload = supportsDownload;
 }

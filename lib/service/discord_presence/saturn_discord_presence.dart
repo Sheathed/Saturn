@@ -61,6 +61,33 @@ class RPCButton {
   Map<String, dynamic> toJson() => {'label': label, 'url': url};
 }
 
+class RPCParty {
+  final String id;
+  final int currentSize;
+  final int maxSize;
+
+  const RPCParty({
+    required this.id,
+    required this.currentSize,
+    required this.maxSize,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'size': [currentSize, maxSize],
+  };
+}
+
+class RPCSecrets {
+  final String? join;
+
+  const RPCSecrets({this.join});
+
+  Map<String, dynamic> toJson() => {
+    if (join != null && join!.isNotEmpty) 'join': join,
+  };
+}
+
 enum DiscordActivityType { playing, streaming, listening, watching, competing }
 
 /// Controls what Discord shows in the member list after "Listening to ...":
@@ -80,6 +107,8 @@ class DiscordPresenceActivity {
   final RPCTimestamps? timestamps;
   final RPCAssets? assets;
   final List<RPCButton>? buttons;
+  final RPCParty? party;
+  final RPCSecrets? secrets;
   final DiscordActivityType activityType;
   final DiscordStatusDisplayType statusDisplayType;
 
@@ -90,6 +119,8 @@ class DiscordPresenceActivity {
     this.timestamps,
     this.assets,
     this.buttons,
+    this.party,
+    this.secrets,
     this.activityType = DiscordActivityType.listening,
     this.statusDisplayType = DiscordStatusDisplayType.details,
   });
@@ -136,7 +167,14 @@ class DiscordPresenceActivity {
       final a = assets!.toJson();
       if (a.isNotEmpty) map['assets'] = a;
     }
-    if (buttons != null && buttons!.isNotEmpty) {
+    if (party != null) {
+      map['party'] = party!.toJson();
+    }
+    final sec = secrets?.toJson();
+    if (sec != null && sec.isNotEmpty) {
+      // Discord IPC rejects activities that specify both `secrets` and `buttons`.
+      map['secrets'] = sec;
+    } else if (buttons != null && buttons!.isNotEmpty) {
       map['buttons'] = buttons!.map((b) => b.toJson()).toList();
     }
     return map;
@@ -152,6 +190,7 @@ abstract class DiscordPresenceBackend {
   Future<bool> setActivity(DiscordPresenceActivity activity);
   Future<void> clearActivity();
   Future<void> disconnect();
+  String? pollJoinSecret() => null;
 }
 
 /// Factory picking the right Discord Presence backend for the current platform.

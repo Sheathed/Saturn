@@ -761,6 +761,10 @@ abstract class MusicPlatform {
   Future<void> addFavoriteShow(String id);
   Future<void> removeFavoriteShow(String id);
 
+  /// Returns the signed-in user's profile picture URL on this platform, if available.
+  /// Used by Listen Together / Clubs so users can pick an avatar from any logged-in platform.
+  Future<String?> getUserAvatarUrl() async => null;
+
   /// Identify a song from 16 kHz mono signed 16-bit little-endian PCM audio.
   ///
   /// Defaults to the built-in keyless Shazam acoustic fingerprinter and

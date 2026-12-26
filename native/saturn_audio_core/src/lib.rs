@@ -1053,6 +1053,26 @@ pub extern "C" fn saturn_discord_disconnect() {
     discord_ipc::global_disconnect();
 }
 
+/// Polls the next Discord `ACTIVITY_JOIN` secret received via IPC (if any).
+/// Copies UTF-8 bytes + null terminator into `out_buf` and returns byte length (0 if none).
+#[no_mangle]
+pub unsafe extern "C" fn saturn_discord_poll_join_secret(
+    out_buf: *mut c_char,
+    max_len: usize,
+) -> usize {
+    let Some(secret) = discord_ipc::global_poll_join_secret() else {
+        return 0;
+    };
+    let bytes = secret.as_bytes();
+    if out_buf.is_null() || max_len == 0 {
+        return bytes.len();
+    }
+    let copy_len = bytes.len().min(max_len.saturating_sub(1));
+    ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, copy_len);
+    *(out_buf.add(copy_len)) = 0;
+    copy_len
+}
+
 // ============================================================================
 // Embedded ES2023 JavaScript Runtime (QuickJS-NG) C ABI
 // ============================================================================

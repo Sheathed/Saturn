@@ -76,6 +76,18 @@ class NeuroKaraokePlatform extends MusicPlatform {
   String get platformName => 'Neuro Karaoke';
 
   @override
+  Future<String?> getUserAvatarUrl() async {
+    final direct = _api.currentUserAvatarUrl?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final cfg = app_settings.settings.platformConfigs[platformId];
+    if (cfg is Map) {
+      final saved = cfg['avatarUrl']?.toString().trim();
+      if (saved != null && saved.isNotEmpty) return saved;
+    }
+    return null;
+  }
+
+  @override
   Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
     // Shazam identifies the original song; search by title first so we match
     // Neuro/Evil's karaoke cover rather than filtering out by original artist.

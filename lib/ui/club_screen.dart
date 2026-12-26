@@ -391,7 +391,7 @@ class _ClubScreenState extends State<ClubScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Share this code or link — friends on other Connect servers can join for this session too.',
+                    'Share this code or link. Friends on other Connect servers can join for this session too.',
                     style: TextStyle(
                       fontSize: 13,
                       color: cs.onSurfaceVariant,
@@ -1164,7 +1164,7 @@ class _ClubScreenState extends State<ClubScreen>
                                   title: 'Public party',
                                   subtitle: _isPublic
                                       ? 'Listed in Clubs & shows direct Join on Discord'
-                                      : 'Private — Ask to Join or invite link only',
+                                      : 'Private: Ask to Join or invite link only',
                                   value: _isPublic,
                                   onChanged: (v) =>
                                       setDialogState(() => _isPublic = v),
@@ -1817,7 +1817,7 @@ class _ClubScreenState extends State<ClubScreen>
                                 title: 'Public party',
                                 subtitle: isPublic
                                     ? 'Listed in Clubs & shows direct Join on Discord'
-                                    : 'Private — Ask to Join or invite link only',
+                                    : 'Private: Ask to Join or invite link only',
                                 value: isPublic,
                                 onChanged: (v) =>
                                     setDialogState(() => isPublic = v),

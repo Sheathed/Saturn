@@ -52,6 +52,7 @@ class _ClubScreenState extends State<ClubScreen>
   List<MusicPlatform> _eligibleHostPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
+  int _maxMembers = 8;
   bool _serverSupportsClubs = false;
   bool _checkingServer = true;
 
@@ -251,6 +252,7 @@ class _ClubScreenState extends State<ClubScreen>
         allowedPlatforms: _selectedPlatforms.toList(),
         allowGuests: _allowGuests,
         allowSongRequests: _allowSongRequests,
+        maxMembers: _maxMembers,
         displayName: displayName,
         avatarUrl: _selectedAvatarUrl,
       );
@@ -749,6 +751,31 @@ class _ClubScreenState extends State<ClubScreen>
                             value: _allowSongRequests,
                             onChanged: (v) =>
                                 setState(() => _allowSongRequests = v),
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Member limit: $_maxMembers',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                flex: 2,
+                                child: Slider(
+                                  value: _maxMembers.toDouble(),
+                                  min: 2,
+                                  max: 32,
+                                  divisions: 30,
+                                  label: '$_maxMembers',
+                                  onChanged: (v) => setState(
+                                    () => _maxMembers = v.round(),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 10),
                           SizedBox(

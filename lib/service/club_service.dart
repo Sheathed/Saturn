@@ -402,6 +402,7 @@ class ClubService extends ChangeNotifier {
     required List<String> allowedPlatforms,
     required bool allowGuests,
     required bool allowSongRequests,
+    int maxMembers = 8,
     required String displayName,
     String? avatarUrl,
   }) async {
@@ -424,6 +425,7 @@ class ClubService extends ChangeNotifier {
             'allowedPlatforms': allowedPlatforms,
             'allowGuests': allowGuests,
             'allowSongRequests': allowSongRequests,
+            'maxMembers': maxMembers.clamp(2, 32),
             'displayName': displayName.trim(),
             'avatarUrl': avatarUrl,
           }),
@@ -1011,6 +1013,7 @@ class ClubService extends ChangeNotifier {
     String? name,
     bool? allowGuests,
     bool? allowSongRequests,
+    int? maxMembers,
   }) {
     if (!_connected || !isHost) return;
     _sendWs({
@@ -1018,6 +1021,7 @@ class ClubService extends ChangeNotifier {
       if (name != null) 'name': name.trim(),
       'allowGuests': ?allowGuests,
       'allowSongRequests': ?allowSongRequests,
+      'maxMembers': ?maxMembers,
     });
   }
 

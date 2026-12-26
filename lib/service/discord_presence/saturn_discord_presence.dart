@@ -172,8 +172,10 @@ class DiscordPresenceActivity {
     }
     final sec = secrets?.toJson();
     if (sec != null && sec.isNotEmpty) {
-      // Discord IPC rejects activities that specify both `secrets` and `buttons`.
+      // Discord IPC rejects activities that specify both `secrets` and `buttons`,
+      // and requires `instance: true` to enable the "+ Invite" option in chat.
       map['secrets'] = sec;
+      map['instance'] = true;
     } else if (buttons != null && buttons!.isNotEmpty) {
       map['buttons'] = buttons!.map((b) => b.toJson()).toList();
     }

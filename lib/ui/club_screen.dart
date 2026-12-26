@@ -1321,7 +1321,7 @@ class _ClubScreenState extends State<ClubScreen>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 900;
+        final isWide = constraints.maxWidth >= 720;
 
         final headerBar = Container(
           padding: EdgeInsets.symmetric(
@@ -1471,68 +1471,65 @@ class _ClubScreenState extends State<ClubScreen>
                     headerBar,
                     Expanded(
                       child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        flex: 5,
-                        child: Column(
-                          children: [
-                            _buildPanelHeader(
-                              colorScheme,
-                              icon: Icons.chat_bubble_outline_rounded,
-                              title: 'Chat',
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              children: [
+                                _buildPanelHeader(
+                                  colorScheme,
+                                  icon: Icons.chat_bubble_outline_rounded,
+                                  title: 'Chat',
+                                ),
+                                Expanded(child: _buildChatTab(colorScheme)),
+                              ],
                             ),
-                            Expanded(child: _buildChatTab(colorScheme)),
-                          ],
-                        ),
-                      ),
-                      VerticalDivider(
-                        width: 1,
-                        thickness: 1,
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.35,
-                        ),
-                      ),
-                      Expanded(
-                        flex: 4,
-                        child: Column(
-                          children: [
-                            _buildPanelHeader(
-                              colorScheme,
-                              icon: Icons.playlist_add_rounded,
-                              title: 'Requests',
-                              badgeCount: _club.requests.length,
+                          ),
+                          VerticalDivider(
+                            width: 1,
+                            thickness: 1,
+                            color: colorScheme.outlineVariant.withValues(
+                              alpha: 0.35,
                             ),
-                            Expanded(
-                              child: _buildRequestsTab(colorScheme),
+                          ),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                _buildPanelHeader(
+                                  colorScheme,
+                                  icon: Icons.playlist_add_rounded,
+                                  title: 'Requests',
+                                  badgeCount: _club.requests.length,
+                                ),
+                                Expanded(
+                                  child: _buildRequestsTab(colorScheme),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                      VerticalDivider(
-                        width: 1,
-                        thickness: 1,
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.35,
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Column(
-                          children: [
-                            _buildPanelHeader(
-                              colorScheme,
-                              icon: Icons.people_outline_rounded,
-                              title: 'Members',
-                              badgeCount: _club.members.length,
+                          ),
+                          VerticalDivider(
+                            width: 1,
+                            thickness: 1,
+                            color: colorScheme.outlineVariant.withValues(
+                              alpha: 0.35,
                             ),
-                            Expanded(child: _buildMembersTab(colorScheme)),
-                          ],
-                        ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                _buildPanelHeader(
+                                  colorScheme,
+                                  icon: Icons.people_outline_rounded,
+                                  title: 'Members',
+                                  badgeCount: _club.members.length,
+                                ),
+                                Expanded(child: _buildMembersTab(colorScheme)),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
                   ],
                 ),
               ),
@@ -1770,18 +1767,20 @@ class _ClubScreenState extends State<ClubScreen>
                       },
                     ),
                   ),
-                  IconButton(
-                    icon: Icon(
-                      Icons.send_rounded,
-                      size: 19,
-                      color: colorScheme.primary,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: IconButton.filled(
+                      icon: const Icon(Icons.send_rounded, size: 17),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(34, 34),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () {
+                        if (_chatCtrl.text.trim().isEmpty) return;
+                        _club.sendChat(_chatCtrl.text);
+                        _chatCtrl.clear();
+                      },
                     ),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () {
-                      if (_chatCtrl.text.trim().isEmpty) return;
-                      _club.sendChat(_chatCtrl.text);
-                      _chatCtrl.clear();
-                    },
                   ),
                 ],
               ),

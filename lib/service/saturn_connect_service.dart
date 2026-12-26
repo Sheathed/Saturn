@@ -17,6 +17,7 @@ import '../ui/audio_visualizer.dart';
 import '../utils/desktop_window_state.dart';
 import '../utils/soundcloud_relay.dart';
 import 'audio_service.dart';
+import 'club_service.dart';
 import 'connect/connect_ws.dart';
 
 class ConnectDeviceInfo {
@@ -363,6 +364,7 @@ class SaturnConnectService extends ChangeNotifier {
   /// tapping Play/Pause on a mobile media notification while waking from
   /// background queues & reconnects instead of hijacking local playback.
   bool get isControllingRemoteDevice =>
+      !ClubService.instance.isConnected &&
       isSignedIn &&
       (_connected || _withinReconnectGrace) &&
       !_isLocallyActive &&
@@ -1582,7 +1584,11 @@ class SaturnConnectService extends ChangeNotifier {
     bool? overridePlaying,
     bool forcePublish = false,
   }) {
-    if (!_connected || _applyingRemoteTransfer) return;
+    if (!_connected ||
+        _applyingRemoteTransfer ||
+        ClubService.instance.isConnected) {
+      return;
+    }
     final handler = _audioHandler;
     if (handler == null) return;
     // Remote buffering is mirrored onto the handler, but it is not a local
@@ -1684,7 +1690,11 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   void _publishQueueSnapshot() {
-    if (!_connected || _applyingRemoteTransfer) return;
+    if (!_connected ||
+        _applyingRemoteTransfer ||
+        ClubService.instance.isConnected) {
+      return;
+    }
     final handler = _audioHandler;
     if (handler == null) return;
     final items = handler.queue.value;
@@ -2019,7 +2029,11 @@ class SaturnConnectService extends ChangeNotifier {
 
   void _syncRemotePlaybackToHandler() {
     final handler = _audioHandler;
-    if (handler == null || !isControllingRemoteDevice) return;
+    if (handler == null ||
+        !isControllingRemoteDevice ||
+        ClubService.instance.isConnected) {
+      return;
+    }
     if (handler.player.playing || handler.isPlaybackRequested) return;
 
     final pb = _remotePlayback;
@@ -2075,7 +2089,11 @@ class SaturnConnectService extends ChangeNotifier {
     ConnectPlaybackState pb,
   ) async {
     final handler = _audioHandler;
-    if (handler == null || _applyingRemoteTransfer) return;
+    if (handler == null ||
+        _applyingRemoteTransfer ||
+        ClubService.instance.isConnected) {
+      return;
+    }
     if (handler.player.playing || handler.isPlaybackRequested) return;
 
     final tracks = _tracksFromWire(
@@ -2184,6 +2202,7 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _handleTransferYield() async {
+    if (ClubService.instance.isConnected) return;
     final handler = _audioHandler;
     if (handler == null) return;
     _applyingRemoteTransfer = true;

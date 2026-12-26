@@ -91,7 +91,6 @@ Future<void> _runSaturnMain() async {
   if (kIsWeb) {
     await WebBackend.init();
     if (WebBackend.profilesEnabled && !WebBackend.isAuthenticated) {
-      final completer = Completer<void>();
       runApp(
         MaterialApp(
           debugShowCheckedModeBanner: false,
@@ -101,14 +100,12 @@ Future<void> _runSaturnMain() async {
               brightness: Brightness.dark,
             ),
           ),
-          home: WebProfilesScreen(
-            onAuthenticated: () {
-              if (!completer.isCompleted) completer.complete();
-            },
+          home: const WebProfilesScreen(
+            onAuthenticated: WebBackend.reloadApp,
           ),
         ),
       );
-      await completer.future;
+      return;
     }
   }
 

@@ -1162,6 +1162,9 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogSwitchRow(
                                   colorScheme,
                                   title: 'Public party',
+                                  subtitle: _isPublic
+                                      ? 'Listed in Clubs & shows direct Join on Discord'
+                                      : 'Private — Ask to Join or invite link only',
                                   value: _isPublic,
                                   onChanged: (v) =>
                                       setDialogState(() => _isPublic = v),
@@ -1170,6 +1173,8 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogSwitchRow(
                                   colorScheme,
                                   title: 'Allow guest links',
+                                  subtitle:
+                                      'Friends without a Connect account can join',
                                   value: _allowGuests,
                                   onChanged: (v) =>
                                       setDialogState(() => _allowGuests = v),
@@ -1230,9 +1235,10 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogDivider(colorScheme),
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: _unlimitedMembers
-                                      ? 'Unlimited members'
-                                      : 'Member limit ($_maxMembers)',
+                                  title: 'Unlimited members',
+                                  subtitle: _unlimitedMembers
+                                      ? 'No listener cap'
+                                      : 'Capped at $_maxMembers listeners',
                                   value: _unlimitedMembers,
                                   onChanged: (v) => setDialogState(
                                     () => _unlimitedMembers = v,
@@ -1294,6 +1300,8 @@ class _ClubScreenState extends State<ClubScreen>
                                     colorScheme,
                                     title:
                                         'Include password in Discord invites',
+                                    subtitle:
+                                        'Discord invitees bypass typing the password',
                                     value: _includePasswordInDiscordInvite,
                                     onChanged: (v) => setDialogState(
                                       () =>
@@ -1784,6 +1792,9 @@ class _ClubScreenState extends State<ClubScreen>
                               _buildDialogSwitchRow(
                                 colorScheme,
                                 title: 'Public party',
+                                subtitle: isPublic
+                                    ? 'Listed in Clubs & shows direct Join on Discord'
+                                    : 'Private — Ask to Join or invite link only',
                                 value: isPublic,
                                 onChanged: (v) =>
                                     setDialogState(() => isPublic = v),
@@ -1850,9 +1861,10 @@ class _ClubScreenState extends State<ClubScreen>
                               _buildDialogDivider(colorScheme),
                               _buildDialogSwitchRow(
                                 colorScheme,
-                                title: unlimited
-                                    ? 'Unlimited members'
-                                    : 'Member limit ($maxMembers)',
+                                title: 'Unlimited members',
+                                subtitle: unlimited
+                                    ? 'No listener cap'
+                                    : 'Capped at $maxMembers listeners',
                                 value: unlimited,
                                 onChanged: (v) =>
                                     setDialogState(() => unlimited = v),
@@ -1910,6 +1922,8 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogSwitchRow(
                                   colorScheme,
                                   title: 'Include password in Discord invites',
+                                  subtitle:
+                                      'Embeds password in Discord Join secrets',
                                   value: includePwInDiscord,
                                   onChanged: (v) => setDialogState(
                                     () => includePwInDiscord = v,

@@ -618,9 +618,7 @@ class _SaturnConnectSettingsScreenState
                         ? '${dev.name} (${'This device'.i18n})'
                         : dev.name,
                   ),
-                  subtitle: Text(
-                    '${dev.platform} · ${dev.online ? 'Online'.i18n : 'Offline'.i18n}${dev.isActive ? ' · ${'Active'.i18n}' : ''}',
-                  ),
+                  subtitle: Text(_deviceSubtitle(dev)),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -630,11 +628,12 @@ class _SaturnConnectSettingsScreenState
                               _connect.transferPlaybackTo(dev.id),
                           child: Text('Play here'.i18n),
                         ),
-                      IconButton(
-                        tooltip: 'Revoke device'.i18n,
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => _connect.revokeDevice(dev.id),
-                      ),
+                      if (dev.platform != 'controller')
+                        IconButton(
+                          tooltip: 'Revoke device'.i18n,
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () => _connect.revokeDevice(dev.id),
+                        ),
                     ],
                   ),
                 ),
@@ -651,5 +650,32 @@ class _SaturnConnectSettingsScreenState
         ],
       ),
     );
+  }
+
+  String _deviceSubtitle(ConnectDeviceInfo dev) {
+    final parts = <String>[
+      dev.platform,
+      dev.online ? 'Online'.i18n : 'Offline'.i18n,
+      if (dev.isActive) 'Active'.i18n,
+    ];
+    if (!dev.online && dev.lastSeenAtMs > 0) {
+      parts.add('Last seen ${_formatLastSeen(dev.lastSeenAtMs)}');
+    } else if (dev.online && dev.lastSeenAtMs > 0) {
+      parts.add('Last seen ${_formatLastSeen(dev.lastSeenAtMs)}');
+    }
+    return parts.join(' · ');
+  }
+
+  String _formatLastSeen(int ms) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 60) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    if (diff.inDays < 7) return '${diff.inDays}d ago';
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
   }
 }

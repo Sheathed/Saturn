@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
@@ -10,6 +9,7 @@ import 'package:logging/logging.dart';
 import '../api/definitions.dart';
 import '../platform/platform_registry.dart';
 import '../settings.dart';
+import '../ui/toast.dart';
 import '../utils/rpc_service.dart';
 import 'audio_service.dart';
 import 'connect/connect_ws.dart';
@@ -1410,17 +1410,11 @@ class ClubService extends ChangeNotifier {
   /// submits it as a song request instead of overriding local playback.
   void handleListenerTrackTap(Track track) {
     if (!isClubListener) return;
-    final pid = track.platformId.toLowerCase();
-    if (!_allowedPlatforms.contains(pid)) {
-      final pName = PlatformRegistry.instance.get(pid)?.platformName ?? pid;
-      Fluttertoast.showToast(msg: "$pName isn't enabled in this club");
+    final err = requestSong(track);
+    if (err != null) {
+      Fluttertoast.showToast(msg: err);
       return;
     }
-    if (!_allowSongRequests) {
-      Fluttertoast.showToast(msg: 'Song requests are disabled in this club');
-      return;
-    }
-    requestSong(track);
     Fluttertoast.showToast(
       msg: 'Requested "${track.title ?? 'track'}" in ${_clubName ?? 'club'}',
     );
@@ -1458,9 +1452,33 @@ class ClubService extends ChangeNotifier {
     _sendWs({'type': 'club_chat_send', 'text': text.trim()});
   }
 
-  void requestSong(Track track) {
-    if (!_connected) return;
+  /// Submits a song request. Returns an error message if rejected locally
+  /// (e.g. disallowed platform, requests disabled, already in queue or
+  /// already requested), or `null` if sent to the server.
+  String? requestSong(Track track) {
+    if (!_connected) return 'Not connected to a club';
+    final pid = track.platformId.toLowerCase();
+    if (!_allowedPlatforms.contains(pid)) {
+      final pName = PlatformRegistry.instance.get(pid)?.platformName ?? pid;
+      return "$pName isn't enabled in this club";
+    }
+    if (!_allowSongRequests && !isDjOrHost) {
+      return 'Song requests are disabled in this club';
+    }
+    final tid = track.id;
+    if (tid != null && tid.isNotEmpty) {
+      final inQueue =
+          _playback.currentTrack?['id']?.toString() == tid ||
+          _queueItems.any((t) => t['id']?.toString() == tid);
+      if (inQueue) {
+        return 'Already in the club queue';
+      }
+      if (_requests.any((r) => r.trackWire['id']?.toString() == tid)) {
+        return 'Already requested';
+      }
+    }
     _sendWs({'type': 'club_request_song', 'track': _trackToWire(track)});
+    return null;
   }
 
   void resolveSongRequest(String requestId, String action) {

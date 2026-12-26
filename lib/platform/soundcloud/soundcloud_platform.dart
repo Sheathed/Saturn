@@ -1,7 +1,7 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import '../../ui/toast.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';

@@ -275,8 +275,8 @@ class _ClubScreenState extends State<ClubScreen>
       ),
     );
     if (track != null) {
-      _club.requestSong(track);
-      Fluttertoast.showToast(msg: 'Requested "${track.title}"');
+      final err = _club.requestSong(track);
+      Fluttertoast.showToast(msg: err ?? 'Requested "${track.title}"');
     }
   }
 

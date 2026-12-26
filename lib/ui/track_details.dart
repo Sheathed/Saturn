@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import 'toast.dart';
 import 'package:get_it/get_it.dart';
 import '../router/app_router.dart';
 import 'package:intl/intl.dart';

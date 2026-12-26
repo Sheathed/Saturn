@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:universal_io/io.dart';
 
 import 'package:flutter/services.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import '../../ui/toast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saturn/platform/platform_settings.dart';

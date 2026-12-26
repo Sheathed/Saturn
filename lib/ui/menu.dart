@@ -20,6 +20,7 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../platform/soundcloud/soundcloud_client.dart';
 import '../translations.i18n.dart';
 import '../ui/cached_image.dart';
@@ -686,11 +687,13 @@ class MenuSheet {
       }
       //-1 = next
       await GetIt.I<AudioPlayerHandler>().insertQueueItem(-1, t.toMediaItem());
-      Fluttertoast.showToast(
-        msg: 'Playing next'.i18n,
-        gravity: ToastGravity.BOTTOM,
-        toastLength: Toast.LENGTH_SHORT,
-      );
+      if (!ClubService.instance.isClubListener) {
+        Fluttertoast.showToast(
+          msg: 'Playing next'.i18n,
+          gravity: ToastGravity.BOTTOM,
+          toastLength: Toast.LENGTH_SHORT,
+        );
+      }
       if (context.mounted) _close(context);
     },
   );
@@ -704,11 +707,13 @@ class MenuSheet {
         return;
       }
       await GetIt.I<AudioPlayerHandler>().addQueueItem(t.toMediaItem());
-      Fluttertoast.showToast(
-        msg: 'Queued'.i18n,
-        gravity: ToastGravity.BOTTOM,
-        toastLength: Toast.LENGTH_SHORT,
-      );
+      if (!ClubService.instance.isClubListener) {
+        Fluttertoast.showToast(
+          msg: 'Queued'.i18n,
+          gravity: ToastGravity.BOTTOM,
+          toastLength: Toast.LENGTH_SHORT,
+        );
+      }
       if (context.mounted) _close(context);
     },
   );

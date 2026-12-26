@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import '../../ui/toast.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 import '../../api/definitions.dart';

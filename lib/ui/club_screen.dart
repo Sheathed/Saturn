@@ -941,25 +941,19 @@ class _ClubScreenState extends State<ClubScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
-            title.toUpperCase(),
+            title,
             style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.7,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
               color: colorScheme.onSurfaceVariant,
             ),
           ),
         ),
-        Container(
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.25),
-            ),
-          ),
+        Material(
+          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.28),
+          borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1024,7 +1018,7 @@ class _ClubScreenState extends State<ClubScreen>
     thickness: 1,
     indent: 14,
     endIndent: 14,
-    color: colorScheme.outlineVariant.withValues(alpha: 0.22),
+    color: colorScheme.outlineVariant.withValues(alpha: 0.14),
   );
 
   InputDecoration _filledInputDecoration(
@@ -1036,7 +1030,7 @@ class _ClubScreenState extends State<ClubScreen>
     return InputDecoration(
       hintText: hintText,
       filled: true,
-      fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.8),
+      fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
       prefixIcon: prefixIcon != null ? Icon(prefixIcon, size: 18) : null,
       suffixIcon: suffixIcon,
       isDense: true,
@@ -1085,27 +1079,14 @@ class _ClubScreenState extends State<ClubScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+                      padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
                       child: Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: colorScheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Icon(
-                              Icons.groups_rounded,
-                              size: 20,
-                              color: colorScheme.onPrimaryContainer,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
                           const Expanded(
                             child: Text(
                               'Host a Club',
                               style: TextStyle(
-                                fontSize: 18,
+                                fontSize: 19,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -1816,27 +1797,14 @@ class _ClubScreenState extends State<ClubScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
                     child: Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            Icons.tune_rounded,
-                            size: 20,
-                            color: colorScheme.onPrimaryContainer,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
                         const Expanded(
                           child: Text(
                             'Club Settings',
                             style: TextStyle(
-                              fontSize: 18,
+                              fontSize: 19,
                               fontWeight: FontWeight.bold,
                             ),
                           ),

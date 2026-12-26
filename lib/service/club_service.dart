@@ -134,6 +134,8 @@ class ClubSummary {
   final List<String> allowedPlatforms;
   final bool allowGuests;
   final bool allowSongRequests;
+  final bool isPublic;
+  final bool hasPassword;
   final int memberCount;
   final int maxMembers;
   final Map<String, dynamic>? currentTrack;
@@ -146,6 +148,8 @@ class ClubSummary {
     required this.allowedPlatforms,
     required this.allowGuests,
     required this.allowSongRequests,
+    this.isPublic = true,
+    this.hasPassword = false,
     required this.memberCount,
     required this.maxMembers,
     this.currentTrack,
@@ -161,6 +165,8 @@ class ClubSummary {
         .toList(),
     allowGuests: json['allowGuests'] != false,
     allowSongRequests: json['allowSongRequests'] != false,
+    isPublic: json['isPublic'] != false,
+    hasPassword: json['hasPassword'] == true,
     memberCount: (json['memberCount'] as num?)?.toInt() ?? 0,
     maxMembers: (json['maxMembers'] as num?)?.toInt() ?? 32,
     currentTrack: json['currentTrack'] is Map
@@ -173,23 +179,26 @@ class ClubSummary {
 class ClubInviteTarget {
   final String code;
   final String? serverUrl;
+  final String? password;
 
-  const ClubInviteTarget({required this.code, this.serverUrl});
+  const ClubInviteTarget({required this.code, this.serverUrl, this.password});
 
   /// Parses `saturn://club/<CODE>?server=<url>`, `https://<host>/club/<CODE>`,
-  /// `<serverUrl>|<CODE>` (Discord join secret), or a raw 6-char club code.
+  /// `<serverUrl>|<CODE>[|<password>]` (Discord join secret), or a raw 6-char club code.
   static ClubInviteTarget? parse(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
 
     if (trimmed.contains('|')) {
       final parts = trimmed.split('|');
-      if (parts.length == 2 &&
+      if (parts.length >= 2 &&
           parts[0].startsWith('http') &&
           parts[1].trim().isNotEmpty) {
+        final pw = parts.length >= 3 ? parts.sublist(2).join('|').trim() : null;
         return ClubInviteTarget(
           serverUrl: parts[0].trim().replaceAll(RegExp(r'/+$'), ''),
           code: parts[1].trim().toUpperCase(),
+          password: (pw != null && pw.isNotEmpty) ? pw : null,
         );
       }
     }
@@ -256,6 +265,10 @@ class ClubService extends ChangeNotifier {
   List<String> _allowedPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
+  bool _isPublic = true;
+  bool _hasPassword = false;
+  bool _includePasswordInDiscordInvite = false;
+  String? _clubPassword;
   int _maxMembers = 0; // 0 = unlimited
 
   List<ClubMember> _members = const [];
@@ -303,6 +316,10 @@ class ClubService extends ChangeNotifier {
   List<String> get allowedPlatforms => List.unmodifiable(_allowedPlatforms);
   bool get allowGuests => _allowGuests;
   bool get allowSongRequests => _allowSongRequests;
+  bool get isPublic => _isPublic;
+  bool get hasPassword => _hasPassword;
+  bool get includePasswordInDiscordInvite => _includePasswordInDiscordInvite;
+  String? get clubPassword => _clubPassword;
   int get maxMembers => _maxMembers;
   List<ClubMember> get members => List.unmodifiable(_members);
   List<ClubChatMessage> get chat => List.unmodifiable(_chat);
@@ -336,9 +353,18 @@ class ClubService extends ChangeNotifier {
       ? 'saturn://club/$_clubCode?server=${Uri.encodeComponent(_serverUrl!)}'
       : null;
 
-  /// Join secret embedded in Discord Rich Presence (`<serverUrl>|<clubCode>`).
-  String? get discordJoinSecret =>
-      (_serverUrl != null && _clubCode != null) ? '$_serverUrl|$_clubCode' : null;
+  /// Join secret embedded in Discord Rich Presence:
+  /// `<serverUrl>|<clubCode>` or `<serverUrl>|<clubCode>|<password>` when
+  /// [includePasswordInDiscordInvite] is enabled and a password is set.
+  String? get discordJoinSecret {
+    if (_serverUrl == null || _clubCode == null) return null;
+    if (_includePasswordInDiscordInvite &&
+        _clubPassword != null &&
+        _clubPassword!.isNotEmpty) {
+      return '$_serverUrl|$_clubCode|$_clubPassword';
+    }
+    return '$_serverUrl|$_clubCode';
+  }
 
   /// Collects available profile picture URLs from all logged-in platforms.
   static Future<Map<String, String>> collectPlatformAvatars() async {
@@ -465,6 +491,9 @@ class ClubService extends ChangeNotifier {
     required List<String> allowedPlatforms,
     required bool allowGuests,
     required bool allowSongRequests,
+    bool isPublic = true,
+    String? password,
+    bool includePasswordInDiscordInvite = false,
     int maxMembers = 0, // 0 = unlimited
     required String displayName,
     String? avatarUrl,
@@ -476,6 +505,7 @@ class ClubService extends ChangeNotifier {
       throw Exception('Sign in to Saturn Connect first to host a club.');
     }
     final base = _normalizeServerUrl(settings.connectServerUrl!);
+    final cleanPassword = password?.trim();
     final resp = await http
         .post(
           Uri.parse('$base/api/clubs'),
@@ -488,6 +518,10 @@ class ClubService extends ChangeNotifier {
             'allowedPlatforms': allowedPlatforms,
             'allowGuests': allowGuests,
             'allowSongRequests': allowSongRequests,
+            'isPublic': isPublic,
+            if (cleanPassword != null && cleanPassword.isNotEmpty)
+              'password': cleanPassword,
+            'includePasswordInDiscordInvite': includePasswordInDiscordInvite,
             'maxMembers': maxMembers <= 0 ? 0 : maxMembers.clamp(2, 500),
             'displayName': displayName.trim(),
             'avatarUrl': avatarUrl,
@@ -513,6 +547,7 @@ class ClubService extends ChangeNotifier {
       code: code,
       displayName: displayName,
       avatarUrl: avatarUrl,
+      password: cleanPassword,
       skipPlatformCheck: true,
     );
   }
@@ -524,6 +559,7 @@ class ClubService extends ChangeNotifier {
     required String code,
     required String displayName,
     String? avatarUrl,
+    String? password,
     bool skipPlatformCheck = false,
   }) async {
     final base = _normalizeServerUrl(serverUrl);
@@ -564,11 +600,14 @@ class ClubService extends ChangeNotifier {
         ? settings.connectDeviceToken
         : null;
 
+    final cleanPassword = password?.trim();
     final queryParams = <String, String>{
       'code': cleanCode,
       'displayName': displayName.trim().isNotEmpty ? displayName.trim() : 'Guest',
       if (avatarUrl != null && avatarUrl.trim().isNotEmpty)
         'avatarUrl': avatarUrl.trim(),
+      if (cleanPassword != null && cleanPassword.isNotEmpty)
+        'password': cleanPassword,
       if (token != null && token.isNotEmpty) 'token': token,
     };
 
@@ -701,6 +740,10 @@ class ClubService extends ChangeNotifier {
     _requests = const [];
     _queueItems = const [];
     _allowedPlatforms = const [];
+    _isPublic = true;
+    _hasPassword = false;
+    _includePasswordInDiscordInvite = false;
+    _clubPassword = null;
     _lastQueueKey = null;
     _lastPlaybackKey = null;
     _lastSentPosMs = 0;
@@ -898,6 +941,16 @@ class ClubService extends ChangeNotifier {
         .toList();
     _allowGuests = raw['allowGuests'] != false;
     _allowSongRequests = raw['allowSongRequests'] != false;
+    _isPublic = raw['isPublic'] != false;
+    _hasPassword = raw['hasPassword'] == true;
+    _includePasswordInDiscordInvite =
+        raw['includePasswordInDiscordInvite'] == true;
+    if (raw.containsKey('password')) {
+      final pw = raw['password']?.toString().trim();
+      _clubPassword = (pw != null && pw.isNotEmpty) ? pw : null;
+    } else if (!_hasPassword) {
+      _clubPassword = null;
+    }
     _maxMembers = (raw['maxMembers'] as num?)?.toInt() ?? 0;
     _members = (raw['members'] as List? ?? const [])
         .whereType<Map>()
@@ -1569,14 +1622,20 @@ class ClubService extends ChangeNotifier {
     String? name,
     bool? allowGuests,
     bool? allowSongRequests,
+    bool? isPublic,
+    String? password,
+    bool? includePasswordInDiscordInvite,
     int? maxMembers,
   }) {
-    if (!_connected || !isHost) return;
+    if (!_connected || !isDjOrHost) return;
     _sendWs({
       'type': 'club_update_settings',
       if (name != null) 'name': name.trim(),
       'allowGuests': ?allowGuests,
       'allowSongRequests': ?allowSongRequests,
+      'isPublic': ?isPublic,
+      if (password != null) 'password': password.trim(),
+      'includePasswordInDiscordInvite': ?includePasswordInDiscordInvite,
       'maxMembers': ?maxMembers,
     });
   }

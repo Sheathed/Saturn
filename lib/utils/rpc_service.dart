@@ -1,15 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:logging/logging.dart';
 import 'package:universal_io/io.dart';
+import 'package:saturn/router/app_router.dart';
 import 'package:saturn/service/club_service.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
 import 'package:saturn/ui/music_link_navigation.dart';
 import 'package:saturn/settings.dart';
 import 'package:saturn/utils/app_config.dart';
 import 'package:saturn/utils/desktop_window_state.dart';
+import 'package:saturn/utils/single_instance.dart';
 
 export 'package:saturn/service/discord_presence/saturn_discord_presence.dart'
     show
@@ -157,12 +160,47 @@ class DiscordRPCService {
       await _maintainConnection();
     });
     _joinPollTimer?.cancel();
-    _joinPollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+    _joinPollTimer = Timer.periodic(const Duration(milliseconds: 600), (_) {
       final secret = _backend.pollJoinSecret();
       if (secret != null && secret.isNotEmpty) {
         unawaited(openScreenByURL(secret));
       }
+      final req = _backend.pollJoinRequest();
+      if (req != null && req.id.isNotEmpty) {
+        unawaited(_handleDiscordJoinRequest(req));
+      }
     });
+  }
+
+  Future<void> _handleDiscordJoinRequest(DiscordJoinRequest req) async {
+    SingleInstanceService.focusMainWindow();
+    final context = appRouter.routerDelegate.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    final clubName = ClubService.instance.clubName ?? 'your Club';
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Discord Join Request'),
+        content: Text(
+          '${req.displayName} (@${req.username}) wants to join "$clubName".',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Decline'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Invite'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) {
+      await _backend.acceptJoinRequest(req.id);
+    } else {
+      await _backend.declineJoinRequest(req.id);
+    }
   }
 
   /// Registers the `discord-<appId>://` protocol handler on desktop so Discord's
@@ -320,6 +358,7 @@ class DiscordRPCService {
             id: 'saturn_club_${club.clubCode}',
             currentSize: club.members.isEmpty ? 1 : club.members.length,
             maxSize: club.maxMembers,
+            isPublic: club.isPublic,
           )
         : null;
     final clubSecrets = inClub && club.discordJoinSecret != null
@@ -347,18 +386,17 @@ class DiscordRPCService {
       ),
       party: clubParty,
       secrets: clubSecrets,
-      buttons: [
-        if (inClub && club.inviteUrl != null)
-          RPCButton(label: 'Join Club', url: club.inviteUrl!)
-        else
-          RPCButton(
-            label:
-                platformName != null
+      // Discord ignores custom buttons when `secrets.join` is present.
+      buttons: clubSecrets != null
+          ? null
+          : [
+              RPCButton(
+                label: platformName != null
                     ? 'Listen on $platformName'
                     : 'Download Saturn',
-            url: shareUrl ?? 'https://saturn.kim/',
-          ),
-      ],
+                url: shareUrl ?? 'https://saturn.kim/',
+              ),
+            ],
       activityType: inClub
           ? DiscordActivityType.playing
           : DiscordActivityType.listening,

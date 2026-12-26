@@ -75,6 +75,52 @@ class DesktopRustDiscordBackend implements DiscordPresenceBackend {
       calloc.free(buf);
     }
   }
+
+  @override
+  DiscordJoinRequest? pollJoinRequest() {
+    final poll = _ffi?.discordPollJoinRequest;
+    if (poll == null) return null;
+    const maxLen = 1024;
+    final buf = calloc<Uint8>(maxLen);
+    try {
+      final written = poll(buf.cast<Utf8>(), maxLen);
+      if (written <= 0) return null;
+      final raw = buf.cast<Utf8>().toDartString(length: written);
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return DiscordJoinRequest.fromJson(Map<String, dynamic>.from(decoded));
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      calloc.free(buf);
+    }
+  }
+
+  @override
+  Future<void> acceptJoinRequest(String userId) async {
+    final fn = _ffi?.discordSendJoinInvite;
+    if (fn == null || userId.isEmpty) return;
+    final ptr = userId.toNativeUtf8();
+    try {
+      fn(ptr);
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  @override
+  Future<void> declineJoinRequest(String userId) async {
+    final fn = _ffi?.discordCloseJoinRequest;
+    if (fn == null || userId.isEmpty) return;
+    final ptr = userId.toNativeUtf8();
+    try {
+      fn(ptr);
+    } finally {
+      calloc.free(ptr);
+    }
+  }
 }
 
 /// Android backend using Discord Social SDK (`libdiscord_partner_sdk.so` C ABI)
@@ -94,6 +140,15 @@ class AndroidDiscordSocialBackend implements DiscordPresenceBackend {
 
   @override
   String? pollJoinSecret() => null;
+
+  @override
+  DiscordJoinRequest? pollJoinRequest() => null;
+
+  @override
+  Future<void> acceptJoinRequest(String userId) async {}
+
+  @override
+  Future<void> declineJoinRequest(String userId) async {}
 
   @override
   Stream<void> get onReady => const Stream<void>.empty();

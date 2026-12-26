@@ -36,6 +36,8 @@ enum DiscordCmd {
     Connect(String),
     SetActivity(String),
     ClearActivity,
+    SendJoinInvite(String),
+    CloseJoinRequest(String),
     Disconnect,
 }
 
@@ -46,12 +48,14 @@ struct DiscordWorkerHandle {
 
 static WORKER: Mutex<Option<DiscordWorkerHandle>> = Mutex::new(None);
 static JOIN_SECRETS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+static JOIN_REQUESTS: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 fn record_incoming_frame(raw: &str) {
     let Ok(val) = serde_json::from_str::<Value>(raw) else {
         return;
     };
-    if val.get("evt").and_then(|v| v.as_str()) == Some("ACTIVITY_JOIN") {
+    let evt = val.get("evt").and_then(|v| v.as_str());
+    if evt == Some("ACTIVITY_JOIN") {
         if let Some(secret) = val
             .get("data")
             .and_then(|d| d.get("secret"))
@@ -62,6 +66,23 @@ fn record_incoming_frame(raw: &str) {
                 if let Ok(mut q) = JOIN_SECRETS.lock() {
                     if q.len() < 16 {
                         q.push_back(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    } else if evt == Some("ACTIVITY_JOIN_REQUEST") {
+        if let Some(user) = val.get("data").and_then(|d| d.get("user")) {
+            let id = user.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if !id.is_empty() {
+                let compact = json!({
+                    "id": id,
+                    "username": user.get("username").and_then(|v| v.as_str()).unwrap_or("Discord User"),
+                    "global_name": user.get("global_name").and_then(|v| v.as_str()),
+                    "avatar": user.get("avatar").and_then(|v| v.as_str()),
+                });
+                if let Ok(mut q) = JOIN_REQUESTS.lock() {
+                    if q.len() < 16 {
+                        q.push_back(compact.to_string());
                     }
                 }
             }
@@ -99,6 +120,14 @@ fn ensure_worker() -> (Sender<DiscordCmd>, Arc<AtomicBool>) {
                             let _ = client.clear_activity();
                             t_connected.store(client.is_connected(), Ordering::Relaxed);
                         }
+                        DiscordCmd::SendJoinInvite(user_id) => {
+                            let _ = client.send_join_invite(&user_id);
+                            t_connected.store(client.is_connected(), Ordering::Relaxed);
+                        }
+                        DiscordCmd::CloseJoinRequest(user_id) => {
+                            let _ = client.close_join_request(&user_id);
+                            t_connected.store(client.is_connected(), Ordering::Relaxed);
+                        }
                         DiscordCmd::Disconnect => {
                             client.disconnect();
                             t_connected.store(false, Ordering::Relaxed);
@@ -106,6 +135,7 @@ fn ensure_worker() -> (Sender<DiscordCmd>, Arc<AtomicBool>) {
                     },
                     Err(RecvTimeoutError::Timeout) => {
                         client.poll_incoming();
+                        t_connected.store(client.is_connected(), Ordering::Relaxed);
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -153,14 +183,16 @@ impl DiscordIpcClient {
             record_incoming_frame(&raw);
         }
         self.transport = Some(stream);
-        // Subscribe to Discord ACTIVITY_JOIN events for Listen Together invites.
-        self.nonce += 1;
-        let sub = json!({
-            "cmd": "SUBSCRIBE",
-            "evt": "ACTIVITY_JOIN",
-            "nonce": format!("saturn-sub-{}", self.nonce),
-        });
-        let _ = self.send_frame(&sub.to_string());
+        // Subscribe to Discord ACTIVITY_JOIN and ACTIVITY_JOIN_REQUEST events.
+        for evt in ["ACTIVITY_JOIN", "ACTIVITY_JOIN_REQUEST"] {
+            self.nonce += 1;
+            let sub = json!({
+                "cmd": "SUBSCRIBE",
+                "evt": evt,
+                "nonce": format!("saturn-sub-{}", self.nonce),
+            });
+            let _ = self.send_frame(&sub.to_string());
+        }
         Ok(())
     }
 
@@ -205,6 +237,44 @@ impl DiscordIpcClient {
         Ok(())
     }
 
+    pub fn send_join_invite(&mut self, user_id: &str) -> io::Result<()> {
+        if self.transport.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Discord IPC not connected",
+            ));
+        }
+        self.nonce += 1;
+        let payload = json!({
+            "cmd": "SEND_ACTIVITY_JOIN_INVITE",
+            "args": { "user_id": user_id },
+            "nonce": format!("saturn-invite-{}", self.nonce),
+        });
+        if self.send_frame(&payload.to_string()).is_err() {
+            self.transport = None;
+        }
+        Ok(())
+    }
+
+    pub fn close_join_request(&mut self, user_id: &str) -> io::Result<()> {
+        if self.transport.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Discord IPC not connected",
+            ));
+        }
+        self.nonce += 1;
+        let payload = json!({
+            "cmd": "CLOSE_ACTIVITY_REQUEST",
+            "args": { "user_id": user_id },
+            "nonce": format!("saturn-decline-{}", self.nonce),
+        });
+        if self.send_frame(&payload.to_string()).is_err() {
+            self.transport = None;
+        }
+        Ok(())
+    }
+
     pub fn disconnect(&mut self) {
         if let Some(mut stream) = self.transport.take() {
             let _ = write_packet(&mut stream, OP_CLOSE, "{}");
@@ -224,14 +294,37 @@ impl DiscordIpcClient {
 
     #[cfg(unix)]
     pub fn poll_incoming(&mut self) {
-        let Some(ref mut stream) = self.transport else {
-            return;
-        };
-        let _ = stream.set_nonblocking(true);
-        let res = read_packet(stream);
-        let _ = stream.set_nonblocking(false);
-        if let Ok((_, raw)) = res {
-            record_incoming_frame(&raw);
+        let mut disconnected = false;
+        if let Some(ref mut stream) = self.transport {
+            let _ = stream.set_nonblocking(true);
+            for _ in 0..8 {
+                match read_packet(stream) {
+                    Ok((opcode, raw)) => {
+                        if opcode == OP_CLOSE {
+                            disconnected = true;
+                            break;
+                        }
+                        record_incoming_frame(&raw);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::UnexpectedEof
+                                | io::ErrorKind::BrokenPipe
+                                | io::ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        disconnected = true;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = stream.set_nonblocking(false);
+        }
+        if disconnected {
+            self.transport = None;
         }
     }
 
@@ -369,6 +462,22 @@ pub fn global_disconnect() {
 
 pub fn global_poll_join_secret() -> Option<String> {
     JOIN_SECRETS.lock().ok()?.pop_front()
+}
+
+pub fn global_poll_join_request() -> Option<String> {
+    JOIN_REQUESTS.lock().ok()?.pop_front()
+}
+
+pub fn global_send_join_invite(user_id: &str) -> bool {
+    let (tx, _) = ensure_worker();
+    tx.send(DiscordCmd::SendJoinInvite(user_id.to_string()))
+        .is_ok()
+}
+
+pub fn global_close_join_request(user_id: &str) -> bool {
+    let (tx, _) = ensure_worker();
+    tx.send(DiscordCmd::CloseJoinRequest(user_id.to_string()))
+        .is_ok()
 }
 
 #[cfg(test)]

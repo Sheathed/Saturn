@@ -142,6 +142,9 @@ class SaturnAudioCoreFfi {
   late final int Function() discordClearActivity;
   late final void Function() discordDisconnect;
   int Function(Pointer<Utf8>, int)? discordPollJoinSecret;
+  int Function(Pointer<Utf8>, int)? discordPollJoinRequest;
+  int Function(Pointer<Utf8>)? discordSendJoinInvite;
+  int Function(Pointer<Utf8>)? discordCloseJoinRequest;
 
   // Embedded QuickJS-NG JavaScript runtime
   late final Pointer<Void> Function() jsCreate;
@@ -412,6 +415,24 @@ class SaturnAudioCoreFfi {
         IntPtr Function(Pointer<Utf8>, IntPtr),
         int Function(Pointer<Utf8>, int)
       >('saturn_discord_poll_join_secret');
+    }
+    if (_lib.providesSymbol('saturn_discord_poll_join_request')) {
+      discordPollJoinRequest = _lib.lookupFunction<
+        IntPtr Function(Pointer<Utf8>, IntPtr),
+        int Function(Pointer<Utf8>, int)
+      >('saturn_discord_poll_join_request');
+    }
+    if (_lib.providesSymbol('saturn_discord_send_join_invite')) {
+      discordSendJoinInvite = _lib.lookupFunction<
+        Int32 Function(Pointer<Utf8>),
+        int Function(Pointer<Utf8>)
+      >('saturn_discord_send_join_invite');
+    }
+    if (_lib.providesSymbol('saturn_discord_close_join_request')) {
+      discordCloseJoinRequest = _lib.lookupFunction<
+        Int32 Function(Pointer<Utf8>),
+        int Function(Pointer<Utf8>)
+      >('saturn_discord_close_join_request');
     }
 
     jsCreate = _lib

@@ -66,17 +66,53 @@ class RPCParty {
   final int currentSize;
   /// `0` means unlimited (omits `size` from Discord payload so no empty slots render).
   final int maxSize;
+  /// `true` (`1`) = Public (shows direct "Join" button on Discord profile),
+  /// `false` (`0`) = Private (shows "Ask to Join" on Discord profile).
+  final bool isPublic;
 
   const RPCParty({
     required this.id,
     required this.currentSize,
     required this.maxSize,
+    this.isPublic = true,
   });
 
   Map<String, dynamic> toJson() => {
     'id': id,
     if (maxSize > 0) 'size': [currentSize, maxSize],
+    'privacy': isPublic ? 1 : 0,
   };
+}
+
+class DiscordJoinRequest {
+  final String id;
+  final String username;
+  final String? globalName;
+  final String? avatar;
+
+  const DiscordJoinRequest({
+    required this.id,
+    required this.username,
+    this.globalName,
+    this.avatar,
+  });
+
+  String get displayName =>
+      (globalName != null && globalName!.trim().isNotEmpty)
+          ? globalName!.trim()
+          : username;
+
+  String? get avatarUrl => (avatar != null && avatar!.isNotEmpty)
+      ? 'https://cdn.discordapp.com/avatars/$id/$avatar.png?size=128'
+      : null;
+
+  factory DiscordJoinRequest.fromJson(Map<String, dynamic> json) =>
+      DiscordJoinRequest(
+        id: json['id']?.toString() ?? '',
+        username: json['username']?.toString() ?? 'Discord User',
+        globalName: json['global_name']?.toString(),
+        avatar: json['avatar']?.toString(),
+      );
 }
 
 class RPCSecrets {
@@ -194,6 +230,9 @@ abstract class DiscordPresenceBackend {
   Future<void> clearActivity();
   Future<void> disconnect();
   String? pollJoinSecret() => null;
+  DiscordJoinRequest? pollJoinRequest() => null;
+  Future<void> acceptJoinRequest(String userId) async {}
+  Future<void> declineJoinRequest(String userId) async {}
 }
 
 /// Factory picking the right Discord Presence backend for the current platform.

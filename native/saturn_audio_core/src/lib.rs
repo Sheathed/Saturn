@@ -1073,6 +1073,49 @@ pub unsafe extern "C" fn saturn_discord_poll_join_secret(
     copy_len
 }
 
+/// Polls the next Discord `ACTIVITY_JOIN_REQUEST` user JSON received via IPC (if any).
+#[no_mangle]
+pub unsafe extern "C" fn saturn_discord_poll_join_request(
+    out_buf: *mut c_char,
+    max_len: usize,
+) -> usize {
+    let Some(req_json) = discord_ipc::global_poll_join_request() else {
+        return 0;
+    };
+    let bytes = req_json.as_bytes();
+    if out_buf.is_null() || max_len == 0 {
+        return bytes.len();
+    }
+    let copy_len = bytes.len().min(max_len.saturating_sub(1));
+    ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, copy_len);
+    *(out_buf.add(copy_len)) = 0;
+    copy_len
+}
+
+/// Accepts an `ACTIVITY_JOIN_REQUEST` by sending `SEND_ACTIVITY_JOIN_INVITE` to Discord.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_discord_send_join_invite(user_id: *const c_char) -> c_int {
+    if user_id.is_null() {
+        return 0;
+    }
+    let Ok(uid) = CStr::from_ptr(user_id).to_str() else {
+        return 0;
+    };
+    if discord_ipc::global_send_join_invite(uid) { 1 } else { 0 }
+}
+
+/// Declines an `ACTIVITY_JOIN_REQUEST` by sending `CLOSE_ACTIVITY_REQUEST` to Discord.
+#[no_mangle]
+pub unsafe extern "C" fn saturn_discord_close_join_request(user_id: *const c_char) -> c_int {
+    if user_id.is_null() {
+        return 0;
+    }
+    let Ok(uid) = CStr::from_ptr(user_id).to_str() else {
+        return 0;
+    };
+    if discord_ipc::global_close_join_request(uid) { 1 } else { 0 }
+}
+
 // ============================================================================
 // Embedded ES2023 JavaScript Runtime (QuickJS-NG) C ABI
 // ============================================================================

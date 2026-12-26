@@ -59,12 +59,16 @@ class _ClubScreenState extends State<ClubScreen>
 
   // Create club state
   final TextEditingController _clubNameCtrl = TextEditingController();
+  final TextEditingController _createPasswordCtrl = TextEditingController();
   final FocusNode _clubNameFocusNode = FocusNode();
   final GlobalKey _hostCardKey = GlobalKey();
   final Set<String> _selectedPlatforms = {};
   List<MusicPlatform> _eligibleHostPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
+  bool _isPublic = true;
+  bool _includePasswordInDiscordInvite = false;
+  bool _obscureCreatePassword = true;
   bool _unlimitedMembers = true;
   int _maxMembers = 8;
   bool _serverSupportsClubs = false;
@@ -72,6 +76,8 @@ class _ClubScreenState extends State<ClubScreen>
 
   // Join club state
   final TextEditingController _joinInputCtrl = TextEditingController();
+  final TextEditingController _joinPasswordCtrl = TextEditingController();
+  bool _obscureJoinPassword = true;
   ClubSummary? _joinPreview;
   String? _joinPreviewServer;
   List<String> _joinMissingPlatforms = const [];
@@ -100,6 +106,9 @@ class _ClubScreenState extends State<ClubScreen>
       _joinInputCtrl.text = inv.serverUrl != null
           ? '${inv.serverUrl}/club/${inv.code}'
           : inv.code;
+      if (inv.password != null && inv.password!.isNotEmpty) {
+        _joinPasswordCtrl.text = inv.password!;
+      }
     }
 
     _club.addListener(_onClubChanged);
@@ -138,8 +147,10 @@ class _ClubScreenState extends State<ClubScreen>
     _tabController.dispose();
     _displayNameCtrl.dispose();
     _clubNameCtrl.dispose();
+    _createPasswordCtrl.dispose();
     _clubNameFocusNode.dispose();
     _joinInputCtrl.dispose();
+    _joinPasswordCtrl.dispose();
     _chatCtrl.dispose();
     super.dispose();
   }
@@ -210,6 +221,11 @@ class _ClubScreenState extends State<ClubScreen>
       );
       return;
     }
+    if (target.password != null &&
+        target.password!.isNotEmpty &&
+        _joinPasswordCtrl.text.isEmpty) {
+      _joinPasswordCtrl.text = target.password!;
+    }
     setState(() {
       _loadingPreview = true;
       _error = null;
@@ -261,6 +277,9 @@ class _ClubScreenState extends State<ClubScreen>
             ? 'Guest'
             : _displayNameCtrl.text.trim(),
         avatarUrl: _selectedAvatarUrl,
+        password: _joinPasswordCtrl.text.trim().isNotEmpty
+            ? _joinPasswordCtrl.text.trim()
+            : null,
         skipPlatformCheck: true,
       );
     } catch (e) {
@@ -293,6 +312,11 @@ class _ClubScreenState extends State<ClubScreen>
         allowedPlatforms: _selectedPlatforms.toList(),
         allowGuests: _allowGuests,
         allowSongRequests: _allowSongRequests,
+        isPublic: _isPublic,
+        password: _createPasswordCtrl.text.trim().isNotEmpty
+            ? _createPasswordCtrl.text.trim()
+            : null,
+        includePasswordInDiscordInvite: _includePasswordInDiscordInvite,
         maxMembers: _unlimitedMembers ? 0 : _maxMembers,
         displayName: displayName,
         avatarUrl: _selectedAvatarUrl,
@@ -741,6 +765,35 @@ class _ClubScreenState extends State<ClubScreen>
                                     ),
                                   ),
                                 ],
+                                if (_joinPreview!.hasPassword) ...[
+                                  const SizedBox(height: 12),
+                                  TextField(
+                                    controller: _joinPasswordCtrl,
+                                    obscureText: _obscureJoinPassword,
+                                    decoration: InputDecoration(
+                                      labelText: 'Club password',
+                                      prefixIcon: const Icon(
+                                        Icons.lock_outline_rounded,
+                                        size: 18,
+                                      ),
+                                      suffixIcon: IconButton(
+                                        icon: Icon(
+                                          _obscureJoinPassword
+                                              ? Icons.visibility_outlined
+                                              : Icons.visibility_off_outlined,
+                                          size: 18,
+                                        ),
+                                        onPressed: () => setState(
+                                          () => _obscureJoinPassword =
+                                              !_obscureJoinPassword,
+                                        ),
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                    onSubmitted: (_) => _handleJoin(),
+                                  ),
+                                ],
                                 const SizedBox(height: 12),
                                 FilledButton.icon(
                                   onPressed:
@@ -844,6 +897,17 @@ class _ClubScreenState extends State<ClubScreen>
                           const SizedBox(height: 8),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
+                            title: const Text('Public party'),
+                            subtitle: Text(
+                              _isPublic
+                                  ? 'Friends can click Join directly on your Discord profile'
+                                  : 'Private — friends must Ask to Join or use an invite link',
+                            ),
+                            value: _isPublic,
+                            onChanged: (v) => setState(() => _isPublic = v),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
                             title: const Text('Allow guest links'),
                             subtitle: const Text(
                               'Friends without an account on your Connect server can join via invite link',
@@ -861,6 +925,48 @@ class _ClubScreenState extends State<ClubScreen>
                             onChanged: (v) =>
                                 setState(() => _allowSongRequests = v),
                           ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _createPasswordCtrl,
+                            obscureText: _obscureCreatePassword,
+                            decoration: InputDecoration(
+                              labelText: 'Password (optional)',
+                              hintText: 'Leave blank for no password',
+                              prefixIcon: const Icon(
+                                Icons.lock_outline_rounded,
+                                size: 18,
+                              ),
+                              suffixIcon: IconButton(
+                                icon: Icon(
+                                  _obscureCreatePassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                  size: 18,
+                                ),
+                                onPressed: () => setState(
+                                  () => _obscureCreatePassword =
+                                      !_obscureCreatePassword,
+                                ),
+                              ),
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          if (_createPasswordCtrl.text.trim().isNotEmpty)
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                'Include password in Discord invites',
+                              ),
+                              subtitle: const Text(
+                                'Friends joining via Discord will bypass typing the password',
+                              ),
+                              value: _includePasswordInDiscordInvite,
+                              onChanged: (v) => setState(
+                                () => _includePasswordInDiscordInvite = v,
+                              ),
+                            ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Unlimited members'),
@@ -917,6 +1023,164 @@ class _ClubScreenState extends State<ClubScreen>
         ),
       ),
     );
+  }
+
+  void _showClubSettingsDialog() {
+    if (!_club.isDjOrHost) return;
+    final nameCtrl = TextEditingController(text: _club.clubName ?? '');
+    final passwordCtrl = TextEditingController(text: _club.clubPassword ?? '');
+    var isPublic = _club.isPublic;
+    var allowGuests = _club.allowGuests;
+    var allowSongRequests = _club.allowSongRequests;
+    var unlimited = _club.maxMembers <= 0;
+    var maxMembers = _club.maxMembers > 0 ? _club.maxMembers : 8;
+    var includePwInDiscord = _club.includePasswordInDiscordInvite;
+    var obscurePw = true;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Club Settings'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Club name',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Public party'),
+                    subtitle: Text(
+                      isPublic
+                          ? 'Direct Join button on Discord profile'
+                          : 'Private — Ask to Join / invite link only',
+                    ),
+                    value: isPublic,
+                    onChanged: (v) => setDialogState(() => isPublic = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Allow guest links'),
+                    value: allowGuests,
+                    onChanged: (v) => setDialogState(() => allowGuests = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Allow song requests'),
+                    value: allowSongRequests,
+                    onChanged: (v) =>
+                        setDialogState(() => allowSongRequests = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Unlimited members'),
+                    value: unlimited,
+                    onChanged: (v) => setDialogState(() => unlimited = v),
+                  ),
+                  if (!unlimited)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Limit: $maxMembers',
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Slider(
+                            value: maxMembers.toDouble().clamp(2, 100),
+                            min: 2,
+                            max: 100,
+                            divisions: 98,
+                            label: '$maxMembers',
+                            onChanged: (v) =>
+                                setDialogState(() => maxMembers = v.round()),
+                          ),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: passwordCtrl,
+                    obscureText: obscurePw,
+                    decoration: InputDecoration(
+                      labelText: 'Club password (optional)',
+                      hintText: 'Leave blank to remove password',
+                      prefixIcon: const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 18,
+                      ),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscurePw
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                        onPressed: () =>
+                            setDialogState(() => obscurePw = !obscurePw),
+                      ),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  if (passwordCtrl.text.trim().isNotEmpty)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Include password in Discord invites'),
+                      subtitle: const Text(
+                        'Embeds password in Discord Join secrets',
+                      ),
+                      value: includePwInDiscord,
+                      onChanged: (v) =>
+                          setDialogState(() => includePwInDiscord = v),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                _club.updateClubSettings(
+                  name: nameCtrl.text.trim(),
+                  isPublic: isPublic,
+                  allowGuests: allowGuests,
+                  allowSongRequests: allowSongRequests,
+                  maxMembers: unlimited ? 0 : maxMembers,
+                  password: passwordCtrl.text.trim(),
+                  includePasswordInDiscordInvite:
+                      passwordCtrl.text.trim().isNotEmpty && includePwInDiscord,
+                );
+                Navigator.of(ctx).pop();
+                Fluttertoast.showToast(msg: 'Club settings updated');
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      passwordCtrl.dispose();
+    });
   }
 
   Widget _buildPanelHeader(
@@ -1080,6 +1344,11 @@ class _ClubScreenState extends State<ClubScreen>
                 ),
                 const SizedBox(width: 10),
               ],
+              if (_club.isDjOrHost)
+                IconButton(
+                  icon: const Icon(Icons.tune_rounded, size: 20),
+                  onPressed: _showClubSettingsDialog,
+                ),
               TextButton.icon(
                 icon: const Icon(Icons.share_rounded, size: 18),
                 label: const Text('Invite'),

@@ -21,6 +21,15 @@ class _NoopDiscordPresenceBackend implements DiscordPresenceBackend {
 
   @override
   String? pollJoinSecret() => null;
+
+  @override
+  DiscordJoinRequest? pollJoinRequest() => null;
+
+  @override
+  Future<void> acceptJoinRequest(String userId) async {}
+
+  @override
+  Future<void> declineJoinRequest(String userId) async {}
 }
 
 DiscordPresenceBackend createPlatformDiscordPresenceBackend() =>

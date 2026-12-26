@@ -66,6 +66,7 @@ class _ClubScreenState extends State<ClubScreen>
   List<MusicPlatform> _eligibleHostPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
+  bool _sharedPlayback = false;
   bool _isPublic = true;
   bool _includePasswordInDiscordInvite = false;
   bool _obscureCreatePassword = true;
@@ -312,6 +313,7 @@ class _ClubScreenState extends State<ClubScreen>
         allowedPlatforms: _selectedPlatforms.toList(),
         allowGuests: _allowGuests,
         allowSongRequests: _allowSongRequests,
+        sharedPlayback: _sharedPlayback,
         isPublic: _isPublic,
         password: _createPasswordCtrl.text.trim().isNotEmpty
             ? _createPasswordCtrl.text.trim()
@@ -925,6 +927,16 @@ class _ClubScreenState extends State<ClubScreen>
                             onChanged: (v) =>
                                 setState(() => _allowSongRequests = v),
                           ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Shared playback controls'),
+                            subtitle: const Text(
+                              'Everyone can control playback and edit the queue (DJs still manage settings)',
+                            ),
+                            value: _sharedPlayback,
+                            onChanged: (v) =>
+                                setState(() => _sharedPlayback = v),
+                          ),
                           const SizedBox(height: 8),
                           TextField(
                             controller: _createPasswordCtrl,
@@ -1032,6 +1044,7 @@ class _ClubScreenState extends State<ClubScreen>
     var isPublic = _club.isPublic;
     var allowGuests = _club.allowGuests;
     var allowSongRequests = _club.allowSongRequests;
+    var sharedPlayback = _club.sharedPlayback;
     var unlimited = _club.maxMembers <= 0;
     var maxMembers = _club.maxMembers > 0 ? _club.maxMembers : 8;
     var includePwInDiscord = _club.includePasswordInDiscordInvite;
@@ -1081,6 +1094,16 @@ class _ClubScreenState extends State<ClubScreen>
                     value: allowSongRequests,
                     onChanged: (v) =>
                         setDialogState(() => allowSongRequests = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Shared playback controls'),
+                    subtitle: const Text(
+                      'Everyone can control playback & queue (DJs still manage settings)',
+                    ),
+                    value: sharedPlayback,
+                    onChanged: (v) =>
+                        setDialogState(() => sharedPlayback = v),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -1164,6 +1187,7 @@ class _ClubScreenState extends State<ClubScreen>
                   isPublic: isPublic,
                   allowGuests: allowGuests,
                   allowSongRequests: allowSongRequests,
+                  sharedPlayback: sharedPlayback,
                   maxMembers: unlimited ? 0 : maxMembers,
                   password: passwordCtrl.text.trim(),
                   includePasswordInDiscordInvite:
@@ -1725,7 +1749,7 @@ class _ClubScreenState extends State<ClubScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: _club.isDjOrHost
+                trailing: _club.canControlPlayback
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

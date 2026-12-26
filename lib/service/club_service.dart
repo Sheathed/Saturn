@@ -134,6 +134,7 @@ class ClubSummary {
   final List<String> allowedPlatforms;
   final bool allowGuests;
   final bool allowSongRequests;
+  final bool sharedPlayback;
   final bool isPublic;
   final bool hasPassword;
   final int memberCount;
@@ -148,6 +149,7 @@ class ClubSummary {
     required this.allowedPlatforms,
     required this.allowGuests,
     required this.allowSongRequests,
+    this.sharedPlayback = false,
     this.isPublic = true,
     this.hasPassword = false,
     required this.memberCount,
@@ -165,6 +167,7 @@ class ClubSummary {
         .toList(),
     allowGuests: json['allowGuests'] != false,
     allowSongRequests: json['allowSongRequests'] != false,
+    sharedPlayback: json['sharedPlayback'] == true,
     isPublic: json['isPublic'] != false,
     hasPassword: json['hasPassword'] == true,
     memberCount: (json['memberCount'] as num?)?.toInt() ?? 0,
@@ -265,6 +268,7 @@ class ClubService extends ChangeNotifier {
   List<String> _allowedPlatforms = const [];
   bool _allowGuests = true;
   bool _allowSongRequests = true;
+  bool _sharedPlayback = false;
   bool _isPublic = true;
   bool _hasPassword = false;
   bool _includePasswordInDiscordInvite = false;
@@ -316,6 +320,7 @@ class ClubService extends ChangeNotifier {
   List<String> get allowedPlatforms => List.unmodifiable(_allowedPlatforms);
   bool get allowGuests => _allowGuests;
   bool get allowSongRequests => _allowSongRequests;
+  bool get sharedPlayback => _sharedPlayback;
   bool get isPublic => _isPublic;
   bool get hasPassword => _hasPassword;
   bool get includePasswordInDiscordInvite => _includePasswordInDiscordInvite;
@@ -341,7 +346,8 @@ class ClubService extends ChangeNotifier {
   ClubRole get selfRole => selfMember?.role ?? ClubRole.guest;
   bool get isHost => selfRole == ClubRole.host;
   bool get isDjOrHost => selfRole == ClubRole.host || selfRole == ClubRole.dj;
-  bool get isClubListener => _connected && !isDjOrHost;
+  bool get canControlPlayback => isDjOrHost || _sharedPlayback;
+  bool get isClubListener => _connected && !canControlPlayback;
   bool get isListenerPlaybackLocked => isClubListener && !_applyingRemoteSync;
   bool get isListenerLocallyPaused => _listenerLocallyPaused;
 
@@ -491,6 +497,7 @@ class ClubService extends ChangeNotifier {
     required List<String> allowedPlatforms,
     required bool allowGuests,
     required bool allowSongRequests,
+    bool sharedPlayback = false,
     bool isPublic = true,
     String? password,
     bool includePasswordInDiscordInvite = false,
@@ -518,6 +525,7 @@ class ClubService extends ChangeNotifier {
             'allowedPlatforms': allowedPlatforms,
             'allowGuests': allowGuests,
             'allowSongRequests': allowSongRequests,
+            'sharedPlayback': sharedPlayback,
             'isPublic': isPublic,
             if (cleanPassword != null && cleanPassword.isNotEmpty)
               'password': cleanPassword,
@@ -741,6 +749,7 @@ class ClubService extends ChangeNotifier {
     _queueItems = const [];
     _allowedPlatforms = const [];
     _isPublic = true;
+    _sharedPlayback = false;
     _hasPassword = false;
     _includePasswordInDiscordInvite = false;
     _clubPassword = null;
@@ -941,6 +950,10 @@ class ClubService extends ChangeNotifier {
         .toList();
     _allowGuests = raw['allowGuests'] != false;
     _allowSongRequests = raw['allowSongRequests'] != false;
+    _sharedPlayback = raw['sharedPlayback'] == true;
+    if (_sharedPlayback) {
+      _listenerLocallyPaused = false;
+    }
     _isPublic = raw['isPublic'] != false;
     _hasPassword = raw['hasPassword'] == true;
     _includePasswordInDiscordInvite =
@@ -988,7 +1001,7 @@ class ClubService extends ChangeNotifier {
     final handler = GetIt.I<AudioPlayerHandler>();
 
     void schedulePublish() {
-      if (!_connected || !isDjOrHost || _applyingRemoteSync) return;
+      if (!_connected || !canControlPlayback || _applyingRemoteSync) return;
       _outboundDebounce?.cancel();
       _outboundDebounce = Timer(const Duration(milliseconds: 120), () {
         unawaited(_publishLocalStateToClub());
@@ -1047,7 +1060,7 @@ class ClubService extends ChangeNotifier {
   }
 
   Future<void> _publishLocalStateToClub({bool force = false}) async {
-    if (!_connected || !isDjOrHost || _applyingRemoteSync) return;
+    if (!_connected || !canControlPlayback || _applyingRemoteSync) return;
     if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final handler = GetIt.I<AudioPlayerHandler>();
 
@@ -1582,7 +1595,7 @@ class ClubService extends ChangeNotifier {
   }
 
   void resolveSongRequest(String requestId, String action) {
-    if (!_connected || !isDjOrHost) return;
+    if (!_connected || !canControlPlayback) return;
     _sendWs({
       'type': 'club_request_resolve',
       'requestId': requestId,
@@ -1622,6 +1635,7 @@ class ClubService extends ChangeNotifier {
     String? name,
     bool? allowGuests,
     bool? allowSongRequests,
+    bool? sharedPlayback,
     bool? isPublic,
     String? password,
     bool? includePasswordInDiscordInvite,
@@ -1633,6 +1647,7 @@ class ClubService extends ChangeNotifier {
       if (name != null) 'name': name.trim(),
       'allowGuests': ?allowGuests,
       'allowSongRequests': ?allowSongRequests,
+      'sharedPlayback': ?sharedPlayback,
       'isPublic': ?isPublic,
       if (password != null) 'password': password.trim(),
       'includePasswordInDiscordInvite': ?includePasswordInDiscordInvite,

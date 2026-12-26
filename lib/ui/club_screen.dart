@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -280,88 +281,154 @@ class _ClubScreenState extends State<ClubScreen>
     }
   }
 
+  Future<void> _copyToClipboard(String text, String label) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      Fluttertoast.showToast(msg: '$label copied');
+    } catch (_) {
+      Fluttertoast.showToast(msg: 'Select and copy the link manually');
+    }
+  }
+
   void _showInviteDialog() {
     final code = _club.clubCode ?? '';
     final link = _club.inviteUrl ?? '';
     final deep = _club.deepLinkUrl ?? '';
+    final webLink = (kIsWeb && code.isNotEmpty)
+        ? '${Uri.base.origin}/club/$code${_club.serverUrl != null ? '?server=${Uri.encodeComponent(_club.serverUrl!)}' : ''}'
+        : '';
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Invite to Club'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Share this code or link — friends on other Connect servers can join for this session too.',
-              style: TextStyle(
-                fontSize: 13,
-                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          title: const Text('Invite to Club'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Share this code or link — friends on other Connect servers can join for this session too.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SelectableText(
+                          code,
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 4,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          icon: const Icon(Icons.copy_rounded, size: 20),
+                          onPressed: () => _copyToClipboard(code, 'Club code'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (webLink.isNotEmpty)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.public_rounded),
+                      title: const Text('Copy Saturn Web link'),
+                      subtitle: SelectableText(
+                        webLink,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.copy_rounded, size: 18),
+                      onTap: () {
+                        unawaited(_copyToClipboard(webLink, 'Web invite link'));
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                  if (link.isNotEmpty)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.link_rounded),
+                      title: const Text('Copy invite link'),
+                      subtitle: SelectableText(
+                        link,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.copy_rounded, size: 18),
+                      onTap: () {
+                        unawaited(_copyToClipboard(link, 'Invite link'));
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                  if (deep.isNotEmpty)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.open_in_new_rounded),
+                      title: const Text('Copy saturn:// deep link'),
+                      subtitle: SelectableText(
+                        deep,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.copy_rounded, size: 18),
+                      onTap: () {
+                        unawaited(_copyToClipboard(deep, 'Deep link'));
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                  if (!kIsWeb) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Discord Rich Presence is also advertising this club so friends can click Join directly in Discord.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-            Center(
-              child: SelectableText(
-                code,
-                style: const TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 4,
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (link.isNotEmpty)
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.link_rounded),
-                title: const Text('Copy invite link'),
-                subtitle: Text(
-                  link,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: link));
-                  Fluttertoast.showToast(msg: 'Invite link copied');
-                  Navigator.of(ctx).pop();
-                },
-              ),
-            if (deep.isNotEmpty)
-              ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.open_in_new_rounded),
-                title: const Text('Copy saturn:// deep link'),
-                subtitle: Text(
-                  deep,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: deep));
-                  Fluttertoast.showToast(msg: 'Deep link copied');
-                  Navigator.of(ctx).pop();
-                },
-              ),
-            const SizedBox(height: 8),
-            Text(
-              'Discord Rich Presence is also advertising this club so friends can click Join directly in Discord.',
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Done'),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -835,8 +902,9 @@ class _ClubScreenState extends State<ClubScreen>
           ],
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.share_rounded),
+          TextButton.icon(
+            icon: const Icon(Icons.share_rounded, size: 18),
+            label: const Text('Invite'),
             onPressed: _showInviteDialog,
           ),
           TextButton(

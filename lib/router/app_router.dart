@@ -8,9 +8,11 @@ import 'package:go_router/go_router.dart';
 
 import '../api/definitions.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../translations.i18n.dart';
 import '../utils/app_config.dart';
 import 'web_nav_history.dart';
+import '../ui/club_screen.dart';
 import '../ui/details_screens.dart';
 import '../ui/downloads_screen.dart';
 import '../ui/elements.dart';
@@ -55,6 +57,8 @@ class AppRoutes {
   static const String player = '/player';
   static const String logs = '/logs';
   static const String error = '/error';
+  static const String club = '/club';
+  static const String clubJoin = '/club/:code';
   static const String searchResults = '/search/results';
   static const String noPremium = '/nopremium';
 }
@@ -805,6 +809,29 @@ final GoRouter appRouter = GoRouter(
       path: AppRoutes.logs,
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const ApplicationLogViewer(),
+    ),
+
+    GoRoute(
+      path: AppRoutes.club,
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) => const ClubScreen(),
+    ),
+
+    GoRoute(
+      path: AppRoutes.clubJoin,
+      parentNavigatorKey: rootNavigatorKey,
+      builder: (context, state) {
+        final code = state.pathParameters['code']?.trim().toUpperCase() ?? '';
+        final srv = state.uri.queryParameters['server']?.trim();
+        return ClubScreen(
+          initialInvite: code.isNotEmpty
+              ? ClubInviteTarget(
+                  code: code,
+                  serverUrl: (srv != null && srv.isNotEmpty) ? srv : null,
+                )
+              : null,
+        );
+      },
     ),
 
     GoRoute(

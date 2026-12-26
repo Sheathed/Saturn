@@ -211,6 +211,7 @@ class ClubInviteTarget {
       if ((uri.scheme == 'http' || uri.scheme == 'https') &&
           uri.pathSegments.length >= 2 &&
           uri.pathSegments[0] == 'club') {
+        final srv = uri.queryParameters['server']?.trim();
         final origin = Uri(
           scheme: uri.scheme,
           host: uri.host,
@@ -218,7 +219,9 @@ class ClubInviteTarget {
         ).toString().replaceAll(RegExp(r'/+$'), '');
         return ClubInviteTarget(
           code: uri.pathSegments[1].toUpperCase(),
-          serverUrl: origin,
+          serverUrl: (srv != null && srv.isNotEmpty)
+              ? srv.replaceAll(RegExp(r'/+$'), '')
+              : origin,
         );
       }
     }

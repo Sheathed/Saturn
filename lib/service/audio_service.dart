@@ -2516,6 +2516,7 @@ class AudioPlayerHandler {
         await _playTrackAtIndex(currentIndex, autoPlay: true);
       } else {
         await _player.seek(Duration.zero);
+        ClubService.instance.notifyLocalSeek(Duration.zero);
       }
       return;
     }
@@ -2571,6 +2572,7 @@ class AudioPlayerHandler {
       return;
     }
     await _player.seek(position);
+    ClubService.instance.notifyLocalSeek(position);
   }
 
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {

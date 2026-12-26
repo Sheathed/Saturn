@@ -1100,7 +1100,24 @@ class ClubService extends ChangeNotifier {
     );
   }
 
-  Future<void> _publishLocalStateToClub({bool force = false}) async {
+  /// Called by [AudioPlayerHandler] right after a user-initiated seek (or
+  /// restart-to-0 on skipToPrevious) so Club listeners jump immediately.
+  void notifyLocalSeek(Duration position) {
+    if (!_connected || !canControlPlayback || _applyingRemoteSync) return;
+    _outboundDebounce?.cancel();
+    _outboundDebounce = null;
+    unawaited(
+      _publishLocalStateToClub(
+        force: true,
+        overridePositionMs: position.inMilliseconds,
+      ),
+    );
+  }
+
+  Future<void> _publishLocalStateToClub({
+    bool force = false,
+    int? overridePositionMs,
+  }) async {
     if (!_connected || !canControlPlayback || _applyingRemoteSync) return;
     if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final handler = GetIt.I<AudioPlayerHandler>();
@@ -1127,7 +1144,7 @@ class ClubService extends ChangeNotifier {
         : 0;
     final safeIdx = idx < 0 ? 0 : idx;
 
-    final posMs = handler.player.position.inMilliseconds;
+    final posMs = overridePositionMs ?? handler.player.position.inMilliseconds;
     final nowWallMs = DateTime.now().millisecondsSinceEpoch;
     final serverNow = nowWallMs + _clockOffsetMs;
 
@@ -1362,10 +1379,10 @@ class ClubService extends ChangeNotifier {
             waitForReady: false,
           );
         } else {
-          // Already playing the same track: hard-seek only on large jumps (>1.2s);
-          // smaller drift is corrected smoothly by the speed micro-nudger.
+          // Already playing the same track: jump immediately on manual seeks
+          // (>500ms); tiny residual drift is handled smoothly by the speed nudger.
           final freshTargetMs = _estimatedClubPositionMs();
-          if ((localPosMs - freshTargetMs).abs() > 1200) {
+          if ((localPosMs - freshTargetMs).abs() > 500) {
             _restoreNudgedSpeed(targetSpeed: _playback.speed);
             await handler.seek(Duration(milliseconds: freshTargetMs + 60));
             _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;

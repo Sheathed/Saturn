@@ -23,6 +23,7 @@ import '../platform/platform_registry.dart';
 import '../router/app_router.dart';
 
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../service/saturn_connect_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
@@ -1751,27 +1752,45 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                                       ?.scrollToCurrentItem(),
                                   icon: const Icon(Icons.my_location),
                                 ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  color: shuffleEnabled
-                                      ? Theme.of(context).primaryColor
-                                      : null,
-                                  onPressed: handler.isPreparingQueueForShuffle
-                                      ? null
-                                      : () => handler.toggleShuffle(),
-                                  icon: const Icon(Icons.shuffle),
-                                ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () async {
-                                    final navigator = Navigator.of(context);
-                                    await handler.clearQueue();
-                                    if (navigator.mounted &&
-                                        navigator.canPop()) {
-                                      navigator.pop();
-                                    }
+                                ListenableBuilder(
+                                  listenable: ClubService.instance,
+                                  builder: (context, _) {
+                                    final locked =
+                                        ClubService.instance.isClubListener;
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          color: (!locked && shuffleEnabled)
+                                              ? Theme.of(context).primaryColor
+                                              : null,
+                                          onPressed:
+                                              (locked ||
+                                                  handler
+                                                      .isPreparingQueueForShuffle)
+                                              ? null
+                                              : () => handler.toggleShuffle(),
+                                          icon: const Icon(Icons.shuffle),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: locked
+                                              ? null
+                                              : () async {
+                                                  final navigator =
+                                                      Navigator.of(context);
+                                                  await handler.clearQueue();
+                                                  if (navigator.mounted &&
+                                                      navigator.canPop()) {
+                                                    navigator.pop();
+                                                  }
+                                                },
+                                          icon: const Icon(Icons.close),
+                                        ),
+                                      ],
+                                    );
                                   },
-                                  icon: const Icon(Icons.close),
                                 ),
                               ],
                             );
@@ -3877,14 +3896,22 @@ class _RepeatButtonState extends State<RepeatButton> {
   @override
   Widget build(BuildContext context) {
     final handler = GetIt.I<AudioPlayerHandler>();
-    return StreamBuilder<AudioServiceRepeatMode>(
-      stream: handler.playbackState.map((s) => s.repeatMode).distinct(),
-      initialData: handler.playbackState.value.repeatMode,
-      builder: (context, snapshot) {
-        return IconButton(
-          icon: repeatIcon,
-          onPressed: () async {
-            await handler.changeRepeat();
+    return ListenableBuilder(
+      listenable: ClubService.instance,
+      builder: (context, _) {
+        final locked = ClubService.instance.isClubListener;
+        return StreamBuilder<AudioServiceRepeatMode>(
+          stream: handler.playbackState.map((s) => s.repeatMode).distinct(),
+          initialData: handler.playbackState.value.repeatMode,
+          builder: (context, snapshot) {
+            return IconButton(
+              icon: repeatIcon,
+              onPressed: locked
+                  ? null
+                  : () async {
+                      await handler.changeRepeat();
+                    },
+            );
           },
         );
       },
@@ -4525,34 +4552,43 @@ class _SeekBarState extends State<SeekBar> {
             ),
             SizedBox(
               height: 32.0,
-              child: Slider(
-                focusNode: _sliderFocusNode,
-                value: position,
-                max: duration,
-                onChangeStart: isRadio
-                    ? null
-                    : (double d) {
-                        setState(() {
-                          _seeking = true;
-                          _pos = d;
-                        });
-                      },
-                onChanged: isRadio
-                    ? null
-                    : (double d) {
-                        setState(() {
-                          _pos = d;
-                        });
-                      },
-                onChangeEnd: isRadio
-                    ? null
-                    : (double d) {
-                        setState(() {
-                          _pos = d;
-                          _seeking = false;
-                        });
-                        audioHandler.seek(Duration(milliseconds: d.round()));
-                      },
+              child: ListenableBuilder(
+                listenable: ClubService.instance,
+                builder: (context, _) {
+                  final seekDisabled =
+                      isRadio || ClubService.instance.isClubListener;
+                  return Slider(
+                    focusNode: _sliderFocusNode,
+                    value: position,
+                    max: duration,
+                    onChangeStart: seekDisabled
+                        ? null
+                        : (double d) {
+                            setState(() {
+                              _seeking = true;
+                              _pos = d;
+                            });
+                          },
+                    onChanged: seekDisabled
+                        ? null
+                        : (double d) {
+                            setState(() {
+                              _pos = d;
+                            });
+                          },
+                    onChangeEnd: seekDisabled
+                        ? null
+                        : (double d) {
+                            setState(() {
+                              _pos = d;
+                              _seeking = false;
+                            });
+                            audioHandler.seek(
+                              Duration(milliseconds: d.round()),
+                            );
+                          },
+                  );
+                },
               ),
             ),
           ],
@@ -4735,41 +4771,55 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
 
           _QueuePositionIndicator(queueState: queueState),
 
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
-            child: IconButton(
-              icon: Icon(
-                Icons.shuffle,
-                semanticLabel: 'Shuffle'.i18n,
-                color: shuffleModeEnabled
-                    ? Theme.of(context).primaryColor
-                    : null,
-              ),
-              onPressed: audioHandler.isPreparingQueueForShuffle
-                  ? null
-                  : () async {
-                      final request = audioHandler.toggleShuffle();
-                      if (mounted) setState(() {});
-                      await request;
-                      if (mounted) setState(() {});
-                    },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
-            child: IconButton(
-              icon: Icon(Icons.close, semanticLabel: 'Clear all'.i18n),
-              onPressed: () async {
-                final navigator = Navigator.of(context);
-                await audioHandler.clearQueue();
-                if (navigator.mounted) {
-                  navigator.pop(); // Close queue screen.
-                  if (navigator.canPop()) {
-                    navigator.pop(); // Close player screen.
-                  }
-                }
-              },
-            ),
+          ListenableBuilder(
+            listenable: ClubService.instance,
+            builder: (context, _) {
+              final locked = ClubService.instance.isClubListener;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
+                    child: IconButton(
+                      icon: Icon(
+                        Icons.shuffle,
+                        semanticLabel: 'Shuffle'.i18n,
+                        color: (!locked && shuffleModeEnabled)
+                            ? Theme.of(context).primaryColor
+                            : null,
+                      ),
+                      onPressed:
+                          (locked || audioHandler.isPreparingQueueForShuffle)
+                          ? null
+                          : () async {
+                              final request = audioHandler.toggleShuffle();
+                              if (mounted) setState(() {});
+                              await request;
+                              if (mounted) setState(() {});
+                            },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
+                    child: IconButton(
+                      icon: Icon(Icons.close, semanticLabel: 'Clear all'.i18n),
+                      onPressed: locked
+                          ? null
+                          : () async {
+                              final navigator = Navigator.of(context);
+                              await audioHandler.clearQueue();
+                              if (navigator.mounted) {
+                                navigator.pop(); // Close queue screen.
+                                if (navigator.canPop()) {
+                                  navigator.pop(); // Close player screen.
+                                }
+                              }
+                            },
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),

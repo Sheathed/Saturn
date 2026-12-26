@@ -13,6 +13,7 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../platform/platform_manager.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../service/saturn_connect_service.dart';
 import '../router/app_router.dart';
 import '../settings.dart';
@@ -621,72 +622,90 @@ class PlayerBarState extends State<PlayerBar> {
               ),
               SizedBox(
                 height: 4,
-                child: PlaybackTickBuilder(
-                  audioHandler: audioHandler,
-                  interval: const Duration(milliseconds: 500),
-                  builder: (context) {
-                    final duration = audioHandler.effectiveDuration;
-                    if (transport &&
-                        (!audioHandler.hasRadioClock ||
-                            duration == null ||
-                            duration <= Duration.zero)) {
-                      return const SizedBox.shrink();
-                    }
-                    return LinearProgressIndicator(
-                      minHeight: 4,
-                      color: Theme.of(context).primaryColor,
-                      backgroundColor: Theme.of(
-                        context,
-                      ).primaryColor.withValues(alpha: 0.1),
-                      value: _dragProgress ?? _progress,
+                child: ListenableBuilder(
+                  listenable: ClubService.instance,
+                  builder: (context, _) {
+                    final seekLocked = ClubService.instance.isClubListener;
+                    return PlaybackTickBuilder(
+                      audioHandler: audioHandler,
+                      interval: const Duration(milliseconds: 500),
+                      builder: (context) {
+                        final duration = audioHandler.effectiveDuration;
+                        if (transport &&
+                            (!audioHandler.hasRadioClock ||
+                                duration == null ||
+                                duration <= Duration.zero)) {
+                          return const SizedBox.shrink();
+                        }
+                        final barColor = seekLocked
+                            ? Theme.of(context).disabledColor
+                            : Theme.of(context).primaryColor;
+                        return LinearProgressIndicator(
+                          minHeight: 4,
+                          color: barColor,
+                          backgroundColor: barColor.withValues(alpha: 0.14),
+                          value: seekLocked
+                              ? _progress
+                              : (_dragProgress ?? _progress),
+                        );
+                      },
                     );
                   },
                 ),
               ),
             ],
           ),
-          if (!transport && audioHandler.effectiveDuration != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 8,
-              child: LayoutBuilder(
-                builder: (context, constraints) => GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: (details) => _seekFromProgress(
-                    details.localPosition.dx,
-                    constraints.maxWidth,
-                    audioHandler.effectiveDuration!,
-                  ),
-                  onHorizontalDragStart: (details) => _updateDragProgress(
-                    details.localPosition.dx,
-                    constraints.maxWidth,
-                  ),
-                  onHorizontalDragUpdate: (details) => _updateDragProgress(
-                    details.localPosition.dx,
-                    constraints.maxWidth,
-                  ),
-                  onHorizontalDragEnd: (_) {
-                    final target = _dragProgress;
-                    setState(() => _dragProgress = null);
-                    if (target != null &&
-                        audioHandler.effectiveDuration != null) {
-                      _commitProgressSeek(
-                        target,
-                        audioHandler.effectiveDuration!,
-                      );
-                    }
-                  },
-                  onHorizontalDragCancel: () {
-                    if (_dragProgress != null) {
+          ListenableBuilder(
+            listenable: ClubService.instance,
+            builder: (context, _) {
+              if (transport ||
+                  ClubService.instance.isClubListener ||
+                  audioHandler.effectiveDuration == null) {
+                return const SizedBox.shrink();
+              }
+              return Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 8,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (details) => _seekFromProgress(
+                      details.localPosition.dx,
+                      constraints.maxWidth,
+                      audioHandler.effectiveDuration!,
+                    ),
+                    onHorizontalDragStart: (details) => _updateDragProgress(
+                      details.localPosition.dx,
+                      constraints.maxWidth,
+                    ),
+                    onHorizontalDragUpdate: (details) => _updateDragProgress(
+                      details.localPosition.dx,
+                      constraints.maxWidth,
+                    ),
+                    onHorizontalDragEnd: (_) {
+                      final target = _dragProgress;
                       setState(() => _dragProgress = null);
-                    }
-                  },
-                  child: const SizedBox.expand(),
+                      if (target != null &&
+                          audioHandler.effectiveDuration != null) {
+                        _commitProgressSeek(
+                          target,
+                          audioHandler.effectiveDuration!,
+                        );
+                      }
+                    },
+                    onHorizontalDragCancel: () {
+                      if (_dragProgress != null) {
+                        setState(() => _dragProgress = null);
+                      }
+                    },
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -1286,29 +1305,38 @@ class PrevNextButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final handler = GetIt.I<AudioPlayerHandler>();
-    return StreamBuilder<bool>(
-      stream: handler.queueStateStream
-          .map((q) => prev ? q.hasPrevious : q.hasNext)
-          .distinct(),
-      initialData: prev
-          ? handler.queueState.hasPrevious
-          : handler.queueState.hasNext,
-      builder: (context, snapshot) {
-        final enabled = snapshot.data ?? false;
-        if (!prev) {
-          return IconButton(
-            icon: Icon(Icons.skip_next, semanticLabel: 'Play next'.i18n),
-            iconSize: size,
-            onPressed: enabled ? () => handler.skipToNext() : null,
-          );
-        }
-        if (!enabled && hidePrev) {
-          return const SizedBox(height: 0, width: 0);
-        }
-        return IconButton(
-          icon: Icon(Icons.skip_previous, semanticLabel: 'Play previous'.i18n),
-          iconSize: size,
-          onPressed: enabled ? () => handler.skipToPrevious() : null,
+    return ListenableBuilder(
+      listenable: ClubService.instance,
+      builder: (context, _) {
+        final locked = ClubService.instance.isClubListener;
+        return StreamBuilder<bool>(
+          stream: handler.queueStateStream
+              .map((q) => prev ? q.hasPrevious : q.hasNext)
+              .distinct(),
+          initialData: prev
+              ? handler.queueState.hasPrevious
+              : handler.queueState.hasNext,
+          builder: (context, snapshot) {
+            final enabled = !locked && (snapshot.data ?? false);
+            if (!prev) {
+              return IconButton(
+                icon: Icon(Icons.skip_next, semanticLabel: 'Play next'.i18n),
+                iconSize: size,
+                onPressed: enabled ? () => handler.skipToNext() : null,
+              );
+            }
+            if (!enabled && hidePrev && !locked) {
+              return const SizedBox(height: 0, width: 0);
+            }
+            return IconButton(
+              icon: Icon(
+                Icons.skip_previous,
+                semanticLabel: 'Play previous'.i18n,
+              ),
+              iconSize: size,
+              onPressed: enabled ? () => handler.skipToPrevious() : null,
+            );
+          },
         );
       },
     );

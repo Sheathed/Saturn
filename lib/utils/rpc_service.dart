@@ -8,6 +8,7 @@ import 'package:universal_io/io.dart';
 import 'package:saturn/router/app_router.dart';
 import 'package:saturn/service/club_service.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
+import 'package:saturn/ui/cached_image.dart';
 import 'package:saturn/ui/music_link_navigation.dart';
 import 'package:saturn/settings.dart';
 import 'package:saturn/utils/app_config.dart';
@@ -177,24 +178,86 @@ class DiscordRPCService {
     final context = appRouter.routerDelegate.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     final clubName = ClubService.instance.clubName ?? 'your Club';
+    final avatarUrl = req.avatarUrl;
+    final initial = req.displayName.isNotEmpty
+        ? req.displayName.substring(0, 1).toUpperCase()
+        : '?';
     final accepted = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Discord Join Request'),
-        content: Text(
-          '${req.displayName} (@${req.username}) wants to join "$clubName".',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Decline'),
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          title: const Text('Discord Join Request'),
+          content: SizedBox(
+            width: 360,
+            child: Row(
+              children: [
+                if (avatarUrl != null && avatarUrl.isNotEmpty)
+                  ClipOval(
+                    child: CachedImage(
+                      url: avatarUrl,
+                      width: 48,
+                      height: 48,
+                    ),
+                  )
+                else
+                  CircleAvatar(
+                    radius: 24,
+                    child: Text(
+                      initial,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        req.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '@${req.username}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Wants to join "$clubName"',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Invite'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Decline'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Invite'),
+            ),
+          ],
+        );
+      },
     );
     if (accepted == true) {
       await _backend.acceptJoinRequest(req.id);

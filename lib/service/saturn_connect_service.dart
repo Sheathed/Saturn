@@ -1951,7 +1951,17 @@ class SaturnConnectService extends ChangeNotifier {
       }
     }
     final localIdx = handler.playbackState.value.queueIndex ?? -1;
-    return localIdx == targetIdx;
+    if (localIdx != targetIdx) return false;
+    // Also verify the underlying local audio engine actually has the same queue
+    // and track loaded — applyRemoteConnectState updates queueIndex/mediaItem
+    // for UI mirroring without touching handler.player.
+    final player = handler.player;
+    if (player.audioSources.length != tracks.length) return false;
+    if (player.currentIndex != targetIdx) return false;
+    final loadedId = player.audioSource?.tag.id;
+    final expectedId = tracks[targetIdx].id;
+    if (expectedId != null && loadedId != expectedId) return false;
+    return true;
   }
 
   MediaItem? _trackWireToMediaItem(Map<String, dynamic>? raw) {
@@ -2010,7 +2020,7 @@ class SaturnConnectService extends ChangeNotifier {
   void _syncRemotePlaybackToHandler() {
     final handler = _audioHandler;
     if (handler == null || !isControllingRemoteDevice) return;
-    if (handler.player.playing) return;
+    if (handler.player.playing || handler.isPlaybackRequested) return;
 
     final pb = _remotePlayback;
     final repeatMode = switch (pb.repeatMode) {
@@ -2066,7 +2076,7 @@ class SaturnConnectService extends ChangeNotifier {
   ) async {
     final handler = _audioHandler;
     if (handler == null || _applyingRemoteTransfer) return;
-    if (handler.player.playing) return;
+    if (handler.player.playing || handler.isPlaybackRequested) return;
 
     final tracks = _tracksFromWire(
       qMap,

@@ -1913,6 +1913,69 @@ class AudioPlayerHandler {
       );
       return;
     }
+
+    // Verify the local audio engine actually has the currently displayed track
+    // loaded. After mirroring a remote Saturn Connect device (e.g. phone media
+    // resumption) and then stopping it, mediaItem/currentIndex can reflect the
+    // remote track while _player still holds a stale track from before.
+    final expectedItem =
+        activeItem ??
+        (currentIndex >= 0 && currentIndex < currentQueue.length
+            ? currentQueue[currentIndex]
+            : null);
+    final loadedSource = _player.audioSource;
+    final playerDesynced =
+        loadedSource == null ||
+        _player.currentIndex != currentIndex ||
+        (expectedItem != null && loadedSource.tag.id != expectedItem.id);
+    if (playerDesynced) {
+      final rawPos = playbackState.value.updatePosition;
+      final duration = expectedItem?.duration;
+      final targetPos =
+          (rawPos > Duration.zero &&
+              (duration == null ||
+                  duration <= Duration.zero ||
+                  rawPos < duration))
+          ? rawPos
+          : Duration.zero;
+      if (expectedItem != null) {
+        final inQueueAtCurrent =
+            currentIndex >= 0 &&
+            currentIndex < currentQueue.length &&
+            currentQueue[currentIndex].id == expectedItem.id;
+        if (inQueueAtCurrent) {
+          await _playTrackAtIndex(
+            currentIndex,
+            position: targetPos,
+            autoPlay: true,
+          );
+          return;
+        }
+        final foundIdx = currentQueue.indexWhere(
+          (item) => item.id == expectedItem.id,
+        );
+        if (foundIdx != -1) {
+          await _playTrackAtIndex(
+            foundIdx,
+            position: targetPos,
+            autoPlay: true,
+          );
+          return;
+        }
+        await _loadQueueAtIndex([expectedItem], 0, position: targetPos);
+        await _player.play();
+        return;
+      }
+      if (currentIndex >= 0 && currentIndex < currentQueue.length) {
+        await _playTrackAtIndex(
+          currentIndex,
+          position: targetPos,
+          autoPlay: true,
+        );
+        return;
+      }
+    }
+
     await _player.play();
   }
 
@@ -2027,6 +2090,8 @@ class AudioPlayerHandler {
       ),
     );
   }
+
+  bool get isPlaybackRequested => _playbackRequested;
 
   Future<void> _ensureQueueLoaded() async {
     await _playerInitializedCompleter.future;

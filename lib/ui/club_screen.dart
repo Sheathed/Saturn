@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/definitions.dart';
@@ -20,12 +21,16 @@ import 'toast.dart';
 Future<void> openClubScreen(
   BuildContext context, {
   ClubInviteTarget? initialInvite,
-}) {
-  return Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => ClubScreen(initialInvite: initialInvite),
-    ),
-  );
+}) async {
+  if (initialInvite != null && initialInvite.code.isNotEmpty) {
+    final srv = initialInvite.serverUrl;
+    final query = (srv != null && srv.isNotEmpty)
+        ? '?server=${Uri.encodeComponent(srv)}'
+        : '';
+    GoRouter.of(context).go('/club/${initialInvite.code}$query');
+  } else {
+    GoRouter.of(context).go('/club');
+  }
 }
 
 class ClubScreen extends StatefulWidget {
@@ -878,120 +883,376 @@ class _ClubScreenState extends State<ClubScreen>
     );
   }
 
+  Widget _buildPanelHeader(
+    ColorScheme colorScheme, {
+    required IconData icon,
+    required String title,
+    int? badgeCount,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          if (badgeCount != null && badgeCount > 0) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$badgeCount',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onPrimaryContainer,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildActiveClubRoom(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final track = _club.playback.currentTrack;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _club.clubName ?? 'Listen Together',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            Text(
-              '${_club.members.length} listening • ${_club.selfRole.name.toUpperCase()}',
-              style: TextStyle(
-                fontSize: 12,
-                color: colorScheme.onSurfaceVariant,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+
+        final headerBar = Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: isWide ? 16 : 8,
+            vertical: 10,
+          ),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerLow,
+            border: Border(
+              bottom: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.35),
               ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.share_rounded, size: 18),
-            label: const Text('Invite'),
-            onPressed: _showInviteDialog,
           ),
-          TextButton(
-            onPressed: () {
-              if (_club.isHost) {
-                _club.closeClub();
-              } else {
-                _club.leaveClub();
-              }
-            },
-            child: Text(
-              _club.isHost ? 'End' : 'Leave',
-              style: TextStyle(color: colorScheme.error),
-            ),
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            const Tab(text: 'Chat'),
-            Tab(
-              text: _club.requests.isEmpty
-                  ? 'Queue'
-                  : 'Queue (${_club.requests.length})',
-            ),
-            Tab(text: 'Members (${_club.members.length})'),
-          ],
-        ),
-      ),
-      body: Column(
-        children: [
-          if (track != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: colorScheme.surfaceContainer,
-              child: Row(
-                children: [
-                  if (track['artUrl'] != null) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: CachedImage(
-                        url: track['artUrl'].toString(),
-                        width: 44,
-                        height: 44,
+          child: Row(
+            children: [
+              if (!isWide && Navigator.of(context).canPop())
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _club.clubName ?? 'Listen Together',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    Text(
+                      '${_club.members.length} listening • ${_club.selfRole.name.toUpperCase()}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                ),
+              ),
+              if (isWide && track != null) ...[
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          track['title']?.toString() ?? 'Unknown',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          track['artist']?.toString() ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: colorScheme.onSurfaceVariant,
+                        if (track['artUrl'] != null) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: CachedImage(
+                              url: track['artUrl'].toString(),
+                              width: 32,
+                              height: 32,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Flexible(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                track['title']?.toString() ?? 'Unknown',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                track['artist']?.toString() ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        if (track['platformId'] != null) ...[
+                          const SizedBox(width: 8),
+                          PlatformBadge(track['platformId'].toString()),
+                        ],
                       ],
                     ),
                   ),
-                  if (track['platformId'] != null)
-                    PlatformBadge(track['platformId'].toString()),
-                ],
+                ),
+                const SizedBox(width: 10),
+              ],
+              TextButton.icon(
+                icon: const Icon(Icons.share_rounded, size: 18),
+                label: const Text('Invite'),
+                onPressed: _showInviteDialog,
               ),
-            ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
+              TextButton(
+                onPressed: () {
+                  if (_club.isHost) {
+                    _club.closeClub();
+                  } else {
+                    _club.leaveClub();
+                  }
+                },
+                child: Text(
+                  _club.isHost ? 'End' : 'Leave',
+                  style: TextStyle(color: colorScheme.error),
+                ),
+              ),
+            ],
+          ),
+        );
+
+        if (isWide) {
+          return Scaffold(
+            body: Column(
               children: [
-                _buildChatTab(colorScheme),
-                _buildQueueAndRequestsTab(colorScheme),
-                _buildMembersTab(colorScheme),
+                headerBar,
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Column(
+                          children: [
+                            _buildPanelHeader(
+                              colorScheme,
+                              icon: Icons.chat_bubble_outline_rounded,
+                              title: 'Chat',
+                            ),
+                            Expanded(child: _buildChatTab(colorScheme)),
+                          ],
+                        ),
+                      ),
+                      VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: colorScheme.outlineVariant.withValues(
+                          alpha: 0.35,
+                        ),
+                      ),
+                      Expanded(
+                        flex: 4,
+                        child: Column(
+                          children: [
+                            _buildPanelHeader(
+                              colorScheme,
+                              icon: Icons.queue_music_rounded,
+                              title: 'Queue',
+                              badgeCount: _club.requests.length,
+                            ),
+                            Expanded(
+                              child: _buildQueueAndRequestsTab(colorScheme),
+                            ),
+                          ],
+                        ),
+                      ),
+                      VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: colorScheme.outlineVariant.withValues(
+                          alpha: 0.35,
+                        ),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          children: [
+                            _buildPanelHeader(
+                              colorScheme,
+                              icon: Icons.people_outline_rounded,
+                              title: 'Members',
+                              badgeCount: _club.members.length,
+                            ),
+                            Expanded(child: _buildMembersTab(colorScheme)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        // Narrow / mobile layout: icon tabs
+        return Scaffold(
+          body: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                headerBar,
+                if (track != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    color: colorScheme.surfaceContainer,
+                    child: Row(
+                      children: [
+                        if (track['artUrl'] != null) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: CachedImage(
+                              url: track['artUrl'].toString(),
+                              width: 44,
+                              height: 44,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track['title']?.toString() ?? 'Unknown',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                track['artist']?.toString() ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (track['platformId'] != null)
+                          PlatformBadge(track['platformId'].toString()),
+                      ],
+                    ),
+                  ),
+                TabBar(
+                  controller: _tabController,
+                  tabs: [
+                    const Tab(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                          SizedBox(width: 6),
+                          Text('Chat'),
+                        ],
+                      ),
+                    ),
+                    Tab(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Badge(
+                            isLabelVisible: _club.requests.isNotEmpty,
+                            label: Text('${_club.requests.length}'),
+                            child: const Icon(
+                              Icons.queue_music_rounded,
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Text('Queue'),
+                        ],
+                      ),
+                    ),
+                    Tab(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.people_outline_rounded, size: 18),
+                          const SizedBox(width: 6),
+                          Text('${_club.members.length}'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _buildChatTab(colorScheme),
+                      _buildQueueAndRequestsTab(colorScheme),
+                      _buildMembersTab(colorScheme),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 

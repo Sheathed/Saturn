@@ -769,6 +769,28 @@ final GoRouter appRouter = GoRouter(
             return const ErrorScreen();
           },
         ),
+
+        GoRoute(
+          path: AppRoutes.club,
+          builder: (context, state) => const ClubScreen(),
+        ),
+
+        GoRoute(
+          path: AppRoutes.clubJoin,
+          builder: (context, state) {
+            final code =
+                state.pathParameters['code']?.trim().toUpperCase() ?? '';
+            final srv = state.uri.queryParameters['server']?.trim();
+            return ClubScreen(
+              initialInvite: code.isNotEmpty
+                  ? ClubInviteTarget(
+                      code: code,
+                      serverUrl: (srv != null && srv.isNotEmpty) ? srv : null,
+                    )
+                  : null,
+            );
+          },
+        ),
       ],
     ),
 
@@ -809,29 +831,6 @@ final GoRouter appRouter = GoRouter(
       path: AppRoutes.logs,
       parentNavigatorKey: rootNavigatorKey,
       builder: (context, state) => const ApplicationLogViewer(),
-    ),
-
-    GoRoute(
-      path: AppRoutes.club,
-      parentNavigatorKey: rootNavigatorKey,
-      builder: (context, state) => const ClubScreen(),
-    ),
-
-    GoRoute(
-      path: AppRoutes.clubJoin,
-      parentNavigatorKey: rootNavigatorKey,
-      builder: (context, state) {
-        final code = state.pathParameters['code']?.trim().toUpperCase() ?? '';
-        final srv = state.uri.queryParameters['server']?.trim();
-        return ClubScreen(
-          initialInvite: code.isNotEmpty
-              ? ClubInviteTarget(
-                  code: code,
-                  serverUrl: (srv != null && srv.isNotEmpty) ? srv : null,
-                )
-              : null,
-        );
-      },
     ),
 
     GoRoute(

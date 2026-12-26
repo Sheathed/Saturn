@@ -272,6 +272,9 @@ class ClubService extends ChangeNotifier {
   bool _applyingRemoteSync = false;
   bool _lastPlaybackFromSelf = false;
   bool _listenerLocallyPaused = false;
+  bool _ownServerSupportsClubs = false;
+  String? _probedConnectServerUrl;
+  bool _connectListenerAttached = false;
   double? _appliedNudgeSpeed;
   int _lastCorrectiveSeekWallMs = 0;
   String? _lastError;
@@ -290,6 +293,8 @@ class ClubService extends ChangeNotifier {
   bool get isInClub => _clubCode != null && (_connected || _connecting);
   bool get isConnected => _connected;
   bool get isConnecting => _connecting;
+  bool get ownServerSupportsClubs => _ownServerSupportsClubs;
+  bool get showClubsNav => _ownServerSupportsClubs || isInClub;
   String? get serverUrl => _serverUrl;
   String? get clubCode => _clubCode;
   String? get clubName => _clubName;
@@ -375,6 +380,45 @@ class ClubService extends ChangeNotifier {
 
   String _normalizeServerUrl(String raw) =>
       raw.trim().replaceAll(RegExp(r'/+$'), '');
+
+  /// Probes the signed-in Saturn Connect server once (and re-probes whenever
+  /// Connect auth/server changes) so navigation surfaces can show the Clubs
+  /// item only when the server actually supports Clubs.
+  void ensureConnectServerProbed() {
+    if (!_connectListenerAttached) {
+      _connectListenerAttached = true;
+      SaturnConnectService.instance.addListener(_onConnectServiceChanged);
+    }
+    unawaited(_refreshOwnServerClubsSupport());
+  }
+
+  void _onConnectServiceChanged() {
+    unawaited(_refreshOwnServerClubsSupport());
+  }
+
+  Future<void> _refreshOwnServerClubsSupport() async {
+    final connect = SaturnConnectService.instance;
+    final rawUrl = settings.connectServerUrl?.trim() ?? '';
+    if (!connect.isSignedIn || rawUrl.isEmpty) {
+      _probedConnectServerUrl = null;
+      if (_ownServerSupportsClubs) {
+        _ownServerSupportsClubs = false;
+        notifyListeners();
+      }
+      return;
+    }
+    final normalized = _normalizeServerUrl(rawUrl);
+    if (_probedConnectServerUrl == normalized && _ownServerSupportsClubs) {
+      return;
+    }
+    _probedConnectServerUrl = normalized;
+    final enabled = await checkServerClubsEnabled(normalized);
+    if (_probedConnectServerUrl == normalized &&
+        enabled != _ownServerSupportsClubs) {
+      _ownServerSupportsClubs = enabled;
+      notifyListeners();
+    }
+  }
 
   /// Fetches server config to check whether Clubs are enabled on [serverUrl].
   Future<bool> checkServerClubsEnabled(String serverUrl) async {

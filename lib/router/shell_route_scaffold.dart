@@ -25,6 +25,7 @@ import '../platform/platform_registry.dart';
 import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
@@ -278,6 +279,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       isVisible: (_) => true,
     ),
     _SidebarItem(
+      icon: const Icon(Icons.groups_outlined),
+      selectedIcon: const Icon(Icons.groups_rounded),
+      label: 'Clubs',
+      route: AppRoutes.club,
+      isVisible: (_) => ClubService.instance.showClubsNav,
+    ),
+    _SidebarItem(
       icon: const Icon(Icons.download_outlined),
       selectedIcon: const Icon(Icons.download),
       label: 'Downloads'.i18n,
@@ -328,6 +336,8 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _knownAuthenticationRevision =
         PlatformManager.instance.authenticationRevision;
     PlatformManager.instance.addListener(_onPlatformChanged);
+    ClubService.instance.addListener(_onClubServiceChanged);
+    ClubService.instance.ensureConnectServerProbed();
 
     // Listen to search focus changes
     _searchFocusNode.addListener(() {
@@ -356,7 +366,12 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     PlatformManager.instance.removeListener(_onPlatformChanged);
+    ClubService.instance.removeListener(_onClubServiceChanged);
     super.dispose();
+  }
+
+  void _onClubServiceChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onPlatformChanged() async {

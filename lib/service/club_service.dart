@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
@@ -267,6 +268,7 @@ class ClubService extends ChangeNotifier {
   bool _connecting = false;
   bool _applyingRemoteSync = false;
   bool _lastPlaybackFromSelf = false;
+  bool _listenerLocallyPaused = false;
   double? _appliedNudgeSpeed;
   int _lastCorrectiveSeekWallMs = 0;
   String? _lastError;
@@ -314,6 +316,9 @@ class ClubService extends ChangeNotifier {
   ClubRole get selfRole => selfMember?.role ?? ClubRole.guest;
   bool get isHost => selfRole == ClubRole.host;
   bool get isDjOrHost => selfRole == ClubRole.host || selfRole == ClubRole.dj;
+  bool get isClubListener => _connected && !isDjOrHost;
+  bool get isListenerPlaybackLocked => isClubListener && !_applyingRemoteSync;
+  bool get isListenerLocallyPaused => _listenerLocallyPaused;
 
   String? get inviteUrl => (_serverUrl != null && _clubCode != null)
       ? '${_serverUrl!.replaceAll(RegExp(r'/+$'), '')}/club/$_clubCode'
@@ -637,6 +642,7 @@ class ClubService extends ChangeNotifier {
     _connected = false;
     _connecting = false;
     _lastPlaybackFromSelf = false;
+    _listenerLocallyPaused = false;
     _bestClockRttMs = 1 << 30;
     _clubCode = null;
     _clubName = null;
@@ -681,6 +687,7 @@ class ClubService extends ChangeNotifier {
     _connected = false;
     _connecting = false;
     _lastPlaybackFromSelf = false;
+    _listenerLocallyPaused = false;
     _clubCode = null;
     _refreshDiscordPresence();
     notifyListeners();
@@ -757,6 +764,9 @@ class ClubService extends ChangeNotifier {
               .whereType<Map>()
               .map((m) => ClubMember.fromJson(Map<String, dynamic>.from(m)))
               .toList();
+        }
+        if (isDjOrHost) {
+          _listenerLocallyPaused = false;
         }
         _refreshDiscordPresence();
         notifyListeners();
@@ -1027,6 +1037,7 @@ class ClubService extends ChangeNotifier {
 
   Future<void> _syncLocalAudioToClub({bool syncUpcomingQueue = false}) async {
     if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    if (isClubListener && _listenerLocallyPaused) return;
     final handler = GetIt.I<AudioPlayerHandler>();
 
     final currentTrackWire = _playback.currentTrack;
@@ -1239,6 +1250,7 @@ class ClubService extends ChangeNotifier {
   Future<void> _checkAndCorrectDrift() async {
     if (!_connected ||
         _lastPlaybackFromSelf ||
+        _listenerLocallyPaused ||
         _applyingRemoteSync ||
         !_playback.playing ||
         _isHostActivelyBuffering ||
@@ -1303,6 +1315,77 @@ class ClubService extends ChangeNotifier {
     } else if (absDrift < 55 && _appliedNudgeSpeed != null) {
       _restoreNudgedSpeed(targetSpeed: _playback.speed);
     }
+  }
+
+  // ---- Listener Playback Lock Helpers ----
+
+  /// Pauses local audio for a non-DJ listener without affecting the club.
+  /// Incoming host updates will keep this listener paused until they press Play.
+  Future<void> pauseAsListener() async {
+    if (!isClubListener) return;
+    _listenerLocallyPaused = true;
+    _postStartCatchUpTimer?.cancel();
+    _postStartCatchUpTimer = null;
+    _restoreNudgedSpeed(targetSpeed: _playback.speed);
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      await GetIt.I<AudioPlayerHandler>().pauseLocalPlayback();
+    }
+    notifyListeners();
+  }
+
+  /// Resumes a locally-paused listener by jumping directly to whatever track
+  /// and live position the host is currently playing.
+  Future<void> resumeAsListener() async {
+    if (!isClubListener) return;
+    _listenerLocallyPaused = false;
+    notifyListeners();
+    await _syncLocalAudioToClub();
+  }
+
+  /// Handles a non-DJ listener tapping a track anywhere in the app:
+  /// if the track's platform is enabled in this club and requests are allowed,
+  /// submits it as a song request instead of overriding local playback.
+  void handleListenerTrackTap(Track track) {
+    if (!isClubListener) return;
+    final pid = track.platformId.toLowerCase();
+    if (!_allowedPlatforms.contains(pid)) {
+      final pName = PlatformRegistry.instance.get(pid)?.platformName ?? pid;
+      Fluttertoast.showToast(msg: "$pName isn't enabled in this club");
+      return;
+    }
+    if (!_allowSongRequests) {
+      Fluttertoast.showToast(msg: 'Song requests are disabled in this club');
+      return;
+    }
+    requestSong(track);
+    Fluttertoast.showToast(
+      msg: 'Requested "${track.title ?? 'track'}" in ${_clubName ?? 'club'}',
+    );
+  }
+
+  /// Converts a [MediaItem] to a [Track] and delegates to [handleListenerTrackTap].
+  void handleListenerMediaItemTap(MediaItem item) {
+    final pid = item.extras?['platformId']?.toString() ?? 'deezer';
+    handleListenerTrackTap(
+      Track(
+        id: item.id,
+        platformId: pid,
+        title: item.title,
+        artists: (item.artist != null && item.artist!.isNotEmpty)
+            ? [Artist(name: item.artist!, platformId: pid)]
+            : const [],
+        album: item.album != null
+            ? Album(title: item.album, platformId: pid)
+            : null,
+        albumArt: item.artUri != null
+            ? ImageDetails(
+                fullUrl: item.artUri.toString(),
+                thumbUrl: item.artUri.toString(),
+              )
+            : null,
+        duration: item.duration,
+      ),
+    );
   }
 
   // ---- Chat, Song Requests, Roles & Club Actions ----

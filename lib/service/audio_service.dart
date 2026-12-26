@@ -29,6 +29,7 @@ import 'audio_engine/saturn_audio_engine.dart';
 import 'audio_engine/saturn_playlist_player.dart';
 import 'saturn_audio_models.dart';
 export 'saturn_audio_models.dart';
+import 'club_service.dart';
 import 'saturn_connect_service.dart';
 
 import '../api/cache.dart';
@@ -821,6 +822,12 @@ class AudioPlayerHandler {
     bool fromConnect = false,
   }) async {
     final pId = platformId ?? PlatformManager.instance.active.platformId;
+    if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
+      Fluttertoast.showToast(
+        msg: 'Only the host or DJs can change playback in a club',
+      );
+      return;
+    }
     final connect = SaturnConnectService.instance;
     if (!fromConnect && connect.isControllingRemoteDevice) {
       final subtitle = 'Live Radio'.i18n;
@@ -1834,6 +1841,10 @@ class AudioPlayerHandler {
   }
 
   Future<void> play() async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      await ClubService.instance.resumeAsListener();
+      return;
+    }
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(playing: true);
@@ -1983,6 +1994,9 @@ class AudioPlayerHandler {
     String mediaId, [
     Map<String, dynamic>? extras,
   ]) async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      return;
+    }
     await _ensureQueueLoaded();
     // Check if the mediaId is for Android Auto
     if (mediaId.startsWith(AndroidAuto.prefix)) {
@@ -2109,6 +2123,10 @@ class AudioPlayerHandler {
   }
 
   Future<void> pause() async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      await ClubService.instance.pauseAsListener();
+      return;
+    }
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(playing: false);
@@ -2147,6 +2165,10 @@ class AudioPlayerHandler {
   }
 
   Future<void> stop() async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      await ClubService.instance.pauseAsListener();
+      return;
+    }
     _playbackRequested = false;
     Logger.root.info('stopping player');
     if (_currentTrackListenedSeconds >= 5 && mediaItem.value != null) {
@@ -2184,8 +2206,19 @@ class AudioPlayerHandler {
     await addQueueItems([mediaItem]);
   }
 
-  Future<void> addQueueItems(List<MediaItem> mediaItems) =>
-      _addQueueItems(mediaItems);
+  Future<void> addQueueItems(List<MediaItem> mediaItems) {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      if (mediaItems.length == 1) {
+        ClubService.instance.handleListenerMediaItemTap(mediaItems.first);
+      } else {
+        Fluttertoast.showToast(
+          msg: 'Only the host or DJs can modify the queue in a club',
+        );
+      }
+      return Future.value();
+    }
+    return _addQueueItems(mediaItems);
+  }
 
   Future<void> _addQueueItems(
     List<MediaItem> mediaItems, {
@@ -2238,6 +2271,10 @@ class AudioPlayerHandler {
   }
 
   Future<void> insertQueueItem(int index, MediaItem mediaItem) async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      ClubService.instance.handleListenerMediaItemTap(mediaItem);
+      return;
+    }
     if (index == -1) index = currentIndex + 1;
     index = index.clamp(0, currentQueue.length);
     final source = await _getTrackAudioSource(mediaItem);
@@ -2282,6 +2319,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> updateQueue(List<MediaItem> queue) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     _queueGeneration++;
     _pendingQueueSources = null;
     _lastQueueLoadAtLength = -1;
@@ -2312,6 +2350,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> clearQueue() async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     _queueGeneration++;
     _pendingQueueSources = null;
     _lastQueueLoadAtLength = -1;
@@ -2338,6 +2377,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> removeQueueItemAt(int index) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       connect.sendRemoteCommand({'kind': 'queue_remove', 'index': index});
@@ -2378,6 +2418,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> moveQueueItem(int oldIndex, int newIndex) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       connect.sendRemoteCommand({
@@ -2417,6 +2458,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> skipToNext() async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       int? nextIdx;
@@ -2453,6 +2495,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> skipToPrevious() async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       if (syncedPosition.inSeconds > 5) {
@@ -2483,6 +2526,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> skipToQueueItem(int index) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(currentIndex: index, positionMs: 0);
@@ -2501,6 +2545,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> seek(Duration position) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(positionMs: position.inMilliseconds);
@@ -2529,6 +2574,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       final modeStr = switch (repeatMode) {
@@ -2554,6 +2600,7 @@ class AudioPlayerHandler {
   }
 
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
     if (connect.isControllingRemoteDevice) {
       final enabled = shuffleMode == AudioServiceShuffleMode.all;
@@ -5465,6 +5512,24 @@ class AudioPlayerHandler {
     bool fromConnect = false,
     Duration? initialPosition,
   }) async {
+    if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
+      Track? tapped;
+      for (final t in tracks) {
+        if (t.id == trackId) {
+          tapped = t;
+          break;
+        }
+      }
+      tapped ??= tracks.isNotEmpty ? tracks.first : null;
+      if (tapped != null && tapped.id?.startsWith('radio:') != true) {
+        ClubService.instance.handleListenerTrackTap(tapped);
+      } else {
+        Fluttertoast.showToast(
+          msg: 'Only the host or DJs can change playback in a club',
+        );
+      }
+      return;
+    }
     Track? liveTrack;
     for (final track in tracks) {
       if (track.id == trackId) {

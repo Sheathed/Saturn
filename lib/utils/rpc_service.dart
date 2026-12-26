@@ -483,14 +483,16 @@ class DiscordRPCService {
       );
     }
 
+    const saturnIconUrl =
+        'https://cdn.discordapp.com/app-assets/$_applicationId/1274666303168188476.png';
+    final hasArt = albumArt.isNotEmpty && albumArt != 'null';
     final activity = DiscordPresenceActivity(
       name: effectiveName,
       state: canShareInvite ? 'Club: $clubLabel' : artist,
       details: canShareInvite ? playingDetails : songName,
       timestamps: timestamps,
       assets: RPCAssets(
-        largeImage:
-            (albumArt.isEmpty || albumArt == 'null') ? null : albumArt,
+        largeImage: hasArt ? albumArt : saturnIconUrl,
         largeText: inClub
             ? (canShareInvite
                   ? 'Listening together in $clubLabel'
@@ -498,9 +500,8 @@ class DiscordRPCService {
             : (platformName != null
                 ? (album.isEmpty ? platformName : '$album on $platformName')
                 : (album.isEmpty ? null : album)),
-        smallImage:
-            'https://cdn.discordapp.com/app-assets/$_applicationId/1274666303168188476.png',
-        smallText: '$appTitle v$_cachedAppVersion',
+        smallImage: hasArt ? saturnIconUrl : null,
+        smallText: hasArt ? '$appTitle v$_cachedAppVersion' : null,
       ),
       party: clubParty,
       secrets: clubSecrets,
@@ -534,12 +535,23 @@ class DiscordRPCService {
     final club = ClubService.instance;
     if (prev == null) {
       if (club.isConnected && club.clubCode != null) {
-        await updateRPC(
-          club.clubName ?? 'Listen Together',
-          '${club.members.length} listening',
-          'Saturn Club',
-          '',
-        );
+        final track = club.playback.currentTrack;
+        if (track != null &&
+            (track['title']?.toString().trim().isNotEmpty ?? false)) {
+          await updateRPC(
+            track['title']!.toString(),
+            track['artist']?.toString() ?? '',
+            track['album']?.toString() ?? '',
+            track['artUrl']?.toString() ?? '',
+          );
+        } else {
+          await updateRPC(
+            club.clubName ?? 'Listen Together',
+            'Saturn',
+            'Saturn Club',
+            '',
+          );
+        }
       }
       return;
     }

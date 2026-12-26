@@ -463,34 +463,40 @@ class DiscordRPCService {
         ? RPCSecrets(join: club.discordJoinSecret)
         : null;
 
-    final playingDetails = (artist.trim().isNotEmpty)
-        ? '$songName • $artist'
-        : songName;
-
     // Discord ignores `status_display_type` (state/details) on `type: 0`
     // (Playing) activities, so map the user's chosen display mode directly into
-    // `name` with `statusDisplayType: name` to preserve their member-list text.
+    // `name` (line 1) and use `details` as a clean non-duplicated line 2.
     final String? effectiveName;
+    final String playingDetails;
     final DiscordStatusDisplayType effectiveDisplayType;
     if (inDesktopClub) {
       effectiveDisplayType = DiscordStatusDisplayType.name;
       switch (settings.discordRpcDisplayMode) {
         case 'custom':
           effectiveName = customName;
+          playingDetails = artist.trim().isNotEmpty
+              ? '$songName • $artist'
+              : songName;
           break;
         case 'name':
           effectiveName = null;
+          playingDetails = artist.trim().isNotEmpty
+              ? '$songName • $artist'
+              : songName;
           break;
         case 'state':
           effectiveName = artist.trim().isNotEmpty ? artist.trim() : null;
+          playingDetails = songName;
           break;
         case 'details':
         default:
           effectiveName = songName.trim().isNotEmpty ? songName.trim() : null;
+          playingDetails = artist.trim().isNotEmpty ? artist.trim() : songName;
           break;
       }
     } else {
       effectiveName = customName;
+      playingDetails = songName;
       effectiveDisplayType = statusDisplayTypeFromSetting(
         settings.discordRpcDisplayMode,
       );

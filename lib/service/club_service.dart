@@ -311,6 +311,9 @@ class ClubService extends ChangeNotifier {
   bool _connected = false;
   bool _connecting = false;
   bool _applyingRemoteSync = false;
+  bool _syncInProgress = false;
+  bool _pendingSync = false;
+  bool _pendingSyncUpcomingQueue = false;
   bool _lastPlaybackFromSelf = false;
   bool _listenerLocallyPaused = false;
   bool _ownServerSupportsClubs = false;
@@ -325,6 +328,7 @@ class ClubService extends ChangeNotifier {
   Timer? _clockSyncTimer;
   Timer? _driftTimer;
   Timer? _postStartCatchUpTimer;
+  Timer? _applyingRemoteSyncTimer;
   String? _lastQueueKey;
   String? _lastPlaybackKey;
   int _lastSentPosMs = 0;
@@ -776,6 +780,12 @@ class ClubService extends ChangeNotifier {
     _driftTimer = null;
     _postStartCatchUpTimer?.cancel();
     _postStartCatchUpTimer = null;
+    _applyingRemoteSyncTimer?.cancel();
+    _applyingRemoteSyncTimer = null;
+    _applyingRemoteSync = false;
+    _syncInProgress = false;
+    _pendingSync = false;
+    _pendingSyncUpcomingQueue = false;
     _restoreNudgedSpeed(targetSpeed: 1.0);
     for (final sub in _audioSubs) {
       unawaited(sub.cancel());
@@ -830,6 +840,12 @@ class ClubService extends ChangeNotifier {
     _driftTimer = null;
     _postStartCatchUpTimer?.cancel();
     _postStartCatchUpTimer = null;
+    _applyingRemoteSyncTimer?.cancel();
+    _applyingRemoteSyncTimer = null;
+    _applyingRemoteSync = false;
+    _syncInProgress = false;
+    _pendingSync = false;
+    _pendingSyncUpcomingQueue = false;
     _restoreNudgedSpeed(targetSpeed: 1.0);
     for (final sub in _audioSubs) {
       unawaited(sub.cancel());
@@ -1284,7 +1300,49 @@ class ClubService extends ChangeNotifier {
     }
   }
 
+  void _releaseRemoteSyncSoon([Duration delay = const Duration(milliseconds: 250)]) {
+    _applyingRemoteSyncTimer?.cancel();
+    _applyingRemoteSyncTimer = Timer(delay, () {
+      if (!_syncInProgress) {
+        _applyingRemoteSync = false;
+      }
+    });
+  }
+
   Future<void> _syncLocalAudioToClub({bool syncUpcomingQueue = false}) async {
+    if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
+    if (isClubListener && _listenerLocallyPaused) return;
+    if (_syncInProgress) {
+      _pendingSync = true;
+      if (syncUpcomingQueue) _pendingSyncUpcomingQueue = true;
+      return;
+    }
+
+    _syncInProgress = true;
+    _applyingRemoteSyncTimer?.cancel();
+    _applyingRemoteSync = true;
+    var nextSyncUpcomingQueue = syncUpcomingQueue;
+
+    try {
+      do {
+        _pendingSync = false;
+        final doUpcoming = nextSyncUpcomingQueue;
+        nextSyncUpcomingQueue = false;
+        await _runSingleLocalAudioSync(syncUpcomingQueue: doUpcoming);
+        if (_pendingSync) {
+          nextSyncUpcomingQueue = _pendingSyncUpcomingQueue;
+          _pendingSyncUpcomingQueue = false;
+        }
+      } while (_pendingSync &&
+          _connected &&
+          !(isClubListener && _listenerLocallyPaused));
+    } finally {
+      _syncInProgress = false;
+      _releaseRemoteSyncSoon();
+    }
+  }
+
+  Future<void> _runSingleLocalAudioSync({bool syncUpcomingQueue = false}) async {
     if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     if (isClubListener && _listenerLocallyPaused) return;
     final handler = GetIt.I<AudioPlayerHandler>();
@@ -1309,13 +1367,16 @@ class ClubService extends ChangeNotifier {
     final targetPos = Duration(milliseconds: targetPosMs);
 
     final localCurrentId = handler.mediaItem.value?.id;
-    final needsTrackChange = localCurrentId != tracks[targetIdx].id;
+    final playerUnloaded =
+        handler.player.audioSource == null ||
+        handler.player.processingState == AudioProcessingState.idle;
+    final needsTrackChange =
+        localCurrentId != tracks[targetIdx].id || playerUnloaded;
 
     if (needsTrackChange || !syncUpcomingQueue) {
       _postStartCatchUpTimer?.cancel();
       _postStartCatchUpTimer = null;
     }
-    _applyingRemoteSync = true;
     try {
       final source = QueueSource(
         id: 'club:$_clubCode',
@@ -1332,6 +1393,11 @@ class ClubService extends ChangeNotifier {
             fromConnect: true,
             initialPosition: targetPos,
           );
+          // Ensure playback actually starts even if the player was previously
+          // paused or just finished loading.
+          if (!handler.player.playing && _playback.playing) {
+            await handler.playLocalPlayback();
+          }
           // Compensate for stream-fetch & buffering latency once audio is ready.
           _schedulePostStartCatchUp(
             expectedTrackId: tracks[targetIdx].id!,
@@ -1377,18 +1443,21 @@ class ClubService extends ChangeNotifier {
           // Snap paused playhead cleanly to host's paused position so the next
           // resume starts from the exact same spot.
           if ((localPosMs - targetPosMs).abs() > 250) {
-            await handler.seek(targetPos);
+            await handler.seekLocalPlayback(targetPos);
           }
         } else if (isResuming) {
           // Resuming from pause: snap to live position (including transit
-          // latency) first, start audio, then run a one-shot post-resume
-          // catch-up to cancel out audio-sink wakeup / resume latency.
+          // latency) first, start audio directly via playLocalPlayback so
+          // listener locks or Connect remote-control never swallow the resume,
+          // then run a one-shot post-resume catch-up.
           _restoreNudgedSpeed(targetSpeed: _playback.speed);
           final freshTargetMs = _estimatedClubPositionMs();
           if ((localPosMs - freshTargetMs).abs() > 250) {
-            await handler.seek(Duration(milliseconds: freshTargetMs));
+            await handler.seekLocalPlayback(
+              Duration(milliseconds: freshTargetMs),
+            );
           }
-          await handler.play();
+          await handler.playLocalPlayback();
           _schedulePostStartCatchUp(
             expectedTrackId: tracks[targetIdx].id!,
             waitForReady: false,
@@ -1399,17 +1468,15 @@ class ClubService extends ChangeNotifier {
           final freshTargetMs = _estimatedClubPositionMs();
           if ((localPosMs - freshTargetMs).abs() > 500) {
             _restoreNudgedSpeed(targetSpeed: _playback.speed);
-            await handler.seek(Duration(milliseconds: freshTargetMs + 60));
+            await handler.seekLocalPlayback(
+              Duration(milliseconds: freshTargetMs + 60),
+            );
             _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
           }
         }
       }
     } catch (e) {
       _log.warning('Club audio sync failed: $e');
-    } finally {
-      Future<void>.delayed(const Duration(milliseconds: 350), () {
-        _applyingRemoteSync = false;
-      });
     }
   }
 
@@ -1471,17 +1538,16 @@ class ClubService extends ChangeNotifier {
         final driftMs = liveTargetMs - localPosMs;
 
         if (driftMs.abs() > 350) {
+          _applyingRemoteSyncTimer?.cancel();
           _applyingRemoteSync = true;
           try {
             // Add a small 60ms lead when seeking forward to account for seek settle.
             final seekTargetMs =
                 (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(0, 0x7fffffff);
-            await handler.seek(Duration(milliseconds: seekTargetMs));
+            await handler.seekLocalPlayback(Duration(milliseconds: seekTargetMs));
             _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
           } catch (_) {} finally {
-            Future<void>.delayed(const Duration(milliseconds: 300), () {
-              _applyingRemoteSync = false;
-            });
+            _releaseRemoteSyncSoon();
           }
         } else if (driftMs.abs() > 110) {
           // Small residual latency: smoothly pull in with click-free speed nudge.
@@ -1527,9 +1593,10 @@ class ClubService extends ChangeNotifier {
       if (now - _lastCorrectiveSeekWallMs < 4000) return;
       _lastCorrectiveSeekWallMs = now;
       _restoreNudgedSpeed(targetSpeed: _playback.speed);
+      _applyingRemoteSyncTimer?.cancel();
       _applyingRemoteSync = true;
       try {
-        await handler.seek(
+        await handler.seekLocalPlayback(
           Duration(
             milliseconds: (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(
               0,
@@ -1538,9 +1605,7 @@ class ClubService extends ChangeNotifier {
           ),
         );
       } catch (_) {} finally {
-        Future<void>.delayed(const Duration(milliseconds: 300), () {
-          _applyingRemoteSync = false;
-        });
+        _releaseRemoteSyncSoon();
       }
       return;
     }
@@ -1575,6 +1640,8 @@ class ClubService extends ChangeNotifier {
     _listenerLocallyPaused = true;
     _postStartCatchUpTimer?.cancel();
     _postStartCatchUpTimer = null;
+    _pendingSync = false;
+    _pendingSyncUpcomingQueue = false;
     _restoreNudgedSpeed(targetSpeed: _playback.speed);
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       await GetIt.I<AudioPlayerHandler>().pauseLocalPlayback();

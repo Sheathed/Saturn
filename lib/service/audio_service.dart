@@ -1846,7 +1846,7 @@ class AudioPlayerHandler {
       return;
     }
     final connect = SaturnConnectService.instance;
-    if (connect.isControllingRemoteDevice) {
+    if (!ClubService.instance.isInClub && connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(playing: true);
       connect.sendRemoteCommand({'kind': 'play'});
       return;
@@ -2122,13 +2122,41 @@ class AudioPlayerHandler {
     }
   }
 
+  /// Resumes local audio directly without going through Club listener locks or
+  /// Saturn Connect remote-control forwarding. Used by [ClubService] when
+  /// syncing a listener to the host's live playback state.
+  Future<void> playLocalPlayback() async {
+    await _playerInitializedCompleter.future;
+    _playbackRequested = true;
+    if (_player.playing) return;
+    if (_player.processingState == AudioProcessingState.idle ||
+        _player.audioSource == null) {
+      if (currentIndex >= 0 && currentIndex < currentQueue.length) {
+        await _playTrackAtIndex(currentIndex, autoPlay: true);
+      }
+      return;
+    }
+    await _player.play();
+  }
+
+  /// Seeks local audio directly without going through Club listener locks or
+  /// Saturn Connect remote-control forwarding.
+  Future<void> seekLocalPlayback(Duration position) async {
+    await _playerInitializedCompleter.future;
+    if (_player.processingState == AudioProcessingState.idle ||
+        _player.audioSource == null) {
+      return;
+    }
+    await _player.seek(position);
+  }
+
   Future<void> pause() async {
     if (ClubService.instance.isListenerPlaybackLocked) {
       await ClubService.instance.pauseAsListener();
       return;
     }
     final connect = SaturnConnectService.instance;
-    if (connect.isControllingRemoteDevice) {
+    if (!ClubService.instance.isInClub && connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(playing: false);
       connect.sendRemoteCommand({'kind': 'pause'});
       return;
@@ -2548,7 +2576,7 @@ class AudioPlayerHandler {
   Future<void> seek(Duration position) async {
     if (ClubService.instance.isListenerPlaybackLocked) return;
     final connect = SaturnConnectService.instance;
-    if (connect.isControllingRemoteDevice) {
+    if (!ClubService.instance.isInClub && connect.isControllingRemoteDevice) {
       connect.optimisticRemotePlayback(positionMs: position.inMilliseconds);
       connect.sendRemoteCommand({
         'kind': 'seek',

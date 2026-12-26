@@ -6,6 +6,7 @@ import 'package:http/browser_client.dart';
 import 'package:logging/logging.dart';
 import 'package:web/web.dart' as web;
 
+import '../settings.dart' as app_settings;
 import 'web_backend.dart';
 
 bool _sharedMode = false;
@@ -456,12 +457,34 @@ http.Client createHttpClient() => _WebProxyHttpClient();
 /// `Origin`, `Authorization`, etc.) into `X-Saturn-Headers` and unpacks
 /// upstream `Set-Cookie` headers from `X-Saturn-Set-Cookie`.
 class _WebProxyHttpClient extends http.BaseClient {
-  final BrowserClient _inner = BrowserClient();
+  final BrowserClient _inner = BrowserClient()..withCredentials = true;
+
+  bool _isDirectConnectRequest(Uri target) {
+    final connectUrl = app_settings.settings.connectServerUrl?.trim();
+    if (connectUrl != null && connectUrl.isNotEmpty) {
+      final parsed = Uri.tryParse(connectUrl);
+      if (parsed != null &&
+          parsed.scheme == target.scheme &&
+          parsed.host == target.host &&
+          parsed.port == target.port) {
+        return true;
+      }
+    }
+    // Also allow direct cross-server Club API calls (Connect servers send CORS headers).
+    if (target.path.startsWith('/api/clubs') ||
+        target.path.startsWith('/api/connect') ||
+        target.path == '/api/config' ||
+        target.path == '/api/time') {
+      return true;
+    }
+    return false;
+  }
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final target = request.url;
     if (_isSameOrigin(target) ||
+        _isDirectConnectRequest(target) ||
         (target.scheme != 'http' && target.scheme != 'https')) {
       return _inner.send(request);
     }

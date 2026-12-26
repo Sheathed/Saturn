@@ -288,7 +288,9 @@ class DiscordRPCService {
             url: shareUrl ?? 'https://saturn.kim/',
           ),
       ],
-      activityType: DiscordActivityType.listening,
+      activityType: inClub
+          ? DiscordActivityType.playing
+          : DiscordActivityType.listening,
       statusDisplayType: statusDisplayTypeFromSetting(
         settings.discordRpcDisplayMode,
       ),
@@ -336,7 +338,9 @@ class DiscordRPCService {
       buttons: inClub && club.inviteUrl != null
           ? [RPCButton(label: 'Join Club', url: club.inviteUrl!)]
           : prev.buttons,
-      activityType: prev.activityType,
+      activityType: inClub
+          ? DiscordActivityType.playing
+          : DiscordActivityType.listening,
       statusDisplayType: prev.statusDisplayType,
     );
     _lastActivity = updated;

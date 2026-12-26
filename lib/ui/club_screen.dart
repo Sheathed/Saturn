@@ -2765,12 +2765,17 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
     super.dispose();
   }
 
+  bool _hasSearched = false;
+
   Future<void> _search() async {
     final q = _ctrl.text.trim();
     if (q.isEmpty) return;
     final platform = PlatformRegistry.instance.get(_platformId);
     if (platform == null) return;
-    setState(() => _searching = true);
+    setState(() {
+      _searching = true;
+      _hasSearched = true;
+    });
     try {
       final res = await platform.search(q);
       if (!mounted) return;
@@ -2785,117 +2790,207 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 580),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
                   const Text(
                     'Request a song',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                   ),
                   const Spacer(),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
               if (widget.allowedPlatforms.length > 1) ...[
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: widget.allowedPlatforms.map((pid) {
-                      final name =
-                          PlatformRegistry.instance.get(pid)?.platformName ??
-                          pid;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(name),
-                          selected: pid == _platformId,
-                          onSelected: (_) => setState(() => _platformId = pid),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: widget.allowedPlatforms.map((pid) {
+                    final platform = PlatformRegistry.instance.get(pid);
+                    final name = platform?.platformName ?? pid;
+                    final selected = pid == _platformId;
+                    return ChoiceChip(
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      avatar: platform?.buildPlatformIcon(
+                        size: 16,
+                        color: selected
+                            ? cs.onSecondaryContainer
+                            : cs.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        name,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
                         ),
-                      );
-                    }).toList(),
-                  ),
+                      ),
+                      selected: selected,
+                      selectedColor: cs.secondaryContainer,
+                      backgroundColor: cs.surfaceContainerHigh,
+                      side: BorderSide.none,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      onSelected: (_) {
+                        if (_platformId == pid) return;
+                        setState(() => _platformId = pid);
+                        if (_ctrl.text.trim().isNotEmpty) {
+                          _search();
+                        }
+                      },
+                    );
+                  }).toList(),
                 ),
               ],
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _ctrl,
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        hintText: 'Search tracks...',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      onSubmitted: (_) => _search(),
+              const SizedBox(height: 14),
+              Container(
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                padding: const EdgeInsets.only(left: 16, right: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      size: 20,
+                      color: cs.onSurfaceVariant,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _searching ? null : _search,
-                    child: const Text('Search'),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _ctrl,
+                        autofocus: true,
+                        decoration: const InputDecoration(
+                          hintText: 'Search tracks...',
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _search(),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 34,
+                      height: 34,
+                      child: IconButton.filled(
+                        onPressed: _searching ? null : _search,
+                        padding: EdgeInsets.zero,
+                        icon: _searching
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: cs.onPrimary,
+                                ),
+                              )
+                            : const Icon(Icons.arrow_forward_rounded, size: 18),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              if (_searching)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: CircularProgressIndicator(),
-                )
-              else
+              if (_results.isNotEmpty) ...[
+                const SizedBox(height: 12),
                 Flexible(
-                  child: ListView.builder(
+                  child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: _results.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 2),
                     itemBuilder: (_, i) {
                       final t = _results[i];
                       final art = t.albumArt?.thumb ?? t.albumArt?.full;
-                      return ListTile(
-                        dense: true,
-                        leading: art != null
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: CachedImage(
-                                  url: art,
-                                  width: 40,
-                                  height: 40,
+                      return Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          leading: art != null
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: CachedImage(
+                                    url: art,
+                                    width: 42,
+                                    height: 42,
+                                  ),
+                                )
+                              : Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: cs.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    Icons.music_note_rounded,
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
-                              )
-                            : const Icon(Icons.music_note_rounded),
-                        title: Text(
-                          t.title ?? 'Unknown',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          title: Text(
+                            t.title ?? 'Unknown',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                          ),
+                          subtitle: Text(
+                            t.artistString ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: cs.onSurfaceVariant),
+                          ),
+                          trailing: Icon(
+                            Icons.add_rounded,
+                            size: 20,
+                            color: cs.primary,
+                          ),
+                          onTap: () {
+                            if (t.platformId.isEmpty) {
+                              t.platformId = _platformId;
+                            }
+                            Navigator.of(context).pop(t);
+                          },
                         ),
-                        subtitle: Text(
-                          t.artistString ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () {
-                          if (t.platformId.isEmpty) {
-                            t.platformId = _platformId;
-                          }
-                          Navigator.of(context).pop(t);
-                        },
                       );
                     },
                   ),
                 ),
+              ] else if (_hasSearched && !_searching) ...[
+                const SizedBox(height: 18),
+                Center(
+                  child: Text(
+                    'No tracks found',
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
             ],
           ),
         ),

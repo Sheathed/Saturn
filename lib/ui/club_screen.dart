@@ -17,10 +17,12 @@ import 'tiles.dart';
 import 'toast.dart';
 
 /// Opens the Listen Together / Clubs screen, optionally pre-populated with an
-/// incoming invite target (from a deep link, pasted URL, or Discord invite).
+/// incoming invite target (from a deep link, pasted URL, or Discord invite) or
+/// focused directly on the Host / Create Club section.
 Future<void> openClubScreen(
   BuildContext context, {
   ClubInviteTarget? initialInvite,
+  bool focusCreate = false,
 }) async {
   if (initialInvite != null && initialInvite.code.isNotEmpty) {
     final srv = initialInvite.serverUrl;
@@ -28,6 +30,8 @@ Future<void> openClubScreen(
         ? '?server=${Uri.encodeComponent(srv)}'
         : '';
     GoRouter.of(context).go('/club/${initialInvite.code}$query');
+  } else if (focusCreate) {
+    GoRouter.of(context).go('/club?create=1');
   } else {
     GoRouter.of(context).go('/club');
   }
@@ -35,8 +39,9 @@ Future<void> openClubScreen(
 
 class ClubScreen extends StatefulWidget {
   final ClubInviteTarget? initialInvite;
+  final bool focusCreate;
 
-  const ClubScreen({super.key, this.initialInvite});
+  const ClubScreen({super.key, this.initialInvite, this.focusCreate = false});
 
   @override
   State<ClubScreen> createState() => _ClubScreenState();
@@ -54,6 +59,8 @@ class _ClubScreenState extends State<ClubScreen>
 
   // Create club state
   final TextEditingController _clubNameCtrl = TextEditingController();
+  final FocusNode _clubNameFocusNode = FocusNode();
+  final GlobalKey _hostCardKey = GlobalKey();
   final Set<String> _selectedPlatforms = {};
   List<MusicPlatform> _eligibleHostPlatforms = const [];
   bool _allowGuests = true;
@@ -97,6 +104,32 @@ class _ClubScreenState extends State<ClubScreen>
 
     _club.addListener(_onClubChanged);
     _initLobbyData();
+    if (widget.focusCreate && !_club.isInClub) {
+      _scrollToCreateClub();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ClubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.focusCreate && !oldWidget.focusCreate && !_club.isInClub) {
+      _scrollToCreateClub();
+    }
+  }
+
+  void _scrollToCreateClub() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _club.isInClub) return;
+      final ctx = _hostCardKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      _clubNameFocusNode.requestFocus();
+    });
   }
 
   @override
@@ -105,6 +138,7 @@ class _ClubScreenState extends State<ClubScreen>
     _tabController.dispose();
     _displayNameCtrl.dispose();
     _clubNameCtrl.dispose();
+    _clubNameFocusNode.dispose();
     _joinInputCtrl.dispose();
     _chatCtrl.dispose();
     super.dispose();
@@ -729,6 +763,7 @@ class _ClubScreenState extends State<ClubScreen>
 
                 // 3. Create a Club Card
                 Card(
+                  key: _hostCardKey,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -763,6 +798,7 @@ class _ClubScreenState extends State<ClubScreen>
                         else ...[
                           TextField(
                             controller: _clubNameCtrl,
+                            focusNode: _clubNameFocusNode,
                             decoration: const InputDecoration(
                               labelText: 'Club name',
                               hintText: 'Late Night Listening',

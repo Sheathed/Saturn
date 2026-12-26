@@ -11,11 +11,24 @@ import '../service/club_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../router/app_router.dart';
+import '../utils/single_instance.dart';
 import 'club_screen.dart';
 
 /// Resolves a pasted or external music link through the registered platforms
 /// and opens the matching item in the app.
 Future<void> openScreenByURL(String url) async {
+  // Handle Discord "Launch Game" protocol (`discord-882672432144592957://...`):
+  // focus the desktop window and open the Club creation page.
+  final lowerUrl = url.trim().toLowerCase();
+  if (lowerUrl.startsWith('discord-882672432144592957:')) {
+    SingleInstanceService.focusMainWindow();
+    final context = appRouter.routerDelegate.navigatorKey.currentContext;
+    if (context != null && context.mounted) {
+      await openClubScreen(context, focusCreate: true);
+    }
+    return;
+  }
+
   // Handle Listen Together / Club invite links (`saturn://club/...`,
   // `https://<connect>/club/<CODE>`, or Discord join secret `<server>|<CODE>`).
   final clubInvite = ClubInviteTarget.parse(url);
@@ -23,6 +36,7 @@ Future<void> openScreenByURL(String url) async {
       (url.startsWith('saturn://club/') ||
           url.contains('/club/') ||
           url.contains('|'))) {
+    SingleInstanceService.focusMainWindow();
     final context = appRouter.routerDelegate.navigatorKey.currentContext;
     if (context != null && context.mounted) {
       await openClubScreen(context, initialInvite: clubInvite);

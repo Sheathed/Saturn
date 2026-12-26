@@ -772,7 +772,9 @@ final GoRouter appRouter = GoRouter(
 
         GoRoute(
           path: AppRoutes.club,
-          builder: (context, state) => const ClubScreen(),
+          builder: (context, state) => ClubScreen(
+            focusCreate: state.uri.queryParameters['create'] == '1',
+          ),
         ),
 
         GoRoute(

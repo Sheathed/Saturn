@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:logging/logging.dart';
+import 'package:universal_io/io.dart';
 import 'package:saturn/service/club_service.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
 import 'package:saturn/ui/music_link_navigation.dart';
@@ -22,6 +24,7 @@ export 'package:saturn/service/discord_presence/saturn_discord_presence.dart'
 /// - Android Discord Social SDK (no-OAuth) on Android
 class DiscordRPCService {
   static const String _applicationId = '882672432144592957';
+  static bool _launchProtocolRegistered = false;
   static DiscordRPCService? _instance;
 
   final DiscordPresenceBackend _backend = createDiscordPresenceBackend();
@@ -138,6 +141,7 @@ class DiscordRPCService {
       unawaited(_restoreActivityAfterReconnect());
     });
     unawaited(_backend.initialize(_applicationId));
+    unawaited(_registerDiscordLaunchProtocol());
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
       if (!settings.enableDiscordRPC) {
@@ -159,6 +163,73 @@ class DiscordRPCService {
         unawaited(openScreenByURL(secret));
       }
     });
+  }
+
+  /// Registers the `discord-<appId>://` protocol handler on desktop so Discord's
+  /// "Launch Game" button on ended invites launches or focuses Saturn and opens
+  /// the Club creation screen.
+  Future<void> _registerDiscordLaunchProtocol() async {
+    if (_launchProtocolRegistered || kIsWeb) return;
+    if (!Platform.isLinux && !Platform.isWindows) return;
+    _launchProtocolRegistered = true;
+    const scheme = 'discord-$_applicationId';
+    final exe = Platform.resolvedExecutable;
+    try {
+      if (Platform.isLinux) {
+        final home = Platform.environment['HOME'];
+        if (home == null || home.isEmpty) return;
+        final appsDir = Directory('$home/.local/share/applications');
+        if (!await appsDir.exists()) {
+          await appsDir.create(recursive: true);
+        }
+        final desktopName = '$scheme.desktop';
+        final desktopFile = File('${appsDir.path}/$desktopName');
+        final escapedExe = exe.replaceAll('"', '\\"');
+        await desktopFile.writeAsString(
+          '[Desktop Entry]\n'
+          'Name=Saturn\n'
+          'Exec="$escapedExe" %u\n'
+          'Type=Application\n'
+          'NoDisplay=true\n'
+          'Categories=AudioVideo;Player;\n'
+          'MimeType=x-scheme-handler/$scheme;\n',
+        );
+        await Process.run('xdg-mime', [
+          'default',
+          desktopName,
+          'x-scheme-handler/$scheme',
+        ]);
+      } else if (Platform.isWindows) {
+        final key = 'HKCU\\Software\\Classes\\$scheme';
+        await Process.run('reg', [
+          'add',
+          key,
+          '/ve',
+          '/d',
+          'URL:Saturn Discord Launch',
+          '/f',
+        ]);
+        await Process.run('reg', [
+          'add',
+          key,
+          '/v',
+          'URL Protocol',
+          '/d',
+          '',
+          '/f',
+        ]);
+        await Process.run('reg', [
+          'add',
+          '$key\\shell\\open\\command',
+          '/ve',
+          '/d',
+          '"$exe" "%1"',
+          '/f',
+        ]);
+      }
+    } catch (e) {
+      Logger.root.fine('Could not register $scheme protocol: $e');
+    }
   }
 
   Future<void> _maintainConnection() async {

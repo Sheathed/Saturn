@@ -75,15 +75,18 @@ late Function updateTheme;
 late Future<void> Function() logOut;
 bool _mobileOrientationConfigured = false;
 
-void main() async {
+void main(List<String> args) async {
   if (kIsWeb) {
-    await http.runWithClient(_runSaturnMain, WebBackend.createHttpClient);
+    await http.runWithClient(
+      () => _runSaturnMain(args),
+      WebBackend.createHttpClient,
+    );
   } else {
-    await _runSaturnMain();
+    await _runSaturnMain(args);
   }
 }
 
-Future<void> _runSaturnMain() async {
+Future<void> _runSaturnMain(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   usePathUrlStrategy();
   GoRouter.optionURLReflectsImperativeAPIs = true;
@@ -170,7 +173,7 @@ Future<void> _runSaturnMain() async {
   // Initialize single instance service (desktop native only)
   if (!kIsWeb) {
     final singleInstanceService = await SingleInstanceService.getInstance();
-    await singleInstanceService.initialize();
+    await singleInstanceService.initialize(args);
 
     // Only continue if this is the first instance
     // Note: For Windows, this is handled in initialize()
@@ -916,6 +919,17 @@ class _AppInitializerState extends State<AppInitializer> {
   }
 
   void _setupDeepLinks() async {
+    SingleInstanceService.onExternalUrl = (url) {
+      Logger.root.info('Opening forwarded URL from second instance: $url');
+      openScreenByURL(url);
+    };
+    final pendingLaunchUrl = SingleInstanceService.pendingInitialUrl;
+    if (pendingLaunchUrl != null && pendingLaunchUrl.isNotEmpty) {
+      SingleInstanceService.pendingInitialUrl = null;
+      Logger.root.info('Opening app from launch URL: $pendingLaunchUrl');
+      openScreenByURL(pendingLaunchUrl);
+    }
+
     AppLinks deepLinks = AppLinks();
 
     // Check initial link if app was in cold state (terminated)

@@ -463,36 +463,22 @@ class DiscordRPCService {
         ? RPCSecrets(join: club.discordJoinSecret)
         : null;
 
-    // Discord ignores `status_display_type` (state/details) on `type: 0`
-    // (Playing) activities, so map the user's chosen display mode directly into
-    // `name` (line 1) and use `details` as a clean non-duplicated line 2.
+    // On `type: 0` (Playing) Club activities, hijack `name` as a clean Line 1
+    // so Title, Artist, and Club each get their own dedicated line (no
+    // duplicated text or custom template clutter). Respects Artist vs Song
+    // title preference from settings, defaulting to Song title / Artist.
     final String? effectiveName;
     final String playingDetails;
     final DiscordStatusDisplayType effectiveDisplayType;
     if (inDesktopClub) {
       effectiveDisplayType = DiscordStatusDisplayType.name;
-      switch (settings.discordRpcDisplayMode) {
-        case 'custom':
-          effectiveName = customName;
-          playingDetails = artist.trim().isNotEmpty
-              ? '$songName • $artist'
-              : songName;
-          break;
-        case 'name':
-          effectiveName = null;
-          playingDetails = artist.trim().isNotEmpty
-              ? '$songName • $artist'
-              : songName;
-          break;
-        case 'state':
-          effectiveName = artist.trim().isNotEmpty ? artist.trim() : null;
-          playingDetails = songName;
-          break;
-        case 'details':
-        default:
-          effectiveName = songName.trim().isNotEmpty ? songName.trim() : null;
-          playingDetails = artist.trim().isNotEmpty ? artist.trim() : songName;
-          break;
+      if (settings.discordRpcDisplayMode == 'state' &&
+          artist.trim().isNotEmpty) {
+        effectiveName = artist.trim();
+        playingDetails = songName;
+      } else {
+        effectiveName = songName.trim().isNotEmpty ? songName.trim() : null;
+        playingDetails = artist.trim().isNotEmpty ? artist.trim() : songName;
       }
     } else {
       effectiveName = customName;

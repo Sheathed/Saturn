@@ -84,6 +84,11 @@ class NeuroKaraokePlatform extends MusicPlatform {
       final saved = cfg['avatarUrl']?.toString().trim();
       if (saved != null && saved.isNotEmpty) return saved;
     }
+    if (await isLoggedIn()) {
+      await _api.fetchCurrentUser();
+      final refreshed = _api.currentUserAvatarUrl?.trim();
+      if (refreshed != null && refreshed.isNotEmpty) return refreshed;
+    }
     return null;
   }
 

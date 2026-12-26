@@ -79,6 +79,7 @@ class SoundCloudPlatform extends MusicPlatform {
   final Future<String?> Function(String expiredToken) _recoverCookie;
   String? _userId;
   String? _userName;
+  String? _userAvatarUrl;
   final Set<String> _loggedListenSessions = {};
   final Expando<bool> _reportedPlaylistContexts = Expando<bool>();
   Future<String?>? _refreshingAuthentication;
@@ -196,11 +197,38 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Future<String?> getUserAvatarUrl() async {
+    if (_userAvatarUrl != null && _userAvatarUrl!.isNotEmpty) {
+      return _userAvatarUrl;
+    }
     final cfg = app_settings.settings.platformConfigs[platformId];
     if (cfg is Map) {
       final saved = cfg['avatar_url']?.toString().trim();
-      if (saved != null && saved.isNotEmpty) return saved;
+      if (saved != null && saved.isNotEmpty) {
+        _userAvatarUrl = saved;
+        return saved;
+      }
     }
+    final token = _api.client.oauthToken;
+    if (token == null || token.isEmpty) return null;
+    try {
+      final me = await _api.client.get('/me');
+      if (me is Map) {
+        final raw = me['avatar_url']?.toString().trim();
+        if (raw != null && raw.isNotEmpty) {
+          final upscaled = SoundCloudApi.upscaleArtworkUrl(raw) ?? raw;
+          _userAvatarUrl = upscaled;
+          final existing = app_settings.settings.platformConfigs[platformId];
+          if (existing is Map) {
+            app_settings.settings.platformConfigs[platformId] = {
+              ...Map<String, dynamic>.from(existing),
+              'avatar_url': upscaled,
+            };
+            await app_settings.settings.save();
+          }
+          return upscaled;
+        }
+      }
+    } catch (_) {}
     return null;
   }
 

@@ -299,11 +299,30 @@ class YouTubeMusicPlatform extends MusicPlatform {
 
   @override
   Future<String?> getUserAvatarUrl() async {
+    final cached = _account?.photoUrl?.trim();
+    if (cached != null && cached.isNotEmpty) return cached;
     final cfg = app_settings.settings.platformConfigs[platformId];
     if (cfg is Map) {
       final photo = cfg['accountPhoto']?.toString().trim();
       if (photo != null && photo.isNotEmpty) return photo;
     }
+    if (!_api.client.isAuthenticated) return null;
+    try {
+      final account = await _api.getAccountInfo();
+      final photo = account?.photoUrl?.trim();
+      if (photo != null && photo.isNotEmpty) {
+        _account = account;
+        final existing = app_settings.settings.platformConfigs[platformId];
+        if (existing is Map) {
+          app_settings.settings.platformConfigs[platformId] = {
+            ...Map<String, dynamic>.from(existing),
+            'accountPhoto': photo,
+          };
+          await app_settings.settings.save();
+        }
+        return photo;
+      }
+    } catch (_) {}
     return null;
   }
 

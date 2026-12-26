@@ -626,28 +626,61 @@ class _ClubScreenState extends State<ClubScreen>
                                 ),
                               ),
                               for (final entry in _platformAvatars.entries)
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(999),
-                                  onTap: () => setState(
-                                    () => _selectedAvatarUrl = entry.value,
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(2),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: _selectedAvatarUrl == entry.value
-                                            ? colorScheme.primary
-                                            : Colors.transparent,
-                                        width: 2.5,
+                                Builder(
+                                  builder: (context) {
+                                    final platform = PlatformRegistry.instance
+                                        .get(entry.key);
+                                    return InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: () => setState(
+                                        () => _selectedAvatarUrl = entry.value,
                                       ),
-                                    ),
-                                    child: _buildAvatar(
-                                      entry.value,
-                                      entry.key,
-                                      size: 36,
-                                    ),
-                                  ),
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color:
+                                                    _selectedAvatarUrl ==
+                                                        entry.value
+                                                    ? colorScheme.primary
+                                                    : Colors.transparent,
+                                                width: 2.5,
+                                              ),
+                                            ),
+                                            child: _buildAvatar(
+                                              entry.value,
+                                              entry.key,
+                                              size: 36,
+                                            ),
+                                          ),
+                                          if (platform != null)
+                                            Positioned(
+                                              right: -2,
+                                              bottom: -2,
+                                              child: Container(
+                                                padding: const EdgeInsets.all(
+                                                  2.5,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: colorScheme.surface,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: platform
+                                                    .buildPlatformIcon(
+                                                      size: 12,
+                                                      color: colorScheme
+                                                          .onSurface,
+                                                    ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    );
+                                  },
                                 ),
                             ],
                           ),

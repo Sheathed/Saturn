@@ -104,6 +104,9 @@ class _ClubScreenState extends State<ClubScreen>
 
   // Chat state
   final TextEditingController _chatCtrl = TextEditingController();
+  final ScrollController _chatScrollCtrl = ScrollController();
+  bool _chatAutoScroll = true;
+  int _lastChatCount = 0;
   final Set<String> _expandedRequestGroups = <String>{};
 
   @override
@@ -147,6 +150,11 @@ class _ClubScreenState extends State<ClubScreen>
 
     _club.addListener(_onClubChanged);
     SaturnConnectService.instance.addListener(_onClubChanged);
+    _chatScrollCtrl.addListener(_onChatScroll);
+    _lastChatCount = _club.chat.length;
+    if (_club.isInClub && _lastChatCount > 0) {
+      _scrollChatToBottom(animate: false);
+    }
     _initLobbyData();
     _lobbyRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted || _club.isInClub || _loadingPublicClubs) return;
@@ -233,11 +241,46 @@ class _ClubScreenState extends State<ClubScreen>
     _joinInputCtrl.dispose();
     _joinPasswordCtrl.dispose();
     _chatCtrl.dispose();
+    _chatScrollCtrl.removeListener(_onChatScroll);
+    _chatScrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onChatScroll() {
+    if (!_chatScrollCtrl.hasClients) return;
+    final pos = _chatScrollCtrl.position;
+    final atBottom = (pos.maxScrollExtent - pos.pixels) <= 40.0;
+    if (atBottom != _chatAutoScroll) {
+      setState(() => _chatAutoScroll = atBottom);
+    }
+  }
+
+  void _scrollChatToBottom({bool animate = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_chatScrollCtrl.hasClients) return;
+      final target = _chatScrollCtrl.position.maxScrollExtent;
+      if (animate) {
+        _chatScrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      } else {
+        _chatScrollCtrl.jumpTo(target);
+      }
+    });
   }
 
   void _onClubChanged() {
     if (!mounted) return;
+    final count = _club.chat.length;
+    if (count != _lastChatCount) {
+      final wasEmpty = _lastChatCount == 0;
+      _lastChatCount = count;
+      if (_chatAutoScroll && count > 0) {
+        _scrollChatToBottom(animate: !wasEmpty);
+      }
+    }
     setState(() {});
     if (_club.pendingInvite != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2845,9 +2888,12 @@ class _ClubScreenState extends State<ClubScreen>
     return Column(
       children: [
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: messages.length,
+          child: Stack(
+            children: [
+              ListView.builder(
+                controller: _chatScrollCtrl,
+                padding: const EdgeInsets.all(12),
+                itemCount: messages.length,
             itemBuilder: (_, i) {
               final m = messages[i];
               if (m.system) {
@@ -2919,6 +2965,28 @@ class _ClubScreenState extends State<ClubScreen>
               );
             },
           ),
+              if (!_chatAutoScroll && messages.isNotEmpty)
+                Positioned(
+                  right: 12,
+                  bottom: 8,
+                  child: SizedBox(
+                    width: 34,
+                    height: 34,
+                    child: IconButton.filledTonal(
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 20,
+                      ),
+                      onPressed: () {
+                        setState(() => _chatAutoScroll = true);
+                        _scrollChatToBottom();
+                      },
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
         SafeArea(
           top: false,
@@ -2943,8 +3011,10 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                       onSubmitted: (v) {
                         if (v.trim().isEmpty) return;
+                        _chatAutoScroll = true;
                         _club.sendChat(v);
                         _chatCtrl.clear();
+                        _scrollChatToBottom();
                       },
                     ),
                   ),
@@ -2958,8 +3028,10 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                       onPressed: () {
                         if (_chatCtrl.text.trim().isEmpty) return;
+                        _chatAutoScroll = true;
                         _club.sendChat(_chatCtrl.text);
                         _chatCtrl.clear();
+                        _scrollChatToBottom();
                       },
                     ),
                   ),

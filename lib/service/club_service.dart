@@ -515,17 +515,49 @@ class ClubService extends ChangeNotifier {
     }
   }
 
+  /// Marks [serverUrl] as supporting Clubs when a live Clubs endpoint (such as
+  /// `/api/clubs/public`) succeeds on the configured Clubs server.
+  void markServerSupportsClubs(String serverUrl) {
+    final eff = effectiveClubsServerUrl;
+    if (eff == null) return;
+    if (_normalizeServerUrl(serverUrl) == eff) {
+      _probedConnectServerUrl = eff;
+      if (!_ownServerSupportsClubs) {
+        _ownServerSupportsClubs = true;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Fetches server config to check whether Clubs are enabled on [serverUrl].
+  /// Returns `true` if enabled, `false` if the server explicitly reports
+  /// disabled, or `null` on transient network/timeout errors.
+  Future<bool?> probeServerClubsEnabled(String serverUrl) async {
+    final normalized = _normalizeServerUrl(serverUrl);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final uri = Uri.parse('$normalized/api/config');
+        final resp = await http.get(uri).timeout(const Duration(seconds: 6));
+        if (resp.statusCode == 200) {
+          final map = jsonDecode(resp.body);
+          final enabled = map is Map && map['clubsEnabled'] == true;
+          if (enabled) markServerSupportsClubs(normalized);
+          return enabled;
+        }
+        if (resp.statusCode >= 400 && resp.statusCode < 500) {
+          return false;
+        }
+      } catch (_) {}
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+    }
+    return null;
+  }
+
   /// Fetches server config to check whether Clubs are enabled on [serverUrl].
   Future<bool> checkServerClubsEnabled(String serverUrl) async {
-    try {
-      final uri = Uri.parse('${_normalizeServerUrl(serverUrl)}/api/config');
-      final resp = await http.get(uri).timeout(const Duration(seconds: 6));
-      if (resp.statusCode != 200) return false;
-      final map = jsonDecode(resp.body);
-      return map is Map && map['clubsEnabled'] == true;
-    } catch (_) {
-      return false;
-    }
+    return (await probeServerClubsEnabled(serverUrl)) == true;
   }
 
   /// Lists currently active public clubs on [serverUrl].

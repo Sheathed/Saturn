@@ -104,6 +104,15 @@ class _ClubScreenState extends State<ClubScreen>
     super.initState();
     _serverSupportsClubs = _club.ownServerSupportsClubs;
     _checkingServer = !_serverSupportsClubs;
+    // Pre-seed guest-streaming platforms synchronously so tapping Host right
+    // away never sees an empty platform list while loggedInPlatforms resolves.
+    final guestReady = PlatformRegistry.instance.allPlatforms
+        .where((p) => p.capabilities.supportsGuestStreaming)
+        .toList();
+    _eligibleHostPlatforms = guestReady;
+    for (final p in guestReady) {
+      _selectedPlatforms.add(p.platformId);
+    }
     _tabController = TabController(length: 3, vsync: this);
     final defaultName =
         settings.clubDisplayName?.trim().isNotEmpty == true
@@ -125,6 +134,7 @@ class _ClubScreenState extends State<ClubScreen>
     }
 
     _club.addListener(_onClubChanged);
+    SaturnConnectService.instance.addListener(_onClubChanged);
     _initLobbyData();
   }
 
@@ -145,6 +155,7 @@ class _ClubScreenState extends State<ClubScreen>
   @override
   void dispose() {
     _club.removeListener(_onClubChanged);
+    SaturnConnectService.instance.removeListener(_onClubChanged);
     _tabController.dispose();
     _displayNameCtrl.dispose();
     _clubNameCtrl.dispose();
@@ -184,8 +195,8 @@ class _ClubScreenState extends State<ClubScreen>
         clubsServer != null && (hasCustomClubServer || connect.isSignedIn);
 
     final clubsEnabledFuture = canQueryServer
-        ? _club.checkServerClubsEnabled(clubsServer)
-        : Future<bool>.value(false);
+        ? _club.probeServerClubsEnabled(clubsServer)
+        : Future<bool?>.value(false);
 
     // Kick off public clubs list immediately in parallel when a server is configured.
     if (canQueryServer) {
@@ -199,7 +210,7 @@ class _ClubScreenState extends State<ClubScreen>
 
     if (!mounted) return;
     final loggedIn = results[0] as List<MusicPlatform>;
-    final serverEnabled = results[1] as bool;
+    final probed = results[1] as bool?;
 
     final eligible = <MusicPlatform>[];
     for (final p in PlatformRegistry.instance.allPlatforms) {
@@ -211,14 +222,18 @@ class _ClubScreenState extends State<ClubScreen>
 
     setState(() {
       _eligibleHostPlatforms = eligible;
-      if (_selectedPlatforms.isEmpty) {
-        for (final p in eligible) {
-          _selectedPlatforms.add(p.platformId);
-        }
+      for (final p in eligible) {
+        _selectedPlatforms.add(p.platformId);
       }
-      _serverSupportsClubs = serverEnabled;
+      // Only overwrite _serverSupportsClubs when the probe returned a
+      // definitive answer (never clobber true on a transient network error).
+      if (probed != null) {
+        _serverSupportsClubs = probed;
+      }
       _checkingServer = false;
     });
+
+    final serverEnabled = _serverSupportsClubs;
 
     if (!mounted || _club.isInClub) return;
     if (widget.initialInvite != null) {
@@ -243,9 +258,12 @@ class _ClubScreenState extends State<ClubScreen>
     if (mounted) setState(() => _loadingPublicClubs = true);
     try {
       final list = await _club.fetchPublicClubs(server);
+      _club.markServerSupportsClubs(server);
       if (!mounted) return;
       setState(() {
         _publicClubs = list;
+        _serverSupportsClubs = true;
+        _checkingServer = false;
         _loadingPublicClubs = false;
       });
     } catch (_) {

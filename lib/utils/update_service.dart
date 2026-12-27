@@ -10,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_config.dart';
+import 'rpc_service.dart';
 
 class UpdateService extends ChangeNotifier {
   UpdateService._();
@@ -157,6 +158,7 @@ class UpdateService extends ChangeNotifier {
     await _notifications.initialize(
       settings: initialization,
       onDidReceiveNotificationResponse: (response) {
+        if (DiscordRPCService.handleNotificationResponse(response)) return;
         final url = response.payload ?? releasePageUrl;
         if (url == null) return;
         final uri = Uri.tryParse(url);

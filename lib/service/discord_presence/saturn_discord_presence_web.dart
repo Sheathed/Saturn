@@ -1,6 +1,6 @@
 import 'saturn_discord_presence.dart';
 
-class _NoopDiscordPresenceBackend implements DiscordPresenceBackend {
+class _NoopDiscordPresenceBackend extends DiscordPresenceBackend {
   @override
   bool get isConnected => false;
 

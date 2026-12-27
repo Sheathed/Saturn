@@ -285,6 +285,20 @@ class Settings {
   @JsonKey(defaultValue: false)
   bool discordRpcShowArtistPic = false;
 
+  /// Optional Discord Social SDK OAuth tokens (Android & iOS) for authenticated
+  /// Rich Presence, Activity Join, and Ask-to-Join request callbacks.
+  @JsonKey(defaultValue: null)
+  String? discordOAuthAccessToken;
+
+  @JsonKey(defaultValue: null)
+  String? discordOAuthRefreshToken;
+
+  @JsonKey(defaultValue: null)
+  int? discordOAuthExpiresAtMs;
+
+  @JsonKey(defaultValue: null)
+  String? discordOAuthUsername;
+
   //premium
   @JsonKey(defaultValue: false)
   bool noPremium = false;

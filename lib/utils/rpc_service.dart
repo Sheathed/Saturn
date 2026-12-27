@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:logging/logging.dart';
 import 'package:universal_io/io.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:saturn/router/app_router.dart';
 import 'package:saturn/service/club_service.dart';
 import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
@@ -52,10 +54,19 @@ class _LastRpcParams {
 /// - Android Discord Social SDK (no-OAuth) on Android
 class DiscordRPCService {
   static const String _applicationId = '882672432144592957';
+  static const String _joinNotifChannelId = 'saturn_discord_join_requests';
+  static const String _joinNotifChannelName = 'Club Join Requests';
+  static const String _joinNotifCategoryId = 'discord_join_request';
+  static const String _joinPayloadPrefix = 'discord_join:';
   static bool _launchProtocolRegistered = false;
   static DiscordRPCService? _instance;
 
   final DiscordPresenceBackend _backend = createDiscordPresenceBackend();
+  final FlutterLocalNotificationsPlugin _notifications =
+      FlutterLocalNotificationsPlugin();
+  final Map<String, DiscordJoinRequest> _pendingJoinRequests = {};
+  final Set<String> _handledJoinRequestIds = {};
+  bool _notificationsInitialized = false;
   Timer? _reconnectTimer;
   Timer? _joinPollTimer;
   StreamSubscription<void>? _backendReadySubscription;
@@ -76,6 +87,200 @@ class DiscordRPCService {
   static Future<DiscordRPCService> getInstance() async {
     _instance ??= DiscordRPCService._();
     return _instance!;
+  }
+
+  bool get supportsDiscordOAuth => _backend.supportsOAuth;
+  bool get isDiscordOAuthSignedIn => _backend.isOAuthAuthenticated;
+  String? get discordOAuthUsername => _backend.oAuthUsername;
+
+  Future<String?> signInWithDiscord() async {
+    if (!_started) initialize();
+    final err = await _backend.signInWithDiscord(_applicationId);
+    if (err == null) {
+      await refreshActivity();
+    }
+    return err;
+  }
+
+  Future<void> signOutOfDiscord() async {
+    await _backend.signOutOfDiscord();
+    if (Platform.isIOS) {
+      _lastActivity = null;
+    } else {
+      await refreshActivity();
+    }
+  }
+
+  static int _notificationIdForUser(String userId) =>
+      0x4D000000 | (userId.hashCode & 0x00FFFFFF);
+
+  /// Handles Approve / Reject / Tap responses from Club Join Request local
+  /// notifications. Returns `true` if [response] belonged to Discord Join
+  /// Requests.
+  static bool handleNotificationResponse(NotificationResponse response) {
+    final payload = response.payload ?? '';
+    if (!payload.startsWith(_joinPayloadPrefix)) return false;
+    final userId = payload.substring(_joinPayloadPrefix.length);
+    if (userId.isEmpty) return true;
+    final instance = _instance;
+    if (instance == null) return true;
+
+    final action = response.actionId ?? '';
+    if (action == 'approve') {
+      unawaited(instance._resolveJoinRequest(userId, accepted: true));
+    } else if (action == 'reject') {
+      unawaited(instance._resolveJoinRequest(userId, accepted: false));
+    } else {
+      final req = instance._pendingJoinRequests[userId];
+      if (req != null) {
+        unawaited(instance._showJoinRequestDialog(req));
+      }
+    }
+    return true;
+  }
+
+  Future<void> _ensureNotificationsInitialized() async {
+    if (_notificationsInitialized || kIsWeb) return;
+    try {
+      final darwinCategory = DarwinNotificationCategory(
+        _joinNotifCategoryId,
+        actions: <DarwinNotificationAction>[
+          DarwinNotificationAction.plain('approve', 'Approve'),
+          DarwinNotificationAction.plain(
+            'reject',
+            'Reject',
+            options: <DarwinNotificationActionOption>{
+              DarwinNotificationActionOption.destructive,
+            },
+          ),
+        ],
+      );
+      final initialization = InitializationSettings(
+        android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
+        iOS: DarwinInitializationSettings(
+          notificationCategories: <DarwinNotificationCategory>[darwinCategory],
+        ),
+        macOS: DarwinInitializationSettings(
+          notificationCategories: <DarwinNotificationCategory>[darwinCategory],
+        ),
+        linux: const LinuxInitializationSettings(defaultActionName: 'Open'),
+        windows: const WindowsInitializationSettings(
+          appName: 'Saturn',
+          appUserModelId: 's.s.saturn.SaturnApp',
+          guid: 'a4c71c7a-7785-4f87-a9b6-46c817fd2d12',
+        ),
+      );
+      await _notifications.initialize(
+        settings: initialization,
+        onDidReceiveNotificationResponse: (response) {
+          if (handleNotificationResponse(response)) return;
+          final payload = response.payload;
+          if (payload != null && payload.startsWith('http')) {
+            final uri = Uri.tryParse(payload);
+            if (uri != null) {
+              unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+            }
+          }
+        },
+      );
+      if (Platform.isAndroid) {
+        final androidPlugin = _notifications
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
+        await androidPlugin?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _joinNotifChannelId,
+            _joinNotifChannelName,
+            description: 'Discord Ask-to-Join requests for your Club',
+            importance: Importance.high,
+          ),
+        );
+      } else if (Platform.isIOS) {
+        await _notifications
+            .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin
+            >()
+            ?.requestPermissions(alert: true, badge: false, sound: true);
+      }
+      _notificationsInitialized = true;
+    } catch (e) {
+      Logger.root.fine('Could not initialize join request notifications: $e');
+    }
+  }
+
+  Future<void> _showJoinRequestNotification(
+    DiscordJoinRequest req,
+    String clubName,
+  ) async {
+    if (kIsWeb) return;
+    await _ensureNotificationsInitialized();
+    if (!_notificationsInitialized) return;
+    try {
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          _joinNotifChannelId,
+          _joinNotifChannelName,
+          channelDescription: 'Discord Ask-to-Join requests for your Club',
+          importance: Importance.high,
+          priority: Priority.high,
+          actions: const <AndroidNotificationAction>[
+            AndroidNotificationAction(
+              'approve',
+              'Approve',
+              showsUserInterface: false,
+              cancelNotification: true,
+            ),
+            AndroidNotificationAction(
+              'reject',
+              'Reject',
+              showsUserInterface: false,
+              cancelNotification: true,
+            ),
+          ],
+        ),
+        iOS: const DarwinNotificationDetails(
+          categoryIdentifier: _joinNotifCategoryId,
+          presentAlert: true,
+          presentSound: true,
+        ),
+        macOS: const DarwinNotificationDetails(
+          categoryIdentifier: _joinNotifCategoryId,
+          presentAlert: true,
+          presentSound: true,
+        ),
+        linux: const LinuxNotificationDetails(
+          urgency: LinuxNotificationUrgency.normal,
+        ),
+        windows: const WindowsNotificationDetails(),
+      );
+      await _notifications.show(
+        id: _notificationIdForUser(req.id),
+        title: 'Club Join Request',
+        body: '${req.displayName} (@${req.username}) wants to join "$clubName"',
+        notificationDetails: details,
+        payload: '$_joinPayloadPrefix${req.id}',
+      );
+    } catch (e) {
+      Logger.root.fine('Could not show join request notification: $e');
+    }
+  }
+
+  Future<void> _resolveJoinRequest(
+    String userId, {
+    required bool accepted,
+  }) async {
+    if (_handledJoinRequestIds.contains(userId)) return;
+    _handledJoinRequestIds.add(userId);
+    _pendingJoinRequests.remove(userId);
+    try {
+      await _notifications.cancel(id: _notificationIdForUser(userId));
+    } catch (_) {}
+    if (accepted) {
+      await _backend.acceptJoinRequest(userId);
+    } else {
+      await _backend.declineJoinRequest(userId);
+    }
   }
 
   static const Map<String, List<({String token, String label})>>
@@ -200,9 +405,24 @@ class DiscordRPCService {
       await _backend.declineJoinRequest(req.id);
       return;
     }
+    _handledJoinRequestIds.remove(req.id);
+    _pendingJoinRequests[req.id] = req;
+    final clubName = ClubService.instance.clubName ?? 'your Club';
+
+    // Always post a local notification with Approve / Reject action buttons so
+    // the host can respond from the shade/lockscreen when backgrounded.
+    unawaited(_showJoinRequestNotification(req, clubName));
+
+    if (DesktopWindowState.instance.isRenderingActive) {
+      await _showJoinRequestDialog(req);
+    }
+  }
+
+  Future<void> _showJoinRequestDialog(DiscordJoinRequest req) async {
     SingleInstanceService.focusMainWindow();
     final context = appRouter.routerDelegate.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
+    if (_handledJoinRequestIds.contains(req.id)) return;
     final clubName = ClubService.instance.clubName ?? 'your Club';
     final avatarUrl = req.avatarUrl;
     final initial = req.displayName.isNotEmpty
@@ -275,20 +495,18 @@ class DiscordRPCService {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Decline'),
+              child: const Text('Reject'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Invite'),
+              child: const Text('Approve'),
             ),
           ],
         );
       },
     );
-    if (accepted == true) {
-      await _backend.acceptJoinRequest(req.id);
-    } else {
-      await _backend.declineJoinRequest(req.id);
+    if (accepted != null) {
+      await _resolveJoinRequest(req.id, accepted: accepted);
     }
   }
 
@@ -468,7 +686,7 @@ class DiscordRPCService {
         : null;
     final club = ClubService.instance;
     final inClub = club.isConnected && club.clubCode != null;
-    final supportsDiscordPartyInvites = !kIsWeb && !Platform.isIOS;
+    final supportsDiscordPartyInvites = !kIsWeb;
     final inPartyClub = inClub && supportsDiscordPartyInvites;
     final canShareInvite = inPartyClub && club.canInvite;
     final memberCount = club.members.isEmpty ? 1 : club.members.length;
@@ -577,7 +795,7 @@ class DiscordRPCService {
     if (!settings.enableDiscordRPC) return;
     final club = ClubService.instance;
     final inClub = club.isConnected && club.clubCode != null;
-    final supportsDiscordPartyInvites = !kIsWeb && !Platform.isIOS;
+    final supportsDiscordPartyInvites = !kIsWeb;
     final inPartyClub = inClub && supportsDiscordPartyInvites;
 
     if (_isPausedInClub) {
@@ -631,7 +849,7 @@ class DiscordRPCService {
 
   Future<void> clearRPC() async {
     final club = ClubService.instance;
-    final supportsDiscordPartyInvites = !kIsWeb && !Platform.isIOS;
+    final supportsDiscordPartyInvites = !kIsWeb;
     if (settings.enableDiscordRPC &&
         supportsDiscordPartyInvites &&
         club.isConnected &&

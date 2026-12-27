@@ -32,8 +32,13 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>saturn</string>
+				<string>discord-882672432144592957</string>
 			</array>
 		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>discord</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

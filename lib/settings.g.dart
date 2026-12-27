@@ -156,6 +156,11 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
           json['discordRpcCustomTemplate'] as String? ?? '%title% — %artist%'
       ..discordRpcShowArtistPic =
           json['discordRpcShowArtistPic'] as bool? ?? false
+      ..discordOAuthAccessToken = json['discordOAuthAccessToken'] as String?
+      ..discordOAuthRefreshToken = json['discordOAuthRefreshToken'] as String?
+      ..discordOAuthExpiresAtMs =
+          (json['discordOAuthExpiresAtMs'] as num?)?.toInt()
+      ..discordOAuthUsername = json['discordOAuthUsername'] as String?
       ..noPremium = json['noPremium'] as bool? ?? false
       ..tier = json['tier'] as String?
       ..activePlatformId = json['activePlatformId'] as String? ?? 'deezer'
@@ -277,6 +282,10 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'discordRpcDisplayMode': instance.discordRpcDisplayMode,
   'discordRpcCustomTemplate': instance.discordRpcCustomTemplate,
   'discordRpcShowArtistPic': instance.discordRpcShowArtistPic,
+  'discordOAuthAccessToken': instance.discordOAuthAccessToken,
+  'discordOAuthRefreshToken': instance.discordOAuthRefreshToken,
+  'discordOAuthExpiresAtMs': instance.discordOAuthExpiresAtMs,
+  'discordOAuthUsername': instance.discordOAuthUsername,
   'noPremium': instance.noPremium,
   'tier': instance.tier,
   'activePlatformId': instance.activePlatformId,

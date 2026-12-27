@@ -233,10 +233,16 @@ class DiscordPresenceActivity {
 abstract class DiscordPresenceBackend {
   bool get isConnected;
   Stream<void> get onReady;
+  bool get supportsOAuth => false;
+  bool get isOAuthAuthenticated => false;
+  String? get oAuthUsername => null;
   Future<bool> initialize(String applicationId);
   Future<bool> setActivity(DiscordPresenceActivity activity);
   Future<void> clearActivity();
   Future<void> disconnect();
+  Future<String?> signInWithDiscord(String applicationId) async =>
+      'Discord sign-in is only used on mobile';
+  Future<void> signOutOfDiscord() async {}
   String? pollJoinSecret() => null;
   DiscordJoinRequest? pollJoinRequest() => null;
   Future<void> acceptJoinRequest(String userId) async {}

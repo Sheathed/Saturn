@@ -670,7 +670,7 @@ class _AppInitializerState extends State<AppInitializer> {
       await trayService.initialize();
     }
 
-    if (!kIsWeb && !Platform.isIOS) {
+    if (!kIsWeb) {
       final rpc = await DiscordRPCService.getInstance();
       rpc.discordRPCController();
     }

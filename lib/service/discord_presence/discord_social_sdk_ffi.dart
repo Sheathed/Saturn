@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -24,34 +25,138 @@ typedef _DiscordStatusChangedNative = Void Function(
   Pointer<Void>,
 );
 
-typedef _DiscordRichPresenceResultNative = Void Function(
+typedef _DiscordClientResultCbNative = Void Function(
   Pointer<DiscordOpaqueC>,
   Pointer<Void>,
 );
 
-/// Direct `dart:ffi` wrapper over Discord Social SDK's `libdiscord_partner_sdk.so`
-/// (`cdiscord.h` C ABI) for zero-OAuth local Android Rich Presence via the installed
-/// Discord app's `IDiscordRpcService`.
+typedef _DiscordAuthorizeCbNative = Void Function(
+  Pointer<DiscordOpaqueC>,
+  DiscordStringC,
+  DiscordStringC,
+  Pointer<Void>,
+);
+
+typedef _DiscordTokenExchangeCbNative = Void Function(
+  Pointer<DiscordOpaqueC>,
+  DiscordStringC,
+  DiscordStringC,
+  Int32,
+  Int32,
+  DiscordStringC,
+  Pointer<Void>,
+);
+
+typedef _DiscordActivityJoinCbNative = Void Function(
+  DiscordStringC,
+  Pointer<Void>,
+);
+
+typedef _DiscordActivityInviteCbNative = Void Function(
+  Pointer<DiscordOpaqueC>,
+  Pointer<Void>,
+);
+
+/// Result of a Discord Social SDK OAuth token exchange or refresh.
+class DiscordOAuthTokenResult {
+  final bool ok;
+  final String accessToken;
+  final String refreshToken;
+  final int tokenType;
+  final int expiresIn;
+  final String scopes;
+  final String? error;
+
+  const DiscordOAuthTokenResult({
+    required this.ok,
+    this.accessToken = '',
+    this.refreshToken = '',
+    this.tokenType = 1,
+    this.expiresIn = 0,
+    this.scopes = '',
+    this.error,
+  });
+}
+
+/// Result of `Discord_Client_Authorize`.
+class DiscordAuthCodeResult {
+  final bool ok;
+  final String code;
+  final String redirectUri;
+  final String? error;
+
+  const DiscordAuthCodeResult({
+    required this.ok,
+    this.code = '',
+    this.redirectUri = '',
+    this.error,
+  });
+}
+
+/// Direct `dart:ffi` wrapper over Discord Social SDK's C ABI (`cdiscord.h`)
+/// supporting both Android (`libdiscord_partner_sdk.so`) and iOS
+/// (`discord_partner_sdk.framework/discord_partner_sdk`), with zero-OAuth local
+/// RPC (Android) and optional PKCE OAuth (Android & iOS) for full Rich Presence,
+/// Activity Join, and Ask-to-Join request callbacks.
 class DiscordSocialSdkFfi {
   static final _log = Logger('DiscordSocialSdkFfi');
   static DiscordSocialSdkFfi? _instance;
   static bool _loadAttempted = false;
+
   static void Function(int status, int error, int detail)? _statusListener;
+  static void Function(String joinSecret)? _activityJoinListener;
+  static void Function(Pointer<DiscordOpaqueC> invite)? _activityInviteListener;
+  static Completer<DiscordAuthCodeResult>? _pendingAuth;
+  static Completer<DiscordOAuthTokenResult>? _pendingTokenExchange;
+  static Completer<bool>? _pendingUpdateToken;
+  static Completer<bool>? _pendingRevokeToken;
+
   static final Pointer<NativeFunction<_DiscordStatusChangedNative>>
   _statusCallback = Pointer.fromFunction<_DiscordStatusChangedNative>(
     _handleStatusChanged,
   );
-  static final Pointer<NativeFunction<_DiscordRichPresenceResultNative>>
-  _rpcResultCallback = Pointer.fromFunction<_DiscordRichPresenceResultNative>(
+  static final Pointer<NativeFunction<_DiscordClientResultCbNative>>
+  _rpcResultCallback = Pointer.fromFunction<_DiscordClientResultCbNative>(
     _handleRichPresenceResult,
+  );
+  static final Pointer<NativeFunction<_DiscordAuthorizeCbNative>>
+  _authorizeCallback = Pointer.fromFunction<_DiscordAuthorizeCbNative>(
+    _handleAuthorizeResult,
+  );
+  static final Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>
+  _tokenExchangeCallback = Pointer.fromFunction<_DiscordTokenExchangeCbNative>(
+    _handleTokenExchangeResult,
+  );
+  static final Pointer<NativeFunction<_DiscordClientResultCbNative>>
+  _updateTokenCallback = Pointer.fromFunction<_DiscordClientResultCbNative>(
+    _handleUpdateTokenResult,
+  );
+  static final Pointer<NativeFunction<_DiscordClientResultCbNative>>
+  _revokeTokenCallback = Pointer.fromFunction<_DiscordClientResultCbNative>(
+    _handleRevokeTokenResult,
+  );
+  static final Pointer<NativeFunction<_DiscordClientResultCbNative>>
+  _inviteReplyCallback = Pointer.fromFunction<_DiscordClientResultCbNative>(
+    _handleInviteReplyResult,
+  );
+  static final Pointer<NativeFunction<_DiscordActivityJoinCbNative>>
+  _activityJoinCallback = Pointer.fromFunction<_DiscordActivityJoinCbNative>(
+    _handleActivityJoin,
+  );
+  static final Pointer<NativeFunction<_DiscordActivityInviteCbNative>>
+  _activityInviteCallback = Pointer.fromFunction<_DiscordActivityInviteCbNative>(
+    _handleActivityInviteCreated,
   );
 
   final DynamicLibrary _lib;
 
+  late final void Function(Pointer<Void>) discordFree;
   late final void Function() runCallbacks;
   late final void Function(Pointer<DiscordOpaqueC>) clientInit;
   late final void Function(Pointer<DiscordOpaqueC>) clientConnect;
+  late final void Function(Pointer<DiscordOpaqueC>) clientDisconnect;
   late final int Function(Pointer<DiscordOpaqueC>) clientGetStatus;
+  late final bool Function(Pointer<DiscordOpaqueC>) clientIsAuthenticated;
   late final void Function(Pointer<DiscordOpaqueC>) clientDrop;
   late final void Function(Pointer<DiscordOpaqueC>, int) clientSetApplicationId;
   late final void Function(
@@ -63,15 +168,122 @@ class DiscordSocialSdkFfi {
   late final bool Function(Pointer<DiscordOpaqueC>) clientResultSuccessful;
   late final int Function(Pointer<DiscordOpaqueC>) clientResultErrorCode;
   late final int Function(Pointer<DiscordOpaqueC>) clientResultStatus;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      clientResultError;
   late final void Function(Pointer<DiscordOpaqueC>) clientClearRichPresence;
   late final void Function(
     Pointer<DiscordOpaqueC>,
     Pointer<DiscordOpaqueC>,
-    Pointer<NativeFunction<_DiscordRichPresenceResultNative>>,
+    Pointer<NativeFunction<_DiscordClientResultCbNative>>,
     Pointer<Void>,
     Pointer<Void>,
   ) clientUpdateRichPresence;
 
+  // OAuth / PKCE
+  late final void Function(Pointer<DiscordStringC>)
+      clientGetDefaultPresenceScopes;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      clientCreateAuthorizationCodeVerifier;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      verifierChallenge;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      verifierVerifier;
+  late final void Function(Pointer<DiscordOpaqueC>) verifierDrop;
+  late final void Function(Pointer<DiscordOpaqueC>) challengeDrop;
+  late final void Function(Pointer<DiscordOpaqueC>) authArgsInit;
+  late final void Function(Pointer<DiscordOpaqueC>) authArgsDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, int) authArgsSetClientId;
+  late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+      authArgsSetScopes;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      authArgsSetCodeChallenge;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    Pointer<DiscordOpaqueC>,
+    Pointer<NativeFunction<_DiscordAuthorizeCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientAuthorize;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    int,
+    DiscordStringC,
+    DiscordStringC,
+    DiscordStringC,
+    Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientGetToken;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    int,
+    DiscordStringC,
+    Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientRefreshToken;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    int,
+    DiscordStringC,
+    Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientUpdateToken;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    int,
+    DiscordStringC,
+    Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientRevokeToken;
+
+  // Activity Join & Invite callbacks / User lookup
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    Pointer<NativeFunction<_DiscordActivityJoinCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientSetActivityJoinCallback;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    Pointer<NativeFunction<_DiscordActivityInviteCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientSetActivityInviteCreatedCallback;
+  late final void Function(
+    Pointer<DiscordOpaqueC>,
+    Pointer<DiscordOpaqueC>,
+    Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+    Pointer<Void>,
+    Pointer<Void>,
+  ) clientSendActivityJoinRequestReply;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      inviteClone;
+  late final void Function(Pointer<DiscordOpaqueC>) inviteDrop;
+  late final int Function(Pointer<DiscordOpaqueC>) inviteSenderId;
+  late final int Function(Pointer<DiscordOpaqueC>) inviteType;
+  late final bool Function(Pointer<DiscordOpaqueC>) inviteIsValid;
+
+  late final bool Function(
+    Pointer<DiscordOpaqueC>,
+    int,
+    Pointer<DiscordOpaqueC>,
+  ) clientGetUser;
+  late final bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      clientGetCurrentUserV2;
+  late final void Function(Pointer<DiscordOpaqueC>) userHandleDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      userHandleUsername;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      userHandleDisplayName;
+  late final bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      userHandleGlobalName;
+  late final bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+      userHandleAvatar;
+
+  // Activity builders
   late final void Function(Pointer<DiscordOpaqueC>) activityInit;
   late final void Function(Pointer<DiscordOpaqueC>) activityDrop;
   late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
@@ -134,6 +346,10 @@ class DiscordSocialSdkFfi {
       buttonSetUrl;
 
   DiscordSocialSdkFfi._(this._lib) {
+    discordFree = _lib.lookupFunction<
+      Void Function(Pointer<Void>),
+      void Function(Pointer<Void>)
+    >('Discord_Free');
     runCallbacks = _lib.lookupFunction<Void Function(), void Function()>(
       'Discord_RunCallbacks',
     );
@@ -145,10 +361,18 @@ class DiscordSocialSdkFfi {
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
     >('Discord_Client_Connect');
+    clientDisconnect = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_Disconnect');
     clientGetStatus = _lib.lookupFunction<
       Int32 Function(Pointer<DiscordOpaqueC>),
       int Function(Pointer<DiscordOpaqueC>)
     >('Discord_Client_GetStatus');
+    clientIsAuthenticated = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>),
+      bool Function(Pointer<DiscordOpaqueC>)
+    >('Discord_Client_IsAuthenticated');
     clientDrop = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
@@ -183,6 +407,10 @@ class DiscordSocialSdkFfi {
       Int32 Function(Pointer<DiscordOpaqueC>),
       int Function(Pointer<DiscordOpaqueC>)
     >('Discord_ClientResult_Status');
+    clientResultError = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_ClientResult_Error');
     clientClearRichPresence = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
@@ -191,19 +419,253 @@ class DiscordSocialSdkFfi {
       Void Function(
         Pointer<DiscordOpaqueC>,
         Pointer<DiscordOpaqueC>,
-        Pointer<NativeFunction<_DiscordRichPresenceResultNative>>,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
         Pointer<Void>,
         Pointer<Void>,
       ),
       void Function(
         Pointer<DiscordOpaqueC>,
         Pointer<DiscordOpaqueC>,
-        Pointer<NativeFunction<_DiscordRichPresenceResultNative>>,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
         Pointer<Void>,
         Pointer<Void>,
       )
     >('Discord_Client_UpdateRichPresence');
 
+    // OAuth / PKCE
+    clientGetDefaultPresenceScopes = _lib.lookupFunction<
+      Void Function(Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordStringC>)
+    >('Discord_Client_GetDefaultPresenceScopes');
+    clientCreateAuthorizationCodeVerifier = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Client_CreateAuthorizationCodeVerifier');
+    verifierChallenge = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_AuthorizationCodeVerifier_Challenge');
+    verifierVerifier = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_AuthorizationCodeVerifier_Verifier');
+    verifierDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_AuthorizationCodeVerifier_Drop');
+    challengeDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_AuthorizationCodeChallenge_Drop');
+    authArgsInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_AuthorizationArgs_Init');
+    authArgsDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_AuthorizationArgs_Drop');
+    authArgsSetClientId = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Uint64),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_AuthorizationArgs_SetClientId');
+    authArgsSetScopes = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, DiscordStringC),
+      void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+    >('Discord_AuthorizationArgs_SetScopes');
+    authArgsSetCodeChallenge = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_AuthorizationArgs_SetCodeChallenge');
+    clientAuthorize = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordAuthorizeCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordAuthorizeCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_Authorize');
+    clientGetToken = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Uint64,
+        DiscordStringC,
+        DiscordStringC,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        int,
+        DiscordStringC,
+        DiscordStringC,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_GetToken');
+    clientRefreshToken = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Uint64,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        int,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordTokenExchangeCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_RefreshToken');
+    clientUpdateToken = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Int32,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        int,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_UpdateToken');
+    clientRevokeToken = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Uint64,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        int,
+        DiscordStringC,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_RevokeToken');
+
+    // Join & Invite callbacks / User lookup
+    clientSetActivityJoinCallback = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordActivityJoinCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordActivityJoinCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_SetActivityJoinCallback');
+    clientSetActivityInviteCreatedCallback = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordActivityInviteCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordActivityInviteCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_SetActivityInviteCreatedCallback');
+    clientSendActivityJoinRequestReply = _lib.lookupFunction<
+      Void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      ),
+      void Function(
+        Pointer<DiscordOpaqueC>,
+        Pointer<DiscordOpaqueC>,
+        Pointer<NativeFunction<_DiscordClientResultCbNative>>,
+        Pointer<Void>,
+        Pointer<Void>,
+      )
+    >('Discord_Client_SendActivityJoinRequestReply');
+    inviteClone = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityInvite_Clone');
+    inviteDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityInvite_Drop');
+    inviteSenderId = _lib.lookupFunction<
+      Uint64 Function(Pointer<DiscordOpaqueC>),
+      int Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityInvite_SenderId');
+    inviteType = _lib.lookupFunction<
+      Int32 Function(Pointer<DiscordOpaqueC>),
+      int Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityInvite_Type');
+    inviteIsValid = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>),
+      bool Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityInvite_IsValid');
+
+    clientGetUser = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>, Uint64, Pointer<DiscordOpaqueC>),
+      bool Function(Pointer<DiscordOpaqueC>, int, Pointer<DiscordOpaqueC>)
+    >('Discord_Client_GetUser');
+    clientGetCurrentUserV2 = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Client_GetCurrentUserV2');
+    userHandleDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_UserHandle_Drop');
+    userHandleUsername = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_UserHandle_Username');
+    userHandleDisplayName = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_UserHandle_DisplayName');
+    userHandleGlobalName = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_UserHandle_GlobalName');
+    userHandleAvatar = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>),
+      bool Function(Pointer<DiscordOpaqueC>, Pointer<DiscordStringC>)
+    >('Discord_UserHandle_Avatar');
+
+    // Activity builders
     activityInit = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
@@ -363,12 +825,21 @@ class DiscordSocialSdkFfi {
     if (_instance != null) return _instance;
     if (_loadAttempted) return null;
     _loadAttempted = true;
-    if (!Platform.isAndroid) return null;
+    if (!Platform.isAndroid && !Platform.isIOS) return null;
 
-    for (final loader in [
-      () => DynamicLibrary.open('libdiscord_partner_sdk.so'),
-      () => DynamicLibrary.process(),
-    ]) {
+    final loaders = Platform.isIOS
+        ? <DynamicLibrary Function()>[
+            () => DynamicLibrary.open(
+              'discord_partner_sdk.framework/discord_partner_sdk',
+            ),
+            () => DynamicLibrary.process(),
+          ]
+        : <DynamicLibrary Function()>[
+            () => DynamicLibrary.open('libdiscord_partner_sdk.so'),
+            () => DynamicLibrary.process(),
+          ];
+
+    for (final loader in loaders) {
       try {
         final lib = loader();
         _instance = DiscordSocialSdkFfi._(lib);
@@ -378,6 +849,31 @@ class DiscordSocialSdkFfi {
       }
     }
     return null;
+  }
+
+  static String readString(DiscordStringC s) {
+    if (s.ptr == nullptr || s.size <= 0) return '';
+    return utf8.decode(s.ptr.asTypedList(s.size), allowMalformed: true);
+  }
+
+  String _readAndFreeString(Pointer<DiscordStringC> out) {
+    final s = out.ref;
+    final result = readString(s);
+    if (s.ptr != nullptr) {
+      discordFree(s.ptr.cast());
+    }
+    return result;
+  }
+
+  String _readResultError(Pointer<DiscordOpaqueC> result) {
+    if (result == nullptr) return 'Unknown error';
+    return using((arena) {
+      final out = arena<DiscordStringC>();
+      clientResultError(result, out);
+      final msg = _readAndFreeString(out);
+      if (msg.isNotEmpty) return msg;
+      return 'code=${clientResultErrorCode(result)} status=${clientResultStatus(result)}';
+    });
   }
 
   void monitorClient(
@@ -393,7 +889,32 @@ class DiscordSocialSdkFfi {
     );
   }
 
-  static void clearStatusListener() => _statusListener = null;
+  void registerJoinCallbacks(
+    Pointer<DiscordOpaqueC> client, {
+    required void Function(String joinSecret) onActivityJoin,
+    required void Function(Pointer<DiscordOpaqueC> invite) onInviteCreated,
+  }) {
+    _activityJoinListener = onActivityJoin;
+    _activityInviteListener = onInviteCreated;
+    clientSetActivityJoinCallback(
+      client,
+      _activityJoinCallback,
+      nullptr,
+      nullptr,
+    );
+    clientSetActivityInviteCreatedCallback(
+      client,
+      _activityInviteCallback,
+      nullptr,
+      nullptr,
+    );
+  }
+
+  static void clearListeners() {
+    _statusListener = null;
+    _activityJoinListener = null;
+    _activityInviteListener = null;
+  }
 
   static void _handleStatusChanged(
     int status,
@@ -426,6 +947,379 @@ class DiscordSocialSdkFfi {
     }
   }
 
+  static void _handleAuthorizeResult(
+    Pointer<DiscordOpaqueC> result,
+    DiscordStringC code,
+    DiscordStringC redirectUri,
+    Pointer<Void> userData,
+  ) {
+    final c = _pendingAuth;
+    _pendingAuth = null;
+    if (c == null || c.isCompleted) return;
+    final sdk = _instance;
+    if (sdk == null || result == nullptr || !sdk.clientResultSuccessful(result)) {
+      c.complete(
+        DiscordAuthCodeResult(
+          ok: false,
+          error: sdk?._readResultError(result) ?? 'Authorization failed',
+        ),
+      );
+      return;
+    }
+    c.complete(
+      DiscordAuthCodeResult(
+        ok: true,
+        code: readString(code),
+        redirectUri: readString(redirectUri),
+      ),
+    );
+  }
+
+  static void _handleTokenExchangeResult(
+    Pointer<DiscordOpaqueC> result,
+    DiscordStringC accessToken,
+    DiscordStringC refreshToken,
+    int tokenType,
+    int expiresIn,
+    DiscordStringC scopes,
+    Pointer<Void> userData,
+  ) {
+    final c = _pendingTokenExchange;
+    _pendingTokenExchange = null;
+    if (c == null || c.isCompleted) return;
+    final sdk = _instance;
+    if (sdk == null || result == nullptr || !sdk.clientResultSuccessful(result)) {
+      c.complete(
+        DiscordOAuthTokenResult(
+          ok: false,
+          error: sdk?._readResultError(result) ?? 'Token exchange failed',
+        ),
+      );
+      return;
+    }
+    c.complete(
+      DiscordOAuthTokenResult(
+        ok: true,
+        accessToken: readString(accessToken),
+        refreshToken: readString(refreshToken),
+        tokenType: tokenType,
+        expiresIn: expiresIn,
+        scopes: readString(scopes),
+      ),
+    );
+  }
+
+  static void _handleUpdateTokenResult(
+    Pointer<DiscordOpaqueC> result,
+    Pointer<Void> userData,
+  ) {
+    final c = _pendingUpdateToken;
+    _pendingUpdateToken = null;
+    if (c == null || c.isCompleted) return;
+    final sdk = _instance;
+    final ok = sdk != null && result != nullptr && sdk.clientResultSuccessful(result);
+    c.complete(ok);
+  }
+
+  static void _handleRevokeTokenResult(
+    Pointer<DiscordOpaqueC> result,
+    Pointer<Void> userData,
+  ) {
+    final c = _pendingRevokeToken;
+    _pendingRevokeToken = null;
+    if (c == null || c.isCompleted) return;
+    final sdk = _instance;
+    final ok = sdk != null && result != nullptr && sdk.clientResultSuccessful(result);
+    c.complete(ok);
+  }
+
+  static void _handleInviteReplyResult(
+    Pointer<DiscordOpaqueC> result,
+    Pointer<Void> userData,
+  ) {
+    final sdk = _instance;
+    if (sdk == null || result == nullptr) return;
+    if (!sdk.clientResultSuccessful(result)) {
+      _log.warning(
+        'Discord Social SDK SendActivityJoinRequestReply failed: ${sdk._readResultError(result)}',
+      );
+    }
+  }
+
+  static void _handleActivityJoin(
+    DiscordStringC joinSecret,
+    Pointer<Void> userData,
+  ) {
+    final secret = readString(joinSecret).trim();
+    if (secret.isNotEmpty) {
+      _activityJoinListener?.call(secret);
+    }
+  }
+
+  static void _handleActivityInviteCreated(
+    Pointer<DiscordOpaqueC> invite,
+    Pointer<Void> userData,
+  ) {
+    if (invite != nullptr) {
+      _activityInviteListener?.call(invite);
+    }
+  }
+
+  /// Launches Discord Social SDK PKCE OAuth authorization and exchanges the
+  /// returned code for an access/refresh token pair.
+  Future<DiscordOAuthTokenResult> authorizeAndGetToken(
+    Pointer<DiscordOpaqueC> client,
+    int applicationId,
+  ) async {
+    String verifierStr = '';
+    final authFuture = using((arena) {
+      final verifier = arena<DiscordOpaqueC>();
+      clientCreateAuthorizationCodeVerifier(client, verifier);
+      try {
+        final challenge = arena<DiscordOpaqueC>();
+        verifierChallenge(verifier, challenge);
+        try {
+          final vOut = arena<DiscordStringC>();
+          verifierVerifier(verifier, vOut);
+          verifierStr = _readAndFreeString(vOut);
+
+          final scopesOut = arena<DiscordStringC>();
+          clientGetDefaultPresenceScopes(scopesOut);
+          final scopesStr = _readAndFreeString(scopesOut);
+          final effectiveScopes =
+              scopesStr.isNotEmpty ? scopesStr : 'openid sdk.social_layer_presence';
+
+          final args = arena<DiscordOpaqueC>();
+          authArgsInit(args);
+          try {
+            authArgsSetClientId(args, applicationId);
+            authArgsSetScopes(args, allocString(arena, effectiveScopes).ref);
+            authArgsSetCodeChallenge(args, challenge);
+
+            final completer = Completer<DiscordAuthCodeResult>();
+            _pendingAuth = completer;
+            clientAuthorize(
+              client,
+              args,
+              _authorizeCallback,
+              nullptr,
+              nullptr,
+            );
+            runCallbacks();
+            return completer.future;
+          } finally {
+            authArgsDrop(args);
+          }
+        } finally {
+          challengeDrop(challenge);
+        }
+      } finally {
+        verifierDrop(verifier);
+      }
+    });
+
+    final authRes = await authFuture.timeout(
+      const Duration(minutes: 3),
+      onTimeout: () {
+        _pendingAuth = null;
+        return const DiscordAuthCodeResult(
+          ok: false,
+          error: 'Discord authorization timed out',
+        );
+      },
+    );
+    if (!authRes.ok || authRes.code.isEmpty) {
+      return DiscordOAuthTokenResult(
+        ok: false,
+        error: authRes.error ?? 'Authorization cancelled',
+      );
+    }
+
+    return using((arena) {
+      final completer = Completer<DiscordOAuthTokenResult>();
+      _pendingTokenExchange = completer;
+      clientGetToken(
+        client,
+        applicationId,
+        allocString(arena, authRes.code).ref,
+        allocString(arena, verifierStr).ref,
+        allocString(arena, authRes.redirectUri).ref,
+        _tokenExchangeCallback,
+        nullptr,
+        nullptr,
+      );
+      runCallbacks();
+      return completer.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          _pendingTokenExchange = null;
+          return const DiscordOAuthTokenResult(
+            ok: false,
+            error: 'Token exchange timed out',
+          );
+        },
+      );
+    });
+  }
+
+  Future<DiscordOAuthTokenResult> refreshToken(
+    Pointer<DiscordOpaqueC> client,
+    int applicationId,
+    String refreshTokenStr,
+  ) {
+    return using((arena) {
+      final completer = Completer<DiscordOAuthTokenResult>();
+      _pendingTokenExchange = completer;
+      clientRefreshToken(
+        client,
+        applicationId,
+        allocString(arena, refreshTokenStr).ref,
+        _tokenExchangeCallback,
+        nullptr,
+        nullptr,
+      );
+      runCallbacks();
+      return completer.future.timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          _pendingTokenExchange = null;
+          return const DiscordOAuthTokenResult(
+            ok: false,
+            error: 'Token refresh timed out',
+          );
+        },
+      );
+    });
+  }
+
+  Future<bool> updateToken(
+    Pointer<DiscordOpaqueC> client,
+    int tokenType,
+    String accessToken,
+  ) {
+    return using((arena) {
+      final completer = Completer<bool>();
+      _pendingUpdateToken = completer;
+      clientUpdateToken(
+        client,
+        tokenType,
+        allocString(arena, accessToken).ref,
+        _updateTokenCallback,
+        nullptr,
+        nullptr,
+      );
+      runCallbacks();
+      return completer.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () {
+          _pendingUpdateToken = null;
+          return false;
+        },
+      );
+    });
+  }
+
+  Future<bool> revokeToken(
+    Pointer<DiscordOpaqueC> client,
+    int applicationId,
+    String token,
+  ) {
+    return using((arena) {
+      final completer = Completer<bool>();
+      _pendingRevokeToken = completer;
+      clientRevokeToken(
+        client,
+        applicationId,
+        allocString(arena, token).ref,
+        _revokeTokenCallback,
+        nullptr,
+        nullptr,
+      );
+      runCallbacks();
+      return completer.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {
+          _pendingRevokeToken = null;
+          return false;
+        },
+      );
+    });
+  }
+
+  /// Looks up a Discord user's profile fields (returns null if unavailable).
+  DiscordJoinRequest? lookupUserAsJoinRequest(
+    Pointer<DiscordOpaqueC> client,
+    int userId,
+  ) {
+    return using((arena) {
+      final handle = arena<DiscordOpaqueC>();
+      final ok = clientGetUser(client, userId, handle);
+      if (!ok) {
+        return DiscordJoinRequest(
+          id: userId.toString(),
+          username: 'Discord User',
+        );
+      }
+      try {
+        final uOut = arena<DiscordStringC>();
+        userHandleUsername(handle, uOut);
+        final username = _readAndFreeString(uOut);
+
+        final gOut = arena<DiscordStringC>();
+        final hasGlobal = userHandleGlobalName(handle, gOut);
+        final globalName = hasGlobal ? _readAndFreeString(gOut) : null;
+
+        final aOut = arena<DiscordStringC>();
+        final hasAvatar = userHandleAvatar(handle, aOut);
+        final avatar = hasAvatar ? _readAndFreeString(aOut) : null;
+
+        return DiscordJoinRequest(
+          id: userId.toString(),
+          username: username.isNotEmpty ? username : 'Discord User',
+          globalName: (globalName != null && globalName.isNotEmpty)
+              ? globalName
+              : null,
+          avatar: (avatar != null && avatar.isNotEmpty) ? avatar : null,
+        );
+      } finally {
+        userHandleDrop(handle);
+      }
+    });
+  }
+
+  String? getCurrentUserDisplayName(Pointer<DiscordOpaqueC> client) {
+    return using((arena) {
+      final handle = arena<DiscordOpaqueC>();
+      if (!clientGetCurrentUserV2(client, handle)) return null;
+      try {
+        final dOut = arena<DiscordStringC>();
+        userHandleDisplayName(handle, dOut);
+        final display = _readAndFreeString(dOut);
+        if (display.isNotEmpty) return display;
+        final uOut = arena<DiscordStringC>();
+        userHandleUsername(handle, uOut);
+        final username = _readAndFreeString(uOut);
+        return username.isNotEmpty ? username : null;
+      } finally {
+        userHandleDrop(handle);
+      }
+    });
+  }
+
+  void sendJoinRequestReply(
+    Pointer<DiscordOpaqueC> client,
+    Pointer<DiscordOpaqueC> invite,
+  ) {
+    clientSendActivityJoinRequestReply(
+      client,
+      invite,
+      _inviteReplyCallback,
+      nullptr,
+      nullptr,
+    );
+    runCallbacks();
+  }
+
   /// Helper to allocate a `DiscordStringC` (UTF-8 bytes + length) in [arena].
   static Pointer<DiscordStringC> allocString(Arena arena, String value) {
     final bytes = utf8.encode(value);
@@ -439,7 +1333,7 @@ class DiscordSocialSdkFfi {
     return str;
   }
 
-  /// Sends a [DiscordPresenceActivity] to the local Discord app via `client`.
+  /// Sends a [DiscordPresenceActivity] via Discord Social SDK `client`.
   void updateActivity(
     Pointer<DiscordOpaqueC> client,
     int applicationId,
@@ -555,8 +1449,8 @@ class DiscordSocialSdkFfi {
           } finally {
             secretsDrop(secrets);
           }
-          // Desktop (1) | Android (16) so desktop and Android friends can join.
-          activitySetSupportedPlatforms(act, 1 | 16);
+          // Desktop (1) | iOS (8) | Android (16)
+          activitySetSupportedPlatforms(act, 1 | 8 | 16);
         }
 
         final btns = activity.buttons;

@@ -2172,7 +2172,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                                 ),
               onTap: _editProxy,
             ),
-          if (!kIsWeb && !Platform.isIOS)
+          if (!kIsWeb)
             ListTile(
               title: Text('Enable Discord RPC'.i18n),
               leading: const Icon(Icons.discord),
@@ -2187,7 +2187,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 },
               ),
             ),
-          if (!kIsWeb && !Platform.isIOS && settings.enableDiscordRPC)
+          if (!kIsWeb && settings.enableDiscordRPC)
             ListTile(
               title: Text('Discord "Listening to" text'.i18n),
               subtitle: Text(
@@ -2217,11 +2217,10 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               ),
             ),
           if (!kIsWeb &&
-              !Platform.isIOS &&
               settings.enableDiscordRPC &&
               settings.discordRpcDisplayMode == 'custom')
             const _DiscordCustomTemplateEditor(),
-          if (!kIsWeb && !Platform.isIOS && settings.enableDiscordRPC)
+          if (!kIsWeb && settings.enableDiscordRPC)
             ListTile(
               title: Text('Show artist picture in Discord RPC'.i18n),
               subtitle: Text(
@@ -2240,6 +2239,10 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 },
               ),
             ),
+          if (!kIsWeb &&
+              (Platform.isAndroid || Platform.isIOS) &&
+              settings.enableDiscordRPC)
+            const _DiscordAccountTile(),
           if (!kIsWeb)
             ListTile(
               title: Text('Crop artwork for media controls'.i18n),
@@ -3706,4 +3709,110 @@ class _DiscordCustomTemplateEditorState
       ],
     ),
   );
+}
+
+class _DiscordAccountTile extends StatefulWidget {
+  const _DiscordAccountTile();
+
+  @override
+  State<_DiscordAccountTile> createState() => _DiscordAccountTileState();
+}
+
+class _DiscordAccountTileState extends State<_DiscordAccountTile> {
+  bool _busy = false;
+  bool _signedIn = false;
+  String? _username;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncState();
+  }
+
+  Future<void> _syncState() async {
+    final rpc = await DiscordRPCService.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _signedIn = rpc.isDiscordOAuthSignedIn;
+      _username = rpc.discordOAuthUsername ?? settings.discordOAuthUsername;
+    });
+  }
+
+  Future<void> _signIn() async {
+    setState(() => _busy = true);
+    try {
+      final rpc = await DiscordRPCService.getInstance();
+      final err = await rpc.signInWithDiscord();
+      if (!mounted) return;
+      if (err != null) {
+        Fluttertoast.showToast(
+          msg: err,
+          toastLength: Toast.LENGTH_LONG,
+          gravity: ToastGravity.BOTTOM,
+        );
+      } else {
+        if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+          unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+        }
+        Fluttertoast.showToast(
+          msg: 'Connected to Discord'.i18n,
+          toastLength: Toast.LENGTH_SHORT,
+          gravity: ToastGravity.BOTTOM,
+        );
+      }
+      await _syncState();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signOut() async {
+    setState(() => _busy = true);
+    try {
+      final rpc = await DiscordRPCService.getInstance();
+      await rpc.signOutOfDiscord();
+      if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+        unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+      }
+      await _syncState();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _signedIn
+        ? (_username != null && _username!.isNotEmpty
+              ? 'Discord: $_username'
+              : 'Discord account connected'.i18n)
+        : 'Connect Discord account'.i18n;
+    final subtitle = _signedIn
+        ? 'Join & Ask-to-Join notifications enabled'.i18n
+        : (Platform.isIOS
+              ? 'Sign in with Discord to enable Rich Presence and Club invites'
+                    .i18n
+              : 'Optional: enables in-app Join & Ask-to-Join notifications'
+                    .i18n);
+    return ListTile(
+      leading: const Icon(Icons.link),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: _busy
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : (_signedIn
+                ? TextButton(
+                    onPressed: _signOut,
+                    child: Text('Sign out'.i18n),
+                  )
+                : FilledButton.tonal(
+                    onPressed: _signIn,
+                    child: Text('Sign in'.i18n),
+                  )),
+    );
+  }
 }

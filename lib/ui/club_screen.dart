@@ -162,9 +162,12 @@ class _ClubScreenState extends State<ClubScreen>
     final avatarsFuture = ClubService.collectPlatformAvatars();
     final loggedInFuture = PlatformRegistry.instance.loggedInPlatforms;
     final connect = SaturnConnectService.instance;
+    final clubsServer = _club.effectiveClubsServerUrl;
+    final hasCustomClubServer =
+        (settings.clubServerUrl?.trim().isNotEmpty ?? false);
     final clubsEnabledFuture =
-        connect.isSignedIn && settings.connectServerUrl != null
-            ? _club.checkServerClubsEnabled(settings.connectServerUrl!)
+        clubsServer != null && (hasCustomClubServer || connect.isSignedIn)
+            ? _club.checkServerClubsEnabled(clubsServer)
             : Future<bool>.value(false);
 
     final results = await Future.wait([
@@ -223,7 +226,7 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _refreshPublicClubs() async {
-    final server = settings.connectServerUrl?.trim();
+    final server = _club.effectiveClubsServerUrl;
     if (server == null || server.isEmpty) return;
     if (mounted) setState(() => _loadingPublicClubs = true);
     try {
@@ -331,7 +334,7 @@ class _ClubScreenState extends State<ClubScreen>
       setState(() => _error = 'Enter a valid club code or invite link.');
       return false;
     }
-    final server = target.serverUrl ?? settings.connectServerUrl?.trim();
+    final server = target.serverUrl ?? _club.effectiveClubsServerUrl;
     if (server == null || server.isEmpty) {
       setState(
         () => _error =
@@ -385,12 +388,20 @@ class _ClubScreenState extends State<ClubScreen>
         .replaceAll(RegExp(r'/+$'), '')
         .toLowerCase();
     if (target == null || target.isEmpty) return false;
-    final own = settings.connectServerUrl
-        ?.trim()
-        .replaceAll(RegExp(r'/+$'), '')
-        .toLowerCase();
-    if (own == null || own.isEmpty) return true;
-    return target != own;
+    final trusted = <String>[
+      if (settings.connectServerUrl?.trim().isNotEmpty == true)
+        settings.connectServerUrl!
+            .trim()
+            .replaceAll(RegExp(r'/+$'), '')
+            .toLowerCase(),
+      if (settings.clubServerUrl?.trim().isNotEmpty == true)
+        settings.clubServerUrl!
+            .trim()
+            .replaceAll(RegExp(r'/+$'), '')
+            .toLowerCase(),
+    ];
+    if (trusted.isEmpty) return true;
+    return !trusted.contains(target);
   }
 
   Future<void> _handleJoin() async {

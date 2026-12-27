@@ -493,6 +493,7 @@ class _SaturnConnectSettingsScreenState
                 child: Text(_statusMessage!, style: TextStyle(color: cs.primary)),
               ),
             const FreezerDivider(),
+            _buildClubServerTile(),
             _buildJoinClubTile(),
           ] else ...[
             ListTile(
@@ -548,6 +549,7 @@ class _SaturnConnectSettingsScreenState
               trailing: const Icon(Icons.chevron_right),
               onTap: _showApproveDeviceDialog,
             ),
+            _buildClubServerTile(),
             _buildJoinClubTile(),
             if (_error != null)
               Padding(
@@ -655,6 +657,78 @@ class _SaturnConnectSettingsScreenState
         ],
       ),
     );
+  }
+
+  Widget _buildClubServerTile() {
+    final custom = settings.clubServerUrl?.trim();
+    final hasCustom = custom != null && custom.isNotEmpty;
+    return ListTile(
+      leading: const Icon(Icons.dns_outlined),
+      title: Text('Clubs server'.i18n),
+      subtitle: Text(
+        hasCustom
+            ? custom
+            : 'Using Connect server (default)'.i18n,
+      ),
+      trailing: const Icon(Icons.edit_outlined, size: 20),
+      onTap: _showClubServerDialog,
+    );
+  }
+
+  Future<void> _showClubServerDialog() async {
+    final ctrl = TextEditingController(text: settings.clubServerUrl ?? '');
+    final saved = await showDialog<String?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Clubs server'.i18n),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Optional separate Connect server URL used for Clubs. Leave empty to use your main Connect server.'
+                  .i18n,
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Server URL'.i18n,
+                hintText: 'https://clubs.example.com',
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+              onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          if ((settings.clubServerUrl?.trim().isNotEmpty ?? false))
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: Text('Reset to default'.i18n),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: Text('Cancel'.i18n),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text('Save'.i18n),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (saved == null) return;
+    final cleaned = saved.replaceAll(RegExp(r'/+$'), '');
+    setState(() {
+      settings.clubServerUrl = cleaned.isEmpty ? null : cleaned;
+    });
+    await settings.save();
+    await ClubService.instance.refreshServerClubsSupport();
   }
 
   Widget _buildJoinClubTile() {

@@ -59,6 +59,8 @@ class Settings {
   String? clubDisplayName;
   @JsonKey(defaultValue: null)
   String? clubAvatarUrl;
+  @JsonKey(defaultValue: null)
+  String? clubServerUrl;
   @JsonKey(defaultValue: false)
   late bool enableBitPerfectMode;
   @JsonKey(defaultValue: true)

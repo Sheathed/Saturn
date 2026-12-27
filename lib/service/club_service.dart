@@ -452,9 +452,24 @@ class ClubService extends ChangeNotifier {
   String _normalizeServerUrl(String raw) =>
       raw.trim().replaceAll(RegExp(r'/+$'), '');
 
-  /// Probes the signed-in Saturn Connect server once (and re-probes whenever
-  /// Connect auth/server changes) so navigation surfaces can show the Clubs
-  /// item only when the server actually supports Clubs.
+  /// Returns the effective Connect server URL used for Clubs: the dedicated
+  /// [settings.clubServerUrl] override when configured, otherwise the main
+  /// [settings.connectServerUrl].
+  String? get effectiveClubsServerUrl {
+    final custom = settings.clubServerUrl?.trim();
+    if (custom != null && custom.isNotEmpty) {
+      return _normalizeServerUrl(custom);
+    }
+    final main = settings.connectServerUrl?.trim();
+    if (main != null && main.isNotEmpty) {
+      return _normalizeServerUrl(main);
+    }
+    return null;
+  }
+
+  /// Probes the configured Clubs server once (and re-probes whenever Connect
+  /// auth/server or the dedicated Clubs server changes) so navigation surfaces
+  /// can show the Clubs item only when the server actually supports Clubs.
   void ensureConnectServerProbed() {
     if (!_connectListenerAttached) {
       _connectListenerAttached = true;
@@ -463,14 +478,23 @@ class ClubService extends ChangeNotifier {
     unawaited(_refreshOwnServerClubsSupport());
   }
 
+  Future<void> refreshServerClubsSupport() async {
+    _probedConnectServerUrl = null;
+    await _refreshOwnServerClubsSupport();
+  }
+
   void _onConnectServiceChanged() {
     unawaited(_refreshOwnServerClubsSupport());
   }
 
   Future<void> _refreshOwnServerClubsSupport() async {
     final connect = SaturnConnectService.instance;
-    final rawUrl = settings.connectServerUrl?.trim() ?? '';
-    if (!connect.isSignedIn || rawUrl.isEmpty) {
+    final customUrl = settings.clubServerUrl?.trim() ?? '';
+    final mainUrl = settings.connectServerUrl?.trim() ?? '';
+    final rawUrl = customUrl.isNotEmpty
+        ? customUrl
+        : (connect.isSignedIn ? mainUrl : '');
+    if (rawUrl.isEmpty) {
       _probedConnectServerUrl = null;
       if (_ownServerSupportsClubs) {
         _ownServerSupportsClubs = false;
@@ -561,19 +585,29 @@ class ClubService extends ChangeNotifier {
     String? avatarUrl,
   }) async {
     final connect = SaturnConnectService.instance;
-    if (!connect.isSignedIn ||
-        settings.connectServerUrl == null ||
-        settings.connectDeviceToken == null) {
+    final targetServer = effectiveClubsServerUrl;
+    if (targetServer == null) {
+      throw Exception('Configure a Saturn Connect or Clubs server first to host a club.');
+    }
+    final mainServer = settings.connectServerUrl != null
+        ? _normalizeServerUrl(settings.connectServerUrl!)
+        : null;
+    final useConnectToken =
+        connect.isSignedIn &&
+        settings.connectDeviceToken != null &&
+        mainServer == targetServer;
+    if (!useConnectToken && mainServer == targetServer) {
       throw Exception('Sign in to Saturn Connect first to host a club.');
     }
-    final base = _normalizeServerUrl(settings.connectServerUrl!);
+    final base = targetServer;
     final cleanPassword = password?.trim();
     final resp = await http
         .post(
           Uri.parse('$base/api/clubs'),
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${settings.connectDeviceToken}',
+            if (useConnectToken)
+              'Authorization': 'Bearer ${settings.connectDeviceToken}',
           },
           body: jsonEncode({
             'name': name.trim(),

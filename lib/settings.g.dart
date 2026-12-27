@@ -31,6 +31,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
           json['songRecognitionDeviceIsOutput'] as bool?
       ..clubDisplayName = json['clubDisplayName'] as String?
       ..clubAvatarUrl = json['clubAvatarUrl'] as String?
+      ..clubServerUrl = json['clubServerUrl'] as String?
       ..enableBitPerfectMode = json['enableBitPerfectMode'] as bool? ?? false
       ..enableVisualizer = json['enableVisualizer'] as bool? ?? true
       ..visualizerStyle = json['visualizerStyle'] as String? ?? 'bars'
@@ -210,6 +211,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'songRecognitionDeviceIsOutput': instance.songRecognitionDeviceIsOutput,
   'clubDisplayName': instance.clubDisplayName,
   'clubAvatarUrl': instance.clubAvatarUrl,
+  'clubServerUrl': instance.clubServerUrl,
   'enableBitPerfectMode': instance.enableBitPerfectMode,
   'enableVisualizer': instance.enableVisualizer,
   'visualizerStyle': instance.visualizerStyle,

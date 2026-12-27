@@ -287,6 +287,20 @@ class _ClubScreenState extends State<ClubScreen>
     }
   }
 
+  bool _isExternalServer(String? serverUrl) {
+    final target = serverUrl
+        ?.trim()
+        .replaceAll(RegExp(r'/+$'), '')
+        .toLowerCase();
+    if (target == null || target.isEmpty) return false;
+    final own = settings.connectServerUrl
+        ?.trim()
+        .replaceAll(RegExp(r'/+$'), '')
+        .toLowerCase();
+    if (own == null || own.isEmpty) return true;
+    return target != own;
+  }
+
   Future<void> _handleJoin() async {
     final preview = _joinPreview;
     final server = _joinPreviewServer;
@@ -843,6 +857,47 @@ class _ClubScreenState extends State<ClubScreen>
                                   color: colorScheme.onSurfaceVariant,
                                 ),
                               ),
+                              if (_isExternalServer(_joinPreviewServer)) ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colorScheme.tertiaryContainer
+                                        .withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: colorScheme.tertiary.withValues(
+                                        alpha: 0.35,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.warning_amber_rounded,
+                                        size: 17,
+                                        color: colorScheme.tertiary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'External Connect server ($_joinPreviewServer). This is not your configured Connect server; you will join for this session only.',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color:
+                                                colorScheme.onTertiaryContainer,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 10),
                               Wrap(
                                 spacing: 6,

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/definitions.dart';
+import '../api/download.dart';
 import '../platform/music_platform.dart';
 import '../platform/platform_registry.dart';
 import '../service/club_service.dart';
@@ -614,6 +615,94 @@ class _ClubScreenState extends State<ClubScreen>
     } catch (_) {
       Fluttertoast.showToast(msg: 'Select and copy the link manually');
     }
+  }
+
+  Future<void> _showSaveQueueAsPlaylistDialog() async {
+    final items = _club.queueItems;
+    final refs = <String>[];
+    for (final w in items) {
+      final id = w['id']?.toString().trim() ?? '';
+      if (id.isEmpty) continue;
+      final pid = w['platformId']?.toString().trim();
+      final effectivePid = (pid != null && pid.isNotEmpty) ? pid : 'deezer';
+      refs.add('$effectivePid:$id');
+    }
+    if (refs.isEmpty) {
+      Fluttertoast.showToast(msg: 'Club queue is empty');
+      return;
+    }
+
+    final defaultName = '${_club.clubName?.trim().isNotEmpty == true ? _club.clubName!.trim() : 'Club'} Queue';
+    final nameCtrl = TextEditingController(text: defaultName);
+    var saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Save queue as playlist'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Save ${refs.length} ${refs.length == 1 ? 'track' : 'tracks'} from this club as a local playlist.',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Playlist name',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final title = nameCtrl.text.trim();
+                      if (title.isEmpty) return;
+                      setDialogState(() => saving = true);
+                      try {
+                        await downloadManager.localPlaylistManager
+                            .createPlaylist(
+                              title: title,
+                              description:
+                                  'Saved from club ${_club.clubName ?? _club.clubCode ?? ''}'
+                                      .trim(),
+                              trackIds: refs,
+                            );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        Fluttertoast.showToast(
+                          msg:
+                              'Saved "$title" (${refs.length} ${refs.length == 1 ? 'track' : 'tracks'})',
+                        );
+                      } catch (e) {
+                        if (ctx.mounted) setDialogState(() => saving = false);
+                        Fluttertoast.showToast(
+                          msg: 'Failed to save playlist: $e',
+                        );
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
   }
 
   void _showInviteDialog() {
@@ -2532,6 +2621,11 @@ class _ClubScreenState extends State<ClubScreen>
                 ),
                 const SizedBox(width: 10),
               ],
+              if (!kIsWeb && _club.queueItems.isNotEmpty)
+                IconButton(
+                  icon: const Icon(Icons.library_add_rounded, size: 20),
+                  onPressed: _showSaveQueueAsPlaylistDialog,
+                ),
               if (_club.isDjOrHost)
                 IconButton(
                   icon: const Icon(Icons.tune_rounded, size: 20),

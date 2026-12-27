@@ -401,7 +401,7 @@ class DeezerPlatform extends MusicPlatform {
     await migrateLegacyArlIfNeeded();
     final currentArl = arl;
     if (currentArl == null || currentArl.isEmpty) return false;
-    if (_api.token != null) {
+    if (_api.token != null && _api.arl == currentArl) {
       return true;
     }
 

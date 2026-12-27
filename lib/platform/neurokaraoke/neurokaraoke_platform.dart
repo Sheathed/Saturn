@@ -174,6 +174,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
 
   @override
   Future<bool> isLoggedIn() async {
+    _api.reloadAuthToken();
     if (_api.hasAuthToken && _api.currentUsername == null) {
       await _api.fetchCurrentUser();
     }

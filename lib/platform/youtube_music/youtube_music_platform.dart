@@ -142,6 +142,13 @@ class YouTubeMusicPlatform extends MusicPlatform {
   bool get isGuest => _isGuest;
   bool get sessionExpired => _sessionExpired;
 
+  /// Reloads locale and saved cookies/guest state from `settings.platformConfigs`
+  /// (e.g. after Saturn Connect account sync pulls credentials from another device).
+  void reloadStoredCredentials() {
+    _applySavedLocale();
+    _loadStoredCredentials();
+  }
+
   void _handleSessionExpired() {
     _log.warning('YouTube Music session expired. Reverting to guest mode.');
     _account = null;

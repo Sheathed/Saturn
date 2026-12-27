@@ -13,6 +13,8 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/local_playlist_manager.dart';
 import '../platform/platform_manager.dart';
+import '../platform/platform_registry.dart';
+import '../platform/youtube_music/youtube_music_platform.dart';
 import '../settings.dart';
 import '../ui/audio_visualizer.dart';
 import '../utils/desktop_window_state.dart';
@@ -327,6 +329,9 @@ class SaturnConnectService extends ChangeNotifier {
 
   bool _initialized = false;
   bool _connected = false;
+  bool _connectingSocket = false;
+  int _socketGeneration = 0;
+  int _reconnectAttempts = 0;
   bool _replacedByNewerConnection = false;
   bool _replacedBannerDismissed = false;
   bool _syncing = false;
@@ -1014,7 +1019,7 @@ class SaturnConnectService extends ChangeNotifier {
   // ==========================================================================
 
   void _connectWebSocket() {
-    if (!isSignedIn || _replacedByNewerConnection) return;
+    if (!isSignedIn || _replacedByNewerConnection || _connectingSocket) return;
     _reconnectTimer?.cancel();
     _clockSyncTimer?.cancel();
 
@@ -1032,14 +1037,26 @@ class SaturnConnectService extends ChangeNotifier {
     unawaited(_openSocket(wsUri, token));
   }
 
+  Duration _nextReconnectDelay() {
+    const delays = [2, 4, 8, 15, 30];
+    final idx = _reconnectAttempts.clamp(0, delays.length - 1);
+    _reconnectAttempts++;
+    return Duration(seconds: delays[idx]);
+  }
+
   Future<void> _openSocket(Uri wsUri, String token) async {
+    if (_connectingSocket) return;
+    _connectingSocket = true;
+    final gen = ++_socketGeneration;
     try {
-      await _ws?.close();
+      final prev = _ws;
+      _ws = null;
+      await prev?.close();
       final client = await openConnectWebSocket(
         wsUri,
         headers: kIsWeb ? null : {'Authorization': 'Bearer $token'},
       );
-      if (!isSignedIn) {
+      if (!isSignedIn || gen != _socketGeneration) {
         await client.close();
         return;
       }
@@ -1084,8 +1101,9 @@ class SaturnConnectService extends ChangeNotifier {
             _disconnectedAt = DateTime.now();
             _clockSyncTimer?.cancel();
             _livenessWatchdog?.cancel();
-            final replaced =
-                client.closeCode == closeCodeReplacedByNewerConnection;
+            final code = client.closeCode;
+            final replaced = code == closeCodeReplacedByNewerConnection;
+            final revoked = code == 4001 || code == 4003;
             if (replaced) {
               _replacedByNewerConnection = true;
               _replacedBannerDismissed = false;
@@ -1097,10 +1115,19 @@ class SaturnConnectService extends ChangeNotifier {
               _log.info(
                 'Saturn Connect replaced by newer connection (4000); pausing auto-reconnect',
               );
+            } else if (revoked) {
+              _lastError = (client.closeReason?.trim().isNotEmpty ?? false)
+                  ? client.closeReason!.trim()
+                  : 'Device session revoked';
+              _reconnectTimer?.cancel();
+              _reconnectTimer = null;
+              _log.warning(
+                'Saturn Connect closed with auth/revoke code $code; stopping auto-reconnect',
+              );
             } else if (isSignedIn && !_replacedByNewerConnection) {
               _reconnectTimer?.cancel();
               _reconnectTimer = Timer(
-                const Duration(seconds: 2),
+                _nextReconnectDelay(),
                 _connectWebSocket,
               );
             }
@@ -1114,8 +1141,10 @@ class SaturnConnectService extends ChangeNotifier {
       notifyListeners();
       if (isSignedIn && !_replacedByNewerConnection) {
         _reconnectTimer?.cancel();
-        _reconnectTimer = Timer(const Duration(seconds: 5), _connectWebSocket);
+        _reconnectTimer = Timer(_nextReconnectDelay(), _connectWebSocket);
       }
+    } finally {
+      _connectingSocket = false;
     }
   }
 
@@ -1326,6 +1355,7 @@ class SaturnConnectService extends ChangeNotifier {
         break;
 
       case 'hello':
+        _reconnectAttempts = 0;
         if (_isMobilePlatform) {
           unawaited(_readMobileSystemVolume());
         }
@@ -3296,6 +3326,10 @@ class SaturnConnectService extends ChangeNotifier {
       if (changed) {
         await settings.save();
         _lastPushedAccountsJson = jsonEncode(_extractAccountsPayload());
+        final ytm = PlatformRegistry.instance.get('youtube_music');
+        if (ytm is YouTubeMusicPlatform) {
+          ytm.reloadStoredCredentials();
+        }
         unawaited(
           PlatformManager.instance.refreshLoggedInStatus(forceNotify: true),
         );

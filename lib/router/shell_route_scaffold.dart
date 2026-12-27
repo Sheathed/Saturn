@@ -487,14 +487,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     final location = GoRouterState.of(context).uri.path;
     final items = _visibleItems;
 
-    int newIndex = items.indexWhere((item) => location.startsWith(item.route));
-    if (newIndex == -1) {
-      if (location.startsWith(AppRoutes.search)) {
-        newIndex = 9;
-      } else if (location.startsWith(AppRoutes.library)) {
-        newIndex = 10;
-      }
-    }
+    final newIndex = items.indexWhere((item) => location.startsWith(item.route));
 
     if (newIndex != -1 && _selectedIndex != newIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1665,12 +1658,15 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   }
 
   Widget _buildNavigationBarLayout(BuildContext context) {
-    // Map selected index to navigation bar index
+    // Map current route / selected index to mobile navigation bar index.
     // NavigationBar only has 3 items: Home (0), Browse/Search (1), Library (2+)
-    int navBarIndex = 0;
-    if (_selectedIndex == 9) {
+    final location = GoRouterState.of(context).uri.path;
+    final int navBarIndex;
+    if (location.startsWith(AppRoutes.search)) {
       navBarIndex = 1;
-    } else if (_selectedIndex == 0) {
+    } else if (location.startsWith(AppRoutes.library)) {
+      navBarIndex = 2;
+    } else if (location.startsWith(AppRoutes.home) || _selectedIndex == 0) {
       navBarIndex = 0;
     } else if (_selectedIndex == 1) {
       navBarIndex = 1; // Map browse to search/explore tab

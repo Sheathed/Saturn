@@ -318,7 +318,12 @@ class ClubService extends ChangeNotifier {
   bool _listenerLocallyPaused = false;
   bool _ownServerSupportsClubs = false;
   String? _probedConnectServerUrl;
+  bool _probingOwnServer = false;
   bool _connectListenerAttached = false;
+  List<ClubSummary> _cachedPublicClubs = const [];
+  String? _cachedPublicClubsServer;
+  static Map<String, String>? _cachedPlatformAvatars;
+  static DateTime? _cachedPlatformAvatarsAt;
   double? _appliedNudgeSpeed;
   int _lastCorrectiveSeekWallMs = 0;
   String? _lastError;
@@ -359,6 +364,11 @@ class ClubService extends ChangeNotifier {
   bool get isConnecting => _connecting;
   bool get ownServerSupportsClubs => _ownServerSupportsClubs;
   bool get showClubsNav => _ownServerSupportsClubs || isInClub;
+  List<ClubSummary> get cachedPublicClubs {
+    final eff = effectiveClubsServerUrl;
+    if (eff == null || _cachedPublicClubsServer != eff) return const [];
+    return _cachedPublicClubs;
+  }
   String? get serverUrl => _serverUrl;
   String? get clubCode => _clubCode;
   String? get clubName => _clubName;
@@ -430,8 +440,20 @@ class ClubService extends ChangeNotifier {
     return '$_serverUrl|$_clubCode';
   }
 
-  /// Collects available profile picture URLs from all logged-in platforms.
-  static Future<Map<String, String>> collectPlatformAvatars() async {
+  /// Collects available profile picture URLs from all logged-in platforms
+  /// (cached in memory for 10 minutes so opening Clubs doesn't hammer every
+  /// music platform's API on mobile).
+  static Future<Map<String, String>> collectPlatformAvatars({
+    bool forceRefresh = false,
+  }) async {
+    final cached = _cachedPlatformAvatars;
+    final cachedAt = _cachedPlatformAvatarsAt;
+    if (!forceRefresh &&
+        cached != null &&
+        cachedAt != null &&
+        DateTime.now().difference(cachedAt) < const Duration(minutes: 10)) {
+      return Map<String, String>.from(cached);
+    }
     final out = <String, String>{};
     final loggedIn = await PlatformRegistry.instance.loggedInPlatforms;
     await Future.wait(
@@ -446,6 +468,8 @@ class ClubService extends ChangeNotifier {
         } catch (_) {}
       }),
     );
+    _cachedPlatformAvatars = Map<String, String>.from(out);
+    _cachedPlatformAvatarsAt = DateTime.now();
     return out;
   }
 
@@ -525,12 +549,21 @@ class ClubService extends ChangeNotifier {
     if (_probedConnectServerUrl == normalized && _ownServerSupportsClubs) {
       return;
     }
+    if (_probingOwnServer && _probedConnectServerUrl == normalized) {
+      return;
+    }
     _probedConnectServerUrl = normalized;
-    final enabled = await checkServerClubsEnabled(normalized);
-    if (_probedConnectServerUrl == normalized &&
-        enabled != _ownServerSupportsClubs) {
-      _ownServerSupportsClubs = enabled;
-      notifyListeners();
+    _probingOwnServer = true;
+    try {
+      final enabled = await probeServerClubsEnabled(normalized);
+      if (_probedConnectServerUrl == normalized &&
+          enabled != null &&
+          enabled != _ownServerSupportsClubs) {
+        _ownServerSupportsClubs = enabled;
+        notifyListeners();
+      }
+    } finally {
+      _probingOwnServer = false;
     }
   }
 
@@ -585,19 +618,45 @@ class ClubService extends ChangeNotifier {
     return (await probeServerClubsEnabled(serverUrl)) == true;
   }
 
+  /// Lists currently active public clubs on [serverUrl] and also reports
+  /// whether Clubs are enabled (`true` on 200, `false` on 403/404, `null` on
+  /// transient network error) in a single HTTP round-trip.
+  Future<({bool? clubsEnabled, List<ClubSummary> clubs})>
+  fetchPublicClubsWithStatus(String serverUrl) async {
+    final base = _normalizeServerUrl(serverUrl);
+    try {
+      final resp = await _httpClient
+          .get(Uri.parse('$base/api/clubs'))
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        markServerSupportsClubs(base);
+        final decoded = jsonDecode(resp.body);
+        final list = (decoded is Map && decoded['clubs'] is List)
+            ? (decoded['clubs'] as List)
+                  .whereType<Map>()
+                  .map((c) => ClubSummary.fromJson(Map<String, dynamic>.from(c)))
+                  .toList()
+            : const <ClubSummary>[];
+        _cachedPublicClubs = list;
+        _cachedPublicClubsServer = base;
+        return (clubsEnabled: true, clubs: list);
+      }
+      if (resp.statusCode == 403 || resp.statusCode == 404) {
+        return (clubsEnabled: false, clubs: const <ClubSummary>[]);
+      }
+    } catch (_) {}
+    return (
+      clubsEnabled: null,
+      clubs: _cachedPublicClubsServer == base
+          ? _cachedPublicClubs
+          : const <ClubSummary>[],
+    );
+  }
+
   /// Lists currently active public clubs on [serverUrl].
   Future<List<ClubSummary>> fetchPublicClubs(String serverUrl) async {
-    final base = _normalizeServerUrl(serverUrl);
-    final resp = await _httpClient
-        .get(Uri.parse('$base/api/clubs'))
-        .timeout(const Duration(seconds: 8));
-    if (resp.statusCode != 200) return const [];
-    final decoded = jsonDecode(resp.body);
-    if (decoded is! Map || decoded['clubs'] is! List) return const [];
-    return (decoded['clubs'] as List)
-        .whereType<Map>()
-        .map((c) => ClubSummary.fromJson(Map<String, dynamic>.from(c)))
-        .toList();
+    final res = await fetchPublicClubsWithStatus(serverUrl);
+    return res.clubs;
   }
 
   /// Fetches public preview info for a club on [serverUrl].

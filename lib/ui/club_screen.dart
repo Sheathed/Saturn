@@ -86,6 +86,7 @@ class _ClubScreenState extends State<ClubScreen>
   bool _checkingServer = true;
   List<ClubSummary> _publicClubs = const [];
   bool _loadingPublicClubs = false;
+  Timer? _lobbyRefreshTimer;
 
   // Join club state
   final TextEditingController _joinInputCtrl = TextEditingController();
@@ -106,6 +107,7 @@ class _ClubScreenState extends State<ClubScreen>
   void initState() {
     super.initState();
     _serverSupportsClubs = _club.ownServerSupportsClubs;
+    _publicClubs = _club.cachedPublicClubs;
     _checkingServer = !_serverSupportsClubs;
     // Pre-seed guest-streaming platforms AND platforms with saved credentials
     // synchronously so tapping Host right away never sees an empty platform
@@ -143,6 +145,10 @@ class _ClubScreenState extends State<ClubScreen>
     _club.addListener(_onClubChanged);
     SaturnConnectService.instance.addListener(_onClubChanged);
     _initLobbyData();
+    _lobbyRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!mounted || _club.isInClub || _loadingPublicClubs) return;
+      unawaited(_refreshPublicClubs(silent: true));
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _consumePendingInviteIfAny();
     });
@@ -212,6 +218,8 @@ class _ClubScreenState extends State<ClubScreen>
 
   @override
   void dispose() {
+    _lobbyRefreshTimer?.cancel();
+    _lobbyRefreshTimer = null;
     _club.removeListener(_onClubChanged);
     SaturnConnectService.instance.removeListener(_onClubChanged);
     _tabController.dispose();
@@ -236,8 +244,27 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _initLobbyData() async {
-    // Load platform avatars in the background so slow/offline music platform
-    // avatar endpoints NEVER block the Host button or public clubs scan.
+    final connect = SaturnConnectService.instance;
+    final clubsServer = _club.effectiveClubsServerUrl;
+    final hasCustomClubServer =
+        (settings.clubServerUrl?.trim().isNotEmpty ?? false);
+    final canQueryServer =
+        clubsServer != null && (hasCustomClubServer || connect.isSignedIn);
+
+    // Single HTTP round-trip (`GET /api/clubs`) simultaneously confirms
+    // server Clubs support AND fetches the live public clubs list.
+    if (canQueryServer) {
+      await _refreshPublicClubs();
+    } else if (mounted) {
+      setState(() {
+        _serverSupportsClubs = false;
+        _checkingServer = false;
+      });
+    }
+
+    // Load cached platform avatars & login status in the background AFTER
+    // the Clubs server check so mobile platform APIs never contend with
+    // Clubs discovery.
     unawaited(
       ClubService.collectPlatformAvatars().then((avatars) {
         if (!mounted) return;
@@ -250,57 +277,8 @@ class _ClubScreenState extends State<ClubScreen>
       }).catchError((_) {}),
     );
 
-    // Refine eligible host platforms in the background so slow platform login
-    // probes on mobile NEVER block server discovery or the Host button.
-    unawaited(
-      PlatformRegistry.instance.loggedInPlatforms.then((loggedIn) {
-        if (!mounted) return;
-        final eligible = <MusicPlatform>[];
-        for (final p in PlatformRegistry.instance.allPlatforms) {
-          if (p.capabilities.supportsGuestStreaming ||
-              loggedIn.any((l) => l.platformId == p.platformId)) {
-            eligible.add(p);
-          }
-        }
-        setState(() {
-          _eligibleHostPlatforms = eligible;
-          for (final p in eligible) {
-            _selectedPlatforms.add(p.platformId);
-          }
-        });
-      }).catchError((_) {}),
-    );
-
-    final connect = SaturnConnectService.instance;
-    final clubsServer = _club.effectiveClubsServerUrl;
-    final hasCustomClubServer =
-        (settings.clubServerUrl?.trim().isNotEmpty ?? false);
-    final canQueryServer =
-        clubsServer != null && (hasCustomClubServer || connect.isSignedIn);
-
-    // Kick off public clubs list immediately in parallel when a server is configured.
-    if (canQueryServer) {
-      unawaited(_refreshPublicClubs());
-    }
-
-    final probed = canQueryServer
-        ? await _club.probeServerClubsEnabled(clubsServer)
-        : false;
-
-    if (!mounted) return;
-
-    setState(() {
-      // Only overwrite _serverSupportsClubs when the probe returned a
-      // definitive answer (never clobber true on a transient network error).
-      if (probed != null) {
-        _serverSupportsClubs = probed;
-      }
-      _checkingServer = false;
-    });
-
-    final serverEnabled = _serverSupportsClubs;
-
     if (!mounted || _club.isInClub) return;
+    final serverEnabled = _serverSupportsClubs;
     if (widget.initialInvite != null && !_joinDialogOpen) {
       final pending = _club.takePendingInvite();
       if (pending != null) {
@@ -319,22 +297,28 @@ class _ClubScreenState extends State<ClubScreen>
     }
   }
 
-  Future<void> _refreshPublicClubs() async {
+  Future<void> _refreshPublicClubs({bool silent = false}) async {
     final server = _club.effectiveClubsServerUrl;
     if (server == null || server.isEmpty) return;
-    if (mounted) setState(() => _loadingPublicClubs = true);
+    if (!silent && mounted) setState(() => _loadingPublicClubs = true);
     try {
-      final list = await _club.fetchPublicClubs(server);
-      _club.markServerSupportsClubs(server);
+      final res = await _club.fetchPublicClubsWithStatus(server);
       if (!mounted) return;
       setState(() {
-        _publicClubs = list;
-        _serverSupportsClubs = true;
+        _publicClubs = res.clubs;
+        if (res.clubsEnabled != null) {
+          _serverSupportsClubs = res.clubsEnabled!;
+        }
         _checkingServer = false;
         _loadingPublicClubs = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingPublicClubs = false);
+      if (mounted) {
+        setState(() {
+          _checkingServer = false;
+          _loadingPublicClubs = false;
+        });
+      }
     }
   }
 

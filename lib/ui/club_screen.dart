@@ -102,6 +102,8 @@ class _ClubScreenState extends State<ClubScreen>
   @override
   void initState() {
     super.initState();
+    _serverSupportsClubs = _club.ownServerSupportsClubs;
+    _checkingServer = !_serverSupportsClubs;
     _tabController = TabController(length: 3, vsync: this);
     final defaultName =
         settings.clubDisplayName?.trim().isNotEmpty == true
@@ -159,27 +161,45 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _initLobbyData() async {
-    final avatarsFuture = ClubService.collectPlatformAvatars();
+    // Load platform avatars in the background so slow/offline music platform
+    // avatar endpoints NEVER block the Host button or public clubs scan.
+    unawaited(
+      ClubService.collectPlatformAvatars().then((avatars) {
+        if (!mounted) return;
+        setState(() {
+          _platformAvatars = avatars;
+          if (_selectedAvatarUrl == null && avatars.isNotEmpty) {
+            _selectedAvatarUrl = avatars.values.first;
+          }
+        });
+      }).catchError((_) {}),
+    );
+
     final loggedInFuture = PlatformRegistry.instance.loggedInPlatforms;
     final connect = SaturnConnectService.instance;
     final clubsServer = _club.effectiveClubsServerUrl;
     final hasCustomClubServer =
         (settings.clubServerUrl?.trim().isNotEmpty ?? false);
-    final clubsEnabledFuture =
-        clubsServer != null && (hasCustomClubServer || connect.isSignedIn)
-            ? _club.checkServerClubsEnabled(clubsServer)
-            : Future<bool>.value(false);
+    final canQueryServer =
+        clubsServer != null && (hasCustomClubServer || connect.isSignedIn);
+
+    final clubsEnabledFuture = canQueryServer
+        ? _club.checkServerClubsEnabled(clubsServer)
+        : Future<bool>.value(false);
+
+    // Kick off public clubs list immediately in parallel when a server is configured.
+    if (canQueryServer) {
+      unawaited(_refreshPublicClubs());
+    }
 
     final results = await Future.wait([
-      avatarsFuture,
       loggedInFuture,
       clubsEnabledFuture,
     ]);
 
     if (!mounted) return;
-    final avatars = results[0] as Map<String, String>;
-    final loggedIn = results[1] as List<MusicPlatform>;
-    final serverEnabled = results[2] as bool;
+    final loggedIn = results[0] as List<MusicPlatform>;
+    final serverEnabled = results[1] as bool;
 
     final eligible = <MusicPlatform>[];
     for (final p in PlatformRegistry.instance.allPlatforms) {
@@ -190,10 +210,6 @@ class _ClubScreenState extends State<ClubScreen>
     }
 
     setState(() {
-      _platformAvatars = avatars;
-      if (_selectedAvatarUrl == null && avatars.isNotEmpty) {
-        _selectedAvatarUrl = avatars.values.first;
-      }
       _eligibleHostPlatforms = eligible;
       if (_selectedPlatforms.isEmpty) {
         for (final p in eligible) {
@@ -203,10 +219,6 @@ class _ClubScreenState extends State<ClubScreen>
       _serverSupportsClubs = serverEnabled;
       _checkingServer = false;
     });
-
-    if (serverEnabled) {
-      await _refreshPublicClubs();
-    }
 
     if (!mounted || _club.isInClub) return;
     if (widget.initialInvite != null) {

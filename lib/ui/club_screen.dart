@@ -490,6 +490,7 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _handleJoin() async {
+    if (_busy) return;
     final preview = _joinPreview;
     final server = _joinPreviewServer;
     if (preview == null || server == null) {
@@ -526,6 +527,7 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _handleCreate() async {
+    if (_busy) return;
     if (_selectedPlatforms.isEmpty) {
       setState(() => _error = 'Select at least one platform for the club.');
       return;
@@ -935,12 +937,18 @@ class _ClubScreenState extends State<ClubScreen>
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             Future<void> runPreview() async {
-              await _previewJoin();
+              if (_loadingPreview) return;
+              final fut = _previewJoin();
+              if (ctx.mounted) setDialogState(() {});
+              await fut;
               if (ctx.mounted) setDialogState(() {});
             }
 
             Future<void> runJoin() async {
-              await _handleJoin();
+              if (_busy) return;
+              final fut = _handleJoin();
+              if (ctx.mounted) setDialogState(() {});
+              await fut;
               if (!ctx.mounted) return;
               if (_club.isInClub) {
                 Navigator.of(ctx).pop();
@@ -1181,8 +1189,14 @@ class _ClubScreenState extends State<ClubScreen>
                           _joinMissingPlatforms.isNotEmpty)
                       ? null
                       : runJoin,
-                  icon: const Icon(Icons.headphones_rounded, size: 18),
-                  label: const Text('Join Club'),
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.headphones_rounded, size: 18),
+                  label: Text(_busy ? 'Joining...' : 'Join Club'),
                 ),
               ],
             );
@@ -1612,15 +1626,26 @@ class _ClubScreenState extends State<ClubScreen>
                             onPressed: (_busy || _selectedPlatforms.isEmpty)
                                 ? null
                                 : () async {
-                                    await _handleCreate();
+                                    if (_busy) return;
+                                    final fut = _handleCreate();
+                                    if (ctx.mounted) setDialogState(() {});
+                                    await fut;
                                     if (ctx.mounted && _club.isInClub) {
                                       Navigator.of(ctx).pop();
                                     } else if (ctx.mounted) {
                                       setDialogState(() {});
                                     }
                                   },
-                            icon: const Icon(Icons.group_add_rounded, size: 18),
-                            label: const Text('Start Club'),
+                            icon: _busy
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.group_add_rounded, size: 18),
+                            label: Text(_busy ? 'Starting...' : 'Start Club'),
                           ),
                         ],
                       ),

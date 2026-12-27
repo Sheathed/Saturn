@@ -360,6 +360,7 @@ class ClubService extends ChangeNotifier {
   bool _lastSentPlaying = false;
 
   bool _joiningViaHandoff = false;
+  bool _handoffSyncPending = false;
   Completer<void>? _handoffCompleter;
   int _lastStuckRecoveryWallMs = 0;
 
@@ -1158,6 +1159,7 @@ class ClubService extends ChangeNotifier {
     _lastPlaybackFromSelf = false;
     _listenerLocallyPaused = false;
     _joiningViaHandoff = false;
+    _handoffSyncPending = false;
     if (_handoffCompleter != null && !_handoffCompleter!.isCompleted) {
       _handoffCompleter!.completeError(StateError('Club session closed'));
     }
@@ -1215,20 +1217,14 @@ class ClubService extends ChangeNotifier {
         _syncClubPresenceToConnect();
         if (_joiningViaHandoff) {
           _joiningViaHandoff = false;
+          _handoffSyncPending = true;
           // Handoff target (even if Host!) must pull the Club's active queue &
-          // position BEFORE publishing local state so it never overwrites the
-          // Club with its old local queue.
+          // position and finish buffering/catching up BEFORE publishing any
+          // playback updates, so listeners never see a buffering or 0:00 blip.
           _lastPlaybackFromSelf = false;
           final handoffCompleter = _handoffCompleter;
           unawaited(
-            _syncLocalAudioToClub().whenComplete(() {
-              if (isHost) {
-                _lastPlaybackFromSelf = true;
-              }
-              if (handoffCompleter != null && !handoffCompleter.isCompleted) {
-                handoffCompleter.complete();
-              }
-            }),
+            _completeHandoffSync(handoffCompleter),
           );
         } else if (isHost) {
           _lastPlaybackFromSelf = true;
@@ -1400,7 +1396,12 @@ class ClubService extends ChangeNotifier {
     final handler = GetIt.I<AudioPlayerHandler>();
 
     void schedulePublish() {
-      if (!_connected || !canControlPlayback || _applyingRemoteSync) return;
+      if (!_connected ||
+          !canControlPlayback ||
+          _applyingRemoteSync ||
+          _handoffSyncPending) {
+        return;
+      }
       _outboundDebounce?.cancel();
       _outboundDebounce = Timer(const Duration(milliseconds: 120), () {
         unawaited(_publishLocalStateToClub());
@@ -1656,6 +1657,56 @@ class ClubService extends ChangeNotifier {
       Future<void>.delayed(const Duration(milliseconds: 350), () {
         _applyingRemoteSync = false;
       });
+    }
+  }
+
+  Future<void> _completeHandoffSync(Completer<void>? handoffCompleter) async {
+    try {
+      await _syncLocalAudioToClub();
+      if (_connected &&
+          _playback.playing &&
+          GetIt.I.isRegistered<AudioPlayerHandler>()) {
+        final handler = GetIt.I<AudioPlayerHandler>();
+        // Wait for the target device's stream to actually become ready & playing
+        // (up to 6s) before unlocking Host publishing so listeners never receive
+        // a transient buffering or pre-seek position snapshot.
+        for (var i = 0; i < 30; i++) {
+          if (!_connected || !_playback.playing) break;
+          if (handler.player.processingState == AudioProcessingState.ready &&
+              handler.player.playing) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        if (_connected &&
+            _playback.playing &&
+            handler.player.processingState == AudioProcessingState.ready) {
+          final liveMs = _estimatedClubPositionMs();
+          final localMs = handler.player.position.inMilliseconds;
+          if ((liveMs - localMs).abs() > 350) {
+            try {
+              await handler.seekLocalPlayback(
+                Duration(milliseconds: (liveMs + 60).clamp(0, 0x7fffffff)),
+              );
+            } catch (_) {}
+          }
+        }
+      }
+      // Seed publish baselines from the already-synced state so unlocking Host
+      // publishing doesn't immediately re-broadcast an identical snapshot.
+      _lastQueueKey =
+          '${_queueItems.map((t) => t['id']).join(',')}:$_queueIndex';
+      _lastSentPosMs = _estimatedClubPositionMs();
+      _lastSentWallMs = DateTime.now().millisecondsSinceEpoch;
+      _lastSentPlaying = _playback.playing;
+    } finally {
+      _handoffSyncPending = false;
+      if (isHost) {
+        _lastPlaybackFromSelf = true;
+      }
+      if (handoffCompleter != null && !handoffCompleter.isCompleted) {
+        handoffCompleter.complete();
+      }
     }
   }
 

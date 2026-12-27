@@ -198,7 +198,16 @@ class ClubSummary {
     memberCount: (json['memberCount'] as num?)?.toInt() ?? 0,
     maxMembers: (json['maxMembers'] as num?)?.toInt() ?? 32,
     currentTrack: json['currentTrack'] is Map
-        ? Map<String, dynamic>.from(json['currentTrack'] as Map)
+        ? () {
+            final map = Map<String, dynamic>.from(json['currentTrack'] as Map);
+            final localArt = ClubService.toLocalArtUrl(
+              map['artUrl']?.toString(),
+            );
+            if (localArt != null) {
+              map['artUrl'] = localArt;
+            }
+            return map;
+          }()
         : null,
     playing: json['playing'] == true,
   );
@@ -1672,20 +1681,22 @@ class ClubService extends ChangeNotifier {
     final localQueue = handler.queue.value;
     if (localCurrentId == null || localQueue.isEmpty) return;
 
-    var localIdx = localQueue.indexWhere((i) => i.id == localCurrentId);
-    if (localIdx < 0) {
-      localIdx = (handler.playbackState.value.queueIndex ?? 0).clamp(
-        0,
-        localQueue.length - 1,
+    // Prefer _queueIndex when it already matches localCurrentId (handles
+    // duplicate track IDs in the queue accurately).
+    int clubActiveIdx = -1;
+    if (_queueIndex >= 0 &&
+        _queueIndex < _queueItems.length &&
+        _queueItems[_queueIndex]['id']?.toString() == localCurrentId) {
+      clubActiveIdx = _queueIndex;
+    } else {
+      clubActiveIdx = _queueItems.indexWhere(
+        (w) => w['id']?.toString() == localCurrentId,
       );
     }
-
-    var clubActiveIdx = _queueItems.indexWhere(
-      (w) => w['id']?.toString() == localCurrentId,
-    );
-    if (clubActiveIdx < 0) {
-      clubActiveIdx = _queueIndex.clamp(0, _queueItems.length - 1);
-    }
+    // If localCurrentId isn't in the incoming Club queue at all (e.g. Host
+    // switched to a brand new playlist and club_queue_state landed just before
+    // club_playback_state), let club_playback_state load the new queue cleanly.
+    if (clubActiveIdx < 0) return;
 
     final tracks = _queueItems.map(_wireToTrack).toList();
     if (tracks.isEmpty) return;
@@ -1694,29 +1705,9 @@ class ClubService extends ChangeNotifier {
     try {
       // Sync the entire queue order (additions, removals, shuffles, reorders)
       // while keeping Deck A playing uninterrupted.
-      if (clubActiveIdx >= 0 &&
-          clubActiveIdx < tracks.length &&
+      if (clubActiveIdx < tracks.length &&
           tracks[clubActiveIdx].id == localCurrentId) {
         await handler.replaceQueueKeepingCurrent(tracks, clubActiveIdx);
-      } else {
-        final existingIds = localQueue.map((i) => i.id).toSet();
-        for (var i = clubActiveIdx + 1; i < tracks.length; i++) {
-          final t = tracks[i];
-          if (t.id == null || t.id!.isEmpty || existingIds.contains(t.id)) {
-            continue;
-          }
-          final mediaItem = t.toMediaItem();
-          final desiredPos = (localIdx + (i - clubActiveIdx)).clamp(
-            localIdx + 1,
-            handler.queue.value.length,
-          );
-          if (desiredPos < handler.queue.value.length) {
-            await handler.insertQueueItem(desiredPos, mediaItem);
-          } else {
-            await handler.addQueueItem(mediaItem);
-          }
-          existingIds.add(t.id!);
-        }
       }
     } catch (e) {
       _log.warning('Club upcoming queue sync failed: $e');

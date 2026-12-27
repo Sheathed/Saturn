@@ -1984,7 +1984,10 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (artUrl.isEmpty) return;
 
     final imageProvider = ResizeImage(
-      CachedNetworkImageProvider(artUrl),
+      CachedNetworkImageProvider(
+        artUrl,
+        cacheManager: saturnImageCacheManager,
+      ),
       width: 256,
     );
 

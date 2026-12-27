@@ -9,12 +9,12 @@ import 'package:filesize/filesize.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../ui/cached_image.dart';
 import '../ui/toast.dart';
 import '../platform/music_platform.dart';
 import '../platform/platform_manager.dart';
@@ -1177,8 +1177,8 @@ class DownloadManager {
       await b.commit();
 
       //Cache art
-      DefaultCacheManager().getSingleFile(track.albumArt?.thumb ?? '');
-      DefaultCacheManager().getSingleFile(track.albumArt?.full ?? '');
+      saturnImageCacheManager.getSingleFile(track.albumArt?.thumb ?? '');
+      saturnImageCacheManager.getSingleFile(track.albumArt?.full ?? '');
     }
 
     //Get path
@@ -1267,8 +1267,8 @@ class DownloadManager {
     //Add to DB
     if (private) {
       //Cache art
-      DefaultCacheManager().getSingleFile(album.art?.thumb ?? '');
-      DefaultCacheManager().getSingleFile(album.art?.full ?? '');
+      saturnImageCacheManager.getSingleFile(album.art?.thumb ?? '');
+      saturnImageCacheManager.getSingleFile(album.art?.full ?? '');
 
       Batch b = db!.batch();
       b.insert(
@@ -1509,8 +1509,8 @@ class DownloadManager {
             Batch b = db!.batch();
             b = await _addTrackToDB(b, t, false, downloaded: false);
             await b.commit();
-            DefaultCacheManager().getSingleFile(t.albumArt?.thumb ?? '');
-            DefaultCacheManager().getSingleFile(t.albumArt?.full ?? '');
+            saturnImageCacheManager.getSingleFile(t.albumArt?.thumb ?? '');
+            saturnImageCacheManager.getSingleFile(t.albumArt?.full ?? '');
           }
         }
 
@@ -1616,8 +1616,8 @@ class DownloadManager {
         t.platformId = playlist.platformId;
         b = await _addTrackToDB(b, t, false);
         //Cache art
-        DefaultCacheManager().getSingleFile(t.albumArt?.thumb ?? '');
-        DefaultCacheManager().getSingleFile(t.albumArt?.full ?? '');
+        saturnImageCacheManager.getSingleFile(t.albumArt?.thumb ?? '');
+        saturnImageCacheManager.getSingleFile(t.albumArt?.full ?? '');
       }
       await b.commit();
     }

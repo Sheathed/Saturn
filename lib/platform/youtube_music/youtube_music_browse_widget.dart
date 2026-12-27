@@ -15,6 +15,7 @@ import '../../translations.i18n.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../router/app_router.dart';
+import '../../ui/cached_image.dart';
 import '../../ui/elements.dart';
 import '../../ui/error.dart';
 import '../../ui/home_screen.dart';
@@ -919,6 +920,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                     padding: const EdgeInsets.only(right: 12.0),
                     child: ClipOval(
                       child: CachedNetworkImage(
+                        cacheManager: saturnImageCacheManager,
                         imageUrl: headerImageUrl,
                         width: 48,
                         height: 48,

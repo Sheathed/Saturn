@@ -1357,12 +1357,15 @@ class ClubService extends ChangeNotifier {
     final nowWallMs = DateTime.now().millisecondsSinceEpoch;
     final serverNow = nowWallMs + _clockOffsetMs;
 
+    var localUiChanged = false;
+
     // 1. Only publish queue_update when queue items or active index actually changed.
     final queueKey = '${queueWire.map((t) => t['id']).join(',')}:$safeIdx';
     if (force || queueKey != _lastQueueKey) {
       _lastQueueKey = queueKey;
       _queueItems = queueWire;
       _queueIndex = safeIdx;
+      localUiChanged = true;
       _sendWs({
         'type': 'club_queue_update',
         'queue': {
@@ -1413,10 +1416,15 @@ class ClubService extends ChangeNotifier {
       };
       // Keep local _playback in sync on the Host/DJ too (server excludes sender).
       _playback = ConnectPlaybackState.fromJson(snapshot);
+      localUiChanged = true;
       _sendWs({
         'type': 'club_playback_update',
         'snapshot': snapshot,
       });
+    }
+
+    if (localUiChanged) {
+      notifyListeners();
     }
   }
 

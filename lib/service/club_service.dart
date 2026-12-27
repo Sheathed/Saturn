@@ -618,10 +618,14 @@ class ClubService extends ChangeNotifier {
   Future<({bool? clubsEnabled, List<ClubSummary> clubs})>
   fetchPublicClubsWithStatus(String serverUrl) async {
     final base = _normalizeServerUrl(serverUrl);
+    final sw = Stopwatch()..start();
     try {
       final resp = await http
           .get(Uri.parse('$base/api/clubs'))
           .timeout(const Duration(seconds: 6));
+      _log.info(
+        'GET $base/api/clubs -> ${resp.statusCode} in ${sw.elapsedMilliseconds}ms',
+      );
       if (resp.statusCode == 200) {
         markServerSupportsClubs(base);
         final decoded = jsonDecode(resp.body);
@@ -638,7 +642,11 @@ class ClubService extends ChangeNotifier {
       if (resp.statusCode == 403 || resp.statusCode == 404) {
         return (clubsEnabled: false, clubs: const <ClubSummary>[]);
       }
-    } catch (_) {}
+    } catch (e) {
+      _log.warning(
+        'GET $base/api/clubs failed after ${sw.elapsedMilliseconds}ms: $e',
+      );
+    }
     return (
       clubsEnabled: null,
       clubs: _cachedPublicClubsServer == base
@@ -718,6 +726,7 @@ class ClubService extends ChangeNotifier {
     }
     final base = targetServer;
     final cleanPassword = password?.trim();
+    final sw = Stopwatch()..start();
     final http.Response resp;
     try {
       resp = await http
@@ -745,9 +754,15 @@ class ClubService extends ChangeNotifier {
             }),
           )
           .timeout(const Duration(seconds: 15));
+      _log.info(
+        'POST $base/api/clubs -> ${resp.statusCode} in ${sw.elapsedMilliseconds}ms',
+      );
     } on TimeoutException {
+      _log.warning(
+        'POST $base/api/clubs timed out after ${sw.elapsedMilliseconds}ms',
+      );
       throw Exception(
-        'Timed out creating the club. Check your connection to the server and try again.',
+        'Timed out creating the club on $base (${sw.elapsedMilliseconds}ms). Check your server connection and try again.',
       );
     }
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -1257,15 +1272,33 @@ class ClubService extends ChangeNotifier {
     _audioSubs.add(handler.queue.listen((_) => schedulePublish()));
   }
 
-  Map<String, dynamic> _mediaItemToWire(MediaItem item) => {
-    'id': item.id,
-    'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
-    'title': item.title,
-    'artist': item.artist ?? '',
-    if (item.album != null) 'album': item.album,
-    if (item.artUri != null) 'artUrl': item.artUri.toString(),
-    if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
-  };
+  static String? _resolveRemoteArtUrl(MediaItem item) {
+    final candidates = <String?>[
+      item.extras?['saturnOriginalArtUri']?.toString(),
+      item.artUri?.toString(),
+      item.extras?['thumb']?.toString(),
+    ];
+    for (final raw in candidates) {
+      final trimmed = raw?.trim() ?? '';
+      if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+        return trimmed;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _mediaItemToWire(MediaItem item) {
+    final remoteArt = _resolveRemoteArtUrl(item);
+    return {
+      'id': item.id,
+      'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
+      'title': item.title,
+      'artist': item.artist ?? '',
+      if (item.album != null) 'album': item.album,
+      if (remoteArt != null) 'artUrl': remoteArt,
+      if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+    };
+  }
 
   Map<String, dynamic> _trackToWire(Track track) => {
     'id': track.id ?? '',

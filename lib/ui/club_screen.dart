@@ -1550,7 +1550,7 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _quickJoinPublicClub(ClubSummary club) async {
-    final server = settings.connectServerUrl?.trim();
+    final server = _club.effectiveClubsServerUrl;
     if (server == null || server.isEmpty) return;
     final missing = await ClubService.checkMissingPlatforms(
       club.allowedPlatforms,

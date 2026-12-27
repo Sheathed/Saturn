@@ -719,8 +719,9 @@ class ClubService extends ChangeNotifier {
       ws.messages.listen(
         _onWsMessage,
         onError: (Object err) {
-          _log.warning('Club WS error: $err');
-          _lastError = err.toString();
+          final safeErr = _redactError(err);
+          _log.warning('Club WS error: $safeErr');
+          _lastError = safeErr;
           _teardownSession();
         },
         onDone: () {
@@ -731,9 +732,10 @@ class ClubService extends ChangeNotifier {
       _startClockSync();
       _startDriftCorrectionLoop();
     } catch (e) {
-      _lastError = e.toString();
+      final safeErr = _redactError(e);
+      _lastError = safeErr;
       _teardownSession();
-      rethrow;
+      throw Exception(safeErr);
     }
   }
 
@@ -864,6 +866,10 @@ class ClubService extends ChangeNotifier {
     _sendWs({'type': 'club_close'});
     unawaited(leaveClub());
   }
+
+  static String _redactError(Object err) => err
+      .toString()
+      .replaceAll(RegExp(r'([?&](?:token|password)=)[^&\s#]+'), r'$1[redacted]');
 
   void _teardownSession() {
     _outboundDebounce?.cancel();

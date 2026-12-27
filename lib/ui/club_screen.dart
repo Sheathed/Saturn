@@ -86,6 +86,7 @@ class _ClubScreenState extends State<ClubScreen>
   bool _checkingServer = true;
   List<ClubSummary> _publicClubs = const [];
   bool _loadingPublicClubs = false;
+  bool _initialScanDone = false;
   Timer? _lobbyRefreshTimer;
 
   // Join club state
@@ -259,6 +260,7 @@ class _ClubScreenState extends State<ClubScreen>
       setState(() {
         _serverSupportsClubs = false;
         _checkingServer = false;
+        _initialScanDone = true;
       });
     }
 
@@ -311,12 +313,14 @@ class _ClubScreenState extends State<ClubScreen>
         }
         _checkingServer = false;
         _loadingPublicClubs = false;
+        _initialScanDone = true;
       });
     } catch (_) {
       if (mounted) {
         setState(() {
           _checkingServer = false;
           _loadingPublicClubs = false;
+          _initialScanDone = true;
         });
       }
     }
@@ -1746,13 +1750,15 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => _showJoinDialog(),
+                      onPressed: _initialScanDone
+                          ? () => _showJoinDialog()
+                          : null,
                       icon: const Icon(Icons.login_rounded, size: 18),
                       label: const Text('Join'),
                     ),
                     if (canHost)
                       FilledButton.icon(
-                        onPressed: _showHostDialog,
+                        onPressed: _initialScanDone ? _showHostDialog : null,
                         icon: const Icon(Icons.add_rounded, size: 18),
                         label: const Text('Host'),
                       ),

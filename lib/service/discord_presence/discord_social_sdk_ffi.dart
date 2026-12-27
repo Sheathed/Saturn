@@ -24,6 +24,11 @@ typedef _DiscordStatusChangedNative = Void Function(
   Pointer<Void>,
 );
 
+typedef _DiscordRichPresenceResultNative = Void Function(
+  Pointer<DiscordOpaqueC>,
+  Pointer<Void>,
+);
+
 /// Direct `dart:ffi` wrapper over Discord Social SDK's `libdiscord_partner_sdk.so`
 /// (`cdiscord.h` C ABI) for zero-OAuth local Android Rich Presence via the installed
 /// Discord app's `IDiscordRpcService`.
@@ -35,6 +40,10 @@ class DiscordSocialSdkFfi {
   static final Pointer<NativeFunction<_DiscordStatusChangedNative>>
   _statusCallback = Pointer.fromFunction<_DiscordStatusChangedNative>(
     _handleStatusChanged,
+  );
+  static final Pointer<NativeFunction<_DiscordRichPresenceResultNative>>
+  _rpcResultCallback = Pointer.fromFunction<_DiscordRichPresenceResultNative>(
+    _handleRichPresenceResult,
   );
 
   final DynamicLibrary _lib;
@@ -51,11 +60,14 @@ class DiscordSocialSdkFfi {
     Pointer<NativeFunction<Void Function(Pointer<Void>)>>,
     Pointer<Void>,
   ) clientSetStatusChangedCallback;
+  late final bool Function(Pointer<DiscordOpaqueC>) clientResultSuccessful;
+  late final int Function(Pointer<DiscordOpaqueC>) clientResultErrorCode;
+  late final int Function(Pointer<DiscordOpaqueC>) clientResultStatus;
   late final void Function(Pointer<DiscordOpaqueC>) clientClearRichPresence;
   late final void Function(
     Pointer<DiscordOpaqueC>,
     Pointer<DiscordOpaqueC>,
-    Pointer<Void>,
+    Pointer<NativeFunction<_DiscordRichPresenceResultNative>>,
     Pointer<Void>,
     Pointer<Void>,
   ) clientUpdateRichPresence;
@@ -141,6 +153,18 @@ class DiscordSocialSdkFfi {
         Pointer<Void>,
       )
     >('Discord_Client_SetStatusChangedCallback');
+    clientResultSuccessful = _lib.lookupFunction<
+      Bool Function(Pointer<DiscordOpaqueC>),
+      bool Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ClientResult_Successful');
+    clientResultErrorCode = _lib.lookupFunction<
+      Int32 Function(Pointer<DiscordOpaqueC>),
+      int Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ClientResult_ErrorCode');
+    clientResultStatus = _lib.lookupFunction<
+      Int32 Function(Pointer<DiscordOpaqueC>),
+      int Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ClientResult_Status');
     clientClearRichPresence = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>)
@@ -149,14 +173,14 @@ class DiscordSocialSdkFfi {
       Void Function(
         Pointer<DiscordOpaqueC>,
         Pointer<DiscordOpaqueC>,
-        Pointer<Void>,
+        Pointer<NativeFunction<_DiscordRichPresenceResultNative>>,
         Pointer<Void>,
         Pointer<Void>,
       ),
       void Function(
         Pointer<DiscordOpaqueC>,
         Pointer<DiscordOpaqueC>,
-        Pointer<Void>,
+        Pointer<NativeFunction<_DiscordRichPresenceResultNative>>,
         Pointer<Void>,
         Pointer<Void>,
       )
@@ -312,6 +336,28 @@ class DiscordSocialSdkFfi {
     _statusListener?.call(status, error, detail);
   }
 
+  static void _handleRichPresenceResult(
+    Pointer<DiscordOpaqueC> result,
+    Pointer<Void> userData,
+  ) {
+    final sdk = _instance;
+    if (sdk == null || result == nullptr) return;
+    try {
+      final ok = sdk.clientResultSuccessful(result);
+      final code = sdk.clientResultErrorCode(result);
+      final status = sdk.clientResultStatus(result);
+      if (!ok) {
+        _log.warning(
+          'Discord Social SDK UpdateRichPresence failed: errorCode=$code status=$status',
+        );
+      } else {
+        _log.fine('Discord Social SDK UpdateRichPresence ok');
+      }
+    } catch (e) {
+      _log.fine('Discord Social SDK UpdateRichPresence callback error: $e');
+    }
+  }
+
   /// Helper to allocate a `DiscordStringC` (UTF-8 bytes + length) in [arena].
   static Pointer<DiscordStringC> allocString(Arena arena, String value) {
     final bytes = utf8.encode(value);
@@ -425,7 +471,13 @@ class DiscordSocialSdkFfi {
           }
         }
 
-        clientUpdateRichPresence(client, act, nullptr, nullptr, nullptr);
+        clientUpdateRichPresence(
+          client,
+          act,
+          _rpcResultCallback,
+          nullptr,
+          nullptr,
+        );
         runCallbacks();
       } finally {
         activityDrop(act);

@@ -347,7 +347,6 @@ class ClubService extends ChangeNotifier {
   }
 
   final List<StreamSubscription<dynamic>> _audioSubs = [];
-  final http.Client _httpClient = http.Client();
   Timer? _outboundDebounce;
   Timer? _clockSyncTimer;
   Timer? _driftTimer;
@@ -546,24 +545,24 @@ class ClubService extends ChangeNotifier {
       return;
     }
     final normalized = _normalizeServerUrl(rawUrl);
-    // Only probe once automatically per configured server URL on startup;
-    // re-checking happens non-blockingly when the user opens the Clubs page
-    // or explicitly calls refreshServerClubsSupport().
+    // Only probe once automatically per configured server URL on startup once
+    // we get a definitive answer (`true` or `false`). Transient startup errors
+    // (`null`) do not lock out a retry.
     if (_probedConnectServerUrl == normalized) {
       return;
     }
     if (_probingOwnServer) {
       return;
     }
-    _probedConnectServerUrl = normalized;
     _probingOwnServer = true;
     try {
       final enabled = await probeServerClubsEnabled(normalized);
-      if (_probedConnectServerUrl == normalized &&
-          enabled != null &&
-          enabled != _ownServerSupportsClubs) {
-        _ownServerSupportsClubs = enabled;
-        notifyListeners();
+      if (enabled != null) {
+        _probedConnectServerUrl = normalized;
+        if (enabled != _ownServerSupportsClubs) {
+          _ownServerSupportsClubs = enabled;
+          notifyListeners();
+        }
       }
     } finally {
       _probingOwnServer = false;
@@ -592,27 +591,19 @@ class ClubService extends ChangeNotifier {
     if (_probedConnectServerUrl == normalized && _ownServerSupportsClubs) {
       return true;
     }
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        final uri = Uri.parse('$normalized/api/config');
-        final timeout = attempt == 0
-            ? const Duration(seconds: 4)
-            : const Duration(seconds: 6);
-        final resp = await _httpClient.get(uri).timeout(timeout);
-        if (resp.statusCode == 200) {
-          final map = jsonDecode(resp.body);
-          final enabled = map is Map && map['clubsEnabled'] == true;
-          if (enabled) markServerSupportsClubs(normalized);
-          return enabled;
-        }
-        if (resp.statusCode >= 400 && resp.statusCode < 500) {
-          return false;
-        }
-      } catch (_) {}
-      if (attempt == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+    try {
+      final uri = Uri.parse('$normalized/api/config');
+      final resp = await http.get(uri).timeout(const Duration(seconds: 4));
+      if (resp.statusCode == 200) {
+        final map = jsonDecode(resp.body);
+        final enabled = map is Map && map['clubsEnabled'] == true;
+        if (enabled) markServerSupportsClubs(normalized);
+        return enabled;
       }
-    }
+      if (resp.statusCode >= 400 && resp.statusCode < 500) {
+        return false;
+      }
+    } catch (_) {}
     return null;
   }
 
@@ -628,9 +619,9 @@ class ClubService extends ChangeNotifier {
   fetchPublicClubsWithStatus(String serverUrl) async {
     final base = _normalizeServerUrl(serverUrl);
     try {
-      final resp = await _httpClient
+      final resp = await http
           .get(Uri.parse('$base/api/clubs'))
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 6));
       if (resp.statusCode == 200) {
         markServerSupportsClubs(base);
         final decoded = jsonDecode(resp.body);
@@ -671,9 +662,9 @@ class ClubService extends ChangeNotifier {
     final cleanCode = code.trim().toUpperCase();
     final http.Response resp;
     try {
-      resp = await _httpClient
+      resp = await http
           .get(Uri.parse('$base/api/clubs/$cleanCode'))
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 8));
     } on TimeoutException {
       throw Exception(
         'Timed out contacting the Clubs server. Check your connection and try again.',
@@ -729,7 +720,7 @@ class ClubService extends ChangeNotifier {
     final cleanPassword = password?.trim();
     final http.Response resp;
     try {
-      resp = await _httpClient
+      resp = await http
           .post(
             Uri.parse('$base/api/clubs'),
             headers: {

@@ -515,7 +515,7 @@ class AudioPlayerHandler {
     currentQueue[currentIndex] = updated;
     _publishMediaItem(updated);
     queue.add(List.unmodifiable(currentQueue));
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!Platform.isIOS) {
       unawaited(_updateDiscordRPC(updated));
     }
   }
@@ -1121,6 +1121,7 @@ class AudioPlayerHandler {
   String? _lastRpcTrackId;
   bool? _lastRpcPlaying;
   int? _lastRpcStartTimeMs;
+  Timer? _rpcUpdateDebounce;
 
   Future<void>? _disposeRequest;
   Future<void> _playCommandTail = Future<void>.value();
@@ -3016,8 +3017,11 @@ class AudioPlayerHandler {
     }
 
     if (!Platform.isIOS && mediaItem.value != null) {
+      final activeItem = mediaItem.value!;
       final positionMs = _player.position.inMilliseconds;
       if (!playing) {
+        _rpcUpdateDebounce?.cancel();
+        _rpcUpdateDebounce = null;
         if (_lastRpcPlaying != false) {
           final rpc = await DiscordRPCService.getInstance();
           rpc.clearRPC();
@@ -3025,19 +3029,44 @@ class AudioPlayerHandler {
           _lastRpcStartTimeMs = null;
         }
       } else {
+        // Ignore transient ticks during crossfade/gapless deck promotion where
+        // the incoming deck reports position 0 before mediaItem/currentIndex
+        // finishes switching from the old track to the new track.
+        final loadedSourceId = _player.audioSource?.tag.id;
+        if (loadedSourceId != null && loadedSourceId != activeItem.id) {
+          return;
+        }
         final currentStartTimeMs =
             DateTime.now().millisecondsSinceEpoch - positionMs;
-        bool shouldUpdate =
-            _lastRpcTrackId != mediaItem.value!.id ||
+        final trackOrPlayChanged =
+            _lastRpcTrackId != activeItem.id ||
             _lastRpcPlaying != true ||
-            _lastRpcStartTimeMs == null ||
+            _lastRpcStartTimeMs == null;
+        final positionJumped =
+            !trackOrPlayChanged &&
             (_lastRpcStartTimeMs! - currentStartTimeMs).abs() > 3000;
 
-        if (shouldUpdate) {
-          _lastRpcTrackId = mediaItem.value!.id;
-          _lastRpcPlaying = true;
-          _lastRpcStartTimeMs = currentStartTimeMs;
-          unawaited(_updateDiscordRPC(mediaItem.value!));
+        if (trackOrPlayChanged || positionJumped) {
+          // Debounce position-only jumps (350ms) so crossfade deck-promotion
+          // resets never publish the old song at 0:00 right before the new
+          // track's mediaItem arrives. Coalesce track changes briefly (120ms)
+          // to avoid burning Discord's presence rate limit on rapid skips.
+          final delay = positionJumped
+              ? const Duration(milliseconds: 350)
+              : const Duration(milliseconds: 120);
+          _rpcUpdateDebounce?.cancel();
+          _rpcUpdateDebounce = Timer(delay, () {
+            final current = mediaItem.value;
+            if (current == null || !_player.playing) return;
+            final srcId = _player.audioSource?.tag.id;
+            if (srcId != null && srcId != current.id) return;
+            final freshPosMs = _player.position.inMilliseconds;
+            _lastRpcTrackId = current.id;
+            _lastRpcPlaying = true;
+            _lastRpcStartTimeMs =
+                DateTime.now().millisecondsSinceEpoch - freshPosMs;
+            unawaited(_updateDiscordRPC(current));
+          });
         }
       }
     }

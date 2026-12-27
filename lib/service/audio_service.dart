@@ -204,7 +204,9 @@ class AudioPlayerHandler {
   Future<void> applyAudioEngineSettings() async {
     if (!_playerInitializedCompleter.isCompleted) return;
     final eng = _player.engine;
-    await eng.setCrossfadeSeconds(settings.crossfadeSeconds);
+    final effectiveCrossfade =
+        ClubService.instance.isConnected ? 0.0 : settings.crossfadeSeconds;
+    await eng.setCrossfadeSeconds(effectiveCrossfade);
     await eng.setNormalization(
       enabled: settings.enableNormalization,
       targetLufs: settings.normalizationTargetLufs,

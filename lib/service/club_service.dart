@@ -1165,6 +1165,13 @@ class ClubService extends ChangeNotifier {
     }
     _handoffCompleter = null;
     _clubCode = null;
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      unawaited(
+        GetIt.I<AudioPlayerHandler>().player.engine.setCrossfadeSeconds(
+          settings.crossfadeSeconds,
+        ),
+      );
+    }
     _syncClubPresenceToConnect();
     _refreshDiscordPresence();
     notifyListeners();
@@ -1214,6 +1221,13 @@ class ClubService extends ChangeNotifier {
           _applyClubState(Map<String, dynamic>.from(msg['club'] as Map));
         }
         _attachAudioListeners();
+        if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+          unawaited(
+            GetIt.I<AudioPlayerHandler>().player.engine.setCrossfadeSeconds(
+              0.0,
+            ),
+          );
+        }
         _syncClubPresenceToConnect();
         if (_joiningViaHandoff) {
           _joiningViaHandoff = false;

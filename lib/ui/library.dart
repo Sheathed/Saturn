@@ -21,6 +21,7 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import 'login_screen.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import 'toast.dart';
 import '../translations.i18n.dart';
 import '../ui/details_screens.dart';
@@ -167,10 +168,14 @@ class LibraryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    ClubService.instance.ensureConnectServerProbed();
     return Scaffold(
       appBar: const LibraryAppBar(),
       body: ListenableBuilder(
-        listenable: PlatformManager.instance,
+        listenable: Listenable.merge([
+          PlatformManager.instance,
+          ClubService.instance,
+        ]),
         builder: (context, _) => FutureBuilder<List<MusicPlatform>>(
           future: PlatformRegistry.instance.loggedInPlatforms,
           initialData: [PlatformManager.instance.active],
@@ -284,6 +289,23 @@ class LibraryScreen extends StatelessWidget {
                 ),
                 onTap: () => context.push(AppRoutes.libraryHistory),
               ),
+              if (ClubService.instance.ownServerSupportsClubs ||
+                  ClubService.instance.isInClub)
+                ListTile(
+                  title: Text('Clubs'.i18n),
+                  subtitle: ClubService.instance.isInClub
+                      ? Text(
+                          ClubService.instance.clubName ?? 'Listening together',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : null,
+                  leading: const LeadingIcon(
+                    Icons.groups_rounded,
+                    color: Color(0xff5b4bc4),
+                  ),
+                  onTap: () => context.push(AppRoutes.club),
+                ),
               if (!kIsWeb) ...[
                 const FreezerDivider(),
                 ExpansionTile(

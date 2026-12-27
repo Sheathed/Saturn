@@ -144,7 +144,7 @@ class SaturnPlaylistPlayer {
 
     _subs.add(
       engine.nextTrackTransitionStream.listen((_) {
-        if (_disposed) return;
+        if (_disposed || _loadingTrack) return;
         // Rust seamlessly promoted Deck B -> Deck A (gapless or crossfade).
         // If the queue was shuffled during the crossfade, match the promoted
         // track by its preloaded MediaItem ID so UI metadata stays accurate.
@@ -170,7 +170,52 @@ class SaturnPlaylistPlayer {
 
     _subs.add(
       engine.trackCompletedStream.listen((_) {
-        if (_disposed) return;
+        if (_disposed || _loadingTrack) return;
+        // Guard against premature stream EOF (e.g. truncated HTTP/HLS stream
+        // dropping after 1-2s on a multi-minute song): recover at the current
+        // position instead of cascading skips through the queue.
+        final idx = _currentIndex;
+        final src = audioSource;
+        final expectedDur = engine.duration ?? src?.tag.duration;
+        final pos = engine.position;
+        final prematureEof =
+            expectedDur != null &&
+            expectedDur >= const Duration(seconds: 15) &&
+            pos < expectedDur - const Duration(seconds: 8);
+        if (prematureEof && idx != null && src != null) {
+          final isHttp =
+              src.uri.scheme == 'http' || src.uri.scheme == 'https';
+          if (_desiredPlaying &&
+              isHttp &&
+              sourceResolver != null &&
+              _streamRecoveryAttempts < 2) {
+            _streamRecoveryAttempts++;
+            final gen = ++_loadGeneration;
+            _loadingTrack = true;
+            unawaited(
+              _resolveFreshSource(idx).then((fresh) async {
+                if (_disposed || gen != _loadGeneration) return;
+                _loadingTrack = false;
+                await _safeSetTrack(
+                  fresh,
+                  initialPosition: pos,
+                  autoPlay: _desiredPlaying,
+                );
+                if (_disposed || gen != _loadGeneration) return;
+                unawaited(_syncNextDeck(expectedGeneration: gen));
+              }),
+            );
+            return;
+          }
+          _desiredPlaying = false;
+          _errorController.add(
+            SaturnPlayerError(
+              'Stream ended unexpectedly at ${pos.inSeconds}s',
+              index: idx,
+            ),
+          );
+          return;
+        }
         if (_loopMode == LoopMode.one && _currentIndex != null) {
           unawaited(seek(Duration.zero).then((_) => play()));
           return;
@@ -347,6 +392,10 @@ class SaturnPlaylistPlayer {
       return;
     }
     try {
+      // Clear any stale preloaded Deck B from the previous track before
+      // installing the new Deck A so it can never be promoted prematurely.
+      _preloadedNextTrackId = null;
+      await engine.setNextTrack(null);
       await engine.setTrack(
         source,
         initialPosition: initialPosition,

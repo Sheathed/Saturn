@@ -406,6 +406,21 @@ class RustAudioEngine implements SaturnAudioEngine {
         source.isHls ? 1 : 0,
         autoPlay ? 1 : 0,
       );
+      // Consume any pending transition/completion/error sequence increments
+      // from the previous track so the next poll cannot falsely skip the
+      // newly selected track.
+      if (_stateBuf != null && _ffi!.getState(_handle, _stateBuf!) != 0) {
+        final ref = _stateBuf!.ref;
+        if (ref.nextTransitionSeq > _lastNextTransitionSeq) {
+          _lastNextTransitionSeq = ref.nextTransitionSeq;
+        }
+        if (ref.trackCompletedSeq > _lastCompletedSeq) {
+          _lastCompletedSeq = ref.trackCompletedSeq;
+        }
+        if (ref.errorSeq > _lastErrorSeq) {
+          _lastErrorSeq = ref.errorSeq;
+        }
+      }
     } finally {
       calloc.free(uriPtr);
       if (headersPtr != nullptr) calloc.free(headersPtr);

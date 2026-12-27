@@ -546,10 +546,13 @@ class ClubService extends ChangeNotifier {
       return;
     }
     final normalized = _normalizeServerUrl(rawUrl);
-    if (_probedConnectServerUrl == normalized && _ownServerSupportsClubs) {
+    // Only probe once automatically per configured server URL on startup;
+    // re-checking happens non-blockingly when the user opens the Clubs page
+    // or explicitly calls refreshServerClubsSupport().
+    if (_probedConnectServerUrl == normalized) {
       return;
     }
-    if (_probingOwnServer && _probedConnectServerUrl == normalized) {
+    if (_probingOwnServer) {
       return;
     }
     _probedConnectServerUrl = normalized;

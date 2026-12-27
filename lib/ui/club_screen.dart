@@ -251,10 +251,10 @@ class _ClubScreenState extends State<ClubScreen>
     final canQueryServer =
         clubsServer != null && (hasCustomClubServer || connect.isSignedIn);
 
-    // Single HTTP round-trip (`GET /api/clubs`) simultaneously confirms
-    // server Clubs support AND fetches the live public clubs list.
+    // Single non-blocking HTTP round-trip (`GET /api/clubs`) simultaneously
+    // confirms server Clubs support AND fetches the live public clubs list.
     if (canQueryServer) {
-      await _refreshPublicClubs();
+      unawaited(_refreshPublicClubs());
     } else if (mounted) {
       setState(() {
         _serverSupportsClubs = false;

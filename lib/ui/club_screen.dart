@@ -207,8 +207,8 @@ class _ClubScreenState extends State<ClubScreen>
 
     if (!mounted || _club.isInClub) return;
     if (widget.initialInvite != null) {
-      await _previewJoin();
-      if (mounted && !_club.isInClub) {
+      final proceeded = await _previewJoin();
+      if (proceeded && mounted && !_club.isInClub) {
         _showJoinDialog();
       }
     } else if (widget.focusJoin) {
@@ -238,11 +238,98 @@ class _ClubScreenState extends State<ClubScreen>
     }
   }
 
-  Future<void> _previewJoin() async {
+  final Set<String> _confirmedExternalServers = <String>{};
+
+  Future<bool> _confirmExternalServer(String serverUrl) async {
+    final normalized = serverUrl
+        .trim()
+        .replaceAll(RegExp(r'/+$'), '')
+        .toLowerCase();
+    if (!_isExternalServer(serverUrl) ||
+        _confirmedExternalServers.contains(normalized)) {
+      return true;
+    }
+    if (!mounted) return false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          icon: Icon(
+            Icons.warning_amber_rounded,
+            size: 32,
+            color: cs.tertiary,
+          ),
+          title: const Text('External Connect Server'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'This club is hosted on a Connect server that is not your configured server:',
+                  style: TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: cs.outlineVariant.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: SelectableText(
+                    serverUrl,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Continuing will contact this server to preview and join the club for this session only. Your Connect account and sync settings will not be changed.',
+                  style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Continue'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) {
+      _confirmedExternalServers.add(normalized);
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _previewJoin() async {
     final target = ClubInviteTarget.parse(_joinInputCtrl.text);
     if (target == null) {
       setState(() => _error = 'Enter a valid club code or invite link.');
-      return;
+      return false;
     }
     final server = target.serverUrl ?? settings.connectServerUrl?.trim();
     if (server == null || server.isEmpty) {
@@ -250,7 +337,10 @@ class _ClubScreenState extends State<ClubScreen>
         () => _error =
             'Paste the full invite link (https://.../club/CODE) or connect to a Saturn Connect server first.',
       );
-      return;
+      return false;
+    }
+    if (!await _confirmExternalServer(server)) {
+      return false;
     }
     if (target.password != null &&
         target.password!.isNotEmpty &&
@@ -271,19 +361,21 @@ class _ClubScreenState extends State<ClubScreen>
       final missing = await ClubService.checkMissingPlatforms(
         summary.allowedPlatforms,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _joinPreview = summary;
         _joinPreviewServer = server;
         _joinMissingPlatforms = missing;
         _loadingPreview = false;
       });
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _loadingPreview = false;
         _error = e.toString().replaceFirst('Exception: ', '');
       });
+      return false;
     }
   }
 

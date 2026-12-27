@@ -2509,18 +2509,16 @@ class _ClubScreenState extends State<ClubScreen>
               if (_club.isDjOrHost)
                 IconButton(
                   icon: const Icon(Icons.tune_rounded, size: 20),
-                  tooltip: 'Club settings',
                   onPressed: _showClubSettingsDialog,
                 ),
               if (_club.canInvite)
                 IconButton(
                   icon: const Icon(Icons.share_rounded, size: 20),
-                  tooltip: 'Invite',
                   onPressed: _showInviteDialog,
                 ),
               if (_club.isHost && _club.members.length > 1)
                 PopupMenuButton<String>(
-                  tooltip: 'Leave or end club',
+                  tooltip: '',
                   icon: Icon(
                     Icons.logout_rounded,
                     size: 20,
@@ -2565,7 +2563,6 @@ class _ClubScreenState extends State<ClubScreen>
                 )
               else
                 IconButton(
-                  tooltip: _club.isHost ? 'End club' : 'Leave club',
                   icon: Icon(
                     _club.isHost
                         ? Icons.delete_outline_rounded

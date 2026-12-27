@@ -555,13 +555,25 @@ class WebAudioEngine implements SaturnAudioEngine {
 
     if (initialPosition > Duration.zero) {
       final targetSec = initialPosition.inMilliseconds / 1000.0;
+      var seekApplied = false;
       void applySeek(web.Event _) {
+        if (seekApplied) return;
         try {
-          deck.currentTime = targetSec;
+          if ((deck.currentTime - targetSec).abs() > 0.75) {
+            deck.currentTime = targetSec;
+          }
+          if ((deck.currentTime - targetSec).abs() <= 1.0) {
+            seekApplied = true;
+          }
         } catch (_) {}
       }
       deck.addEventListener(
         'loadedmetadata',
+        applySeek.toJS,
+        web.AddEventListenerOptions(once: true),
+      );
+      deck.addEventListener(
+        'canplay',
         applySeek.toJS,
         web.AddEventListenerOptions(once: true),
       );

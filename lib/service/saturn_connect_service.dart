@@ -1169,18 +1169,32 @@ class SaturnConnectService extends ChangeNotifier {
     });
   }
 
+  void publishClubPresence(Map<String, dynamic>? clubHandoff) {
+    if (!_connected) return;
+    _sendWs({
+      'type': 'club_presence',
+      'club': clubHandoff,
+    });
+  }
+
   void transferPlaybackTo(String targetDeviceId, {bool startPlaying = true}) {
     if (!_connected) return;
     final handler = _audioHandler;
+    final inClub = ClubService.instance.isConnected;
     // Always flush this device's full playback + queue snapshot to the server
     // BEFORE transferring so the target device receives the entire queue and
     // exact current position (not just a single fallback track).
-    if (handler != null &&
+    if (!inClub &&
+        handler != null &&
         handler.queue.value.isNotEmpty &&
         (isThisDeviceActive || _remotePlayback.activeDeviceId == null)) {
       _isLocallyActive = true;
       _publishPlaybackSnapshot(forcePublish: true);
       _publishQueueSnapshot();
+    }
+    if (inClub) {
+      // Ensure the Hub has our latest Club handoff info right before transfer.
+      publishClubPresence(ClubService.instance.connectHandoffPayload);
     }
     _sendWs({
       'type': 'transfer',
@@ -1188,8 +1202,10 @@ class SaturnConnectService extends ChangeNotifier {
       'startPlaying': startPlaying,
     });
     // Immediately stop local audio when handing off to another device instead
-    // of waiting for a server round-trip transfer_yield.
-    if (targetDeviceId != deviceId && handler != null) {
+    // of waiting for a server round-trip transfer_yield. When in a Club, wait
+    // for `club_transfer_yield` so the Host never pauses the Club prematurely
+    // or drops out if the target device fails to join.
+    if (!inClub && targetDeviceId != deviceId && handler != null) {
       _isLocallyActive = false;
       _applyingRemoteTransfer = true;
       unawaited(
@@ -1351,6 +1367,9 @@ class SaturnConnectService extends ChangeNotifier {
         _clockRttMs = rtt < 0 ? 0 : rtt;
         _clockOffsetMs = (((t1 - t0) + (t2 - t3)) / 2).round();
         _flushPendingRemoteCommands();
+        if (ClubService.instance.isConnected) {
+          publishClubPresence(ClubService.instance.connectHandoffPayload);
+        }
         notifyListeners();
         break;
 
@@ -1399,6 +1418,9 @@ class SaturnConnectService extends ChangeNotifier {
           );
         }
         _flushPendingRemoteCommands();
+        if (ClubService.instance.isConnected) {
+          publishClubPresence(ClubService.instance.connectHandoffPayload);
+        }
         notifyListeners();
         break;
 
@@ -1499,6 +1521,14 @@ class SaturnConnectService extends ChangeNotifier {
 
       case 'transfer_yield':
         unawaited(_handleTransferYield());
+        break;
+
+      case 'club_transfer_receive':
+        unawaited(_handleClubTransferReceive(msg));
+        break;
+
+      case 'club_transfer_yield':
+        unawaited(_handleClubTransferYield(msg));
         break;
 
       case 'sync_changed':
@@ -2348,6 +2378,34 @@ class SaturnConnectService extends ChangeNotifier {
     if (latestQueue != null && isControllingRemoteDevice) {
       await _restoreRemoteQueueIfIdle(latestQueue, _remotePlayback);
       _syncRemotePlaybackToHandler();
+    }
+    notifyListeners();
+  }
+
+  Future<void> _handleClubTransferReceive(Map<String, dynamic> msg) async {
+    if (msg['club'] is! Map) return;
+    final fromDeviceId = msg['fromDeviceId']?.toString() ?? '';
+    final clubMap = Map<String, dynamic>.from(msg['club'] as Map);
+    final code = clubMap['code']?.toString().trim().toUpperCase() ?? '';
+    if (code.isEmpty) return;
+
+    final joined = await ClubService.instance.acceptClubHandoff(clubMap);
+    if (!joined) return;
+
+    _isLocallyActive = true;
+    _sendWs({
+      'type': 'club_transfer_complete',
+      'fromDeviceId': fromDeviceId,
+      'code': code,
+    });
+    notifyListeners();
+  }
+
+  Future<void> _handleClubTransferYield(Map<String, dynamic> msg) async {
+    final code = msg['code']?.toString().trim().toUpperCase() ?? '';
+    _isLocallyActive = false;
+    if (code.isNotEmpty) {
+      await ClubService.instance.yieldClubToAnotherDevice(code);
     }
     notifyListeners();
   }

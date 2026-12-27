@@ -2131,6 +2131,7 @@ class AudioPlayerHandler {
     _playbackRequested = true;
     if (_player.playing) return;
     if (_player.processingState == AudioProcessingState.idle ||
+        _player.processingState == AudioProcessingState.error ||
         _player.audioSource == null) {
       if (currentIndex >= 0 && currentIndex < currentQueue.length) {
         await _playTrackAtIndex(currentIndex, autoPlay: true);

@@ -359,6 +359,10 @@ class ClubService extends ChangeNotifier {
   int _lastSentWallMs = 0;
   bool _lastSentPlaying = false;
 
+  bool _joiningViaHandoff = false;
+  Completer<void>? _handoffCompleter;
+  int _lastStuckRecoveryWallMs = 0;
+
   bool get isInClub => _clubCode != null && (_connected || _connecting);
   bool get isConnected => _connected;
   bool get isConnecting => _connecting;
@@ -790,6 +794,109 @@ class ClubService extends ChangeNotifier {
     );
   }
 
+  /// Payload sent to the Saturn Connect Hub so switching output devices on the
+  /// same account can seamlessly hand off this Club session (including Host/DJ).
+  Map<String, dynamic>? get connectHandoffPayload {
+    if (!_connected || _clubCode == null || _serverUrl == null) return null;
+    final roleStr = switch (selfRole) {
+      ClubRole.host => 'host',
+      ClubRole.dj => 'dj',
+      ClubRole.guest => 'guest',
+    };
+    return {
+      'serverUrl': _serverUrl!,
+      'code': _clubCode!,
+      'name': _clubName ?? 'Club',
+      'role': roleStr,
+      'displayName':
+          selfMember?.displayName ?? settings.clubDisplayName ?? 'Guest',
+      'avatarUrl': selfMember?.avatarUrl ?? settings.clubAvatarUrl,
+      if (_clubPassword != null && _clubPassword!.isNotEmpty)
+        'password': _clubPassword,
+      'allowedPlatforms': _allowedPlatforms,
+      if (_selfMemberId != null) 'fromMemberId': _selfMemberId,
+    };
+  }
+
+  void _syncClubPresenceToConnect() {
+    SaturnConnectService.instance.publishClubPresence(connectHandoffPayload);
+  }
+
+  /// Joins a Club on this device as part of a Saturn Connect device handoff.
+  /// Returns `true` once the Club session and playback state are synced so the
+  /// old device can cleanly yield; returns `false` if this device cannot join
+  /// (e.g. missing a required platform), leaving the old device untouched.
+  Future<bool> acceptClubHandoff(Map<String, dynamic> clubInfo) async {
+    final serverUrl = clubInfo['serverUrl']?.toString().trim() ?? '';
+    final code = clubInfo['code']?.toString().trim().toUpperCase() ?? '';
+    if (serverUrl.isEmpty || code.isEmpty) return false;
+
+    final allowed = (clubInfo['allowedPlatforms'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (allowed.isNotEmpty) {
+      final missing = await checkMissingPlatforms(allowed);
+      if (missing.isNotEmpty) {
+        Fluttertoast.showToast(
+          msg:
+              'Cannot move Club here: log into ${missing.join(', ')} first.',
+        );
+        return false;
+      }
+    }
+
+    final displayName =
+        clubInfo['displayName']?.toString().trim().isNotEmpty == true
+            ? clubInfo['displayName'].toString().trim()
+            : (settings.clubDisplayName ?? 'Guest');
+    final avatarUrl = clubInfo['avatarUrl']?.toString();
+    final password = clubInfo['password']?.toString();
+    final fromMemberId = clubInfo['fromMemberId']?.toString();
+
+    final completer = Completer<void>();
+    _handoffCompleter = completer;
+    _joiningViaHandoff = true;
+    try {
+      await joinClub(
+        serverUrl: serverUrl,
+        code: code,
+        displayName: displayName,
+        avatarUrl: avatarUrl,
+        password: password,
+        skipPlatformCheck: true,
+        takeoverMemberId: fromMemberId,
+        isHandoff: true,
+      );
+      await completer.future.timeout(const Duration(seconds: 15));
+      return _connected && _clubCode == code;
+    } catch (e) {
+      _log.warning('Club handoff failed on target device: $e');
+      _joiningViaHandoff = false;
+      if (!completer.isCompleted) completer.complete();
+      await leaveClub();
+      return false;
+    } finally {
+      if (identical(_handoffCompleter, completer)) {
+        _handoffCompleter = null;
+      }
+    }
+  }
+
+  /// Called on the old device after another of the user's Connect devices has
+  /// taken over the Club session.
+  Future<void> yieldClubToAnotherDevice(String code) async {
+    if (_clubCode == null || _clubCode!.toUpperCase() != code.toUpperCase()) {
+      return;
+    }
+    await leaveClub();
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      try {
+        await GetIt.I<AudioPlayerHandler>().pauseLocalPlayback();
+      } catch (_) {}
+    }
+  }
+
   /// Joins an existing club on [serverUrl] (can be a different Connect server
   /// strictly for this session!).
   Future<void> joinClub({
@@ -799,6 +906,8 @@ class ClubService extends ChangeNotifier {
     String? avatarUrl,
     String? password,
     bool skipPlatformCheck = false,
+    String? takeoverMemberId,
+    bool isHandoff = false,
   }) async {
     final base = _normalizeServerUrl(serverUrl);
     final cleanCode = code.trim().toUpperCase();
@@ -814,6 +923,8 @@ class ClubService extends ChangeNotifier {
     }
 
     await leaveClub(notify: false);
+
+    _joiningViaHandoff = isHandoff;
 
     // Save chosen Club profile prefs locally
     settings.clubDisplayName = displayName.trim();
@@ -846,6 +957,8 @@ class ClubService extends ChangeNotifier {
         'avatarUrl': avatarUrl.trim(),
       if (cleanPassword != null && cleanPassword.isNotEmpty)
         'password': cleanPassword,
+      if (takeoverMemberId != null && takeoverMemberId.trim().isNotEmpty)
+        'takeoverMemberId': takeoverMemberId.trim(),
       if (token != null && token.isNotEmpty) 'token': token,
     };
 
@@ -1044,7 +1157,13 @@ class ClubService extends ChangeNotifier {
     _connecting = false;
     _lastPlaybackFromSelf = false;
     _listenerLocallyPaused = false;
+    _joiningViaHandoff = false;
+    if (_handoffCompleter != null && !_handoffCompleter!.isCompleted) {
+      _handoffCompleter!.completeError(StateError('Club session closed'));
+    }
+    _handoffCompleter = null;
     _clubCode = null;
+    _syncClubPresenceToConnect();
     _refreshDiscordPresence();
     notifyListeners();
   }
@@ -1093,7 +1212,25 @@ class ClubService extends ChangeNotifier {
           _applyClubState(Map<String, dynamic>.from(msg['club'] as Map));
         }
         _attachAudioListeners();
-        if (isHost) {
+        _syncClubPresenceToConnect();
+        if (_joiningViaHandoff) {
+          _joiningViaHandoff = false;
+          // Handoff target (even if Host!) must pull the Club's active queue &
+          // position BEFORE publishing local state so it never overwrites the
+          // Club with its old local queue.
+          _lastPlaybackFromSelf = false;
+          final handoffCompleter = _handoffCompleter;
+          unawaited(
+            _syncLocalAudioToClub().whenComplete(() {
+              if (isHost) {
+                _lastPlaybackFromSelf = true;
+              }
+              if (handoffCompleter != null && !handoffCompleter.isCompleted) {
+                handoffCompleter.complete();
+              }
+            }),
+          );
+        } else if (isHost) {
           _lastPlaybackFromSelf = true;
           // Publish host's current queue & playback immediately if allowed
           unawaited(_publishLocalStateToClub(force: true));
@@ -1109,6 +1246,7 @@ class ClubService extends ChangeNotifier {
         if (msg['club'] is Map) {
           _applyClubState(Map<String, dynamic>.from(msg['club'] as Map));
         }
+        _syncClubPresenceToConnect();
         _refreshDiscordPresence();
         notifyListeners();
         break;
@@ -1124,6 +1262,7 @@ class ClubService extends ChangeNotifier {
         if (isDjOrHost) {
           _listenerLocallyPaused = false;
         }
+        _syncClubPresenceToConnect();
         _refreshDiscordPresence();
         notifyListeners();
         break;
@@ -1587,9 +1726,13 @@ class ClubService extends ChangeNotifier {
     final targetPos = Duration(milliseconds: targetPosMs);
 
     final localCurrentId = handler.mediaItem.value?.id;
+    final loadedSourceId = handler.player.audioSource?.tag.id;
     final playerUnloaded =
         handler.player.audioSource == null ||
-        handler.player.processingState == AudioProcessingState.idle;
+        loadedSourceId != tracks[targetIdx].id ||
+        handler.player.processingState == AudioProcessingState.idle ||
+        handler.player.processingState == AudioProcessingState.error ||
+        handler.player.processingState == AudioProcessingState.completed;
     final needsTrackChange =
         localCurrentId != tracks[targetIdx].id || playerUnloaded;
 
@@ -1817,11 +1960,34 @@ class ClubService extends ChangeNotifier {
       return;
     }
     final handler = GetIt.I<AudioPlayerHandler>();
-    if (!handler.player.playing ||
-        handler.player.processingState != AudioProcessingState.ready) {
+    final targetTrackId = _playback.currentTrack?['id']?.toString();
+    final loadedSourceId = handler.player.audioSource?.tag.id;
+    final state = handler.player.processingState;
+
+    // Watchdog: if the Club is playing and this listener's player failed to
+    // load a jumped track (stuck in idle/error/completed or on the wrong
+    // audioSource), re-trigger sync automatically instead of staying stuck.
+    final stuckOnWrongOrFailedTrack =
+        state == AudioProcessingState.idle ||
+        state == AudioProcessingState.error ||
+        state == AudioProcessingState.completed ||
+        handler.player.audioSource == null ||
+        (targetTrackId != null &&
+            loadedSourceId != targetTrackId &&
+            state != AudioProcessingState.loading &&
+            state != AudioProcessingState.buffering);
+    if (stuckOnWrongOrFailedTrack && !_syncInProgress) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - _lastStuckRecoveryWallMs >= 4000) {
+        _lastStuckRecoveryWallMs = now;
+        unawaited(_syncLocalAudioToClub());
+      }
       return;
     }
-    final targetTrackId = _playback.currentTrack?['id']?.toString();
+
+    if (!handler.player.playing || state != AudioProcessingState.ready) {
+      return;
+    }
     if (targetTrackId != null &&
         handler.mediaItem.value?.id != targetTrackId) {
       return;

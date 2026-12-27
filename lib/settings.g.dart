@@ -199,7 +199,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
               .toList() ??
           ['language']
       ..connectSyncHistory = json['connectSyncHistory'] as bool? ?? true
-      ..connectSyncPlaylists = json['connectSyncPlaylists'] as bool? ?? true;
+      ..connectSyncPlaylists = json['connectSyncPlaylists'] as bool? ?? true
+      ..connectSyncAccounts = json['connectSyncAccounts'] as bool? ?? false;
 
 Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'language': instance.language,
@@ -305,6 +306,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'connectSettingsNotSynced': instance.connectSettingsNotSynced,
   'connectSyncHistory': instance.connectSyncHistory,
   'connectSyncPlaylists': instance.connectSyncPlaylists,
+  'connectSyncAccounts': instance.connectSyncAccounts,
 };
 
 const _$AudioQualityEnumMap = {

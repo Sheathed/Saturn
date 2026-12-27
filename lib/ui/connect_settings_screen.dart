@@ -369,7 +369,7 @@ class _SaturnConnectSettingsScreenState
               leading: const Icon(Icons.hub_rounded),
               title: Text('Self-Hosted Saturn Connect'.i18n),
               subtitle: Text(
-                'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are never synced.'
+                'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are only synced if you explicitly opt in.'
                     .i18n,
               ),
             ),
@@ -602,6 +602,16 @@ class _SaturnConnectSettingsScreenState
                 await settings.save();
               },
             ),
+            SwitchListTile(
+              secondary: const Icon(Icons.vpn_key_outlined),
+              title: Text('Platform & Last.fm accounts'.i18n),
+              subtitle: Text(
+                'Opt-in: sync music platform & Last.fm logins across opted-in devices'
+                    .i18n,
+              ),
+              value: settings.connectSyncAccounts,
+              onChanged: (v) => _toggleAccountsSync(v),
+            ),
             const FreezerDivider(),
             ListTile(
               leading: const Icon(Icons.devices_rounded),
@@ -657,6 +667,109 @@ class _SaturnConnectSettingsScreenState
         ],
       ),
     );
+  }
+
+  Future<void> _toggleAccountsSync(bool enable) async {
+    if (enable) {
+      final server = settings.connectServerUrl?.trim() ?? 'your Connect server';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) {
+          final cs = Theme.of(ctx).colorScheme;
+          return AlertDialog(
+            icon: Icon(
+              Icons.warning_amber_rounded,
+              size: 32,
+              color: cs.tertiary,
+            ),
+            title: Text('Enable Account Sync?'.i18n),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Enabling this will upload your music platform login tokens and cookies (Deezer, YouTube Music, SoundCloud, etc.) and Last.fm credentials to your Saturn Connect server:'
+                        .i18n,
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      server,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Only enable this on a Connect server you fully trust and control. Anyone with access to the server database could use these tokens. Each device must opt in separately.'
+                        .i18n,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text('Cancel'.i18n),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text('I understand, enable'.i18n),
+              ),
+            ],
+          );
+        },
+      );
+      if (confirmed != true || !mounted) return;
+      setState(() => settings.connectSyncAccounts = true);
+      await settings.save();
+      unawaited(_connect.syncNow());
+      return;
+    }
+
+    setState(() => settings.connectSyncAccounts = false);
+    await settings.save();
+    if (!mounted) return;
+    final deleteFromServer = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove synced accounts from server?'.i18n),
+        content: Text(
+          'Account sync is now disabled on this device. Do you also want to delete your stored platform and Last.fm credentials from the Connect server?'
+              .i18n,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Keep on server'.i18n),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('Delete from server'.i18n),
+          ),
+        ],
+      ),
+    );
+    if (deleteFromServer == true) {
+      await _connect.deleteSyncedAccountsFromServer();
+    }
   }
 
   Widget _buildClubServerTile() {

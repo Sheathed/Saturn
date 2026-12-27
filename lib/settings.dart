@@ -357,6 +357,10 @@ class Settings {
   @JsonKey(defaultValue: true)
   bool connectSyncPlaylists = true;
 
+  /// Strictly opt-in per-device sync for music platform & Last.fm accounts.
+  @JsonKey(defaultValue: false)
+  bool connectSyncAccounts = false;
+
   /// Preferred content language for SoundCloud requests.
   @JsonKey(includeFromJson: false, includeToJson: false)
   String get soundcloudLanguage =>

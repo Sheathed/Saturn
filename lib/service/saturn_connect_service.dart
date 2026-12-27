@@ -12,6 +12,7 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/local_playlist_manager.dart';
+import '../platform/platform_manager.dart';
 import '../settings.dart';
 import '../ui/audio_visualizer.dart';
 import '../utils/desktop_window_state.dart';
@@ -223,6 +224,7 @@ class SaturnConnectService extends ChangeNotifier {
     'connectSettingsNotSynced',
     'connectSyncHistory',
     'connectSyncPlaylists',
+    'connectSyncAccounts',
     'tier',
     'noPremium',
     'offlineMode',
@@ -237,6 +239,7 @@ class SaturnConnectService extends ChangeNotifier {
   Timer? _historyPushDebounce;
   Timer? _searchHistoryPushDebounce;
   Timer? _playlistsPushDebounce;
+  Timer? _accountsPushDebounce;
   Timer? _remoteVolumeDebounce;
   Timer? _livenessWatchdog;
   StreamSubscription? _playbackSub;
@@ -285,6 +288,10 @@ class SaturnConnectService extends ChangeNotifier {
   final Set<String> _deletedPlaylistIds = {};
   final Map<String, Map<String, dynamic>> _dirtySearchHistoryEntries = {};
   String? _lastError;
+
+  bool _applyingRemoteAccounts = false;
+  int _lastAccountsRev = 0;
+  String? _lastPushedAccountsJson;
 
   List<ConnectDeviceInfo> _devices = const [];
   ConnectPlaybackState _remotePlayback = const ConnectPlaybackState();
@@ -1392,6 +1399,8 @@ class SaturnConnectService extends ChangeNotifier {
           );
         } else if (scope == 'playlists' && settings.connectSyncPlaylists) {
           unawaited(_pullPlaylists());
+        } else if (scope == 'accounts' && settings.connectSyncAccounts) {
+          unawaited(_pullAccounts());
         }
         break;
     }
@@ -2223,6 +2232,11 @@ class SaturnConnectService extends ChangeNotifier {
   /// Called by [Settings.save] to debounce-push portable settings changes
   /// (including per-song lyric provider preferences) to Saturn Connect.
   void notifyLocalSettingsChanged() {
+    if (isSignedIn &&
+        settings.connectSyncAccounts &&
+        !_applyingRemoteAccounts) {
+      notifyLocalAccountsChanged();
+    }
     if (!isSignedIn ||
         !settings.connectSyncSettings ||
         _applyingRemoteSettings) {
@@ -2232,6 +2246,23 @@ class SaturnConnectService extends ChangeNotifier {
     _settingsPushDebounce = Timer(
       const Duration(milliseconds: 1200),
       () => unawaited(_pushSettings(deltaOnly: true)),
+    );
+  }
+
+  /// Debounce-pushes music platform & Last.fm account credentials when the user
+  /// has explicitly opted into account sync on this device.
+  void notifyLocalAccountsChanged() {
+    if (!isSignedIn ||
+        !settings.connectSyncAccounts ||
+        _applyingRemoteAccounts) {
+      return;
+    }
+    final encoded = jsonEncode(_extractAccountsPayload());
+    if (encoded == _lastPushedAccountsJson) return;
+    _accountsPushDebounce?.cancel();
+    _accountsPushDebounce = Timer(
+      const Duration(milliseconds: 1500),
+      () => unawaited(_pushAccounts()),
     );
   }
 
@@ -2442,6 +2473,10 @@ class SaturnConnectService extends ChangeNotifier {
       if (settings.connectSyncPlaylists) {
         await _pushPlaylists();
         await _pullPlaylists();
+      }
+      if (settings.connectSyncAccounts) {
+        await _pullAccounts();
+        await _pushAccounts();
       }
       _lastSyncAt = DateTime.now();
     } catch (e) {
@@ -3027,5 +3062,164 @@ class SaturnConnectService extends ChangeNotifier {
     } finally {
       _applyingRemotePlaylists = false;
     }
+  }
+
+  // ==========================================================================
+  // Opt-in Account Credentials Sync (strictly per-device opt-in)
+  // ==========================================================================
+
+  Map<String, dynamic> _extractAccountsPayload() {
+    final cleanPlatforms = <String, Map<String, dynamic>>{};
+    for (final entry in settings.platformConfigs.entries) {
+      final cfg = entry.value;
+      if (cfg is Map && cfg.isNotEmpty) {
+        final copy = Map<String, dynamic>.from(cfg);
+        final hasValue = copy.values.any(
+          (v) => v != null && v != false && v != '',
+        );
+        if (hasValue) {
+          cleanPlatforms[entry.key] = copy;
+        }
+      }
+    }
+    return {
+      'platformConfigs': cleanPlatforms,
+      if (settings.lastFMUsername?.trim().isNotEmpty == true)
+        'lastFMUsername': settings.lastFMUsername,
+      if (settings.lastFMPassword?.trim().isNotEmpty == true)
+        'lastFMPassword': settings.lastFMPassword,
+      if (settings.lastFMAPIKey?.trim().isNotEmpty == true)
+        'lastFMAPIKey': settings.lastFMAPIKey,
+      if (settings.lastFMAPISecret?.trim().isNotEmpty == true)
+        'lastFMAPISecret': settings.lastFMAPISecret,
+    };
+  }
+
+  Future<void> _pushAccounts() async {
+    if (!isSignedIn || !settings.connectSyncAccounts) return;
+    final payload = _extractAccountsPayload();
+    final encoded = jsonEncode(payload);
+    if (encoded == _lastPushedAccountsJson) return;
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.put(
+      Uri.parse('$base/api/connect/sync/accounts'),
+      headers: _authHeaders(),
+      body: jsonEncode({'data': payload}),
+    );
+    if (res.statusCode == 200) {
+      _lastPushedAccountsJson = encoded;
+      try {
+        final body = jsonDecode(res.body);
+        if (body is Map && body['rev'] is num) {
+          _lastAccountsRev = (body['rev'] as num).toInt();
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _pullAccounts({bool force = false}) async {
+    if (!isSignedIn || !settings.connectSyncAccounts) return;
+    final base = _normalizeBaseUrl(settings.connectServerUrl!);
+    final res = await http.get(
+      Uri.parse('$base/api/connect/sync/accounts'),
+      headers: _authHeaders(),
+    );
+    if (res.statusCode != 200) return;
+    final body = jsonDecode(res.body);
+    if (body is! Map) return;
+    final rev = (body['rev'] as num?)?.toInt() ?? 0;
+    if (!force && rev <= _lastAccountsRev && rev > 0) return;
+    final rawData = body['data'];
+    if (rawData is! Map || rawData.isEmpty) {
+      _lastAccountsRev = rev;
+      return;
+    }
+
+    _applyingRemoteAccounts = true;
+    var changed = false;
+    try {
+      final incomingPlatforms = rawData['platformConfigs'];
+      if (incomingPlatforms is Map) {
+        final merged = Map<String, dynamic>.from(settings.platformConfigs);
+        for (final entry in incomingPlatforms.entries) {
+          final pid = entry.key.toString();
+          final cfg = entry.value;
+          if (cfg is! Map || cfg.isEmpty) continue;
+          final incomingMap = Map<String, dynamic>.from(cfg);
+          final hasValue = incomingMap.values.any(
+            (v) => v != null && v != false && v != '',
+          );
+          if (!hasValue) continue;
+          final existing = merged[pid];
+          final existingMap = existing is Map
+              ? Map<String, dynamic>.from(existing)
+              : <String, dynamic>{};
+          if (jsonEncode(existingMap) != jsonEncode(incomingMap)) {
+            merged[pid] = incomingMap;
+            changed = true;
+          }
+        }
+        if (changed) {
+          settings.platformConfigs = merged;
+        }
+      }
+
+      String? str(String key) {
+        final v = rawData[key]?.toString();
+        return (v != null && v.trim().isNotEmpty) ? v : null;
+      }
+
+      final lfmUser = str('lastFMUsername');
+      final lfmPass = str('lastFMPassword');
+      final lfmKey = str('lastFMAPIKey');
+      final lfmSecret = str('lastFMAPISecret');
+      if (lfmUser != null && lfmUser != settings.lastFMUsername) {
+        settings.lastFMUsername = lfmUser;
+        changed = true;
+      }
+      if (lfmPass != null && lfmPass != settings.lastFMPassword) {
+        settings.lastFMPassword = lfmPass;
+        changed = true;
+      }
+      if (lfmKey != null && lfmKey != settings.lastFMAPIKey) {
+        settings.lastFMAPIKey = lfmKey;
+        changed = true;
+      }
+      if (lfmSecret != null && lfmSecret != settings.lastFMAPISecret) {
+        settings.lastFMAPISecret = lfmSecret;
+        changed = true;
+      }
+
+      _lastAccountsRev = rev;
+      if (changed) {
+        await settings.save();
+        _lastPushedAccountsJson = jsonEncode(_extractAccountsPayload());
+        unawaited(
+          PlatformManager.instance.refreshLoggedInStatus(forceNotify: true),
+        );
+      }
+    } finally {
+      _applyingRemoteAccounts = false;
+    }
+  }
+
+  /// Removes stored account credentials from the Connect server.
+  Future<bool> deleteSyncedAccountsFromServer() async {
+    if (!isSignedIn) return false;
+    try {
+      final base = _normalizeBaseUrl(settings.connectServerUrl!);
+      final res = await http.delete(
+        Uri.parse('$base/api/connect/sync/accounts'),
+        headers: _authHeaders(),
+      );
+      if (res.statusCode == 200) {
+        _lastAccountsRev = 0;
+        _lastPushedAccountsJson = null;
+        return true;
+      }
+    } catch (e) {
+      _log.warning('Failed to delete synced accounts from server: $e');
+    }
+    return false;
   }
 }

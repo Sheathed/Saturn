@@ -2509,16 +2509,23 @@ class _ClubScreenState extends State<ClubScreen>
               if (_club.isDjOrHost)
                 IconButton(
                   icon: const Icon(Icons.tune_rounded, size: 20),
+                  tooltip: 'Club settings',
                   onPressed: _showClubSettingsDialog,
                 ),
               if (_club.canInvite)
-                TextButton.icon(
-                  icon: const Icon(Icons.share_rounded, size: 18),
-                  label: const Text('Invite'),
+                IconButton(
+                  icon: const Icon(Icons.share_rounded, size: 20),
+                  tooltip: 'Invite',
                   onPressed: _showInviteDialog,
                 ),
               if (_club.isHost && _club.members.length > 1)
                 PopupMenuButton<String>(
+                  tooltip: 'Leave or end club',
+                  icon: Icon(
+                    Icons.logout_rounded,
+                    size: 20,
+                    color: colorScheme.error,
+                  ),
                   onSelected: (action) {
                     if (action == 'leave') {
                       _club.leaveClub();
@@ -2555,33 +2562,17 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                     ),
                   ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Leave',
-                          style: TextStyle(
-                            color: colorScheme.error,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.arrow_drop_down_rounded,
-                          size: 18,
-                          color: colorScheme.error,
-                        ),
-                      ],
-                    ),
-                  ),
                 )
               else
-                TextButton(
+                IconButton(
+                  tooltip: _club.isHost ? 'End club' : 'Leave club',
+                  icon: Icon(
+                    _club.isHost
+                        ? Icons.delete_outline_rounded
+                        : Icons.logout_rounded,
+                    size: 20,
+                    color: colorScheme.error,
+                  ),
                   onPressed: () {
                     if (_club.isHost) {
                       _club.closeClub();
@@ -2589,10 +2580,6 @@ class _ClubScreenState extends State<ClubScreen>
                       _club.leaveClub();
                     }
                   },
-                  child: Text(
-                    _club.isHost ? 'End' : 'Leave',
-                    style: TextStyle(color: colorScheme.error),
-                  ),
                 ),
             ],
           ),

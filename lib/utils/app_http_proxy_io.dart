@@ -229,6 +229,8 @@ class _AppHttpOverrides extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     final client =
         previous?.createHttpClient(context) ?? super.createHttpClient(context);
+    client.idleTimeout = const Duration(seconds: 10);
+    client.maxConnectionsPerHost ??= 16;
     // Pre-seed Basic proxy credentials so dart:io sends Proxy-Authorization
     // proactively on the very first HTTPS CONNECT (like curl/browsers/Steam),
     // avoiding Squid 407 + Connection: close failures and saving 1 RTT.

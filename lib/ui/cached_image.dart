@@ -3,6 +3,7 @@ import 'package:universal_io/io.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'toast.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -11,13 +12,52 @@ import 'package:palette_generator_master/palette_generator_master.dart';
 import '../translations.i18n.dart';
 import '../utils/web_backend.dart';
 
+/// `flutter_cache_manager` throws on non-200/304 responses without draining
+/// `response.stream`, which leaves dart:io sockets stuck in `CLOSE-WAIT`
+/// forever and can eventually exhaust the OS file descriptor limit (`EMFILE`).
+class _DrainingHttpClient extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request);
+    if (response.statusCode != 200 && response.statusCode != 304) {
+      await response.stream.drain<void>().catchError((_) {});
+      return http.StreamedResponse(
+        const Stream<List<int>>.empty(),
+        response.statusCode,
+        contentLength: 0,
+        request: response.request,
+        headers: response.headers,
+        isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase,
+      );
+    }
+    return response;
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+final CacheManager saturnImageCacheManager = CacheManager(
+  Config(
+    DefaultCacheManager.key,
+    fileService: HttpFileService(httpClient: _DrainingHttpClient()),
+  ),
+);
+
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
 ImageProvider<Object> imageProviderForSource(String source) {
   final uri = Uri.tryParse(source);
   if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
     final resolved = kIsWeb ? WebBackend.proxyImageUrl(source) : source;
-    return CachedNetworkImageProvider(resolved);
+    return CachedNetworkImageProvider(
+      resolved,
+      cacheManager: saturnImageCacheManager,
+    );
   }
   if (!kIsWeb && uri != null && uri.scheme == 'file') {
     return FileImage(File.fromUri(uri));
@@ -33,7 +73,7 @@ class ImagesDatabase {
   */
 
   void saveImage(String url) {
-    CachedNetworkImageProvider(url);
+    CachedNetworkImageProvider(url, cacheManager: saturnImageCacheManager);
   }
 
   Future<PaletteGeneratorMaster> getPaletteGenerator(String url) {
@@ -225,6 +265,7 @@ class _CachedImageState extends State<CachedImage> {
     }
 
     return CachedNetworkImage(
+      cacheManager: saturnImageCacheManager,
       imageUrl: kIsWeb ? WebBackend.proxyImageUrl(widget.url) : widget.url,
       width: effectiveWidth,
       height: effectiveHeight,

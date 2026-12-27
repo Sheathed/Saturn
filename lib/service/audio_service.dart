@@ -13,7 +13,6 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:logging/logging.dart';
@@ -47,6 +46,7 @@ import '../api/definitions.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
+import '../ui/cached_image.dart';
 import '../utils/mediaitem_converter.dart';
 import '../utils/format_utils.dart';
 import '../utils/soundcloud_relay.dart';
@@ -716,7 +716,7 @@ class AudioPlayerHandler {
       if (!forceLocal) return sourceUri;
       final sourceFile = sourceUri.scheme == 'file'
           ? File.fromUri(sourceUri)
-          : await DefaultCacheManager().getSingleFile(
+          : await saturnImageCacheManager.getSingleFile(
               sourceUri.toString(),
               headers: headers,
             );
@@ -737,7 +737,7 @@ class AudioPlayerHandler {
 
     final sourceFile = sourceUri.scheme == 'file'
         ? File.fromUri(sourceUri)
-        : await DefaultCacheManager().getSingleFile(
+        : await saturnImageCacheManager.getSingleFile(
             sourceUri.toString(),
             headers: headers,
           );

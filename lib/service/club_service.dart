@@ -322,6 +322,24 @@ class ClubService extends ChangeNotifier {
   double? _appliedNudgeSpeed;
   int _lastCorrectiveSeekWallMs = 0;
   String? _lastError;
+  ClubInviteTarget? _pendingInvite;
+
+  ClubInviteTarget? get pendingInvite => _pendingInvite;
+
+  /// Queues an incoming Club invite (e.g. from Discord `ACTIVITY_JOIN` or a
+  /// deep link) so an already-mounted [ClubScreen] immediately opens the Join
+  /// dialog even if GoRouter reuses the route.
+  void setPendingInvite(ClubInviteTarget target) {
+    _pendingInvite = target;
+    notifyListeners();
+  }
+
+  /// Consumes and clears any queued incoming Club invite.
+  ClubInviteTarget? takePendingInvite() {
+    final target = _pendingInvite;
+    _pendingInvite = null;
+    return target;
+  }
 
   final List<StreamSubscription<dynamic>> _audioSubs = [];
   Timer? _outboundDebounce;

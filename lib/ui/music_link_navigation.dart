@@ -33,6 +33,7 @@ Future<void> openScreenByURL(String url) async {
           url.contains('/club/') ||
           url.contains('|'))) {
     SingleInstanceService.focusMainWindow();
+    ClubService.instance.setPendingInvite(clubInvite);
     final params = <String, String>{
       't': DateTime.now().millisecondsSinceEpoch.toString(),
     };

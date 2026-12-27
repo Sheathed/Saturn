@@ -96,6 +96,7 @@ class _ClubScreenState extends State<ClubScreen>
   List<String> _joinMissingPlatforms = const [];
   bool _loadingPreview = false;
   bool _busy = false;
+  bool _joinDialogOpen = false;
   String? _error;
 
   // Chat state
@@ -138,6 +139,9 @@ class _ClubScreenState extends State<ClubScreen>
     _club.addListener(_onClubChanged);
     SaturnConnectService.instance.addListener(_onClubChanged);
     _initLobbyData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _consumePendingInviteIfAny();
+    });
   }
 
   @override
@@ -161,22 +165,44 @@ class _ClubScreenState extends State<ClubScreen>
             oldWidget.initialInvite?.password != inv.password ||
             oldWidget.joinNonce != widget.joinNonce);
     if (inviteChanged) {
-      final alreadyInThisClub =
-          _club.isInClub &&
-          _club.clubCode?.toUpperCase() == inv.code.toUpperCase();
-      if (!alreadyInThisClub) {
-        _joinInputCtrl.text = inv.serverUrl != null
-            ? '${inv.serverUrl}/club/${inv.code}'
-            : inv.code;
-        _joinPasswordCtrl.text = inv.password ?? '';
-        WidgetsBinding.instance.addPostFrameCallback((_) async {
-          if (!mounted) return;
-          final proceeded = await _previewJoin();
-          if (proceeded && mounted) {
-            _showJoinDialog();
-          }
-        });
-      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          // Prefer pendingInvite if already queued so we don't trigger twice.
+          final queued = _club.takePendingInvite() ?? inv;
+          unawaited(_handleIncomingInvite(queued));
+        }
+      });
+    }
+  }
+
+  void _consumePendingInviteIfAny() {
+    final pending = _club.takePendingInvite();
+    if (pending != null) {
+      unawaited(_handleIncomingInvite(pending));
+    }
+  }
+
+  Future<void> _handleIncomingInvite(ClubInviteTarget inv) async {
+    if (!mounted) return;
+    final alreadyInThisClub =
+        _club.isInClub &&
+        _club.clubCode?.toUpperCase() == inv.code.toUpperCase();
+    if (alreadyInThisClub) return;
+
+    _joinInputCtrl.text = inv.serverUrl != null
+        ? '${inv.serverUrl}/club/${inv.code}'
+        : inv.code;
+    _joinPasswordCtrl.text = inv.password ?? '';
+
+    final server = inv.serverUrl ?? _club.effectiveClubsServerUrl;
+    if (server != null && server.isNotEmpty) {
+      if (!await _confirmExternalServer(server)) return;
+    }
+    if (!mounted) return;
+    await _previewJoin();
+    if (!mounted) return;
+    if (!_joinDialogOpen) {
+      _showJoinDialog();
     }
   }
 
@@ -196,7 +222,13 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   void _onClubChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    if (_club.pendingInvite != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _consumePendingInviteIfAny();
+      });
+    }
   }
 
   Future<void> _initLobbyData() async {
@@ -264,10 +296,12 @@ class _ClubScreenState extends State<ClubScreen>
     final serverEnabled = _serverSupportsClubs;
 
     if (!mounted || _club.isInClub) return;
-    if (widget.initialInvite != null) {
-      final proceeded = await _previewJoin();
-      if (proceeded && mounted && !_club.isInClub) {
-        _showJoinDialog();
+    if (widget.initialInvite != null && !_joinDialogOpen) {
+      final pending = _club.takePendingInvite();
+      if (pending != null) {
+        await _handleIncomingInvite(pending);
+      } else if (_joinPreview == null) {
+        await _handleIncomingInvite(widget.initialInvite!);
       }
     } else if (widget.focusJoin) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -900,6 +934,7 @@ class _ClubScreenState extends State<ClubScreen>
       );
     }
 
+    _joinDialogOpen = true;
     showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -1161,7 +1196,7 @@ class _ClubScreenState extends State<ClubScreen>
           },
         );
       },
-    );
+    ).whenComplete(() => _joinDialogOpen = false);
   }
 
   Widget _buildDialogSection(

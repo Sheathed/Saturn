@@ -23,6 +23,30 @@ export 'package:saturn/service/discord_presence/saturn_discord_presence.dart'
         DiscordActivityType,
         DiscordStatusDisplayType;
 
+class _LastRpcParams {
+  final String songName;
+  final String artist;
+  final String albumArt;
+  final String album;
+  final RPCTimestamps? timestamps;
+  final String? platformName;
+  final String? shareUrl;
+  final String? artistImage;
+  final Map<String, String> extraValues;
+
+  const _LastRpcParams({
+    required this.songName,
+    required this.artist,
+    required this.albumArt,
+    required this.album,
+    this.timestamps,
+    this.platformName,
+    this.shareUrl,
+    this.artistImage,
+    this.extraValues = const {},
+  });
+}
+
 /// Unified Discord Rich Presence service backed by:
 /// - Native Rust `discord-ipc-0..9` on Linux / Windows / macOS
 /// - Android Discord Social SDK (no-OAuth) on Android
@@ -37,6 +61,8 @@ class DiscordRPCService {
   StreamSubscription<void>? _backendReadySubscription;
   String? _cachedAppVersion;
   DiscordPresenceActivity? _lastActivity;
+  _LastRpcParams? _lastParams;
+  bool _isPausedInClub = false;
   DateTime? _nextReconnectAt;
   int _reconnectFailures = 0;
   bool _reconnectInFlight = false;
@@ -417,6 +443,19 @@ class DiscordRPCService {
     }
     if (!_started) initialize();
 
+    _lastParams = _LastRpcParams(
+      songName: songName,
+      artist: artist,
+      albumArt: albumArt,
+      album: album,
+      timestamps: timestamps,
+      platformName: platformName,
+      shareUrl: shareUrl,
+      artistImage: artistImage,
+      extraValues: extraValues,
+    );
+    _isPausedInClub = false;
+
     _cachedAppVersion ??= (await PackageInfo.fromPlatform()).version;
     final isCustom = settings.discordRpcDisplayMode == 'custom';
     final customName = isCustom
@@ -540,65 +579,58 @@ class DiscordRPCService {
   /// when club member count changes).
   Future<void> refreshActivity() async {
     if (!settings.enableDiscordRPC) return;
-    final prev = _lastActivity;
     final club = ClubService.instance;
-    if (prev == null) {
-      if (club.isConnected && club.clubCode != null) {
-        final track = club.playback.currentTrack;
-        if (track != null &&
-            (track['title']?.toString().trim().isNotEmpty ?? false)) {
-          await updateRPC(
-            track['title']!.toString(),
-            track['artist']?.toString() ?? '',
-            track['album']?.toString() ?? '',
-            track['artUrl']?.toString() ?? '',
-          );
-        } else {
-          await updateRPC(
-            club.clubName ?? 'Listen Together',
-            'Saturn',
-            'Saturn Club',
-            '',
-          );
-        }
-      }
-      return;
-    }
     final inClub = club.isConnected && club.clubCode != null;
     final supportsDiscordPartyInvites = !kIsWeb && !Platform.isIOS;
     final inPartyClub = inClub && supportsDiscordPartyInvites;
-    final canShareInvite = inPartyClub && club.canInvite;
-    final updated = DiscordPresenceActivity(
-      name: prev.name,
-      details: prev.details,
-      state: prev.state,
-      timestamps: prev.timestamps,
-      assets: prev.assets,
-      party: inPartyClub
-          ? RPCParty(
-              id: 'saturn_club_${club.clubCode}',
-              currentSize: club.members.isEmpty ? 1 : club.members.length,
-              maxSize: club.maxMembers,
-              isPublic: club.isPublic,
-            )
-          : null,
-      secrets: canShareInvite && club.discordJoinSecret != null
-          ? RPCSecrets(join: club.discordJoinSecret)
-          : null,
-      buttons: canShareInvite && club.discordJoinSecret != null
-          ? null
-          : (inClub && !inPartyClub && club.inviteUrl != null
-                ? [RPCButton(label: 'Join Club', url: club.inviteUrl!)]
-                : prev.buttons),
-      activityType: inPartyClub
-          ? DiscordActivityType.playing
-          : DiscordActivityType.listening,
-      statusDisplayType: prev.statusDisplayType,
-    );
-    _lastActivity = updated;
-    if (!_backend.isConnected) await _maintainConnection();
-    if (!_backend.isConnected) return;
-    await _backend.setActivity(updated);
+
+    if (_isPausedInClub) {
+      if (!inPartyClub) {
+        _isPausedInClub = false;
+        _lastParams = null;
+        _lastActivity = null;
+        await _backend.clearActivity();
+        return;
+      }
+      await clearRPC();
+      return;
+    }
+
+    final params = _lastParams;
+    if (params != null) {
+      await updateRPC(
+        params.songName,
+        params.artist,
+        params.albumArt,
+        params.album,
+        timestamps: params.timestamps,
+        platformName: params.platformName,
+        shareUrl: params.shareUrl,
+        artistImage: params.artistImage,
+        extraValues: params.extraValues,
+      );
+      return;
+    }
+
+    if (inClub) {
+      final track = club.playback.currentTrack;
+      if (track != null &&
+          (track['title']?.toString().trim().isNotEmpty ?? false)) {
+        await updateRPC(
+          track['title']!.toString(),
+          track['artist']?.toString() ?? '',
+          track['artUrl']?.toString() ?? '',
+          track['album']?.toString() ?? '',
+        );
+      } else {
+        await updateRPC(
+          club.clubName ?? 'Listen Together',
+          'Saturn',
+          '',
+          'Saturn Club',
+        );
+      }
+    }
   }
 
   Future<void> clearRPC() async {
@@ -632,6 +664,7 @@ class DiscordRPCService {
             prev?.statusDisplayType ??
             statusDisplayTypeFromSetting(settings.discordRpcDisplayMode),
       );
+      _isPausedInClub = true;
       _lastActivity = pausedActivity;
       if (_backend.isConnected) {
         await _backend.setActivity(pausedActivity);
@@ -639,6 +672,8 @@ class DiscordRPCService {
       return;
     }
 
+    _isPausedInClub = false;
+    _lastParams = null;
     _lastActivity = null;
     await _backend.clearActivity();
     if (!settings.enableDiscordRPC) {
@@ -651,6 +686,8 @@ class DiscordRPCService {
   }
 
   void disconnect() {
+    _isPausedInClub = false;
+    _lastParams = null;
     _lastActivity = null;
     unawaited(_backend.disconnect());
   }
@@ -683,6 +720,8 @@ class DiscordRPCService {
     _reconnectTimer = null;
     _backendReadySubscription?.cancel();
     _backendReadySubscription = null;
+    _isPausedInClub = false;
+    _lastParams = null;
     _lastActivity = null;
     unawaited(_backend.disconnect());
     _started = false;

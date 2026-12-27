@@ -11,6 +11,7 @@ import '../platform/platform_registry.dart';
 import '../settings.dart';
 import '../ui/toast.dart';
 import '../utils/rpc_service.dart';
+import '../utils/soundcloud_relay.dart';
 import 'audio_service.dart';
 import 'connect/connect_ws.dart';
 import 'saturn_connect_service.dart';
@@ -135,7 +136,8 @@ class ClubSongRequest {
   String get title => trackWire['title']?.toString() ?? 'Unknown';
   String get artist => trackWire['artist']?.toString() ?? '';
   String get platformId => trackWire['platformId']?.toString() ?? '';
-  String? get artUrl => trackWire['artUrl']?.toString();
+  String? get artUrl =>
+      ClubService.toLocalArtUrl(trackWire['artUrl']?.toString());
 
   factory ClubSongRequest.fromJson(Map<String, dynamic> json) =>
       ClubSongRequest(
@@ -1427,6 +1429,41 @@ class ClubService extends ChangeNotifier {
     _audioSubs.add(handler.queue.listen((_) => schedulePublish()));
   }
 
+  /// Unwraps any SoundCloud Relay `/fetch?url=...` wrapper (both this device's
+  /// configured relay and any foreign relay endpoint from an older Host) so
+  /// only public upstream artwork URLs ever travel over Club messages.
+  static String? _toPublicArtUrl(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) {
+      return null;
+    }
+    var uri = Uri.tryParse(trimmed);
+    if (uri == null) return null;
+    uri = SoundCloudRelay.publicUri(uri);
+    if (uri.path.endsWith('/fetch')) {
+      final inner = uri.queryParameters['url'];
+      if (inner != null && inner.isNotEmpty) {
+        final innerUri = Uri.tryParse(inner);
+        if (innerUri != null &&
+            (innerUri.scheme == 'https' || innerUri.scheme == 'http')) {
+          uri = innerUri;
+        }
+      }
+    }
+    return uri.toString();
+  }
+
+  /// Prepares an incoming Club artwork URL for local display: first strips any
+  /// foreign relay wrapper, then applies *this* device's SoundCloud Relay if
+  /// enabled.
+  static String? toLocalArtUrl(String? raw) {
+    final pub = _toPublicArtUrl(raw);
+    if (pub == null) return null;
+    final uri = Uri.tryParse(pub);
+    if (uri == null) return pub;
+    return SoundCloudRelay.prepareUrl(uri).uri.toString();
+  }
+
   static String? _resolveRemoteArtUrl(MediaItem item) {
     final candidates = <String?>[
       item.extras?['saturnOriginalArtUri']?.toString(),
@@ -1434,10 +1471,8 @@ class ClubService extends ChangeNotifier {
       item.extras?['thumb']?.toString(),
     ];
     for (final raw in candidates) {
-      final trimmed = raw?.trim() ?? '';
-      if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-        return trimmed;
-      }
+      final pub = _toPublicArtUrl(raw);
+      if (pub != null) return pub;
     }
     return null;
   }
@@ -1455,19 +1490,23 @@ class ClubService extends ChangeNotifier {
     };
   }
 
-  Map<String, dynamic> _trackToWire(Track track) => {
-    'id': track.id ?? '',
-    'platformId': track.platformId,
-    'title': track.title ?? 'Unknown',
-    'artist': track.artistString,
-    if (track.album?.title != null) 'album': track.album!.title,
-    if (track.albumArt?.full != null || track.albumArt?.thumb != null)
-      'artUrl': track.albumArt?.full ?? track.albumArt?.thumb,
-    if (track.duration != null) 'durationMs': track.duration!.inMilliseconds,
-  };
+  Map<String, dynamic> _trackToWire(Track track) {
+    final remoteArt = _toPublicArtUrl(
+      track.albumArt?.full ?? track.albumArt?.thumb,
+    );
+    return {
+      'id': track.id ?? '',
+      'platformId': track.platformId,
+      'title': track.title ?? 'Unknown',
+      'artist': track.artistString,
+      if (track.album?.title != null) 'album': track.album!.title,
+      if (remoteArt != null) 'artUrl': remoteArt,
+      if (track.duration != null) 'durationMs': track.duration!.inMilliseconds,
+    };
+  }
 
   Track _wireToTrack(Map<String, dynamic> wire) {
-    final art = wire['artUrl']?.toString();
+    final art = toLocalArtUrl(wire['artUrl']?.toString());
     final durMs = (wire['durationMs'] as num?)?.toInt();
     final artistStr = wire['artist']?.toString() ?? '';
     final pid = wire['platformId']?.toString() ?? 'deezer';

@@ -421,7 +421,21 @@ impl AudioMixer {
                             .map(|a| a.eof.load(Ordering::Acquire) && a.is_buffer_empty())
                             .unwrap_or(true);
                         if a_eof {
-                            if self.deck_b.is_some() {
+                            // If Deck A ended far before its known duration (e.g. a
+                            // preloaded CDN/relay stream dropped mid-song), do NOT
+                            // promote Deck B and skip the track; emit track_completed
+                            // so Dart's premature-EOF recovery can refresh the URL and
+                            // resume at the current position.
+                            let a_premature_eof = self
+                                .deck_a
+                                .as_ref()
+                                .map(|a| {
+                                    let dur = a.duration_ms.load(Ordering::Relaxed);
+                                    let pos = a.position_ms();
+                                    dur >= 15_000 && pos.saturating_add(8_000) < dur
+                                })
+                                .unwrap_or(false);
+                            if self.deck_b.is_some() && !a_premature_eof {
                                 self.promote_deck_b();
                                 self.deck_a
                                     .as_ref()

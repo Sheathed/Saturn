@@ -1495,6 +1495,8 @@ class ClubService extends ChangeNotifier {
 
   Map<String, dynamic> _mediaItemToWire(MediaItem item) {
     final remoteArt = _resolveRemoteArtUrl(item);
+    final showUrl = item.extras?['showUrl']?.toString().trim();
+    final isRadio = AudioPlayerHandler.isRadioItem(item);
     return {
       'id': item.id,
       'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
@@ -1503,6 +1505,8 @@ class ClubService extends ChangeNotifier {
       if (item.album != null) 'album': item.album,
       if (remoteArt != null) 'artUrl': remoteArt,
       if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
+      if (showUrl != null && showUrl.isNotEmpty) 'showUrl': showUrl,
+      if (isRadio) 'isRadio': true,
     };
   }
 
@@ -1573,10 +1577,10 @@ class ClubService extends ChangeNotifier {
     final q = handler.queue.value;
 
     bool isClubEligibleItem(MediaItem item) {
-      if (AudioPlayerHandler.isRadioItem(item)) return false;
-      if (item.extras?['show'] != null || item.extras?['showUrl'] != null) {
-        return false;
-      }
+      // Podcasts with a direct RSS/episode showUrl work for everyone regardless
+      // of platform login; normal tracks & radio require an allowed platform.
+      final showUrl = item.extras?['showUrl']?.toString().trim();
+      if (showUrl != null && showUrl.isNotEmpty) return true;
       final pid = item.extras?['platformId']?.toString().toLowerCase() ?? '';
       return _allowedPlatforms.contains(pid);
     }
@@ -1708,6 +1712,7 @@ class ClubService extends ChangeNotifier {
 
     final tracks = _queueItems.map(_wireToTrack).toList();
     if (tracks.isEmpty) return;
+    final showUrlsById = _extractShowUrls(_queueItems);
 
     _applyingRemoteSync = true;
     try {
@@ -1715,7 +1720,11 @@ class ClubService extends ChangeNotifier {
       // while keeping Deck A playing uninterrupted.
       if (clubActiveIdx < tracks.length &&
           tracks[clubActiveIdx].id == localCurrentId) {
-        await handler.replaceQueueKeepingCurrent(tracks, clubActiveIdx);
+        await handler.replaceQueueKeepingCurrent(
+          tracks,
+          clubActiveIdx,
+          showUrlsById: showUrlsById,
+        );
       }
     } catch (e) {
       _log.warning('Club upcoming queue sync failed: $e');
@@ -1818,17 +1827,36 @@ class ClubService extends ChangeNotifier {
     }
   }
 
+  Map<String, String> _extractShowUrls(List<Map<String, dynamic>> wireList) {
+    final map = <String, String>{};
+    for (final w in wireList) {
+      final id = w['id']?.toString();
+      final showUrl = w['showUrl']?.toString().trim();
+      if (id != null && id.isNotEmpty && showUrl != null && showUrl.isNotEmpty) {
+        map[id] = showUrl;
+      }
+    }
+    return map;
+  }
+
+  bool get _isClubActiveTrackRadio {
+    final cur = _playback.currentTrack;
+    if (cur == null) return false;
+    return cur['isRadio'] == true ||
+        (cur['id']?.toString().startsWith('radio:') ?? false);
+  }
+
   Future<void> _runSingleLocalAudioSync({bool syncUpcomingQueue = false}) async {
     if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     if (isClubListener && _listenerLocallyPaused) return;
     final handler = GetIt.I<AudioPlayerHandler>();
 
     final currentTrackWire = _playback.currentTrack;
-    final tracks = _queueItems.isNotEmpty
-        ? _queueItems.map(_wireToTrack).toList()
-        : (currentTrackWire != null
-              ? [_wireToTrack(currentTrackWire)]
-              : <Track>[]);
+    final rawWireList = _queueItems.isNotEmpty
+        ? _queueItems
+        : (currentTrackWire != null ? [currentTrackWire] : const <Map<String, dynamic>>[]);
+    final tracks = rawWireList.map(_wireToTrack).toList();
+    final showUrlsById = _extractShowUrls(rawWireList);
 
     if (tracks.isEmpty) return;
 
@@ -1839,7 +1867,10 @@ class ClubService extends ChangeNotifier {
       if (found != -1) targetIdx = found;
     }
 
-    final targetPosMs = _estimatedClubPositionMs();
+    final isRadioTrack =
+        _isClubActiveTrackRadio ||
+        (tracks[targetIdx].id?.startsWith('radio:') ?? false);
+    final targetPosMs = isRadioTrack ? 0 : _estimatedClubPositionMs();
     final targetPos = Duration(milliseconds: targetPosMs);
 
     final localCurrentId = handler.mediaItem.value?.id;
@@ -1878,34 +1909,49 @@ class ClubService extends ChangeNotifier {
             fromConnect: true,
             initialPosition: targetPos,
             initialIndex: targetIdx,
+            showUrlsById: showUrlsById.isNotEmpty ? showUrlsById : null,
           );
           // Ensure playback actually starts even if the player was previously
           // paused or just finished loading.
           if (!handler.player.playing && _playback.playing) {
             await handler.playLocalPlayback();
           }
-          // Compensate for stream-fetch & buffering latency once audio is ready.
-          _schedulePostStartCatchUp(
-            expectedTrackId: tracks[targetIdx].id!,
-            waitForReady: true,
-          );
+          // Compensate for stream-fetch & buffering latency once audio is ready
+          // (live radio streams are not seekable).
+          if (!isRadioTrack) {
+            _schedulePostStartCatchUp(
+              expectedTrackId: tracks[targetIdx].id!,
+              waitForReady: true,
+            );
+          }
         } else {
           await handler.restoreQueueFromTrackList(
             tracks,
             targetIdx,
             source,
             position: targetPos,
+            showUrlsById: showUrlsById.isNotEmpty ? showUrlsById : null,
           );
         }
         await handler.syncClubShuffleAndRepeat(
           shuffle: _playback.shuffle,
           repeatMode: targetRepeatMode,
         );
+        // Match Host playback speed (e.g. 1.5x for group podcast listening).
+        if (!isRadioTrack &&
+            (handler.player.speed - _playback.speed).abs() > 0.01) {
+          unawaited(handler.player.setSpeed(_playback.speed).catchError((_) {}));
+        }
       } else {
         await handler.syncClubShuffleAndRepeat(
           shuffle: _playback.shuffle,
           repeatMode: targetRepeatMode,
         );
+        if (!isRadioTrack &&
+            _appliedNudgeSpeed == null &&
+            (handler.player.speed - _playback.speed).abs() > 0.01) {
+          unawaited(handler.player.setSpeed(_playback.speed).catchError((_) {}));
+        }
         // Same track is already loaded — NEVER restart the stream!
         // Sync any newly added/approved upcoming tracks into the local queue seamlessly.
         if (syncUpcomingQueue) {
@@ -1935,8 +1981,8 @@ class ClubService extends ChangeNotifier {
             await handler.pauseLocalPlayback();
           }
           // Snap paused playhead cleanly to host's paused position so the next
-          // resume starts from the exact same spot.
-          if ((localPosMs - targetPosMs).abs() > 250) {
+          // resume starts from the exact same spot (skip for live radio).
+          if (!isRadioTrack && (localPosMs - targetPosMs).abs() > 250) {
             await handler.seekLocalPlayback(targetPos);
           }
         } else if (isResuming) {
@@ -1945,18 +1991,22 @@ class ClubService extends ChangeNotifier {
           // listener locks or Connect remote-control never swallow the resume,
           // then run a one-shot post-resume catch-up.
           _restoreNudgedSpeed(targetSpeed: _playback.speed);
-          final freshTargetMs = _estimatedClubPositionMs();
-          if ((localPosMs - freshTargetMs).abs() > 250) {
-            await handler.seekLocalPlayback(
-              Duration(milliseconds: freshTargetMs),
-            );
+          if (!isRadioTrack) {
+            final freshTargetMs = _estimatedClubPositionMs();
+            if ((localPosMs - freshTargetMs).abs() > 250) {
+              await handler.seekLocalPlayback(
+                Duration(milliseconds: freshTargetMs),
+              );
+            }
           }
           await handler.playLocalPlayback();
-          _schedulePostStartCatchUp(
-            expectedTrackId: tracks[targetIdx].id!,
-            waitForReady: true,
-          );
-        } else {
+          if (!isRadioTrack) {
+            _schedulePostStartCatchUp(
+              expectedTrackId: tracks[targetIdx].id!,
+              waitForReady: true,
+            );
+          }
+        } else if (!isRadioTrack) {
           // Already playing the same track: jump immediately on manual seeks
           // (>500ms); tiny residual drift is handled smoothly by the speed nudger.
           final freshTargetMs = _estimatedClubPositionMs();
@@ -2090,6 +2140,7 @@ class ClubService extends ChangeNotifier {
       return;
     }
     final handler = GetIt.I<AudioPlayerHandler>();
+    if (_isClubActiveTrackRadio || handler.isRadio) return;
     final targetTrackId = _playback.currentTrack?['id']?.toString();
     final loadedSourceId = handler.player.audioSource?.tag.id;
     final state = handler.player.processingState;

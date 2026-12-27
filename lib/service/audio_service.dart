@@ -824,9 +824,9 @@ class AudioPlayerHandler {
     bool fromConnect = false,
   }) async {
     final pId = platformId ?? PlatformManager.instance.active.platformId;
-    if (!fromConnect && ClubService.instance.isConnected) {
+    if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
       Fluttertoast.showToast(
-        msg: 'Live radio is not supported in Clubs',
+        msg: 'Only the host or DJs can change playback in a club',
       );
       return;
     }
@@ -1578,6 +1578,9 @@ class AudioPlayerHandler {
         final isPodcast =
             activeItem?.extras?['show'] != null ||
             activeItem?.extras?['showUrl'] != null;
+        // When following a Club as a listener, let the Club's synced speed
+        // govern podcast speed instead of overriding with local preference.
+        if (ClubService.instance.isClubListener) return;
         final targetSpeed = isPodcast ? cache.podcastPlaybackSpeed : 1.0;
         if ((_player.speed - targetSpeed).abs() > 0.001) {
           await _player.setSpeed(targetSpeed);
@@ -2190,8 +2193,9 @@ class AudioPlayerHandler {
   /// adds tracks in the Club queue.
   Future<void> replaceQueueKeepingCurrent(
     List<Track> tracks,
-    int activeIndex,
-  ) async {
+    int activeIndex, {
+    Map<String, String>? showUrlsById,
+  }) async {
     if (tracks.isEmpty) return;
     await _playerInitializedCompleter.future;
     final clampedIdx = activeIndex.clamp(0, tracks.length - 1);
@@ -2210,7 +2214,15 @@ class AudioPlayerHandler {
     for (final t in tracks) {
       final id = t.id;
       if (id == null || id.isEmpty) continue;
-      final item = existingItemsById[id] ?? t.toMediaItem();
+      var item = existingItemsById[id] ?? t.toMediaItem();
+      final showUrl = showUrlsById?[id];
+      if (showUrl != null &&
+          showUrl.isNotEmpty &&
+          item.extras?['showUrl'] == null) {
+        item = item.copyWith(
+          extras: {...?item.extras, 'showUrl': showUrl},
+        );
+      }
       newQueue.add(item);
       newSources.add(
         existingSourcesById[id] ??
@@ -5609,9 +5621,9 @@ class AudioPlayerHandler {
     int index = 0,
     bool loadMore = false,
   }) async {
-    if (ClubService.instance.isConnected) {
+    if (ClubService.instance.isListenerPlaybackLocked) {
       Fluttertoast.showToast(
-        msg: 'Podcasts are not supported in Clubs',
+        msg: 'Only the host or DJs can change playback in a club',
       );
       return;
     }
@@ -5652,6 +5664,7 @@ class AudioPlayerHandler {
     int index,
     QueueSource trackQueueSource, {
     Duration position = Duration.zero,
+    Map<String, String>? showUrlsById,
   }) async {
     _stopRadioPolling();
     final isRadioQueue =
@@ -5679,7 +5692,14 @@ class AudioPlayerHandler {
     } else {
       mediaItems = tracks
           .where((track) => !_isExcludedQueueLivestream(track))
-          .map<MediaItem>((track) => track.toMediaItem())
+          .map<MediaItem>((track) {
+            final mi = track.toMediaItem();
+            final showUrl = showUrlsById?[mi.id];
+            if (showUrl != null && showUrl.isNotEmpty) {
+              return mi.copyWith(extras: {...?mi.extras, 'showUrl': showUrl});
+            }
+            return mi;
+          })
           .toList();
     }
     if (mediaItems.isEmpty) return;
@@ -5705,6 +5725,7 @@ class AudioPlayerHandler {
     bool fromConnect = false,
     Duration? initialPosition,
     int? initialIndex,
+    Map<String, String>? showUrlsById,
   }) async {
     if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
       Track? tapped;
@@ -5750,7 +5771,14 @@ class AudioPlayerHandler {
     //Generate media items
     final trackQueue = tracks
         .where((track) => !_isExcludedQueueLivestream(track))
-        .map<MediaItem>((track) => track.toMediaItem())
+        .map<MediaItem>((track) {
+          final mi = track.toMediaItem();
+          final showUrl = showUrlsById?[mi.id];
+          if (showUrl != null && showUrl.isNotEmpty) {
+            return mi.copyWith(extras: {...?mi.extras, 'showUrl': showUrl});
+          }
+          return mi;
+        })
         .toList();
 
     if (trackQueue.isNotEmpty) {

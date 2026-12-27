@@ -2154,6 +2154,91 @@ class AudioPlayerHandler {
     await _player.seek(position);
   }
 
+  /// Mirrors the Club's repeat mode and shuffle indicator onto the local
+  /// player without re-shuffling locally (the Host's exact queue order arrives
+  /// via `club_queue_state`).
+  Future<void> syncClubShuffleAndRepeat({
+    required bool shuffle,
+    required AudioServiceRepeatMode repeatMode,
+  }) async {
+    await _playerInitializedCompleter.future;
+    final desiredShuffle = shuffle
+        ? AudioServiceShuffleMode.all
+        : AudioServiceShuffleMode.none;
+    _shuffleModeEnabled = shuffle;
+    if (playbackState.value.repeatMode != repeatMode ||
+        playbackState.value.shuffleMode != desiredShuffle) {
+      playbackState.add(
+        playbackState.value.copyWith(
+          repeatMode: repeatMode,
+          shuffleMode: desiredShuffle,
+        ),
+      );
+    }
+    final loopMode = switch (repeatMode) {
+      AudioServiceRepeatMode.one => LoopMode.one,
+      AudioServiceRepeatMode.all ||
+      AudioServiceRepeatMode.group => LoopMode.all,
+      AudioServiceRepeatMode.none => LoopMode.off,
+    };
+    await _player.setLoopMode(loopMode);
+  }
+
+  /// Replaces the local queue order to match [tracks] (with [activeIndex]
+  /// pointing at the currently playing track) without interrupting Deck A.
+  /// Used by [ClubService] when the Host/DJ shuffles, reorders, removes, or
+  /// adds tracks in the Club queue.
+  Future<void> replaceQueueKeepingCurrent(
+    List<Track> tracks,
+    int activeIndex,
+  ) async {
+    if (tracks.isEmpty) return;
+    await _playerInitializedCompleter.future;
+    final clampedIdx = activeIndex.clamp(0, tracks.length - 1);
+
+    final existingItemsById = <String, MediaItem>{};
+    for (final item in currentQueue) {
+      existingItemsById.putIfAbsent(item.id, () => item);
+    }
+    final existingSourcesById = <String, SaturnAudioSource>{};
+    for (final s in _player.audioSources) {
+      existingSourcesById.putIfAbsent(s.tag.id, () => s);
+    }
+
+    final newQueue = <MediaItem>[];
+    final newSources = <SaturnAudioSource>[];
+    for (final t in tracks) {
+      final id = t.id;
+      if (id == null || id.isEmpty) continue;
+      final item = existingItemsById[id] ?? t.toMediaItem();
+      newQueue.add(item);
+      newSources.add(
+        existingSourcesById[id] ??
+            SaturnAudioSource(
+              uri: Uri(scheme: 'saturn-unresolved', path: item.id),
+              tag: item,
+            ),
+      );
+    }
+    if (newQueue.isEmpty) return;
+    final safeIdx = clampedIdx.clamp(0, newQueue.length - 1);
+
+    _rearranging = true;
+    try {
+      currentQueue = newQueue;
+      currentIndex = safeIdx;
+      _updateShuffleIndices();
+      await _player.reorderSourcesKeepingCurrent(
+        newSources,
+        currentIndex: safeIdx,
+      );
+      queue.add(List.unmodifiable(currentQueue));
+      playbackState.add(playbackState.value.copyWith(queueIndex: safeIdx));
+    } finally {
+      _rearranging = false;
+    }
+  }
+
   Future<void> pause() async {
     if (ClubService.instance.isListenerPlaybackLocked) {
       await ClubService.instance.pauseAsListener();

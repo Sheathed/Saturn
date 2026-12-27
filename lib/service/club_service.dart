@@ -1603,17 +1603,23 @@ class ClubService extends ChangeNotifier {
       });
     }
 
-    // 2. Only publish playback_update when track/playing/buffering/speed/index
-    // changes OR when a manual seek jumped position by > 2 seconds relative to
-    // elapsed time. Ignore micro-nudged playback speed while following another DJ.
+    // 2. Only publish playback_update when track/playing/buffering/speed/index/
+    // shuffle/repeat changes OR when a manual seek jumped position by > 2 seconds
+    // relative to elapsed time. Ignore micro-nudged playback speed while following another DJ.
     final effectiveSpeed = _appliedNudgeSpeed != null
         ? _playback.speed
         : pb.speed;
     final isBuffering =
         pb.processingState == AudioProcessingState.buffering ||
         pb.processingState == AudioProcessingState.loading;
+    final shuffleEnabled = pb.shuffleMode != AudioServiceShuffleMode.none;
+    final repeatModeStr = switch (pb.repeatMode) {
+      AudioServiceRepeatMode.one => 'one',
+      AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => 'all',
+      AudioServiceRepeatMode.none => 'none',
+    };
     final playbackKey =
-        '${activeTrackWire?['id']}:${pb.playing}:$isBuffering:$effectiveSpeed:$safeIdx';
+        '${activeTrackWire?['id']}:${pb.playing}:$isBuffering:$effectiveSpeed:$safeIdx:$shuffleEnabled:$repeatModeStr';
     final expectedPosMs = _lastSentPlaying && _lastSentWallMs > 0
         ? _lastSentPosMs +
               ((nowWallMs - _lastSentWallMs) * effectiveSpeed).round()
@@ -1635,8 +1641,8 @@ class ClubService extends ChangeNotifier {
         'pausedAtServerMs': pb.playing ? null : serverNow,
         'speed': effectiveSpeed,
         'volume': 1.0,
-        'shuffle': false,
-        'repeatMode': 'none',
+        'shuffle': shuffleEnabled,
+        'repeatMode': repeatModeStr,
         'currentIndex': safeIdx,
         'queueRev': _playback.queueRev + 1,
         'currentTrack': activeTrackWire,
@@ -1682,27 +1688,35 @@ class ClubService extends ChangeNotifier {
     }
 
     final tracks = _queueItems.map(_wireToTrack).toList();
-    final existingIds = localQueue.map((i) => i.id).toSet();
+    if (tracks.isEmpty) return;
 
     _applyingRemoteSync = true;
     try {
-      for (var i = clubActiveIdx + 1; i < tracks.length; i++) {
-        final t = tracks[i];
-        if (t.id == null || t.id!.isEmpty || existingIds.contains(t.id)) {
-          continue;
+      // Sync the entire queue order (additions, removals, shuffles, reorders)
+      // while keeping Deck A playing uninterrupted.
+      if (clubActiveIdx >= 0 &&
+          clubActiveIdx < tracks.length &&
+          tracks[clubActiveIdx].id == localCurrentId) {
+        await handler.replaceQueueKeepingCurrent(tracks, clubActiveIdx);
+      } else {
+        final existingIds = localQueue.map((i) => i.id).toSet();
+        for (var i = clubActiveIdx + 1; i < tracks.length; i++) {
+          final t = tracks[i];
+          if (t.id == null || t.id!.isEmpty || existingIds.contains(t.id)) {
+            continue;
+          }
+          final mediaItem = t.toMediaItem();
+          final desiredPos = (localIdx + (i - clubActiveIdx)).clamp(
+            localIdx + 1,
+            handler.queue.value.length,
+          );
+          if (desiredPos < handler.queue.value.length) {
+            await handler.insertQueueItem(desiredPos, mediaItem);
+          } else {
+            await handler.addQueueItem(mediaItem);
+          }
+          existingIds.add(t.id!);
         }
-        final mediaItem = t.toMediaItem();
-        // Strictly insert AFTER the currently playing track (never at index 0 / top).
-        final desiredPos = (localIdx + (i - clubActiveIdx)).clamp(
-          localIdx + 1,
-          handler.queue.value.length,
-        );
-        if (desiredPos < handler.queue.value.length) {
-          await handler.insertQueueItem(desiredPos, mediaItem);
-        } else {
-          await handler.addQueueItem(mediaItem);
-        }
-        existingIds.add(t.id!);
       }
     } catch (e) {
       _log.warning('Club upcoming queue sync failed: $e');
@@ -1845,6 +1859,11 @@ class ClubService extends ChangeNotifier {
       _postStartCatchUpTimer = null;
     }
     try {
+      final targetRepeatMode = switch (_playback.repeatMode) {
+        'one' => AudioServiceRepeatMode.one,
+        'all' => AudioServiceRepeatMode.all,
+        _ => AudioServiceRepeatMode.none,
+      };
       final source = QueueSource(
         id: 'club:$_clubCode',
         source: 'club',
@@ -1879,7 +1898,15 @@ class ClubService extends ChangeNotifier {
             position: targetPos,
           );
         }
+        await handler.syncClubShuffleAndRepeat(
+          shuffle: _playback.shuffle,
+          repeatMode: targetRepeatMode,
+        );
       } else {
+        await handler.syncClubShuffleAndRepeat(
+          shuffle: _playback.shuffle,
+          repeatMode: targetRepeatMode,
+        );
         // Same track is already loaded — NEVER restart the stream!
         // Sync any newly added/approved upcoming tracks into the local queue seamlessly.
         if (syncUpcomingQueue) {

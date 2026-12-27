@@ -123,6 +123,8 @@ class ClubSongRequest {
   final String requestedByName;
   final String? requestedByAvatarUrl;
   final int createdAtMs;
+  final String? batchId;
+  final String? batchTitle;
 
   const ClubSongRequest({
     required this.id,
@@ -131,10 +133,13 @@ class ClubSongRequest {
     required this.requestedByName,
     this.requestedByAvatarUrl,
     required this.createdAtMs,
+    this.batchId,
+    this.batchTitle,
   });
 
   String get title => trackWire['title']?.toString() ?? 'Unknown';
   String get artist => trackWire['artist']?.toString() ?? '';
+  String get album => trackWire['album']?.toString().trim() ?? '';
   String get platformId => trackWire['platformId']?.toString() ?? '';
   String? get artUrl =>
       ClubService.toLocalArtUrl(trackWire['artUrl']?.toString());
@@ -149,6 +154,8 @@ class ClubSongRequest {
         requestedByName: json['requestedByName']?.toString() ?? 'Guest',
         requestedByAvatarUrl: json['requestedByAvatarUrl']?.toString(),
         createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+        batchId: json['batchId']?.toString(),
+        batchTitle: json['batchTitle']?.toString(),
       );
 }
 
@@ -1565,16 +1572,17 @@ class ClubService extends ChangeNotifier {
     final pb = handler.playbackState.value;
     final q = handler.queue.value;
 
-    final filteredQueue = q.where((item) {
+    bool isClubEligibleItem(MediaItem item) {
+      if (AudioPlayerHandler.isRadioItem(item)) return false;
+      if (item.extras?['show'] != null || item.extras?['showUrl'] != null) {
+        return false;
+      }
       final pid = item.extras?['platformId']?.toString().toLowerCase() ?? '';
       return _allowedPlatforms.contains(pid);
-    }).toList();
+    }
 
-    final activeAllowed =
-        activeItem != null &&
-        _allowedPlatforms.contains(
-          activeItem.extras?['platformId']?.toString().toLowerCase() ?? '',
-        );
+    final filteredQueue = q.where(isClubEligibleItem).toList();
+    final activeAllowed = activeItem != null && isClubEligibleItem(activeItem);
 
     final activeTrackWire = activeAllowed ? _mediaItemToWire(activeItem) : null;
     final queueWire = filteredQueue.map(_mediaItemToWire).toList();
@@ -2353,6 +2361,15 @@ class ClubService extends ChangeNotifier {
     _sendWs({
       'type': 'club_request_resolve',
       'requestId': requestId,
+      'action': action, // 'approve_append' | 'approve_next' | 'reject'
+    });
+  }
+
+  void resolveSongRequestBatch(List<String> requestIds, String action) {
+    if (!_connected || !canControlPlayback || requestIds.isEmpty) return;
+    _sendWs({
+      'type': 'club_request_resolve_batch',
+      'requestIds': requestIds,
       'action': action, // 'approve_append' | 'approve_next' | 'reject'
     });
   }

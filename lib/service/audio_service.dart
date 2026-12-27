@@ -824,9 +824,9 @@ class AudioPlayerHandler {
     bool fromConnect = false,
   }) async {
     final pId = platformId ?? PlatformManager.instance.active.platformId;
-    if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
+    if (!fromConnect && ClubService.instance.isConnected) {
       Fluttertoast.showToast(
-        msg: 'Only the host or DJs can change playback in a club',
+        msg: 'Live radio is not supported in Clubs',
       );
       return;
     }
@@ -5609,6 +5609,12 @@ class AudioPlayerHandler {
     int index = 0,
     bool loadMore = false,
   }) async {
+    if (ClubService.instance.isConnected) {
+      Fluttertoast.showToast(
+        msg: 'Podcasts are not supported in Clubs',
+      );
+      return;
+    }
     QueueSource showQueueSource = QueueSource(
       id: show.id,
       text: show.name,

@@ -104,6 +104,7 @@ class _ClubScreenState extends State<ClubScreen>
 
   // Chat state
   final TextEditingController _chatCtrl = TextEditingController();
+  final Set<String> _expandedRequestGroups = <String>{};
 
   @override
   void initState() {
@@ -2971,8 +2972,470 @@ class _ClubScreenState extends State<ClubScreen>
     );
   }
 
+  List<_RequestGroup> _groupRequests(List<ClubSongRequest> requests) {
+    // Count how many non-batch requests share (requestedById, album) so we
+    // only group albums when 2+ tracks from that album were requested.
+    final albumCounts = <String, int>{};
+    for (final r in requests) {
+      if ((r.batchId == null || r.batchId!.isEmpty) && r.album.isNotEmpty) {
+        final key = '${r.requestedById}::${r.album.toLowerCase()}';
+        albumCounts[key] = (albumCounts[key] ?? 0) + 1;
+      }
+    }
+
+    final groups = <_RequestGroup>[];
+    final byKey = <String, _RequestGroup>{};
+
+    for (final r in requests) {
+      String? groupKey;
+      String? groupTitle;
+      bool isPlaylistBatch = false;
+
+      if (r.batchId != null && r.batchId!.isNotEmpty) {
+        groupKey = 'batch:${r.batchId}';
+        groupTitle = (r.batchTitle != null && r.batchTitle!.isNotEmpty)
+            ? r.batchTitle
+            : (r.album.isNotEmpty ? r.album : 'Requested collection');
+        isPlaylistBatch = true;
+      } else if (r.album.isNotEmpty) {
+        final aKey = '${r.requestedById}::${r.album.toLowerCase()}';
+        if ((albumCounts[aKey] ?? 0) >= 2) {
+          groupKey = 'album:$aKey';
+          groupTitle = r.album;
+        }
+      }
+
+      if (groupKey != null) {
+        final existing = byKey[groupKey];
+        if (existing != null) {
+          existing.requests.add(r);
+        } else {
+          final g = _RequestGroup(
+            key: groupKey,
+            title: groupTitle ?? r.title,
+            requestedByName: r.requestedByName,
+            isPlaylistBatch: isPlaylistBatch,
+            requests: [r],
+          );
+          byKey[groupKey] = g;
+          groups.add(g);
+        }
+      } else {
+        groups.add(
+          _RequestGroup(
+            key: 'single:${r.id}',
+            title: r.title,
+            requestedByName: r.requestedByName,
+            isPlaylistBatch: false,
+            requests: [r],
+          ),
+        );
+      }
+    }
+    return groups;
+  }
+
+  Widget _buildRequestActionButton({
+    required IconData icon,
+    required Color foreground,
+    required Color background,
+    required VoidCallback onTap,
+    String? tooltip,
+    double size = 28,
+    double iconSize = 16,
+  }) {
+    final btn = SizedBox(
+      width: size,
+      height: size,
+      child: Material(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Center(child: Icon(icon, size: iconSize, color: foreground)),
+        ),
+      ),
+    );
+    if (tooltip != null && tooltip.isNotEmpty) {
+      return Tooltip(message: tooltip, child: btn);
+    }
+    return btn;
+  }
+
+  Widget _buildRequestActionRow(
+    ColorScheme colorScheme, {
+    required VoidCallback onPlayNext,
+    required VoidCallback onApprove,
+    required VoidCallback onReject,
+    String playNextTooltip = 'Play next',
+    String approveTooltip = 'Add to queue',
+    String rejectTooltip = 'Reject',
+    double size = 28,
+    double iconSize = 16,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildRequestActionButton(
+          icon: Icons.playlist_play_rounded,
+          foreground: colorScheme.onSurfaceVariant,
+          background: colorScheme.surfaceContainerHighest,
+          tooltip: playNextTooltip,
+          size: size,
+          iconSize: iconSize,
+          onTap: onPlayNext,
+        ),
+        const SizedBox(width: 5),
+        _buildRequestActionButton(
+          icon: Icons.check_rounded,
+          foreground: colorScheme.onPrimaryContainer,
+          background: colorScheme.primaryContainer.withValues(alpha: 0.85),
+          tooltip: approveTooltip,
+          size: size,
+          iconSize: iconSize,
+          onTap: onApprove,
+        ),
+        const SizedBox(width: 5),
+        _buildRequestActionButton(
+          icon: Icons.close_rounded,
+          foreground: colorScheme.error,
+          background: colorScheme.errorContainer.withValues(alpha: 0.45),
+          tooltip: rejectTooltip,
+          size: size,
+          iconSize: iconSize,
+          onTap: onReject,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRequestArt(
+    ColorScheme colorScheme,
+    String? artUrl, {
+    double size = 40,
+    int? countBadge,
+  }) {
+    final artWidget = artUrl != null
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: CachedImage(url: artUrl, width: size, height: size),
+          )
+        : Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              countBadge != null
+                  ? Icons.album_rounded
+                  : Icons.music_note_rounded,
+              size: size * 0.5,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          );
+    if (countBadge == null) return artWidget;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        children: [
+          artWidget,
+          Positioned(
+            right: 2,
+            bottom: 2,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: colorScheme.surface.withValues(alpha: 0.88),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Text(
+                '$countBadge',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: colorScheme.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSingleRequestCard(ColorScheme colorScheme, ClubSongRequest req) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+        ),
+      ),
+      child: Row(
+        children: [
+          _buildRequestArt(colorScheme, req.artUrl),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  req.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${req.artist} • ${req.requestedByName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_club.canControlPlayback) ...[
+            const SizedBox(width: 8),
+            _buildRequestActionRow(
+              colorScheme,
+              onPlayNext: () =>
+                  _club.resolveSongRequest(req.id, 'approve_next'),
+              onApprove: () =>
+                  _club.resolveSongRequest(req.id, 'approve_append'),
+              onReject: () => _club.resolveSongRequest(req.id, 'reject'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupedRequestCard(
+    ColorScheme colorScheme,
+    _RequestGroup group,
+  ) {
+    final expanded = _expandedRequestGroups.contains(group.key);
+    final ids = group.requests.map((r) => r.id).toList();
+    final firstArt = group.requests
+        .map((r) => r.artUrl)
+        .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
+    final uniqueArtists = group.requests
+        .map((r) => r.artist.trim())
+        .where((a) => a.isNotEmpty)
+        .toSet();
+    final artistSummary = uniqueArtists.length == 1
+        ? '${uniqueArtists.first} • '
+        : '';
+    final count = group.requests.length;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            onTap: () {
+              setState(() {
+                if (expanded) {
+                  _expandedRequestGroups.remove(group.key);
+                } else {
+                  _expandedRequestGroups.add(group.key);
+                }
+              });
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  _buildRequestArt(colorScheme, firstArt, countBadge: count),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                group.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              expanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 16,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$artistSummary$count tracks • ${group.requestedByName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_club.canControlPlayback) ...[
+                    const SizedBox(width: 8),
+                    _buildRequestActionRow(
+                      colorScheme,
+                      playNextTooltip: 'Play all next',
+                      approveTooltip: 'Approve all ($count)',
+                      rejectTooltip: 'Reject all',
+                      onPlayNext: () =>
+                          _club.resolveSongRequestBatch(ids, 'approve_next'),
+                      onApprove: () =>
+                          _club.resolveSongRequestBatch(ids, 'approve_append'),
+                      onReject: () =>
+                          _club.resolveSongRequestBatch(ids, 'reject'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            Divider(
+              height: 1,
+              color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < group.requests.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      child: Row(
+                        children: [
+                          if (group.isPlaylistBatch)
+                            _buildRequestArt(
+                              colorScheme,
+                              group.requests[i].artUrl,
+                              size: 30,
+                            )
+                          else
+                            SizedBox(
+                              width: 24,
+                              child: Text(
+                                '${i + 1}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  group.requests[i].title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                if (group.isPlaylistBatch ||
+                                    uniqueArtists.length > 1)
+                                  Text(
+                                    group.requests[i].artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (_club.canControlPlayback) ...[
+                            const SizedBox(width: 6),
+                            _buildRequestActionRow(
+                              colorScheme,
+                              size: 24,
+                              iconSize: 14,
+                              onPlayNext: () => _club.resolveSongRequest(
+                                group.requests[i].id,
+                                'approve_next',
+                              ),
+                              onApprove: () => _club.resolveSongRequest(
+                                group.requests[i].id,
+                                'approve_append',
+                              ),
+                              onReject: () => _club.resolveSongRequest(
+                                group.requests[i].id,
+                                'reject',
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildRequestsTab(ColorScheme colorScheme) {
     final canRequest = _club.allowSongRequests || _club.canControlPlayback;
+    final groups = _groupRequests(_club.requests);
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -2987,7 +3450,7 @@ class _ClubScreenState extends State<ClubScreen>
               ),
             ),
           ),
-        if (_club.requests.isEmpty)
+        if (groups.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
             child: Column(
@@ -3020,111 +3483,11 @@ class _ClubScreenState extends State<ClubScreen>
             ),
           )
         else
-          for (final req in _club.requests)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        if (req.artUrl != null)
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: CachedImage(
-                              url: req.artUrl!,
-                              width: 44,
-                              height: 44,
-                            ),
-                          )
-                        else
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Icon(
-                              Icons.music_note_rounded,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                req.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${req.artist} • by ${req.requestedByName}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_club.canControlPlayback) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(
-                              Icons.playlist_play_rounded,
-                              size: 20,
-                            ),
-                            tooltip: 'Play next',
-                            onPressed: () => _club.resolveSongRequest(
-                              req.id,
-                              'approve_next',
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.check_rounded, size: 20),
-                            tooltip: 'Add to queue',
-                            onPressed: () => _club.resolveSongRequest(
-                              req.id,
-                              'approve_append',
-                            ),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              Icons.close_rounded,
-                              size: 20,
-                              color: colorScheme.error,
-                            ),
-                            onPressed: () =>
-                                _club.resolveSongRequest(req.id, 'reject'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+          for (final g in groups)
+            if (g.requests.length == 1)
+              _buildSingleRequestCard(colorScheme, g.requests.first)
+            else
+              _buildGroupedRequestCard(colorScheme, g),
       ],
     );
   }
@@ -3173,6 +3536,22 @@ class _ClubScreenState extends State<ClubScreen>
       },
     );
   }
+}
+
+class _RequestGroup {
+  final String key;
+  final String title;
+  final String requestedByName;
+  final bool isPlaylistBatch;
+  final List<ClubSongRequest> requests;
+
+  _RequestGroup({
+    required this.key,
+    required this.title,
+    required this.requestedByName,
+    required this.isPlaylistBatch,
+    required this.requests,
+  });
 }
 
 class _ClubSearchSelection {

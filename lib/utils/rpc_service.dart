@@ -391,15 +391,13 @@ class DiscordRPCService {
     }
   }
 
-  static String get _flavorAssetKey {
-    switch (appBuildFlavor) {
-      case 'canary':
-        return 'canary';
-      case 'dev':
-        return 'dev';
-      default:
-        return 'small';
-    }
+  static String get _flavorAssetUrl {
+    final assetId = switch (appBuildFlavor) {
+      'canary' => '1586494818186690560',
+      'dev' => '1586494817561608233',
+      _ => '1274666303168188476',
+    };
+    return 'https://cdn.discordapp.com/app-assets/$_applicationId/$assetId.png';
   }
 
   Future<void> updateRPC(
@@ -488,7 +486,7 @@ class DiscordRPCService {
       );
     }
 
-    final flavorIconKey = _flavorAssetKey;
+    final flavorIconUrl = _flavorAssetUrl;
     final hasArt = albumArt.isNotEmpty && albumArt != 'null';
     final hasArtistPic = settings.discordRpcShowArtistPic &&
         artistImage != null &&
@@ -496,7 +494,7 @@ class DiscordRPCService {
         artistImage != 'null';
     final smallImage = hasArtistPic
         ? artistImage
-        : (hasArt ? flavorIconKey : null);
+        : (hasArt ? flavorIconUrl : null);
     final smallText = hasArtistPic
         ? (artist.trim().isNotEmpty ? artist : '$appTitle v$_cachedAppVersion')
         : (hasArt ? '$appTitle v$_cachedAppVersion' : null);
@@ -506,7 +504,7 @@ class DiscordRPCService {
       details: inDesktopClub ? playingDetails : songName,
       timestamps: timestamps,
       assets: RPCAssets(
-        largeImage: hasArt ? albumArt : flavorIconKey,
+        largeImage: hasArt ? albumArt : flavorIconUrl,
         largeText: inClub
             ? (inDesktopClub
                   ? 'Listening together in $clubLabel'

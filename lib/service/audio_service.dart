@@ -4237,7 +4237,12 @@ class AudioPlayerHandler {
     if (!deferSourceResolution) _onSelectedSourceReady(target);
     _updateShuffleIndices();
     _publishMediaItem(currentQueue[target]);
-    playbackState.add(playbackState.value.copyWith(queueIndex: target));
+    playbackState.add(
+      playbackState.value.copyWith(
+        queueIndex: target,
+        updatePosition: position,
+      ),
+    );
     // Stream URLs and quality metadata are resolved after the source is ready.
     if (currentQueue.length - target <= 3) unawaited(_loadMoreAtQueueEnd());
   }
@@ -5605,6 +5610,7 @@ class AudioPlayerHandler {
     QueueSource trackQueueSource, {
     bool fromConnect = false,
     Duration? initialPosition,
+    int? initialIndex,
   }) async {
     if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
       Track? tapped;
@@ -5696,16 +5702,22 @@ class AudioPlayerHandler {
           (entry) => entry.value.id == currentQueue[entry.key].id,
         );
 
+    final resolvedIndex =
+        (initialIndex != null &&
+                initialIndex >= 0 &&
+                initialIndex < trackQueue.length &&
+                trackQueue[initialIndex].id == trackId)
+            ? initialIndex
+            : trackQueue.indexWhere((m) => m.id == trackId);
+
     if (isSameQueue) {
-      await _replayOrSkipToQueueItem(
-        trackQueue.indexWhere((m) => m.id == trackId),
-      );
+      await _replayOrSkipToQueueItem(resolvedIndex);
     } else {
       //Load and play
       await _loadQueueAndPlayAtIndex(
         trackQueueSource,
         trackQueue,
-        trackQueue.indexWhere((m) => m.id == trackId),
+        resolvedIndex,
         sourceItemsConsumed: tracks.length,
         fromConnect: fromConnect,
         position: initialPosition,

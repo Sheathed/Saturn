@@ -1030,6 +1030,10 @@ class MenuSheet {
         (album.library != null && onRemove != null)
             ? removeAlbum(album, context, onRemove: onRemove)
             : libraryAlbum(album, context),
+      if (ClubService.instance.isConnected &&
+          (ClubService.instance.canControlPlayback ||
+              ClubService.instance.allowSongRequests))
+        clubAlbumTile(album, context),
       addAlbumToPlaylist(album, context),
       if (capabilities?.supportsDownload == true) ...[
         offlineAlbum(album, context),
@@ -1044,6 +1048,104 @@ class MenuSheet {
   //===================
   // ALBUM OPTIONS
   //===================
+
+  Widget clubAlbumTile(Album album, BuildContext context) {
+    final club = ClubService.instance;
+    final isDj = club.canControlPlayback;
+    return ListTile(
+      title: Text(isDj ? 'Add to Club queue'.i18n : 'Request for Club'.i18n),
+      leading: Icon(isDj ? Icons.playlist_add_rounded : Icons.groups_rounded),
+      onTap: () async {
+        _close(context);
+        try {
+          List<Track> tracks = album.tracks ?? const [];
+          if (tracks.isEmpty && album.id != null) {
+            final platform = PlatformRegistry.instance.get(album.platformId);
+            if (platform != null) {
+              final full = await platform.getAlbum(album.id!);
+              tracks = full.tracks ?? const [];
+            }
+          }
+          if (tracks.isEmpty) {
+            Fluttertoast.showToast(msg: 'Album has no tracks');
+            return;
+          }
+          final label = 'album "${album.title ?? 'Album'}"';
+          if (isDj) {
+            final err = await club.queueTracksAsDj(
+              tracks,
+              collectionTitle: label,
+            );
+            Fluttertoast.showToast(msg: err ?? 'Queued $label');
+          } else {
+            final err = club.requestTracks(tracks, collectionTitle: label);
+            Fluttertoast.showToast(msg: err ?? 'Requested $label');
+          }
+        } catch (_) {
+          Fluttertoast.showToast(msg: 'Could not load album tracks');
+        }
+      },
+    );
+  }
+
+  Widget clubPlaylistTile(Playlist playlist, BuildContext context) {
+    final club = ClubService.instance;
+    final isDj = club.canControlPlayback;
+    return ListTile(
+      title: Text(isDj ? 'Add to Club queue'.i18n : 'Request for Club'.i18n),
+      leading: Icon(isDj ? Icons.playlist_add_rounded : Icons.groups_rounded),
+      onTap: () async {
+        _close(context);
+        try {
+          List<Track> tracks = playlist.tracks ?? const [];
+          if (tracks.isEmpty && playlist.id != null) {
+            final isLocal =
+                playlist.id!.startsWith('local_') ||
+                playlist.platformId == 'local';
+            if (isLocal) {
+              final cleanId = playlist.id!.startsWith('local_')
+                  ? playlist.id!.substring(6)
+                  : playlist.id!;
+              final lp = await downloadManager.localPlaylistManager
+                  .getPlaylist(cleanId);
+              if (lp != null) {
+                tracks = await downloadManager.loadLocalPlaylistTracks(
+                  lp,
+                  start: 0,
+                  limit: lp.trackCount > 0 ? lp.trackCount : 10000,
+                );
+              }
+            } else {
+              final platform = PlatformRegistry.instance.get(
+                playlist.platformId,
+              );
+              if (platform != null) {
+                final full = await platform.getPlaylist(playlist.id!);
+                tracks = full.tracks ?? const [];
+              }
+            }
+          }
+          if (tracks.isEmpty) {
+            Fluttertoast.showToast(msg: 'Playlist has no tracks');
+            return;
+          }
+          final label = 'playlist "${playlist.title ?? 'Playlist'}"';
+          if (isDj) {
+            final err = await club.queueTracksAsDj(
+              tracks,
+              collectionTitle: label,
+            );
+            Fluttertoast.showToast(msg: err ?? 'Queued $label');
+          } else {
+            final err = club.requestTracks(tracks, collectionTitle: label);
+            Fluttertoast.showToast(msg: err ?? 'Requested $label');
+          }
+        } catch (_) {
+          Fluttertoast.showToast(msg: 'Could not load playlist tracks');
+        }
+      },
+    );
+  }
 
   Future<void> _addTracksToOnlinePlaylist(
     List<Track> tracks,
@@ -1299,6 +1401,10 @@ class MenuSheet {
         playlist.platformId == 'local';
     if (isLocal) {
       show(context, [
+        if (ClubService.instance.isConnected &&
+            (ClubService.instance.canControlPlayback ||
+                ClubService.instance.allowSongRequests))
+          clubPlaylistTile(playlist, context),
         editLocalPlaylist(playlist, context, onUpdate: onUpdate),
         addPlaylistToPlaylist(playlist, context),
         exportLocalPlaylist(playlist, context),
@@ -1318,6 +1424,10 @@ class MenuSheet {
         cache.checkPlaylistFavorite(playlist)
             ? removePlaylistLibrary(playlist, context, onRemove: onRemove)
             : addPlaylistLibrary(playlist, context),
+      if (ClubService.instance.isConnected &&
+          (ClubService.instance.canControlPlayback ||
+              ClubService.instance.allowSongRequests))
+        clubPlaylistTile(playlist, context),
       addPlaylistToPlaylist(playlist, context),
       if (capabilities?.supportsDownload == true) ...[
         addPlaylistOffline(playlist, context),

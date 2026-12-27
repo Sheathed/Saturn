@@ -354,6 +354,7 @@ class ClubService extends ChangeNotifier {
   Timer? _applyingRemoteSyncTimer;
   String? _lastQueueKey;
   String? _lastPlaybackKey;
+  String? _pendingQueueAnnouncement;
   int _lastSentPosMs = 0;
   int _lastSentWallMs = 0;
   bool _lastSentPlaying = false;
@@ -1387,14 +1388,20 @@ class ClubService extends ChangeNotifier {
     var localUiChanged = false;
 
     // 1. Only publish queue_update when queue items or active index actually changed.
+    // Never broadcast a transient empty queue wipe while the club already has items.
     final queueKey = '${queueWire.map((t) => t['id']).join(',')}:$safeIdx';
-    if (force || queueKey != _lastQueueKey) {
+    if ((force || queueKey != _lastQueueKey) &&
+        !(queueWire.isEmpty && _queueItems.isNotEmpty)) {
       _lastQueueKey = queueKey;
       _queueItems = queueWire;
       _queueIndex = safeIdx;
       localUiChanged = true;
+      final announcement = _pendingQueueAnnouncement;
+      _pendingQueueAnnouncement = null;
       _sendWs({
         'type': 'club_queue_update',
+        if (announcement != null && announcement.isNotEmpty)
+          'announcement': announcement,
         'queue': {
           'queueRev': _playback.queueRev + 1,
           'currentIndex': safeIdx,
@@ -1605,6 +1612,7 @@ class ClubService extends ChangeNotifier {
             source,
             fromConnect: true,
             initialPosition: targetPos,
+            initialIndex: targetIdx,
           );
           // Ensure playback actually starts even if the player was previously
           // paused or just finished loading.
@@ -1673,7 +1681,7 @@ class ClubService extends ChangeNotifier {
           await handler.playLocalPlayback();
           _schedulePostStartCatchUp(
             expectedTrackId: tracks[targetIdx].id!,
-            waitForReady: false,
+            waitForReady: true,
           );
         } else {
           // Already playing the same track: jump immediately on manual seeks
@@ -1702,7 +1710,7 @@ class ClubService extends ChangeNotifier {
   }) {
     _postStartCatchUpTimer?.cancel();
     var attempts = 0;
-    const maxAttempts = 40; // up to ~8s while stream fetches/buffers
+    const maxAttempts = 75; // up to ~15s while stream fetches/buffers
 
     _postStartCatchUpTimer = Timer.periodic(
       const Duration(milliseconds: 200),
@@ -1731,7 +1739,7 @@ class ClubService extends ChangeNotifier {
           if (attempts >= maxAttempts) timer.cancel();
           return;
         }
-        if (!waitForReady && !isReady && attempts < 8) {
+        if (!waitForReady && !isReady && attempts < 15) {
           return;
         }
         timer.cancel();
@@ -1746,25 +1754,48 @@ class ClubService extends ChangeNotifier {
           return;
         }
 
-        final liveTargetMs = _estimatedClubPositionMs();
-        final localPosMs = handler.player.position.inMilliseconds;
-        final driftMs = liveTargetMs - localPosMs;
+        Future<void> applyCatchUpSeek() async {
+          final liveTargetMs = _estimatedClubPositionMs();
+          final localPosMs = handler.player.position.inMilliseconds;
+          final driftMs = liveTargetMs - localPosMs;
 
-        if (driftMs.abs() > 350) {
-          _applyingRemoteSyncTimer?.cancel();
-          _applyingRemoteSync = true;
-          try {
-            // Add a small 60ms lead when seeking forward to account for seek settle.
-            final seekTargetMs =
-                (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(0, 0x7fffffff);
-            await handler.seekLocalPlayback(Duration(milliseconds: seekTargetMs));
-            _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
-          } catch (_) {} finally {
-            _releaseRemoteSyncSoon();
+          if (driftMs.abs() > 350) {
+            _applyingRemoteSyncTimer?.cancel();
+            _applyingRemoteSync = true;
+            try {
+              // Add a small 60ms lead when seeking forward to account for seek settle.
+              final seekTargetMs =
+                  (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(0, 0x7fffffff);
+              await handler.seekLocalPlayback(
+                Duration(milliseconds: seekTargetMs),
+              );
+              _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
+            } catch (_) {} finally {
+              _releaseRemoteSyncSoon();
+            }
+          } else if (driftMs.abs() > 110) {
+            // Small residual latency: smoothly pull in with click-free speed nudge.
+            await _checkAndCorrectDrift();
           }
-        } else if (driftMs.abs() > 110) {
-          // Small residual latency: smoothly pull in with click-free speed nudge.
-          await _checkAndCorrectDrift();
+        }
+
+        await applyCatchUpSeek();
+
+        // Verify once more 350ms later in case the backend ignored or reset
+        // the initial seek right after stream open.
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (!_connected ||
+            _lastPlaybackFromSelf ||
+            !_playback.playing ||
+            _isHostActivelyBuffering ||
+            handler.mediaItem.value?.id != expectedTrackId) {
+          return;
+        }
+        final verifyDriftMs =
+            (_estimatedClubPositionMs() - handler.player.position.inMilliseconds)
+                .abs();
+        if (verifyDriftMs > 500) {
+          await applyCatchUpSeek();
         }
       },
     );
@@ -1944,6 +1975,88 @@ class ClubService extends ChangeNotifier {
       }
     }
     _sendWs({'type': 'club_request_song', 'track': _trackToWire(track)});
+    return null;
+  }
+
+  /// Appends [tracks] (e.g. a track, album, or playlist) directly into the
+  /// active Club queue as a Host or DJ. Returns an error message or `null`.
+  Future<String?> queueTracksAsDj(
+    List<Track> tracks, {
+    String? collectionTitle,
+  }) async {
+    if (!_connected) return 'Not connected to a club';
+    if (!canControlPlayback) {
+      return 'Only the host or DJs can add directly to the club queue';
+    }
+    if (!GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      return 'Audio player is not ready';
+    }
+    final allowed = tracks
+        .where(
+          (t) =>
+              (t.id?.isNotEmpty ?? false) &&
+              _allowedPlatforms.contains(t.platformId.toLowerCase()),
+        )
+        .toList();
+    if (allowed.isEmpty) {
+      return 'No tracks from allowed platforms in this selection';
+    }
+    if (collectionTitle != null && collectionTitle.trim().isNotEmpty) {
+      _pendingQueueAnnouncement =
+          '${collectionTitle.trim()} (${allowed.length} ${allowed.length == 1 ? 'track' : 'tracks'})';
+    }
+    await GetIt.I<AudioPlayerHandler>().addQueueItems(
+      allowed.map((t) => t.toMediaItem()).toList(),
+    );
+    return null;
+  }
+
+  /// Submits a batch of song requests (e.g. an entire album or playlist).
+  /// Returns an error message if rejected locally, or `null` if sent.
+  String? requestTracks(List<Track> tracks, {String? collectionTitle}) {
+    if (!_connected) return 'Not connected to a club';
+    if (!_allowSongRequests && !isDjOrHost) {
+      return 'Song requests are disabled in this club';
+    }
+    final seen = <String>{};
+    final inQueueIds = <String>{
+      if (_playback.currentTrack?['id'] != null)
+        _playback.currentTrack!['id'].toString(),
+      ..._queueItems
+          .map((t) => t['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty),
+    };
+    final requestedIds = <String>{
+      ..._requests
+          .map((r) => r.trackWire['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty),
+    };
+    final wireTracks = <Map<String, dynamic>>[];
+    for (final t in tracks) {
+      final tid = t.id ?? '';
+      if (tid.isEmpty) continue;
+      if (!_allowedPlatforms.contains(t.platformId.toLowerCase())) continue;
+      if (inQueueIds.contains(tid) ||
+          requestedIds.contains(tid) ||
+          !seen.add(tid)) {
+        continue;
+      }
+      wireTracks.add(_trackToWire(t));
+    }
+    if (wireTracks.isEmpty) {
+      return 'All tracks are already queued, requested, or on a disallowed platform';
+    }
+    if (wireTracks.length == 1 &&
+        (collectionTitle == null || collectionTitle.trim().isEmpty)) {
+      _sendWs({'type': 'club_request_song', 'track': wireTracks.first});
+      return null;
+    }
+    _sendWs({
+      'type': 'club_request_batch',
+      'tracks': wireTracks,
+      if (collectionTitle != null && collectionTitle.trim().isNotEmpty)
+        'collectionTitle': collectionTitle.trim(),
+    });
     return null;
   }
 

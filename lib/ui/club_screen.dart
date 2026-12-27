@@ -569,15 +569,41 @@ class _ClubScreenState extends State<ClubScreen>
   }
 
   Future<void> _openSongRequestSearch() async {
-    final track = await showDialog<Track>(
+    final canQueueDirectly = _club.canControlPlayback;
+    final selection = await showDialog<_ClubSearchSelection>(
       context: context,
       builder: (_) => _ClubSongSearchDialog(
         allowedPlatforms: _club.allowedPlatforms,
+        canQueueDirectly: canQueueDirectly,
       ),
     );
-    if (track != null) {
-      final err = _club.requestSong(track);
-      Fluttertoast.showToast(msg: err ?? 'Requested "${track.title}"');
+    if (selection == null || selection.tracks.isEmpty) return;
+    if (canQueueDirectly) {
+      final err = await _club.queueTracksAsDj(
+        selection.tracks,
+        collectionTitle: selection.collectionTitle,
+      );
+      if (err != null) {
+        Fluttertoast.showToast(msg: err);
+      } else {
+        final label = selection.collectionTitle != null
+            ? 'Queued "${selection.collectionTitle}" (${selection.tracks.length} tracks)'
+            : 'Queued "${selection.tracks.first.title}"';
+        Fluttertoast.showToast(msg: label);
+      }
+    } else {
+      final err = _club.requestTracks(
+        selection.tracks,
+        collectionTitle: selection.collectionTitle,
+      );
+      if (err != null) {
+        Fluttertoast.showToast(msg: err);
+      } else {
+        final label = selection.collectionTitle != null
+            ? 'Requested "${selection.collectionTitle}" (${selection.tracks.length} tracks)'
+            : 'Requested "${selection.tracks.first.title}"';
+        Fluttertoast.showToast(msg: label);
+      }
     }
   }
 
@@ -2588,11 +2614,13 @@ class _ClubScreenState extends State<ClubScreen>
 
         if (isWide) {
           return Scaffold(
-            body: NotificationListener<ScrollNotification>(
+            body: NotificationListener<ScrollMetricsNotification>(
               onNotification: (_) => true,
-              child: ScrollConfiguration(
-                behavior: noScrollEffectsBehavior,
-                child: Column(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (_) => true,
+                child: ScrollConfiguration(
+                  behavior: noScrollEffectsBehavior,
+                  child: Column(
                   children: [
                     headerBar,
                     Expanded(
@@ -2637,16 +2665,19 @@ class _ClubScreenState extends State<ClubScreen>
                 ),
               ),
             ),
-          );
+          ),
+        );
         }
 
         // Narrow / mobile layout: icon tabs
         return Scaffold(
-          body: NotificationListener<ScrollNotification>(
+          body: NotificationListener<ScrollMetricsNotification>(
             onNotification: (_) => true,
-            child: ScrollConfiguration(
-              behavior: noScrollEffectsBehavior,
-              child: SafeArea(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (_) => true,
+              child: ScrollConfiguration(
+                behavior: noScrollEffectsBehavior,
+                child: SafeArea(
                 bottom: false,
                 child: Column(
               children: [
@@ -2708,7 +2739,8 @@ class _ClubScreenState extends State<ClubScreen>
               ),
             ),
           ),
-        );
+        ),
+      );
       },
     );
   }
@@ -2856,7 +2888,9 @@ class _ClubScreenState extends State<ClubScreen>
             child: FilledButton.tonalIcon(
               onPressed: _openSongRequestSearch,
               icon: const Icon(Icons.playlist_add_rounded),
-              label: const Text('Request a song'),
+              label: Text(
+                _club.canControlPlayback ? 'Add to queue' : 'Request a song',
+              ),
             ),
           ),
         if (_club.requests.isEmpty)
@@ -2894,33 +2928,77 @@ class _ClubScreenState extends State<ClubScreen>
         else
           for (final req in _club.requests)
             Card(
-              child: ListTile(
-                leading: req.artUrl != null
-                    ? ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: CachedImage(
-                          url: req.artUrl!,
-                          width: 44,
-                          height: 44,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        if (req.artUrl != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: CachedImage(
+                              url: req.artUrl!,
+                              width: 44,
+                              height: 44,
+                            ),
+                          )
+                        else
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Icon(
+                              Icons.music_note_rounded,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                req.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${req.artist} • by ${req.requestedByName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      )
-                    : const Icon(Icons.music_note_rounded),
-                title: Text(
-                  req.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  '${req.artist} • by ${req.requestedByName}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: _club.canControlPlayback
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
+                      ],
+                    ),
+                    if (_club.canControlPlayback) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.playlist_play_rounded),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(
+                              Icons.playlist_play_rounded,
+                              size: 20,
+                            ),
                             tooltip: 'Play next',
                             onPressed: () => _club.resolveSongRequest(
                               req.id,
@@ -2928,7 +3006,8 @@ class _ClubScreenState extends State<ClubScreen>
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.check_rounded),
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.check_rounded, size: 20),
                             tooltip: 'Add to queue',
                             onPressed: () => _club.resolveSongRequest(
                               req.id,
@@ -2936,16 +3015,20 @@ class _ClubScreenState extends State<ClubScreen>
                             ),
                           ),
                           IconButton(
+                            visualDensity: VisualDensity.compact,
                             icon: Icon(
                               Icons.close_rounded,
+                              size: 20,
                               color: colorScheme.error,
                             ),
                             onPressed: () =>
                                 _club.resolveSongRequest(req.id, 'reject'),
                           ),
                         ],
-                      )
-                    : null,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
       ],
@@ -2998,10 +3081,23 @@ class _ClubScreenState extends State<ClubScreen>
   }
 }
 
+class _ClubSearchSelection {
+  final List<Track> tracks;
+  final String? collectionTitle;
+
+  const _ClubSearchSelection({required this.tracks, this.collectionTitle});
+}
+
+enum _ClubSearchCategory { tracks, albums, playlists }
+
 class _ClubSongSearchDialog extends StatefulWidget {
   final List<String> allowedPlatforms;
+  final bool canQueueDirectly;
 
-  const _ClubSongSearchDialog({required this.allowedPlatforms});
+  const _ClubSongSearchDialog({
+    required this.allowedPlatforms,
+    this.canQueueDirectly = false,
+  });
 
   @override
   State<_ClubSongSearchDialog> createState() => _ClubSongSearchDialogState();
@@ -3010,8 +3106,13 @@ class _ClubSongSearchDialog extends StatefulWidget {
 class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
   final TextEditingController _ctrl = TextEditingController();
   late String _platformId;
-  List<Track> _results = const [];
+  _ClubSearchCategory _category = _ClubSearchCategory.tracks;
+  List<Track> _tracks = const [];
+  List<Album> _albums = const [];
+  List<Playlist> _playlists = const [];
   bool _searching = false;
+  bool _loadingCollection = false;
+  bool _hasSearched = false;
 
   @override
   void initState() {
@@ -3027,8 +3128,6 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
     super.dispose();
   }
 
-  bool _hasSearched = false;
-
   Future<void> _search() async {
     final q = _ctrl.text.trim();
     if (q.isEmpty) return;
@@ -3042,7 +3141,9 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
       final res = await platform.search(q);
       if (!mounted) return;
       setState(() {
-        _results = res.tracks ?? const [];
+        _tracks = res.tracks ?? const [];
+        _albums = res.albums ?? const [];
+        _playlists = res.playlists ?? const [];
         _searching = false;
       });
     } catch (_) {
@@ -3050,13 +3151,88 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
     }
   }
 
+  Future<void> _selectAlbum(Album album) async {
+    if (_loadingCollection) return;
+    final pid = album.platformId.isNotEmpty ? album.platformId : _platformId;
+    final platform = PlatformRegistry.instance.get(pid);
+    if (platform == null || album.id == null) return;
+    setState(() => _loadingCollection = true);
+    try {
+      final full = await platform.getAlbum(album.id!);
+      final tracks = (full.tracks ?? const <Track>[])
+          .map((t) {
+            if (t.platformId.isEmpty) t.platformId = pid;
+            return t;
+          })
+          .toList();
+      if (!mounted) return;
+      if (tracks.isEmpty) {
+        Fluttertoast.showToast(msg: 'No tracks found in album');
+        setState(() => _loadingCollection = false);
+        return;
+      }
+      Navigator.of(context).pop(
+        _ClubSearchSelection(
+          tracks: tracks,
+          collectionTitle: full.title ?? album.title ?? 'Album',
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        Fluttertoast.showToast(msg: 'Failed to load album: $e');
+        setState(() => _loadingCollection = false);
+      }
+    }
+  }
+
+  Future<void> _selectPlaylist(Playlist playlist) async {
+    if (_loadingCollection) return;
+    final pid = playlist.platformId.isNotEmpty
+        ? playlist.platformId
+        : _platformId;
+    final platform = PlatformRegistry.instance.get(pid);
+    if (platform == null || playlist.id == null) return;
+    setState(() => _loadingCollection = true);
+    try {
+      final full = await platform.getPlaylist(playlist.id!);
+      final tracks = (full.tracks ?? const <Track>[])
+          .map((t) {
+            if (t.platformId.isEmpty) t.platformId = pid;
+            return t;
+          })
+          .toList();
+      if (!mounted) return;
+      if (tracks.isEmpty) {
+        Fluttertoast.showToast(msg: 'No tracks found in playlist');
+        setState(() => _loadingCollection = false);
+        return;
+      }
+      Navigator.of(context).pop(
+        _ClubSearchSelection(
+          tracks: tracks,
+          collectionTitle: full.title ?? playlist.title ?? 'Playlist',
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        Fluttertoast.showToast(msg: 'Failed to load playlist: $e');
+        setState(() => _loadingCollection = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final activeCount = switch (_category) {
+      _ClubSearchCategory.tracks => _tracks.length,
+      _ClubSearchCategory.albums => _albums.length,
+      _ClubSearchCategory.playlists => _playlists.length,
+    };
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 580),
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 600),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
           child: Column(
@@ -3065,9 +3241,14 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
             children: [
               Row(
                 children: [
-                  const Text(
-                    'Request a song',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  Text(
+                    widget.canQueueDirectly
+                        ? 'Add to club queue'
+                        : 'Request for club',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const Spacer(),
                   IconButton(
@@ -3123,7 +3304,33 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                   }).toList(),
                 ),
               ],
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              SegmentedButton<_ClubSearchCategory>(
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: const [
+                  ButtonSegment(
+                    value: _ClubSearchCategory.tracks,
+                    label: Text('Tracks'),
+                  ),
+                  ButtonSegment(
+                    value: _ClubSearchCategory.albums,
+                    label: Text('Albums'),
+                  ),
+                  ButtonSegment(
+                    value: _ClubSearchCategory.playlists,
+                    label: Text('Playlists'),
+                  ),
+                ],
+                selected: {_category},
+                onSelectionChanged: (sel) {
+                  setState(() => _category = sel.first);
+                },
+              ),
+              const SizedBox(height: 12),
               Container(
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerHigh,
@@ -3142,11 +3349,18 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                       child: TextField(
                         controller: _ctrl,
                         autofocus: true,
-                        decoration: const InputDecoration(
-                          hintText: 'Search tracks...',
+                        decoration: InputDecoration(
+                          hintText: switch (_category) {
+                            _ClubSearchCategory.tracks => 'Search tracks...',
+                            _ClubSearchCategory.albums => 'Search albums...',
+                            _ClubSearchCategory.playlists =>
+                              'Search playlists...',
+                          },
                           border: InputBorder.none,
                           isDense: true,
-                          contentPadding: EdgeInsets.symmetric(vertical: 12),
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                          ),
                         ),
                         textInputAction: TextInputAction.search,
                         onSubmitted: (_) => _search(),
@@ -3174,72 +3388,61 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                   ],
                 ),
               ),
-              if (_results.isNotEmpty) ...[
+              if (_loadingCollection) ...[
+                const SizedBox(height: 16),
+                const Center(child: CircularProgressIndicator()),
+              ] else if (activeCount > 0) ...[
                 const SizedBox(height: 12),
                 Flexible(
                   child: ListView.separated(
                     shrinkWrap: true,
-                    itemCount: _results.length,
+                    itemCount: activeCount,
                     separatorBuilder: (_, _) => const SizedBox(height: 2),
                     itemBuilder: (_, i) {
-                      final t = _results[i];
-                      final art = t.albumArt?.thumb ?? t.albumArt?.full;
-                      return Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                        clipBehavior: Clip.antiAlias,
-                        child: ListTile(
-                          dense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          leading: art != null
-                              ? ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: CachedImage(
-                                    url: art,
-                                    width: 42,
-                                    height: 42,
-                                  ),
-                                )
-                              : Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: cs.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Icon(
-                                    Icons.music_note_rounded,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                          title: Text(
-                            t.title ?? 'Unknown',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w500),
-                          ),
-                          subtitle: Text(
-                            t.artistString ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: cs.onSurfaceVariant),
-                          ),
-                          trailing: Icon(
-                            Icons.add_rounded,
-                            size: 20,
-                            color: cs.primary,
-                          ),
+                      if (_category == _ClubSearchCategory.tracks) {
+                        final t = _tracks[i];
+                        final art = t.albumArt?.thumb ?? t.albumArt?.full;
+                        return _buildSearchTile(
+                          cs: cs,
+                          artUrl: art,
+                          fallbackIcon: Icons.music_note_rounded,
+                          title: t.title ?? 'Unknown',
+                          subtitle: t.artistString ?? '',
                           onTap: () {
                             if (t.platformId.isEmpty) {
                               t.platformId = _platformId;
                             }
-                            Navigator.of(context).pop(t);
+                            Navigator.of(context).pop(
+                              _ClubSearchSelection(tracks: [t]),
+                            );
                           },
-                        ),
-                      );
+                        );
+                      } else if (_category == _ClubSearchCategory.albums) {
+                        final a = _albums[i];
+                        final art = a.art?.thumb ?? a.art?.full;
+                        return _buildSearchTile(
+                          cs: cs,
+                          artUrl: art,
+                          fallbackIcon: Icons.album_rounded,
+                          title: a.title ?? 'Unknown album',
+                          subtitle: a.artistString ?? '',
+                          onTap: () => _selectAlbum(a),
+                        );
+                      } else {
+                        final p = _playlists[i];
+                        final art = p.image?.thumb ?? p.image?.full;
+                        final countLabel = p.trackCount != null
+                            ? '${p.trackCount} tracks'
+                            : (p.user?.name ?? '');
+                        return _buildSearchTile(
+                          cs: cs,
+                          artUrl: art,
+                          fallbackIcon: Icons.queue_music_rounded,
+                          title: p.title ?? 'Unknown playlist',
+                          subtitle: countLabel,
+                          onTap: () => _selectPlaylist(p),
+                        );
+                      }
                     },
                   ),
                 ),
@@ -3247,7 +3450,11 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                 const SizedBox(height: 18),
                 Center(
                   child: Text(
-                    'No tracks found',
+                    switch (_category) {
+                      _ClubSearchCategory.tracks => 'No tracks found',
+                      _ClubSearchCategory.albums => 'No albums found',
+                      _ClubSearchCategory.playlists => 'No playlists found',
+                    },
                     style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
                   ),
                 ),
@@ -3256,6 +3463,53 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildSearchTile({
+    required ColorScheme cs,
+    required String? artUrl,
+    required IconData fallbackIcon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        leading: artUrl != null
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: CachedImage(url: artUrl, width: 42, height: 42),
+              )
+            : Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(fallbackIcon, color: cs.onSurfaceVariant),
+              ),
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w500),
+        ),
+        subtitle: Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: cs.onSurfaceVariant),
+        ),
+        trailing: Icon(Icons.add_rounded, size: 20, color: cs.primary),
+        onTap: onTap,
       ),
     );
   }

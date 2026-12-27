@@ -1775,7 +1775,9 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                                         ),
                                         IconButton(
                                           visualDensity: VisualDensity.compact,
-                                          onPressed: locked
+                                          onPressed: (locked ||
+                                                  ClubService
+                                                      .instance.isConnected)
                                               ? null
                                               : () async {
                                                   final navigator =
@@ -4812,7 +4814,7 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
                     padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
                     child: IconButton(
                       icon: Icon(Icons.close, semanticLabel: 'Clear all'.i18n),
-                      onPressed: locked
+                      onPressed: (locked || ClubService.instance.isConnected)
                           ? null
                           : () async {
                               final navigator = Navigator.of(context);

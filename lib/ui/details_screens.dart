@@ -17,6 +17,7 @@ import '../platform/platform_manager.dart';
 import '../platform/platform_registry.dart';
 import '../platform/soundcloud/soundcloud_client.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/error.dart';
@@ -161,6 +162,35 @@ class _AlbumDetailsState extends State<AlbumDetails> {
         album.title ?? 'Album'.i18n,
         actions: [
           PlatformBadge(album.platformId, iconOnly: true),
+          if (ClubService.instance.isConnected &&
+              (ClubService.instance.canControlPlayback ||
+                  ClubService.instance.allowSongRequests))
+            IconButton(
+              icon: Icon(
+                ClubService.instance.canControlPlayback
+                    ? Icons.playlist_add_rounded
+                    : Icons.groups_rounded,
+              ),
+              onPressed: () async {
+                final club = ClubService.instance;
+                final tracks = album.tracks ?? const <Track>[];
+                if (tracks.isEmpty) return;
+                final label = 'album "${album.title ?? 'Album'}"';
+                if (club.canControlPlayback) {
+                  final err = await club.queueTracksAsDj(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Queued $label');
+                } else {
+                  final err = club.requestTracks(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Requested $label');
+                }
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.more_vert),
             onPressed: () {
@@ -2681,6 +2711,35 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         playlist.title ?? 'Playlist'.i18n,
         actions: [
           PlatformBadge(playlist.platformId, iconOnly: true),
+          if (ClubService.instance.isConnected &&
+              (ClubService.instance.canControlPlayback ||
+                  ClubService.instance.allowSongRequests))
+            IconButton(
+              icon: Icon(
+                ClubService.instance.canControlPlayback
+                    ? Icons.playlist_add_rounded
+                    : Icons.groups_rounded,
+              ),
+              onPressed: () async {
+                final club = ClubService.instance;
+                final tracks = sortedTracks;
+                if (tracks.isEmpty) return;
+                final label = 'playlist "${playlist.title ?? 'Playlist'}"';
+                if (club.canControlPlayback) {
+                  final err = await club.queueTracksAsDj(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Queued $label');
+                } else {
+                  final err = club.requestTracks(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Requested $label');
+                }
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.more_vert),
             onPressed: () {

@@ -21,6 +21,78 @@ import 'audio_service.dart';
 import 'club_service.dart';
 import 'connect/connect_ws.dart';
 
+class ConnectServerCapabilities {
+  static const int clientProtocolVersion = 2;
+
+  final bool isKnown;
+  final String? serverVersion;
+  final int protocolVersion;
+  final int minClientProtocolVersion;
+  final bool settingsSync;
+  final bool historySync;
+  final bool playlistsSync;
+  final bool accountSync;
+  final bool clubs;
+  final bool oidc;
+
+  const ConnectServerCapabilities({
+    required this.isKnown,
+    this.serverVersion,
+    required this.protocolVersion,
+    required this.minClientProtocolVersion,
+    required this.settingsSync,
+    required this.historySync,
+    required this.playlistsSync,
+    required this.accountSync,
+    required this.clubs,
+    required this.oidc,
+  });
+
+  const ConnectServerCapabilities.unknown()
+    : isKnown = false,
+      serverVersion = null,
+      protocolVersion = 1,
+      minClientProtocolVersion = 1,
+      settingsSync = true,
+      historySync = true,
+      playlistsSync = true,
+      accountSync = false,
+      clubs = false,
+      oidc = false;
+
+  bool get isServerOlder =>
+      isKnown && protocolVersion < clientProtocolVersion;
+  bool get isClientOutdated =>
+      isKnown && minClientProtocolVersion > clientProtocolVersion;
+
+  factory ConnectServerCapabilities.fromServerJson(Map<String, dynamic> json) {
+    final rawCaps = json['capabilities'];
+    final caps = rawCaps is Map
+        ? Map<String, dynamic>.from(rawCaps)
+        : const <String, dynamic>{};
+    final protocol = (json['protocolVersion'] as num?)?.toInt() ?? 1;
+    final minClient = (json['minClientProtocolVersion'] as num?)?.toInt() ?? 1;
+    final clubsFlag = caps.containsKey('clubs')
+        ? caps['clubs'] == true
+        : json['clubsEnabled'] == true;
+    final oidcFlag = caps.containsKey('oidc')
+        ? caps['oidc'] == true
+        : json['oidcEnabled'] == true;
+    return ConnectServerCapabilities(
+      isKnown: true,
+      serverVersion: json['serverVersion']?.toString(),
+      protocolVersion: protocol,
+      minClientProtocolVersion: minClient,
+      settingsSync: caps['settingsSync'] != false,
+      historySync: caps['historySync'] != false,
+      playlistsSync: caps['playlistsSync'] != false,
+      accountSync: caps['accountSync'] == true,
+      clubs: clubsFlag,
+      oidc: oidcFlag,
+    );
+  }
+}
+
 class ConnectDeviceInfo {
   final String id;
   final String name;
@@ -292,6 +364,8 @@ class SaturnConnectService extends ChangeNotifier {
   bool _applyingRemoteAccounts = false;
   int _lastAccountsRev = 0;
   String? _lastPushedAccountsJson;
+  ConnectServerCapabilities _serverCapabilities =
+      const ConnectServerCapabilities.unknown();
 
   List<ConnectDeviceInfo> _devices = const [];
   ConnectPlaybackState _remotePlayback = const ConnectPlaybackState();
@@ -311,6 +385,7 @@ class SaturnConnectService extends ChangeNotifier {
   int get pauseGraceWindowSec => _pauseGraceWindowSec;
   DateTime? get lastSyncAt => _lastSyncAt;
   String? get lastError => _lastError;
+  ConnectServerCapabilities get serverCapabilities => _serverCapabilities;
   String? get serverUrl => settings.connectServerUrl;
   String? get deviceId => settings.connectDeviceId;
   String? get deviceName => settings.connectDeviceName;
@@ -513,6 +588,23 @@ class SaturnConnectService extends ChangeNotifier {
       throw const SaturnConnectServerException(
         'This server returned an invalid Saturn Connect configuration. Check the server URL and confirm that Saturn Connect is running there.',
       );
+    }
+    _applyServerCapabilities(
+      Map<String, dynamic>.from(config),
+      serverBaseUrl: base,
+    );
+  }
+
+  void _applyServerCapabilities(
+    Map<String, dynamic> raw, {
+    String? serverBaseUrl,
+  }) {
+    _serverCapabilities = ConnectServerCapabilities.fromServerJson(raw);
+    if (_serverCapabilities.clubs) {
+      final url = serverBaseUrl ?? settings.connectServerUrl;
+      if (url != null && url.trim().isNotEmpty) {
+        ClubService.instance.markServerSupportsClubs(url);
+      }
     }
   }
 
@@ -934,7 +1026,7 @@ class SaturnConnectService extends ChangeNotifier {
         ? 'ws://${base.substring(7)}'
         : 'ws://$base';
     final wsUri = Uri.parse(
-      '$wsBase/api/connect/ws?token=${Uri.encodeQueryComponent(token)}',
+      '$wsBase/api/connect/ws?token=${Uri.encodeQueryComponent(token)}&clientProtocolVersion=${ConnectServerCapabilities.clientProtocolVersion}',
     );
 
     unawaited(_openSocket(wsUri, token));
@@ -1237,6 +1329,7 @@ class SaturnConnectService extends ChangeNotifier {
         if (_isMobilePlatform) {
           unawaited(_readMobileSystemVolume());
         }
+        _applyServerCapabilities(msg);
         _pauseGraceWindowSec =
             (msg['pauseGraceWindowSec'] as num?)?.toInt() ?? 120;
         if (msg['devices'] is List) {
@@ -2474,7 +2567,8 @@ class SaturnConnectService extends ChangeNotifier {
         await _pushPlaylists();
         await _pullPlaylists();
       }
-      if (settings.connectSyncAccounts) {
+      if (settings.connectSyncAccounts &&
+          (!_serverCapabilities.isKnown || _serverCapabilities.accountSync)) {
         await _pullAccounts();
         await _pushAccounts();
       }
@@ -3096,7 +3190,11 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _pushAccounts() async {
-    if (!isSignedIn || !settings.connectSyncAccounts) return;
+    if (!isSignedIn ||
+        !settings.connectSyncAccounts ||
+        (_serverCapabilities.isKnown && !_serverCapabilities.accountSync)) {
+      return;
+    }
     final payload = _extractAccountsPayload();
     final encoded = jsonEncode(payload);
     if (encoded == _lastPushedAccountsJson) return;
@@ -3118,7 +3216,11 @@ class SaturnConnectService extends ChangeNotifier {
   }
 
   Future<void> _pullAccounts({bool force = false}) async {
-    if (!isSignedIn || !settings.connectSyncAccounts) return;
+    if (!isSignedIn ||
+        !settings.connectSyncAccounts ||
+        (_serverCapabilities.isKnown && !_serverCapabilities.accountSync)) {
+      return;
+    }
     final base = _normalizeBaseUrl(settings.connectServerUrl!);
     final res = await http.get(
       Uri.parse('$base/api/connect/sync/accounts'),

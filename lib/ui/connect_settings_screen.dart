@@ -515,7 +515,8 @@ class _SaturnConnectSettingsScreenState
                     ? 'Auto-reconnect is paused because a newer connection took over.'
                         .i18n
                     : '${_connect.serverUrl ?? ''} · ${_connect.deviceName ?? ''}\n'
-                        'RTT ${_connect.clockRttMs}ms · Δ${_connect.clockOffsetMs >= 0 ? '+${_connect.clockOffsetMs}' : _connect.clockOffsetMs}ms',
+                        'RTT ${_connect.clockRttMs}ms · Δ${_connect.clockOffsetMs >= 0 ? '+${_connect.clockOffsetMs}' : _connect.clockOffsetMs}ms'
+                        '${_connect.serverCapabilities.isKnown ? ' · Server ${_connect.serverCapabilities.serverVersion != null ? 'v${_connect.serverCapabilities.serverVersion}' : 'v1'}' : ''}',
               ),
               trailing: _connect.isReplacedByNewerConnection
                   ? FilledButton.tonal(
@@ -606,11 +607,17 @@ class _SaturnConnectSettingsScreenState
               secondary: const Icon(Icons.vpn_key_outlined),
               title: Text('Platform & Last.fm accounts'.i18n),
               subtitle: Text(
-                'Opt-in: sync music platform & Last.fm logins across opted-in devices'
-                    .i18n,
+                (_connect.serverCapabilities.isKnown &&
+                        !_connect.serverCapabilities.accountSync)
+                    ? 'Requires a newer Saturn Connect server (v0.2.0+)'.i18n
+                    : 'Opt-in: sync music platform & Last.fm logins across opted-in devices'
+                          .i18n,
               ),
               value: settings.connectSyncAccounts,
-              onChanged: (v) => _toggleAccountsSync(v),
+              onChanged: (_connect.serverCapabilities.isKnown &&
+                      !_connect.serverCapabilities.accountSync)
+                  ? null
+                  : (v) => _toggleAccountsSync(v),
             ),
             const FreezerDivider(),
             ListTile(

@@ -90,7 +90,25 @@ class DiscordSocialSdkFfi {
   late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
       activitySetTimestamps;
   late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      activitySetParty;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+      activitySetSecrets;
+  late final void Function(Pointer<DiscordOpaqueC>, int)
+      activitySetSupportedPlatforms;
+  late final void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
       activityAddButton;
+
+  late final void Function(Pointer<DiscordOpaqueC>) partyInit;
+  late final void Function(Pointer<DiscordOpaqueC>) partyDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC) partySetId;
+  late final void Function(Pointer<DiscordOpaqueC>, int) partySetCurrentSize;
+  late final void Function(Pointer<DiscordOpaqueC>, int) partySetMaxSize;
+  late final void Function(Pointer<DiscordOpaqueC>, int) partySetPrivacy;
+
+  late final void Function(Pointer<DiscordOpaqueC>) secretsInit;
+  late final void Function(Pointer<DiscordOpaqueC>) secretsDrop;
+  late final void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+      secretsSetJoin;
 
   late final void Function(Pointer<DiscordOpaqueC>) assetsInit;
   late final void Function(Pointer<DiscordOpaqueC>) assetsDrop;
@@ -226,10 +244,60 @@ class DiscordSocialSdkFfi {
       Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
     >('Discord_Activity_SetTimestamps');
+    activitySetParty = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_SetParty');
+    activitySetSecrets = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
+    >('Discord_Activity_SetSecrets');
+    activitySetSupportedPlatforms = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Uint32),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_Activity_SetSupportedPlatforms');
     activityAddButton = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>),
       void Function(Pointer<DiscordOpaqueC>, Pointer<DiscordOpaqueC>)
     >('Discord_Activity_AddButton');
+
+    partyInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityParty_Init');
+    partyDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivityParty_Drop');
+    partySetId = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, DiscordStringC),
+      void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+    >('Discord_ActivityParty_SetId');
+    partySetCurrentSize = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Int32),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_ActivityParty_SetCurrentSize');
+    partySetMaxSize = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Int32),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_ActivityParty_SetMaxSize');
+    partySetPrivacy = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, Int32),
+      void Function(Pointer<DiscordOpaqueC>, int)
+    >('Discord_ActivityParty_SetPrivacy');
+
+    secretsInit = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivitySecrets_Init');
+    secretsDrop = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>),
+      void Function(Pointer<DiscordOpaqueC>)
+    >('Discord_ActivitySecrets_Drop');
+    secretsSetJoin = _lib.lookupFunction<
+      Void Function(Pointer<DiscordOpaqueC>, DiscordStringC),
+      void Function(Pointer<DiscordOpaqueC>, DiscordStringC)
+    >('Discord_ActivitySecrets_SetJoin');
 
     assetsInit = _lib.lookupFunction<
       Void Function(Pointer<DiscordOpaqueC>),
@@ -456,8 +524,43 @@ class DiscordSocialSdkFfi {
           }
         }
 
+        final p = activity.party;
+        if (p != null) {
+          final party = arena<DiscordOpaqueC>();
+          partyInit(party);
+          try {
+            partySetId(party, allocString(arena, p.id).ref);
+            final safeCurrent = p.currentSize < 1 ? 1 : p.currentSize;
+            final effectiveMax = p.maxSize > 0
+                ? (p.maxSize < safeCurrent ? safeCurrent : p.maxSize)
+                : (safeCurrent < 99 ? 99 : safeCurrent + 1);
+            partySetCurrentSize(party, safeCurrent);
+            partySetMaxSize(party, effectiveMax);
+            partySetPrivacy(party, p.isPublic ? 1 : 0);
+            activitySetParty(act, party);
+          } finally {
+            partyDrop(party);
+          }
+        }
+
+        final sec = activity.secrets;
+        final hasJoinSecret =
+            sec != null && sec.join != null && sec.join!.isNotEmpty;
+        if (hasJoinSecret) {
+          final secrets = arena<DiscordOpaqueC>();
+          secretsInit(secrets);
+          try {
+            secretsSetJoin(secrets, allocString(arena, sec.join!).ref);
+            activitySetSecrets(act, secrets);
+          } finally {
+            secretsDrop(secrets);
+          }
+          // Desktop (1) | Android (16) so desktop and Android friends can join.
+          activitySetSupportedPlatforms(act, 1 | 16);
+        }
+
         final btns = activity.buttons;
-        if (btns != null) {
+        if (btns != null && !hasJoinSecret) {
           for (final b in btns.take(2)) {
             final btn = arena<DiscordOpaqueC>();
             buttonInit(btn);

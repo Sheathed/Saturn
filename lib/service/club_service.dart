@@ -342,6 +342,7 @@ class ClubService extends ChangeNotifier {
   }
 
   final List<StreamSubscription<dynamic>> _audioSubs = [];
+  final http.Client _httpClient = http.Client();
   Timer? _outboundDebounce;
   Timer? _clockSyncTimer;
   Timer? _driftTimer;
@@ -552,10 +553,16 @@ class ClubService extends ChangeNotifier {
   /// disabled, or `null` on transient network/timeout errors.
   Future<bool?> probeServerClubsEnabled(String serverUrl) async {
     final normalized = _normalizeServerUrl(serverUrl);
+    if (_probedConnectServerUrl == normalized && _ownServerSupportsClubs) {
+      return true;
+    }
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final uri = Uri.parse('$normalized/api/config');
-        final resp = await http.get(uri).timeout(const Duration(seconds: 6));
+        final timeout = attempt == 0
+            ? const Duration(seconds: 4)
+            : const Duration(seconds: 6);
+        final resp = await _httpClient.get(uri).timeout(timeout);
         if (resp.statusCode == 200) {
           final map = jsonDecode(resp.body);
           final enabled = map is Map && map['clubsEnabled'] == true;
@@ -567,7 +574,7 @@ class ClubService extends ChangeNotifier {
         }
       } catch (_) {}
       if (attempt == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }
     return null;
@@ -581,7 +588,7 @@ class ClubService extends ChangeNotifier {
   /// Lists currently active public clubs on [serverUrl].
   Future<List<ClubSummary>> fetchPublicClubs(String serverUrl) async {
     final base = _normalizeServerUrl(serverUrl);
-    final resp = await http
+    final resp = await _httpClient
         .get(Uri.parse('$base/api/clubs'))
         .timeout(const Duration(seconds: 8));
     if (resp.statusCode != 200) return const [];
@@ -600,9 +607,16 @@ class ClubService extends ChangeNotifier {
   }) async {
     final base = _normalizeServerUrl(serverUrl);
     final cleanCode = code.trim().toUpperCase();
-    final resp = await http
-        .get(Uri.parse('$base/api/clubs/$cleanCode'))
-        .timeout(const Duration(seconds: 8));
+    final http.Response resp;
+    try {
+      resp = await _httpClient
+          .get(Uri.parse('$base/api/clubs/$cleanCode'))
+          .timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      throw Exception(
+        'Timed out contacting the Clubs server. Check your connection and try again.',
+      );
+    }
     if (resp.statusCode != 200) {
       String msg = 'Club not found';
       try {
@@ -651,31 +665,38 @@ class ClubService extends ChangeNotifier {
     }
     final base = targetServer;
     final cleanPassword = password?.trim();
-    final resp = await http
-        .post(
-          Uri.parse('$base/api/clubs'),
-          headers: {
-            'Content-Type': 'application/json',
-            if (useConnectToken)
-              'Authorization': 'Bearer ${settings.connectDeviceToken}',
-          },
-          body: jsonEncode({
-            'name': name.trim(),
-            'allowedPlatforms': allowedPlatforms,
-            'allowGuests': allowGuests,
-            'allowSongRequests': allowSongRequests,
-            'sharedPlayback': sharedPlayback,
-            'invitePermission': clubInvitePermissionToString(invitePermission),
-            'isPublic': isPublic,
-            if (cleanPassword != null && cleanPassword.isNotEmpty)
-              'password': cleanPassword,
-            'includePasswordInDiscordInvite': includePasswordInDiscordInvite,
-            'maxMembers': maxMembers <= 0 ? 0 : maxMembers.clamp(2, 500),
-            'displayName': displayName.trim(),
-            'avatarUrl': avatarUrl,
-          }),
-        )
-        .timeout(const Duration(seconds: 10));
+    final http.Response resp;
+    try {
+      resp = await _httpClient
+          .post(
+            Uri.parse('$base/api/clubs'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (useConnectToken)
+                'Authorization': 'Bearer ${settings.connectDeviceToken}',
+            },
+            body: jsonEncode({
+              'name': name.trim(),
+              'allowedPlatforms': allowedPlatforms,
+              'allowGuests': allowGuests,
+              'allowSongRequests': allowSongRequests,
+              'sharedPlayback': sharedPlayback,
+              'invitePermission': clubInvitePermissionToString(invitePermission),
+              'isPublic': isPublic,
+              if (cleanPassword != null && cleanPassword.isNotEmpty)
+                'password': cleanPassword,
+              'includePasswordInDiscordInvite': includePasswordInDiscordInvite,
+              'maxMembers': maxMembers <= 0 ? 0 : maxMembers.clamp(2, 500),
+              'displayName': displayName.trim(),
+              'avatarUrl': avatarUrl,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw Exception(
+        'Timed out creating the club. Check your connection to the server and try again.',
+      );
+    }
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       String msg = 'Could not create club';
       try {
@@ -764,7 +785,9 @@ class ClubService extends ChangeNotifier {
     ).replace(queryParameters: queryParams);
 
     try {
-      final ws = await openConnectWebSocket(wsUri);
+      final ws = await openConnectWebSocket(
+        wsUri,
+      ).timeout(const Duration(seconds: 12));
       _ws = ws;
       ws.messages.listen(
         _onWsMessage,
@@ -781,6 +804,12 @@ class ClubService extends ChangeNotifier {
       );
       _startClockSync();
       _startDriftCorrectionLoop();
+    } on TimeoutException {
+      const msg =
+          'Timed out connecting to the Club session. Please try again.';
+      _lastError = msg;
+      _teardownSession();
+      throw Exception(msg);
     } catch (e) {
       final safeErr = _redactError(e);
       _lastError = safeErr;

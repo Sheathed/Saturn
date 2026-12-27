@@ -107,13 +107,17 @@ class _ClubScreenState extends State<ClubScreen>
     super.initState();
     _serverSupportsClubs = _club.ownServerSupportsClubs;
     _checkingServer = !_serverSupportsClubs;
-    // Pre-seed guest-streaming platforms synchronously so tapping Host right
-    // away never sees an empty platform list while loggedInPlatforms resolves.
-    final guestReady = PlatformRegistry.instance.allPlatforms
-        .where((p) => p.capabilities.supportsGuestStreaming)
-        .toList();
-    _eligibleHostPlatforms = guestReady;
-    for (final p in guestReady) {
+    // Pre-seed guest-streaming platforms AND platforms with saved credentials
+    // synchronously so tapping Host right away never sees an empty platform
+    // list or waits for slow mobile login checks.
+    final initialEligible = PlatformRegistry.instance.allPlatforms.where((p) {
+      if (p.capabilities.supportsGuestStreaming) return true;
+      final cfg = settings.platformConfigs[p.platformId];
+      return cfg is Map &&
+          cfg.values.any((v) => v != null && v != false && v != '');
+    }).toList();
+    _eligibleHostPlatforms = initialEligible;
+    for (final p in initialEligible) {
       _selectedPlatforms.add(p.platformId);
     }
     _tabController = TabController(length: 3, vsync: this);
@@ -246,7 +250,27 @@ class _ClubScreenState extends State<ClubScreen>
       }).catchError((_) {}),
     );
 
-    final loggedInFuture = PlatformRegistry.instance.loggedInPlatforms;
+    // Refine eligible host platforms in the background so slow platform login
+    // probes on mobile NEVER block server discovery or the Host button.
+    unawaited(
+      PlatformRegistry.instance.loggedInPlatforms.then((loggedIn) {
+        if (!mounted) return;
+        final eligible = <MusicPlatform>[];
+        for (final p in PlatformRegistry.instance.allPlatforms) {
+          if (p.capabilities.supportsGuestStreaming ||
+              loggedIn.any((l) => l.platformId == p.platformId)) {
+            eligible.add(p);
+          }
+        }
+        setState(() {
+          _eligibleHostPlatforms = eligible;
+          for (final p in eligible) {
+            _selectedPlatforms.add(p.platformId);
+          }
+        });
+      }).catchError((_) {}),
+    );
+
     final connect = SaturnConnectService.instance;
     final clubsServer = _club.effectiveClubsServerUrl;
     final hasCustomClubServer =
@@ -254,37 +278,18 @@ class _ClubScreenState extends State<ClubScreen>
     final canQueryServer =
         clubsServer != null && (hasCustomClubServer || connect.isSignedIn);
 
-    final clubsEnabledFuture = canQueryServer
-        ? _club.probeServerClubsEnabled(clubsServer)
-        : Future<bool?>.value(false);
-
     // Kick off public clubs list immediately in parallel when a server is configured.
     if (canQueryServer) {
       unawaited(_refreshPublicClubs());
     }
 
-    final results = await Future.wait([
-      loggedInFuture,
-      clubsEnabledFuture,
-    ]);
+    final probed = canQueryServer
+        ? await _club.probeServerClubsEnabled(clubsServer)
+        : false;
 
     if (!mounted) return;
-    final loggedIn = results[0] as List<MusicPlatform>;
-    final probed = results[1] as bool?;
-
-    final eligible = <MusicPlatform>[];
-    for (final p in PlatformRegistry.instance.allPlatforms) {
-      if (p.capabilities.supportsGuestStreaming ||
-          loggedIn.any((l) => l.platformId == p.platformId)) {
-        eligible.add(p);
-      }
-    }
 
     setState(() {
-      _eligibleHostPlatforms = eligible;
-      for (final p in eligible) {
-        _selectedPlatforms.add(p.platformId);
-      }
       // Only overwrite _serverSupportsClubs when the probe returned a
       // definitive answer (never clobber true on a transient network error).
       if (probed != null) {

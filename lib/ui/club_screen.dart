@@ -1783,7 +1783,8 @@ class _ClubScreenState extends State<ClubScreen>
             ],
             const SizedBox(height: 16),
             Expanded(
-              child: _checkingServer || _loadingPublicClubs
+              child: (_checkingServer || _loadingPublicClubs) &&
+                      _publicClubs.isEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : _publicClubs.isEmpty
                   ? Center(

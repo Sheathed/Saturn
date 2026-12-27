@@ -1586,7 +1586,7 @@ class SaturnConnectService extends ChangeNotifier {
   }) {
     if (!_connected ||
         _applyingRemoteTransfer ||
-        ClubService.instance.isConnected) {
+        ClubService.instance.isClubListener) {
       return;
     }
     final handler = _audioHandler;
@@ -1692,7 +1692,7 @@ class SaturnConnectService extends ChangeNotifier {
   void _publishQueueSnapshot() {
     if (!_connected ||
         _applyingRemoteTransfer ||
-        ClubService.instance.isConnected) {
+        ClubService.instance.isClubListener) {
       return;
     }
     final handler = _audioHandler;

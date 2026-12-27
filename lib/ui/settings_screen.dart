@@ -2223,10 +2223,6 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           if (!kIsWeb && settings.enableDiscordRPC)
             ListTile(
               title: Text('Show artist picture in Discord RPC'.i18n),
-              subtitle: Text(
-                'Use the artist photo as the small badge icon when available'
-                    .i18n,
-              ),
               leading: const Icon(Icons.account_circle_outlined),
               trailing: Switch(
                 value: settings.discordRpcShowArtistPic,

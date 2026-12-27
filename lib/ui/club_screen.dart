@@ -42,6 +42,7 @@ class ClubScreen extends StatefulWidget {
   final bool focusCreate;
   final bool focusJoin;
   final String? createNonce;
+  final String? joinNonce;
 
   const ClubScreen({
     super.key,
@@ -49,6 +50,7 @@ class ClubScreen extends StatefulWidget {
     this.focusCreate = false,
     this.focusJoin = false,
     this.createNonce,
+    this.joinNonce,
   });
 
   @override
@@ -149,6 +151,32 @@ class _ClubScreenState extends State<ClubScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_club.isInClub) _showHostDialog();
       });
+    }
+
+    final inv = widget.initialInvite;
+    final inviteChanged =
+        inv != null &&
+        (oldWidget.initialInvite?.code != inv.code ||
+            oldWidget.initialInvite?.serverUrl != inv.serverUrl ||
+            oldWidget.initialInvite?.password != inv.password ||
+            oldWidget.joinNonce != widget.joinNonce);
+    if (inviteChanged) {
+      final alreadyInThisClub =
+          _club.isInClub &&
+          _club.clubCode?.toUpperCase() == inv.code.toUpperCase();
+      if (!alreadyInThisClub) {
+        _joinInputCtrl.text = inv.serverUrl != null
+            ? '${inv.serverUrl}/club/${inv.code}'
+            : inv.code;
+        _joinPasswordCtrl.text = inv.password ?? '';
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!mounted) return;
+          final proceeded = await _previewJoin();
+          if (proceeded && mounted) {
+            _showJoinDialog();
+          }
+        });
+      }
     }
   }
 

@@ -180,10 +180,6 @@ class DiscordRPCService {
         _started = false;
         return;
       }
-      if (!DesktopWindowState.instance.isRenderingActive &&
-          _lastActivity == null) {
-        return;
-      }
       await _maintainConnection();
     });
     _joinPollTimer?.cancel();

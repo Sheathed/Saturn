@@ -33,11 +33,19 @@ Future<void> openScreenByURL(String url) async {
           url.contains('/club/') ||
           url.contains('|'))) {
     SingleInstanceService.focusMainWindow();
+    final params = <String, String>{
+      't': DateTime.now().millisecondsSinceEpoch.toString(),
+    };
     final srv = clubInvite.serverUrl;
-    final query = (srv != null && srv.isNotEmpty)
-        ? '?server=${Uri.encodeComponent(srv)}'
-        : '';
-    appRouter.go('/club/${clubInvite.code}$query');
+    if (srv != null && srv.isNotEmpty) {
+      params['server'] = srv;
+    }
+    final pw = clubInvite.password;
+    if (pw != null && pw.isNotEmpty) {
+      params['pw'] = pw;
+    }
+    final uri = Uri(path: '/club/${clubInvite.code}', queryParameters: params);
+    appRouter.go(uri.toString());
     return;
   }
 

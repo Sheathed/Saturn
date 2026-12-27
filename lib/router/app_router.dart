@@ -787,13 +787,17 @@ final GoRouter appRouter = GoRouter(
             final code =
                 state.pathParameters['code']?.trim().toUpperCase() ?? '';
             final srv = state.uri.queryParameters['server']?.trim();
+            final pw = state.uri.queryParameters['pw']?.trim();
+            final joinNonce = state.uri.queryParameters['t'];
             return ClubScreen(
               initialInvite: code.isNotEmpty
                   ? ClubInviteTarget(
                       code: code,
                       serverUrl: (srv != null && srv.isNotEmpty) ? srv : null,
+                      password: (pw != null && pw.isNotEmpty) ? pw : null,
                     )
                   : null,
+              joinNonce: joinNonce,
             );
           },
         ),

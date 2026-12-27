@@ -5695,15 +5695,39 @@ class AudioPlayerHandler {
       }
     }
 
-    // Check if queue is the same by comparing MediaItem IDs
-    bool isSameQueue =
-        !fromConnect &&
-        queueSource?.id != null &&
-        trackQueueSource.id == queueSource!.id &&
-        trackQueue.length == currentQueue.length &&
-        trackQueue.asMap().entries.every(
-          (entry) => entry.value.id == currentQueue[entry.key].id,
-        );
+    // If tapping a song from the same source (or from a playlist/album already
+    // loaded in a synced Club queue), jump to that song inside the existing
+    // queue instead of rebuilding and nuking any manually queued additions.
+    if (!fromConnect && currentQueue.isNotEmpty) {
+      final sameSource =
+          queueSource?.id != null && trackQueueSource.id == queueSource!.id;
+      bool sameClubQueue = false;
+      if (!sameSource &&
+          ClubService.instance.isConnected &&
+          ClubService.instance.canControlPlayback &&
+          queueSource?.source == 'club' &&
+          trackQueue.isNotEmpty) {
+        final currentIds = currentQueue.map((m) => m.id).toSet();
+        final needed = trackQueue.length == 1 ? 1 : 2;
+        var matches = 0;
+        for (final item in trackQueue) {
+          if (currentIds.contains(item.id)) {
+            matches++;
+            if (matches >= needed) {
+              sameClubQueue = true;
+              break;
+            }
+          }
+        }
+      }
+      if (sameSource || sameClubQueue) {
+        final existingIdx = currentQueue.indexWhere((m) => m.id == trackId);
+        if (existingIdx != -1) {
+          await _replayOrSkipToQueueItem(existingIdx);
+          return;
+        }
+      }
+    }
 
     final resolvedIndex =
         (initialIndex != null &&
@@ -5713,19 +5737,15 @@ class AudioPlayerHandler {
             ? initialIndex
             : trackQueue.indexWhere((m) => m.id == trackId);
 
-    if (isSameQueue) {
-      await _replayOrSkipToQueueItem(resolvedIndex);
-    } else {
-      //Load and play
-      await _loadQueueAndPlayAtIndex(
-        trackQueueSource,
-        trackQueue,
-        resolvedIndex,
-        sourceItemsConsumed: tracks.length,
-        fromConnect: fromConnect,
-        position: initialPosition,
-      );
-    }
+    //Load and play
+    await _loadQueueAndPlayAtIndex(
+      trackQueueSource,
+      trackQueue,
+      resolvedIndex,
+      sourceItemsConsumed: tracks.length,
+      fromConnect: fromConnect,
+      position: initialPosition,
+    );
   }
 
   Future<void> _replayOrSkipToQueueItem(int index) async {

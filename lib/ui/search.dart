@@ -647,7 +647,7 @@ class SearchResultsScreen extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
         child: Text(
           title.i18n,
-          textAlign: TextAlign.left,
+          textAlign: TextAlign.start,
           style: const TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
         ),
       ),

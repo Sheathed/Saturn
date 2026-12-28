@@ -505,8 +505,21 @@ class _SaturnAppState extends State<SaturnApp> {
     return Locale(parts[0], parts[1]);
   }
 
+  TextDirection _effectiveTextDirection(Locale? locale) {
+    if (settings.flipUi) return TextDirection.rtl;
+    if (settings.autoFlipRtl && locale != null) {
+      const rtlLanguages = {'ar', 'fa', 'he', 'ur'};
+      if (rtlLanguages.contains(locale.languageCode.toLowerCase())) {
+        return TextDirection.rtl;
+      }
+    }
+    return TextDirection.ltr;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final activeLocale = _locale();
+    final activeDirection = _effectiveTextDirection(activeLocale);
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
         settings.dynamicLightScheme = lightDynamic;
@@ -516,7 +529,7 @@ class _SaturnAppState extends State<SaturnApp> {
           // Use the localization delegates bundled with material_ui so its
           // widgets receive the MaterialLocalizations type they look up. The
           // app's translations remain managed by I18n below.
-          locale: _locale(),
+          locale: activeLocale,
           localeResolutionCallback: (requestedLocale, appLocales) {
             final materialLocales = appLocales
                 .where(GlobalMaterialLocalizations.delegate.isSupported)
@@ -566,9 +579,12 @@ class _SaturnAppState extends State<SaturnApp> {
               valueListenable: DesktopWindowState.instance.renderingActive,
               builder: (context, visible, innerChild) =>
                   TickerMode(enabled: visible, child: innerChild!),
-              child: I18n(
-                initialLocale: _locale(),
-                child: child ?? const SizedBox.shrink(),
+              child: Directionality(
+                textDirection: activeDirection,
+                child: I18n(
+                  initialLocale: activeLocale,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             );
           },

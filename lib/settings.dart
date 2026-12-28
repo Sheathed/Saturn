@@ -31,6 +31,10 @@ class Settings {
   //Language
   @JsonKey(defaultValue: null)
   String? language;
+  @JsonKey(defaultValue: true)
+  bool autoFlipRtl = true;
+  @JsonKey(defaultValue: false)
+  bool flipUi = false;
 
   //Main
   @JsonKey(defaultValue: false)

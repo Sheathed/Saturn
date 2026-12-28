@@ -1459,10 +1459,14 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onHorizontalDragUpdate: (details) {
+                              final isRtl =
+                                  Directionality.of(context) ==
+                                  TextDirection.rtl;
+                              final dx =
+                                  isRtl ? -details.delta.dx : details.delta.dx;
                               setState(() {
                                 settings.sidebarExpandedWidth =
-                                    (settings.sidebarExpandedWidth +
-                                            details.delta.dx)
+                                    (settings.sidebarExpandedWidth + dx)
                                         .clamp(
                                           _minimumExpandedSidebarWidth,
                                           _maximumExpandedSidebarWidth,

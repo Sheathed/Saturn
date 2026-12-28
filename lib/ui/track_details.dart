@@ -177,7 +177,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                       children: [
                         Text(
                           _track.title ?? '',
-                          textAlign: TextAlign.left,
+                          textAlign: TextAlign.start,
                           overflow: TextOverflow.ellipsis,
                           maxLines: 3,
                           style: const TextStyle(
@@ -192,7 +192,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                               child: ArtistLinksText(
                                 artists: _track.displayArtists,
                                 fallback: _track.artistString,
-                                textAlign: TextAlign.left,
+                                textAlign: TextAlign.start,
                                 maxLines: 2,
                                 style: TextStyle(
                                   fontSize: 18.0,
@@ -206,7 +206,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 6.0),
                           Text(
                             'Cover by'.i18n + ' $coverBy',
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -217,7 +217,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 4.0),
                           Text(
                             'Original by'.i18n + ' $origBy',
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -228,7 +228,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 4.0),
                           Text(
                             'Artwork by'.i18n + ' $artCredit',
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -239,7 +239,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 4.0),
                           Text(
                             setlist,
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,

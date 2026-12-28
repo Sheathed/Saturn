@@ -158,7 +158,7 @@ Widget platformSubtitle(BuildContext context, String text, String platformId) {
   }
   if (!hasText) {
     return Align(
-      alignment: Alignment.centerLeft,
+      alignment: AlignmentDirectional.centerStart,
       child: PlatformBadge(platformId),
     );
   }
@@ -2209,7 +2209,7 @@ class ShowEpisodeTile extends StatelessWidget {
                         const SizedBox(height: 5.0),
                         Text(
                           metadata,
-                          textAlign: TextAlign.left,
+                          textAlign: TextAlign.start,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.bold,

@@ -1051,7 +1051,11 @@ const crowdin = {
     "%d listening": "%d يستمعون",
     "Approve all (%d)": "الموافقة على الكل (%d)",
     "%s (You)": "%s (أنت)",
-    "Hosted by %s": "بإدارة %s"
+    "Hosted by %s": "بإدارة %s",
+    "Auto-flip UI for RTL languages": "عكس الواجهة تلقائياً للغات من اليمين إلى اليسار",
+    "Automatically flip layout for right-to-left languages": "عكس التخطيط تلقائياً للغات التي تُقرأ من اليمين إلى اليسار",
+    "Flip UI (RTL)": "عكس الواجهة (من اليمين إلى اليسار)",
+    "Mirror the interface right-to-left regardless of language": "عكس الواجهة من اليمين إلى اليسار بغض النظر عن اللغة"
   },
   "ast-es": {
     "Next": "Siguiente",
@@ -2105,7 +2109,11 @@ const crowdin = {
     "%d listening": "%d escuchando",
     "Approve all (%d)": "Aprobar too (%d)",
     "%s (You)": "%s (Tú)",
-    "Hosted by %s": "Entamáu por %s"
+    "Hosted by %s": "Entamáu por %s",
+    "Auto-flip UI for RTL languages": "Voltiar automáticamente la interfaz pa llingües RTL",
+    "Automatically flip layout for right-to-left languages": "Voltiar automáticamente'l diseñu pa llingües de derecha a esquierda",
+    "Flip UI (RTL)": "Voltiar interfaz (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Reflexar la interfaz de derecha a esquierda ensin importar la llingua"
   },
   "bul-bg": {
     "Next": "Следващо",
@@ -3159,7 +3167,11 @@ const crowdin = {
     "%d listening": "%d слушат",
     "Approve all (%d)": "Одобри всички (%d)",
     "%s (You)": "%s (Вие)",
-    "Hosted by %s": "Водещ: %s"
+    "Hosted by %s": "Водещ: %s",
+    "Auto-flip UI for RTL languages": "Автоматично обръщане на интерфейса за RTL езици",
+    "Automatically flip layout for right-to-left languages": "Автоматично обръщане на оформлението за езици отдясно наляво",
+    "Flip UI (RTL)": "Обръщане на интерфейса (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Огледално обръщане на интерфейса отдясно наляво независимо от езика"
   },
   "cs-cz": {
     "Next": "Další",
@@ -4213,7 +4225,11 @@ const crowdin = {
     "%d listening": "%d poslouchá",
     "Approve all (%d)": "Schválit vše (%d)",
     "%s (You)": "%s (Vy)",
-    "Hosted by %s": "Hostuje %s"
+    "Hosted by %s": "Hostuje %s",
+    "Auto-flip UI for RTL languages": "Automaticky převrátit rozhraní pro RTL jazyky",
+    "Automatically flip layout for right-to-left languages": "Automaticky převrátit rozvržení pro jazyky psané zprava doleva",
+    "Flip UI (RTL)": "Převrátit rozhraní (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Zrcadlit rozhraní zprava doleva bez ohledu na jazyk"
   },
   "de-de": {
     "Next": "Nächster",
@@ -5267,7 +5283,11 @@ const crowdin = {
     "%d listening": "%d hören zu",
     "Approve all (%d)": "Alle genehmigen (%d)",
     "%s (You)": "%s (Du)",
-    "Hosted by %s": "Gehostet von %s"
+    "Hosted by %s": "Gehostet von %s",
+    "Auto-flip UI for RTL languages": "Oberfläche für RTL-Sprachen automatisch spiegeln",
+    "Automatically flip layout for right-to-left languages": "Layout für Rechts-nach-links-Sprachen automatisch spiegeln",
+    "Flip UI (RTL)": "Oberfläche spiegeln (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Oberfläche unabhängig von der Sprache von rechts nach links spiegeln"
   },
   "el-gr": {
     "Next": "Επόμενο",
@@ -6321,7 +6341,11 @@ const crowdin = {
     "%d listening": "%d ακούνε",
     "Approve all (%d)": "Έγκριση όλων (%d)",
     "%s (You)": "%s (Εσείς)",
-    "Hosted by %s": "Διοργάνωση: %s"
+    "Hosted by %s": "Διοργάνωση: %s",
+    "Auto-flip UI for RTL languages": "Αυτόματη αναστροφή διεπαφής για γλώσσες RTL",
+    "Automatically flip layout for right-to-left languages": "Αυτόματη αναστροφή διάταξης για γλώσσες από δεξιά προς αριστερά",
+    "Flip UI (RTL)": "Αναστροφή διεπαφής (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Κατοπτρισμός της διεπαφής από δεξιά προς αριστερά ανεξάρτητα από τη γλώσσα"
   },
   "en-gb": {
     "Next": "Next",
@@ -7375,7 +7399,11 @@ const crowdin = {
     "%d listening": "%d listening",
     "Approve all (%d)": "Approve all (%d)",
     "%s (You)": "%s (You)",
-    "Hosted by %s": "Hosted by %s"
+    "Hosted by %s": "Hosted by %s",
+    "Auto-flip UI for RTL languages": "Auto-flip UI for RTL languages",
+    "Automatically flip layout for right-to-left languages": "Automatically flip layout for right-to-left languages",
+    "Flip UI (RTL)": "Flip UI (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Mirror the interface right-to-left regardless of language"
   },
   "es-es": {
     "Next": "Siguiente",
@@ -8429,7 +8457,11 @@ const crowdin = {
     "%d listening": "%d escuchando",
     "Approve all (%d)": "Aprobar todo (%d)",
     "%s (You)": "%s (Tú)",
-    "Hosted by %s": "Anfitrión: %s"
+    "Hosted by %s": "Anfitrión: %s",
+    "Auto-flip UI for RTL languages": "Invertir interfaz automáticamente para idiomas RTL",
+    "Automatically flip layout for right-to-left languages": "Invertir el diseño automáticamente para idiomas de derecha a izquierda",
+    "Flip UI (RTL)": "Invertir interfaz (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Reflejar la interfaz de derecha a izquierda sin importar el idioma"
   },
   "fa-ir": {
     "Next": "بعدی",
@@ -9483,7 +9515,11 @@ const crowdin = {
     "%d listening": "%d نفر در حال گوش دادن",
     "Approve all (%d)": "تأیید همه (%d)",
     "%s (You)": "%s (شما)",
-    "Hosted by %s": "میزبان: %s"
+    "Hosted by %s": "میزبان: %s",
+    "Auto-flip UI for RTL languages": "تغییر خودکار جهت رابط کاربری برای زبان‌های راست‌به‌چپ",
+    "Automatically flip layout for right-to-left languages": "تغییر خودکار چیدمان برای زبان‌های راست‌به‌چپ",
+    "Flip UI (RTL)": "راست‌چین کردن رابط کاربری (RTL)",
+    "Mirror the interface right-to-left regardless of language": "آینه‌ای کردن رابط کاربری از راست به چپ بدون توجه به زبان"
   },
   "fil-ph": {
     "Next": "Susunod",
@@ -10537,7 +10573,11 @@ const crowdin = {
     "%d listening": "%d ang nakikinig",
     "Approve all (%d)": "Aprubahan lahat (%d)",
     "%s (You)": "%s (Ikaw)",
-    "Hosted by %s": "Hino-host ni %s"
+    "Hosted by %s": "Hino-host ni %s",
+    "Auto-flip UI for RTL languages": "Awtomatikong baliktarin ang UI para sa mga wikang RTL",
+    "Automatically flip layout for right-to-left languages": "Awtomatikong baliktarin ang layout para sa mga wikang kanan-pakaliwa",
+    "Flip UI (RTL)": "Baliktarin ang UI (RTL)",
+    "Mirror the interface right-to-left regardless of language": "I-mirror ang interface mula kanan pakaliwa anuman ang wika"
   },
   "fr-fr": {
     "Next": "Suivant",
@@ -11591,7 +11631,11 @@ const crowdin = {
     "%d listening": "%d à l'écoute",
     "Approve all (%d)": "Tout approuver (%d)",
     "%s (You)": "%s (Vous)",
-    "Hosted by %s": "Animé par %s"
+    "Hosted by %s": "Animé par %s",
+    "Auto-flip UI for RTL languages": "Inverser automatiquement l'interface pour les langues RTL",
+    "Automatically flip layout for right-to-left languages": "Inverser automatiquement la mise en page pour les langues de droite à gauche",
+    "Flip UI (RTL)": "Inverser l'interface (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Afficher l'interface de droite à gauche quelle que soit la langue"
   },
   "he-il": {
     "Next": "הבא",
@@ -12645,7 +12689,11 @@ const crowdin = {
     "%d listening": "%d מאזינים",
     "Approve all (%d)": "אשר הכל (%d)",
     "%s (You)": "%s (אתה)",
-    "Hosted by %s": "מארח: %s"
+    "Hosted by %s": "מארח: %s",
+    "Auto-flip UI for RTL languages": "היפוך ממשק אוטומטי לשפות מימין לשמאל",
+    "Automatically flip layout for right-to-left languages": "היפוך פריסה אוטומטי עבור שפות הנכתבות מימין לשמאל",
+    "Flip UI (RTL)": "היפוך ממשק (RTL)",
+    "Mirror the interface right-to-left regardless of language": "הצג את הממשק מימין לשמאל ללא קשר לשפה"
   },
   "hi-in": {
     "Next": "अगला",
@@ -13699,7 +13747,11 @@ const crowdin = {
     "%d listening": "%d सुन रहे हैं",
     "Approve all (%d)": "सभी को स्वीकृत करें (%d)",
     "%s (You)": "%s (आप)",
-    "Hosted by %s": "%s द्वारा होस्ट किया गया"
+    "Hosted by %s": "%s द्वारा होस्ट किया गया",
+    "Auto-flip UI for RTL languages": "RTL भाषाओं के लिए UI स्वतः पलटें",
+    "Automatically flip layout for right-to-left languages": "दाएँ से बाएँ भाषाओं के लिए लेआउट स्वतः पलटें",
+    "Flip UI (RTL)": "UI पलटें (RTL)",
+    "Mirror the interface right-to-left regardless of language": "भाषा की परवाह किए बिना इंटरफ़ेस को दाएँ से बाएँ मिरर करें"
   },
   "hr-hr": {
     "Next": "Sljedeće",
@@ -14753,7 +14805,11 @@ const crowdin = {
     "%d listening": "%d sluša",
     "Approve all (%d)": "Odobri sve (%d)",
     "%s (You)": "%s (Vi)",
-    "Hosted by %s": "Domaćin: %s"
+    "Hosted by %s": "Domaćin: %s",
+    "Auto-flip UI for RTL languages": "Automatski okreni sučelje za RTL jezike",
+    "Automatically flip layout for right-to-left languages": "Automatski okreni raspored za jezike zdesna nalijevo",
+    "Flip UI (RTL)": "Okreni sučelje (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Zrcali sučelje zdesna nalijevo bez obzira na jezik"
   },
   "hu-hu": {
     "Next": "Következő",
@@ -15807,7 +15863,11 @@ const crowdin = {
     "%d listening": "%d hallgatja",
     "Approve all (%d)": "Összes jóváhagyása (%d)",
     "%s (You)": "%s (Te)",
-    "Hosted by %s": "Házigazda: %s"
+    "Hosted by %s": "Házigazda: %s",
+    "Auto-flip UI for RTL languages": "Felület automatikus tükrözése RTL nyelvekhez",
+    "Automatically flip layout for right-to-left languages": "Elrendezés automatikus tükrözése jobbról balra író nyelvekhez",
+    "Flip UI (RTL)": "Felület tükrözése (RTL)",
+    "Mirror the interface right-to-left regardless of language": "A felület jobbról balra tükrözése a nyelvtől függetlenül"
   },
   "id-id": {
     "Next": "Selanjutnya",
@@ -16861,7 +16921,11 @@ const crowdin = {
     "%d listening": "%d mendengarkan",
     "Approve all (%d)": "Setujui semua (%d)",
     "%s (You)": "%s (Anda)",
-    "Hosted by %s": "Dipandu oleh %s"
+    "Hosted by %s": "Dipandu oleh %s",
+    "Auto-flip UI for RTL languages": "Balik UI otomatis untuk bahasa RTL",
+    "Automatically flip layout for right-to-left languages": "Balik tata letak otomatis untuk bahasa kanan-ke-kiri",
+    "Flip UI (RTL)": "Balik UI (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Cerminkan antarmuka dari kanan ke kiri tanpa memandang bahasa"
   },
   "it-it": {
     "Next": "Successivo",
@@ -17915,7 +17979,11 @@ const crowdin = {
     "%d listening": "%d in ascolto",
     "Approve all (%d)": "Approva tutto (%d)",
     "%s (You)": "%s (Tu)",
-    "Hosted by %s": "Ospitato da %s"
+    "Hosted by %s": "Ospitato da %s",
+    "Auto-flip UI for RTL languages": "Inverti automaticamente l'interfaccia per le lingue RTL",
+    "Automatically flip layout for right-to-left languages": "Inverti automaticamente il layout per le lingue da destra a sinistra",
+    "Flip UI (RTL)": "Inverti interfaccia (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Specchia l'interfaccia da destra a sinistra indipendentemente dalla lingua"
   },
   "ko-ko": {
     "Next": "다음",
@@ -18969,7 +19037,11 @@ const crowdin = {
     "%d listening": "%d명 감상 중",
     "Approve all (%d)": "모두 승인 (%d)",
     "%s (You)": "%s (나)",
-    "Hosted by %s": "호스트: %s"
+    "Hosted by %s": "호스트: %s",
+    "Auto-flip UI for RTL languages": "RTL 언어에 맞게 UI 자동 반전",
+    "Automatically flip layout for right-to-left languages": "오른쪽에서 왼쪽으로 쓰는 언어에 맞게 레이아웃 자동 반전",
+    "Flip UI (RTL)": "UI 반전 (RTL)",
+    "Mirror the interface right-to-left regardless of language": "언어와 관계없이 인터페이스를 오른쪽에서 왼쪽으로 반전"
   },
   "lt-lt": {
     "Next": "Sekantis",
@@ -20023,7 +20095,11 @@ const crowdin = {
     "%d listening": "%d klausosi",
     "Approve all (%d)": "Patvirtinti visus (%d)",
     "%s (You)": "%s (Jūs)",
-    "Hosted by %s": "Vedėjas: %s"
+    "Hosted by %s": "Vedėjas: %s",
+    "Auto-flip UI for RTL languages": "Automatiškai apversti sąsają RTL kalboms",
+    "Automatically flip layout for right-to-left languages": "Automatiškai apversti išdėstymą kalboms iš dešinės į kairę",
+    "Flip UI (RTL)": "Apversti sąsają (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Veidrodiniu būdu apversti sąsają iš dešinės į kairę nepriklausomai nuo kalbos"
   },
   "nl-nl": {
     "Next": "Volgende",
@@ -21077,7 +21153,11 @@ const crowdin = {
     "%d listening": "%d luisteren",
     "Approve all (%d)": "Alles goedkeuren (%d)",
     "%s (You)": "%s (Jij)",
-    "Hosted by %s": "Gehost door %s"
+    "Hosted by %s": "Gehost door %s",
+    "Auto-flip UI for RTL languages": "UI automatisch spiegelen voor RTL-talen",
+    "Automatically flip layout for right-to-left languages": "Indeling automatisch spiegelen voor rechts-naar-linkstalen",
+    "Flip UI (RTL)": "UI spiegelen (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Spiegel de interface van rechts naar links ongeacht de taal"
   },
   "pl-pl": {
     "Next": "Następny",
@@ -22131,7 +22211,11 @@ const crowdin = {
     "%d listening": "%d słucha",
     "Approve all (%d)": "Zatwierdź wszystkie (%d)",
     "%s (You)": "%s (Ty)",
-    "Hosted by %s": "Gospodarz: %s"
+    "Hosted by %s": "Gospodarz: %s",
+    "Auto-flip UI for RTL languages": "Automatycznie odwracaj interfejs dla języków RTL",
+    "Automatically flip layout for right-to-left languages": "Automatycznie odwracaj układ dla języków pisanych od prawej do lewej",
+    "Flip UI (RTL)": "Odwróć interfejs (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Odbij interfejs od prawej do lewej niezależnie od języka"
   },
   "pt-br": {
     "Next": "Próximo",
@@ -23185,7 +23269,11 @@ const crowdin = {
     "%d listening": "%d ouvindo",
     "Approve all (%d)": "Aprovar tudo (%d)",
     "%s (You)": "%s (Você)",
-    "Hosted by %s": "Hospedado por %s"
+    "Hosted by %s": "Hospedado por %s",
+    "Auto-flip UI for RTL languages": "Inverter interface automaticamente para idiomas RTL",
+    "Automatically flip layout for right-to-left languages": "Inverter o layout automaticamente para idiomas da direita para a esquerda",
+    "Flip UI (RTL)": "Inverter interface (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Espelhar a interface da direita para a esquerda independentemente do idioma"
   },
   "ro-ro": {
     "Next": "Următorul",
@@ -24239,7 +24327,11 @@ const crowdin = {
     "%d listening": "%d ascultă",
     "Approve all (%d)": "Aprobă tot (%d)",
     "%s (You)": "%s (Tu)",
-    "Hosted by %s": "Găzduit de %s"
+    "Hosted by %s": "Găzduit de %s",
+    "Auto-flip UI for RTL languages": "Inversează automat interfața pentru limbile RTL",
+    "Automatically flip layout for right-to-left languages": "Inversează automat aspectul pentru limbile scrise de la dreapta la stânga",
+    "Flip UI (RTL)": "Inversează interfața (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Oglindește interfața de la dreapta la stânga indiferent de limbă"
   },
   "ru-ru": {
     "Next": "Следующий",
@@ -25293,7 +25385,11 @@ const crowdin = {
     "%d listening": "%d слушают",
     "Approve all (%d)": "Одобрить все (%d)",
     "%s (You)": "%s (Вы)",
-    "Hosted by %s": "Ведущий: %s"
+    "Hosted by %s": "Ведущий: %s",
+    "Auto-flip UI for RTL languages": "Автоматически отражать интерфейс для RTL-языков",
+    "Automatically flip layout for right-to-left languages": "Автоматически отражать макет для языков с письмом справа налево",
+    "Flip UI (RTL)": "Отразить интерфейс (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Отражать интерфейс справа налево независимо от выбранного языка"
   },
   "sk-sk": {
     "Next": "Ďalšia",
@@ -26347,7 +26443,11 @@ const crowdin = {
     "%d listening": "%d počúva",
     "Approve all (%d)": "Schváliť všetko (%d)",
     "%s (You)": "%s (Vy)",
-    "Hosted by %s": "Hostiteľ: %s"
+    "Hosted by %s": "Hostiteľ: %s",
+    "Auto-flip UI for RTL languages": "Automaticky prevrátiť rozhranie pre RTL jazyky",
+    "Automatically flip layout for right-to-left languages": "Automaticky prevrátiť rozloženie pre jazyky písané sprava doľava",
+    "Flip UI (RTL)": "Prevrátiť rozhranie (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Zrkadliť rozhranie sprava doľava bez ohľadu na jazyk"
   },
   "sl-sl": {
     "Next": "Naslednja",
@@ -27401,7 +27501,11 @@ const crowdin = {
     "%d listening": "%d posluša",
     "Approve all (%d)": "Odobri vse (%d)",
     "%s (You)": "%s (Vi)",
-    "Hosted by %s": "Gostitelj: %s"
+    "Hosted by %s": "Gostitelj: %s",
+    "Auto-flip UI for RTL languages": "Samodejno zrcali vmesnik za jezike RTL",
+    "Automatically flip layout for right-to-left languages": "Samodejno zrcali postavitev za jezike od desne proti levi",
+    "Flip UI (RTL)": "Zrcali vmesnik (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Zrcali vmesnik od desne proti levi ne glede na jezik"
   },
   "tr-tr": {
     "Next": "Sonraki",
@@ -28455,7 +28559,11 @@ const crowdin = {
     "%d listening": "%d kişi dinliyor",
     "Approve all (%d)": "Tümünü onayla (%d)",
     "%s (You)": "%s (Sen)",
-    "Hosted by %s": "Sunucu: %s"
+    "Hosted by %s": "Sunucu: %s",
+    "Auto-flip UI for RTL languages": "RTL dilleri için arayüzü otomatik çevir",
+    "Automatically flip layout for right-to-left languages": "Sağdan sola diller için düzeni otomatik olarak çevir",
+    "Flip UI (RTL)": "Arayüzü çevir (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Dilden bağımsız olarak arayüzü sağdan sola yansıt"
   },
   "uk-ua": {
     "Next": "Наступний",
@@ -29509,7 +29617,11 @@ const crowdin = {
     "%d listening": "%d слухають",
     "Approve all (%d)": "Схвалити все (%d)",
     "%s (You)": "%s (Ви)",
-    "Hosted by %s": "Ведучий: %s"
+    "Hosted by %s": "Ведучий: %s",
+    "Auto-flip UI for RTL languages": "Автоматично віддзеркалювати інтерфейс для RTL-мов",
+    "Automatically flip layout for right-to-left languages": "Автоматично віддзеркалювати макет для мов із письмом справа наліво",
+    "Flip UI (RTL)": "Віддзеркалити інтерфейс (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Віддзеркалювати інтерфейс справа наліво незалежно від мови"
   },
   "ur-pk": {
     "Next": "اگلا",
@@ -30563,7 +30675,11 @@ const crowdin = {
     "%d listening": "%d سن رہے ہیں",
     "Approve all (%d)": "سب منظور کریں (%d)",
     "%s (You)": "%s (آپ)",
-    "Hosted by %s": "میزبان: %s"
+    "Hosted by %s": "میزبان: %s",
+    "Auto-flip UI for RTL languages": "RTL زبانوں کے لیے انٹرفیس خودکار طور پر الٹیں",
+    "Automatically flip layout for right-to-left languages": "دائیں سے بائیں زبانوں کے لیے لے آؤٹ خودکار طور پر الٹیں",
+    "Flip UI (RTL)": "انٹرفیس الٹیں (RTL)",
+    "Mirror the interface right-to-left regardless of language": "زبان سے قطع نظر انٹرفیس کو دائیں سے بائیں دکھائیں"
   },
   "vi-vi": {
     "Next": "Tiếp theo",
@@ -31617,7 +31733,11 @@ const crowdin = {
     "%d listening": "%d đang nghe",
     "Approve all (%d)": "Chấp nhận tất cả (%d)",
     "%s (You)": "%s (Bạn)",
-    "Hosted by %s": "Chủ phòng: %s"
+    "Hosted by %s": "Chủ phòng: %s",
+    "Auto-flip UI for RTL languages": "Tự động lật giao diện cho ngôn ngữ RTL",
+    "Automatically flip layout for right-to-left languages": "Tự động lật bố cục cho các ngôn ngữ viết từ phải sang trái",
+    "Flip UI (RTL)": "Lật giao diện (RTL)",
+    "Mirror the interface right-to-left regardless of language": "Phản chiếu giao diện từ phải sang trái bất kể ngôn ngữ"
   },
   "zh-cn": {
     "Next": "下一首",
@@ -32671,6 +32791,10 @@ const crowdin = {
     "%d listening": "%d 人正在收听",
     "Approve all (%d)": "全部批准 (%d)",
     "%s (You)": "%s（你）",
-    "Hosted by %s": "主持人：%s"
+    "Hosted by %s": "主持人：%s",
+    "Auto-flip UI for RTL languages": "为 RTL 语言自动翻转界面",
+    "Automatically flip layout for right-to-left languages": "为从右到左书写的语言自动翻转布局",
+    "Flip UI (RTL)": "翻转界面 (RTL)",
+    "Mirror the interface right-to-left regardless of language": "无论语言如何，均从右到左镜像显示界面"
   }
 };

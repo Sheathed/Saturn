@@ -1266,5 +1266,11 @@ const language_en_US = {
     'Approve all (%d)': 'Approve all (%d)',
     '%s (You)': '%s (You)',
     'Hosted by %s': 'Hosted by %s',
+    'Auto-flip UI for RTL languages': 'Auto-flip UI for RTL languages',
+    'Automatically flip layout for right-to-left languages':
+        'Automatically flip layout for right-to-left languages',
+    'Flip UI (RTL)': 'Flip UI (RTL)',
+    'Mirror the interface right-to-left regardless of language':
+        'Mirror the interface right-to-left regardless of language',
   },
 };

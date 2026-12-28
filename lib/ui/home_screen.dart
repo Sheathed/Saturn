@@ -494,7 +494,7 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                     ),
                   Text(
                     widget.section.title ?? '',
-                    textAlign: TextAlign.left,
+                    textAlign: TextAlign.start,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -575,7 +575,7 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                 vertical: 8.0,
               ),
               child: Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.add_circle_outline),
                   label: Text('Customise quick access'.i18n),
@@ -880,7 +880,7 @@ class _HomePageGridSectionState extends State<HomePageGridSection> {
                     ),
                   Text(
                     widget.section.title ?? '',
-                    textAlign: TextAlign.left,
+                    textAlign: TextAlign.start,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -1261,7 +1261,7 @@ class _HomepageGridRowSectionState extends State<HomepageGridRowSection> {
                           ),
                         Text(
                           widget.section.title ?? '',
-                          textAlign: TextAlign.left,
+                          textAlign: TextAlign.start,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

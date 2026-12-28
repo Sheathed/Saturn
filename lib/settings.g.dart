@@ -12,6 +12,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
         arl: json['arl'] as String?,
       )
       ..language = json['language'] as String?
+      ..autoFlipRtl = json['autoFlipRtl'] as bool? ?? true
+      ..flipUi = json['flipUi'] as bool? ?? false
       ..ignoreInterruptions = json['ignoreInterruptions'] as bool? ?? false
       ..pauseOnTaskRemoved = json['pauseOnTaskRemoved'] as bool? ?? false
       ..enableEqualizer = json['enableEqualizer'] as bool? ?? false
@@ -204,6 +206,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
 
 Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'language': instance.language,
+  'autoFlipRtl': instance.autoFlipRtl,
+  'flipUi': instance.flipUi,
   'ignoreInterruptions': instance.ignoreInterruptions,
   'pauseOnTaskRemoved': instance.pauseOnTaskRemoved,
   'enableEqualizer': instance.enableEqualizer,

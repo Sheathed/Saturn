@@ -246,7 +246,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
         children: [
           const SizedBox(height: 8),
           Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
@@ -294,7 +294,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
               horizontal: 16.0,
             ),
             child: Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: Text(
                 'Local Playlists'.i18n,
                 style: const TextStyle(

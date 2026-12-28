@@ -139,36 +139,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   };
 
   void _openCategory(int index) {
-    if (index == 5) {
-      showDialog(
-        context: context,
-        builder: (dialogContext) => SimpleDialog(
-          title: Text('Select language'.i18n),
-          children: List.generate(languages.length, (languageIndex) {
-            final language = languages[languageIndex];
-            return ListTile(
-              title: Text(language.name),
-              subtitle: Text('${language.locale}-${language.country}'),
-              onTap: () async {
-                I18n.of(dialogContext).locale = Locale(
-                  language.locale,
-                  language.country,
-                );
-                setState(
-                  () => settings.language =
-                      '${language.locale}-${language.country}',
-                );
-                await settings.save();
-                if (dialogContext.mounted) {
-                  Navigator.of(dialogContext).pop();
-                }
-              },
-            );
-          }),
-        ),
-      );
-      return;
-    }
     final page = _settingsPage(index);
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
   }
@@ -226,7 +196,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? Theme.of(context).colorScheme.surfaceContainerLow
                           : Theme.of(context).scaffoldBackgroundColor,
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: Text(
                         'Settings'.i18n,
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -326,19 +296,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _LanguageSettingsPage extends StatelessWidget {
+class _LanguageSettingsPage extends StatefulWidget {
   final VoidCallback onChanged;
 
   const _LanguageSettingsPage({required this.onChanged});
 
   @override
+  State<_LanguageSettingsPage> createState() => _LanguageSettingsPageState();
+}
+
+class _LanguageSettingsPageState extends State<_LanguageSettingsPage> {
+  @override
   Widget build(BuildContext context) => Scaffold(
     appBar: FreezerAppBar('Language'.i18n),
     body: SilkyListView.builder(
       silkyConfig: silkyScrollConfig,
-      itemCount: languages.length,
+      itemCount: languages.length + 3,
       itemBuilder: (context, index) {
-        final language = languages[index];
+        if (index == 0) {
+          return SwitchListTile(
+            title: Text('Auto-flip UI for RTL languages'.i18n),
+            subtitle: Text(
+              'Automatically flip layout for right-to-left languages'.i18n,
+            ),
+            value: settings.autoFlipRtl,
+            onChanged: (value) async {
+              setState(() => settings.autoFlipRtl = value);
+              await settings.save();
+              updateTheme();
+              widget.onChanged();
+            },
+          );
+        }
+        if (index == 1) {
+          return SwitchListTile(
+            title: Text('Flip UI (RTL)'.i18n),
+            subtitle: Text(
+              'Mirror the interface right-to-left regardless of language'.i18n,
+            ),
+            value: settings.flipUi,
+            onChanged: (value) async {
+              setState(() => settings.flipUi = value);
+              await settings.save();
+              updateTheme();
+              widget.onChanged();
+            },
+          );
+        }
+        if (index == 2) {
+          return const Divider(height: 1);
+        }
+        final language = languages[index - 3];
         final value = '${language.locale}-${language.country}';
         return ListTile(
           title: Text(language.name),
@@ -346,9 +354,10 @@ class _LanguageSettingsPage extends StatelessWidget {
           trailing: settings.language == value ? const Icon(Icons.check) : null,
           onTap: () async {
             I18n.of(context).locale = Locale(language.locale, language.country);
-            settings.language = value;
+            setState(() => settings.language = value);
             await settings.save();
-            onChanged();
+            updateTheme();
+            widget.onChanged();
           },
         );
       },

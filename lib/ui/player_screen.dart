@@ -1247,7 +1247,7 @@ class PlayerScreenDesktop extends StatelessWidget {
                             );
                             if (!clickable) return text;
                             return Align(
-                              alignment: Alignment.centerLeft,
+                              alignment: AlignmentDirectional.centerStart,
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(6),
                                 onTap: () =>
@@ -1694,7 +1694,7 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                 children: [
                   Expanded(
                     child: Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: TabBar(
                         isScrollable: true,
                         tabAlignment: TabAlignment.start,
@@ -3060,7 +3060,7 @@ class _ClickablePlayerArtist extends StatelessWidget {
 
     return Align(
       alignment: textAlign == TextAlign.start
-          ? Alignment.centerLeft
+          ? AlignmentDirectional.centerStart
           : Alignment.center,
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
@@ -4388,7 +4388,7 @@ class PlayerScreenTopRow extends StatelessWidget {
                       : 'Playing from:'.i18n + ' ' + (qs?.text ?? ''),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.left,
+                  textAlign: TextAlign.start,
                   style: TextStyle(fontSize: textSize ?? ScreenUtil().setSp(16)),
                 ),
               );

@@ -861,7 +861,7 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
             if (_platforms.isNotEmpty) ...[
               const SizedBox(height: 14),
               Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: _buildPlatformSwitcher(theme),
               ),
             ],

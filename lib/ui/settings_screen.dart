@@ -248,11 +248,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: const Text(
-                            'Switch or manage profile',
+                          subtitle: Text(
+                            'Switch or manage profile'.i18n,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12),
+                            style: const TextStyle(fontSize: 12),
                           ),
                           leading: LeadingIcon(
                             Icons.switch_account_rounded,
@@ -301,7 +301,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               WebBackend.activeProfile != null)
             ListTile(
               title: Text(WebBackend.activeProfile!.name),
-              subtitle: const Text('Manage or switch web profile'),
+              subtitle: Text('Manage or switch web profile'.i18n),
               leading: LeadingIcon(
                 Icons.switch_account_rounded,
                 color: parseProfileColor(WebBackend.activeProfile!.avatarColor),
@@ -786,7 +786,7 @@ class _FontSelectorState extends State<FontSelector> {
                   Navigator.of(context).pop();
                   widget.callback();
                 },
-                child: const Text('Cancel'),
+                child: Text('Cancel'.i18n),
               ),
             ],
           ),
@@ -1881,7 +1881,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 enableSuggestions: false,
                 keyboardType: TextInputType.url,
                 decoration: InputDecoration(
-                  labelText: 'HTTP proxy',
+                  labelText: 'HTTP proxy'.i18n,
                   hintText: 'host:port',
                   errorText: error,
                 ),
@@ -1898,7 +1898,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 controller: usernameController,
                 autocorrect: false,
                 decoration: InputDecoration(
-                  labelText: 'Username (optional)',
+                  labelText: 'Username (optional)'.i18n,
                   errorText: authError,
                 ),
                 onChanged: (_) {
@@ -1915,8 +1915,8 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: const InputDecoration(
-                  labelText: 'Password (optional)',
+                decoration: InputDecoration(
+                  labelText: 'Password (optional)'.i18n,
                 ),
                 onChanged: (_) {
                   if (testResult != null) {
@@ -1935,7 +1935,7 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      'Testing proxy connection...',
+                      'Testing proxy connection...'.i18n,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -2076,11 +2076,11 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                     if (dialogContext.mounted) Navigator.of(dialogContext).pop();
                     if (Platform.isWindows) {
                       Fluttertoast.showToast(
-                        msg: 'Restart Saturn to apply the proxy to WebViews.',
+                        msg: 'Restart Saturn to apply the proxy to WebViews.'.i18n,
                       );
                     } else if (!webViewProxyAvailable) {
                       Fluttertoast.showToast(
-                        msg: 'Proxy saved, but this WebView cannot use it.',
+                        msg: 'Proxy saved, but this WebView cannot use it.'.i18n,
                       );
                     }
                   },
@@ -2419,8 +2419,9 @@ class _GeneralSettingsState extends State<GeneralSettings> {
           if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
             ListTile(
               title: Text('Ignore interruptions'.i18n),
-              subtitle: const Text(
-                'Keep playing during notifications, navigation, or other apps',
+              subtitle: Text(
+                'Keep playing during notifications, navigation, or other apps'
+                    .i18n,
               ),
               leading: const Icon(Icons.not_interested),
               trailing: Switch(
@@ -3044,9 +3045,9 @@ class _CreditsScreenState extends State<CreditsScreen> {
             },
           ),
           ListTile(
-            title: const Text('Donate'),
-            subtitle: const Text(
-              'Send crypto to the Saturn fund to support the development.',
+            title: Text('Donate'.i18n),
+            subtitle: Text(
+              'Send crypto to the Saturn fund to support the development.'.i18n,
             ),
             leading: const Icon(
               FontAwesome5.bitcoin,
@@ -3060,7 +3061,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           const FreezerDivider(),
           ListTile(
             title: const Text('bw86'),
-            subtitle: const Text('Logo Designer, Developer'),
+            subtitle: Text('Logo Designer, Developer'.i18n),
             onTap: () {
               showDialog(
                 context: context,
@@ -3086,7 +3087,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           ),
           ListTile(
             title: const Text('Matt'),
-            subtitle: const Text('Developer'),
+            subtitle: Text('Developer'.i18n),
             onTap: () {
               showDialog(
                 context: context,
@@ -3110,12 +3111,12 @@ class _CreditsScreenState extends State<CreditsScreen> {
               );
             },
           ),
-          const ListTile(
-            title: Text('ettex, Xander Null, Francesco, Tobs'),
-            subtitle: Text('Original Freezer App'),
+          ListTile(
+            title: const Text('ettex, Xander Null, Francesco, Tobs'),
+            subtitle: Text('Original Freezer App'.i18n),
           ),
           ListTile(
-            title: const Text('Open-Source Licenses & Libraries'),
+            title: Text('Open-Source Licenses & Libraries'.i18n),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const LicensesScreen()),

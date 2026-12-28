@@ -144,7 +144,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
             Row(
               children: [
                 Text(
-                  'Audio Engine & DSP',
+                  'Audio Engine & DSP'.i18n,
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),

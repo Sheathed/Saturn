@@ -3036,7 +3036,7 @@ class _HistoryScreenState extends State<HistoryScreen>
         actions: [
           if (_tabController.index == 0)
             IconButton(
-              tooltip: 'Clear local history',
+              tooltip: 'Clear local history'.i18n,
               icon: Icon(Icons.delete_sweep, semanticLabel: 'Clear all'.i18n),
               onPressed: () {
                 setState(() => cache.history = []);

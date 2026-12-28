@@ -1,3 +1,4 @@
+import '../translations.i18n.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -220,14 +221,14 @@ class _WebProfilesScreenState extends State<WebProfilesScreen> {
             ),
             const SizedBox(height: 18),
             Text(
-              'Welcome to Saturn',
+              'Welcome to Saturn'.i18n,
               style: theme.textTheme.headlineSmall?.copyWith(
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 6),
             Text(
-              'Create the first admin profile to protect this server.',
+              'Create the first admin profile to protect this server.'.i18n,
               textAlign: TextAlign.center,
               style: TextStyle(color: colorScheme.onSurfaceVariant),
             ),
@@ -260,8 +261,8 @@ class _WebProfilesScreenState extends State<WebProfilesScreen> {
             TextField(
               controller: _setupNameCtrl,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Profile name',
+              decoration: InputDecoration(
+                labelText: 'Profile name'.i18n,
                 border: OutlineInputBorder(),
               ),
               onChanged: (_) => setState(() {}),
@@ -271,10 +272,10 @@ class _WebProfilesScreenState extends State<WebProfilesScreen> {
             ),
             const SizedBox(height: 16),
             SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'none', label: Text('No lock')),
-                ButtonSegment(value: 'pin', label: Text('PIN')),
-                ButtonSegment(value: 'password', label: Text('Password')),
+              segments: [
+                ButtonSegment(value: 'none', label: Text('No lock'.i18n)),
+                ButtonSegment(value: 'pin', label: Text('PIN'.i18n)),
+                ButtonSegment(value: 'password', label: Text('Password'.i18n)),
               ],
               selected: {_setupLockType},
               onSelectionChanged: (s) {
@@ -321,7 +322,7 @@ class _WebProfilesScreenState extends State<WebProfilesScreen> {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Create admin profile'),
+                    : Text('Create admin profile'.i18n),
               ),
             ),
             if (WebBackend.oidcEnabled) ...[
@@ -364,7 +365,7 @@ class _WebProfilesScreenState extends State<WebProfilesScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            "Who's listening?",
+            "Who's listening?".i18n,
             textAlign: TextAlign.center,
             style: theme.textTheme.headlineMedium?.copyWith(
               fontWeight: FontWeight.bold,
@@ -679,7 +680,7 @@ class _UnlockProfileDialogState extends State<_UnlockProfileDialog> {
                     onPressed: _submitting
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    child: const Text('Cancel'),
+                    child: Text('Cancel'.i18n),
                   ),
                   const SizedBox(width: 12),
                   FilledButton(
@@ -690,7 +691,7 @@ class _UnlockProfileDialogState extends State<_UnlockProfileDialog> {
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Text('Unlock'),
+                        : Text('Unlock'.i18n),
                   ),
                 ],
               ),
@@ -770,17 +771,17 @@ class _WebProfilesManagerDialogState extends State<_WebProfilesManagerDialog> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Delete ${profile.name}?'),
-        content: const Text(
-          'This permanently deletes this profile and all of its settings, platform logins, and playlists on this server.',
+        content: Text(
+          'This permanently deletes this profile and all of its settings, platform logins, and playlists on this server.'.i18n,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text('Cancel'.i18n),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
+            child: Text('Delete'.i18n),
           ),
         ],
       ),
@@ -819,7 +820,7 @@ class _WebProfilesManagerDialogState extends State<_WebProfilesManagerDialog> {
               Row(
                 children: [
                   Text(
-                    'Profiles',
+                    'Profiles'.i18n,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                     ),
@@ -829,7 +830,7 @@ class _WebProfilesManagerDialogState extends State<_WebProfilesManagerDialog> {
                     FilledButton.tonalIcon(
                       onPressed: () => _openEditor(),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Add'),
+                      label: Text('Add'.i18n),
                     ),
                   const SizedBox(width: 4),
                   IconButton(
@@ -909,7 +910,7 @@ class _WebProfilesManagerDialogState extends State<_WebProfilesManagerDialog> {
                             if (p.isAdmin) ...[
                               const SizedBox(width: 6),
                               Text(
-                                'Admin',
+                                'Admin'.i18n,
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: colorScheme.primary,
@@ -965,7 +966,7 @@ class _WebProfilesManagerDialogState extends State<_WebProfilesManagerDialog> {
                       WebBackend.logoutProfile(reloadPage: true);
                     },
                     icon: const Icon(Icons.switch_account_rounded, size: 18),
-                    label: const Text('Switch profile'),
+                    label: Text('Switch profile'.i18n),
                   ),
                 ],
               ),
@@ -1115,8 +1116,8 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
               TextField(
                 controller: _nameCtrl,
                 autofocus: isNew,
-                decoration: const InputDecoration(
-                  labelText: 'Profile name',
+                decoration: InputDecoration(
+                  labelText: 'Profile name'.i18n,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -1124,10 +1125,10 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
               SizedBox(
                 width: double.infinity,
                 child: SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'none', label: Text('No lock')),
-                    ButtonSegment(value: 'pin', label: Text('PIN')),
-                    ButtonSegment(value: 'password', label: Text('Password')),
+                  segments: [
+                    ButtonSegment(value: 'none', label: Text('No lock'.i18n)),
+                    ButtonSegment(value: 'pin', label: Text('PIN'.i18n)),
+                    ButtonSegment(value: 'password', label: Text('Password'.i18n)),
                   ],
                   selected: {_lockType},
                   onSelectionChanged: (s) {
@@ -1163,7 +1164,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Admin privileges'),
+                  title: Text('Admin privileges'.i18n),
                   value: _isAdmin,
                   onChanged: (v) => setState(() => _isAdmin = v),
                 ),
@@ -1183,7 +1184,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                     onPressed: _saving
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    child: const Text('Cancel'),
+                    child: Text('Cancel'.i18n),
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
@@ -1194,7 +1195,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Text('Save'),
+                        : Text('Save'.i18n),
                   ),
                 ],
               ),

@@ -1067,7 +1067,7 @@ class MenuSheet {
             }
           }
           if (tracks.isEmpty) {
-            Fluttertoast.showToast(msg: 'Album has no tracks');
+            Fluttertoast.showToast(msg: 'Album has no tracks'.i18n);
             return;
           }
           final label = 'album "${album.title ?? 'Album'}"';
@@ -1082,7 +1082,7 @@ class MenuSheet {
             Fluttertoast.showToast(msg: err ?? 'Requested $label');
           }
         } catch (_) {
-          Fluttertoast.showToast(msg: 'Could not load album tracks');
+          Fluttertoast.showToast(msg: 'Could not load album tracks'.i18n);
         }
       },
     );
@@ -1126,7 +1126,7 @@ class MenuSheet {
             }
           }
           if (tracks.isEmpty) {
-            Fluttertoast.showToast(msg: 'Playlist has no tracks');
+            Fluttertoast.showToast(msg: 'Playlist has no tracks'.i18n);
             return;
           }
           final label = 'playlist "${playlist.title ?? 'Playlist'}"';
@@ -1141,7 +1141,7 @@ class MenuSheet {
             Fluttertoast.showToast(msg: err ?? 'Requested $label');
           }
         } catch (_) {
-          Fluttertoast.showToast(msg: 'Could not load playlist tracks');
+          Fluttertoast.showToast(msg: 'Could not load playlist tracks'.i18n);
         }
       },
     );
@@ -1629,7 +1629,7 @@ class MenuSheet {
             context: context,
             builder: (context) => AlertDialog(
               title: Text('Exported'.i18n),
-              content: Text('Playlist saved successfully.'),
+              content: Text('Playlist saved successfully.'.i18n),
               actions: [
                 Wrap(
                   alignment: WrapAlignment.end,

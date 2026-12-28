@@ -3775,7 +3775,7 @@ class PlayerMenuButton extends StatelessWidget {
             if (connect.isSignedIn)
               ListTile(
                 leading: const Icon(Icons.speaker_group_rounded),
-                title: const Text('Output Devices'),
+                title: Text('Output Devices'.i18n),
                 subtitle: Text(
                   connect.activeDevice != null
                       ? 'Playing on ${connect.activeDevice!.name}'
@@ -3848,7 +3848,7 @@ class PlayerMenuButton extends StatelessWidget {
               if (connect.isSignedIn)
                 ListTile(
                   leading: const Icon(Icons.speaker_group_rounded),
-                  title: const Text('Output Devices'),
+                  title: Text('Output Devices'.i18n),
                   subtitle: Text(
                     connect.activeDevice != null
                         ? 'Playing on ${connect.activeDevice!.name}'

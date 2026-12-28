@@ -12,6 +12,7 @@ import '../platform/platform_registry.dart';
 import '../service/club_service.dart';
 import '../service/saturn_connect_service.dart';
 import '../settings.dart';
+import '../translations.i18n.dart';
 import 'cached_image.dart';
 import 'elements.dart';
 import 'tiles.dart';
@@ -396,7 +397,7 @@ class _ClubScreenState extends State<ClubScreen>
             size: 32,
             color: cs.tertiary,
           ),
-          title: const Text('External Connect Server'),
+          title: Text('External Connect Server'.i18n),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
             child: Column(
@@ -404,7 +405,7 @@ class _ClubScreenState extends State<ClubScreen>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'This club is hosted on a Connect server that is not your configured server:',
+                  'This club is hosted on a Connect server that is not your configured server:'.i18n,
                   style: TextStyle(fontSize: 13.5, color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
@@ -432,7 +433,7 @@ class _ClubScreenState extends State<ClubScreen>
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Continuing will contact this server to preview and join the club for this session only. Your Connect account and sync settings will not be changed.',
+                  'Continuing will contact this server to preview and join the club for this session only. Your Connect account and sync settings will not be changed.'.i18n,
                   style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                 ),
               ],
@@ -441,11 +442,11 @@ class _ClubScreenState extends State<ClubScreen>
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
+              child: Text('Cancel'.i18n),
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Continue'),
+              child: Text('Continue'.i18n),
             ),
           ],
         );
@@ -657,7 +658,7 @@ class _ClubScreenState extends State<ClubScreen>
       await Clipboard.setData(ClipboardData(text: text));
       Fluttertoast.showToast(msg: '$label copied');
     } catch (_) {
-      Fluttertoast.showToast(msg: 'Select and copy the link manually');
+      Fluttertoast.showToast(msg: 'Select and copy the link manually'.i18n);
     }
   }
 
@@ -672,7 +673,7 @@ class _ClubScreenState extends State<ClubScreen>
       refs.add('$effectivePid:$id');
     }
     if (refs.isEmpty) {
-      Fluttertoast.showToast(msg: 'Club queue is empty');
+      Fluttertoast.showToast(msg: 'Club queue is empty'.i18n);
       return;
     }
 
@@ -684,7 +685,7 @@ class _ClubScreenState extends State<ClubScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Save queue as playlist'),
+          title: Text('Save queue as playlist'.i18n),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -700,8 +701,8 @@ class _ClubScreenState extends State<ClubScreen>
               TextField(
                 controller: nameCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Playlist name',
+                decoration: InputDecoration(
+                  labelText: 'Playlist name'.i18n,
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -710,7 +711,7 @@ class _ClubScreenState extends State<ClubScreen>
           actions: [
             TextButton(
               onPressed: saving ? null : () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
+              child: Text('Cancel'.i18n),
             ),
             FilledButton(
               onPressed: saving
@@ -761,7 +762,7 @@ class _ClubScreenState extends State<ClubScreen>
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
         return AlertDialog(
-          title: const Text('Invite to Club'),
+          title: Text('Invite to Club'.i18n),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -770,7 +771,7 @@ class _ClubScreenState extends State<ClubScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Share this code or link. Friends on other Connect servers can join for this session too.',
+                    'Share this code or link. Friends on other Connect servers can join for this session too.'.i18n,
                     style: TextStyle(
                       fontSize: 13,
                       color: cs.onSurfaceVariant,
@@ -811,7 +812,7 @@ class _ClubScreenState extends State<ClubScreen>
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.public_rounded),
-                      title: const Text('Copy Saturn Web link'),
+                      title: Text('Copy Saturn Web link'.i18n),
                       subtitle: SelectableText(
                         webLink,
                         maxLines: 1,
@@ -831,7 +832,7 @@ class _ClubScreenState extends State<ClubScreen>
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.link_rounded),
-                      title: const Text('Copy invite link'),
+                      title: Text('Copy invite link'.i18n),
                       subtitle: SelectableText(
                         link,
                         maxLines: 1,
@@ -851,7 +852,7 @@ class _ClubScreenState extends State<ClubScreen>
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.open_in_new_rounded),
-                      title: const Text('Copy saturn:// deep link'),
+                      title: Text('Copy saturn:// deep link'.i18n),
                       subtitle: SelectableText(
                         deep,
                         maxLines: 1,
@@ -869,7 +870,7 @@ class _ClubScreenState extends State<ClubScreen>
                   if (!kIsWeb) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Discord Rich Presence is also advertising this club so friends can click Join directly in Discord.',
+                      'Discord Rich Presence is also advertising this club so friends can click Join directly in Discord.'.i18n,
                       style: TextStyle(
                         fontSize: 12,
                         color: cs.onSurfaceVariant,
@@ -883,7 +884,7 @@ class _ClubScreenState extends State<ClubScreen>
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Done'),
+              child: Text('Done'.i18n),
             ),
           ],
         );
@@ -924,7 +925,7 @@ class _ClubScreenState extends State<ClubScreen>
         final colorScheme = Theme.of(ctx).colorScheme;
         return StatefulBuilder(
           builder: (ctx, setDialogState) => AlertDialog(
-            title: const Text('Your Club Profile'),
+            title: Text('Your Club Profile'.i18n),
             content: SizedBox(
               width: 420,
               child: Column(
@@ -942,8 +943,8 @@ class _ClubScreenState extends State<ClubScreen>
                       Expanded(
                         child: TextField(
                           controller: _displayNameCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Display name',
+                          decoration: InputDecoration(
+                            labelText: 'Display name'.i18n,
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
@@ -958,7 +959,7 @@ class _ClubScreenState extends State<ClubScreen>
                   if (_platformAvatars.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     Text(
-                      'Profile picture from your logged-in platforms',
+                      'Profile picture from your logged-in platforms'.i18n,
                       style: TextStyle(
                         fontSize: 12,
                         color: colorScheme.onSurfaceVariant,
@@ -1063,7 +1064,7 @@ class _ClubScreenState extends State<ClubScreen>
                   unawaited(settings.save());
                   Navigator.of(ctx).pop();
                 },
-                child: const Text('Done'),
+                child: Text('Done'.i18n),
               ),
             ],
           ),
@@ -1117,7 +1118,7 @@ class _ClubScreenState extends State<ClubScreen>
             }
 
             return AlertDialog(
-              title: const Text('Join a Club'),
+              title: Text('Join a Club'.i18n),
               content: SizedBox(
                 width: 440,
                 child: SingleChildScrollView(
@@ -1150,8 +1151,8 @@ class _ClubScreenState extends State<ClubScreen>
                             child: TextField(
                               controller: _joinInputCtrl,
                               autofocus: presetClub == null,
-                              decoration: const InputDecoration(
-                                labelText: 'Club code or invite link',
+                              decoration: InputDecoration(
+                                labelText: 'Club code or invite link'.i18n,
                                 hintText: 'K7M9P2 or https://.../club/K7M9P2',
                                 border: OutlineInputBorder(),
                                 isDense: true,
@@ -1170,7 +1171,7 @@ class _ClubScreenState extends State<ClubScreen>
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : const Text('Check'),
+                                : Text('Check'.i18n),
                           ),
                         ],
                       ),
@@ -1291,7 +1292,7 @@ class _ClubScreenState extends State<ClubScreen>
                               if (_joinMissingPlatforms.isNotEmpty) ...[
                                 const SizedBox(height: 8),
                                 Text(
-                                  'Sign into the locked platform(s) above to join this club.',
+                                  'Sign into the locked platform(s) above to join this club.'.i18n,
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: colorScheme.error,
@@ -1305,7 +1306,7 @@ class _ClubScreenState extends State<ClubScreen>
                                   autofocus: presetClub != null,
                                   obscureText: _obscureJoinPassword,
                                   decoration: InputDecoration(
-                                    labelText: 'Club password',
+                                    labelText: 'Club password'.i18n,
                                     prefixIcon: const Icon(
                                       Icons.lock_outline_rounded,
                                       size: 18,
@@ -1339,7 +1340,7 @@ class _ClubScreenState extends State<ClubScreen>
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
+                  child: Text('Cancel'.i18n),
                 ),
                 FilledButton.icon(
                   onPressed:
@@ -1494,10 +1495,10 @@ class _ClubScreenState extends State<ClubScreen>
                       padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
                       child: Row(
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              'Host a Club',
-                              style: TextStyle(
+                              'Host a Club'.i18n,
+                              style: const TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -1522,7 +1523,7 @@ class _ClubScreenState extends State<ClubScreen>
                               autofocus: true,
                               decoration: _filledInputDecoration(
                                 colorScheme,
-                                hintText: 'Club name (e.g. Late Night Listening)',
+                                hintText: 'Club name (e.g. Late Night Listening)'.i18n,
                                 prefixIcon: Icons.edit_outlined,
                               ),
                             ),
@@ -1624,8 +1625,8 @@ class _ClubScreenState extends State<ClubScreen>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      const Text(
-                                        'Who can invite others',
+                                      Text(
+                                        'Who can invite others'.i18n,
                                         style: TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w500,
@@ -1640,19 +1641,19 @@ class _ClubScreenState extends State<ClubScreen>
                                             fontSize: 12.5,
                                           ),
                                         ),
-                                        segments: const [
+                                        segments: [
                                           ButtonSegment(
                                             value:
                                                 ClubInvitePermission.everyone,
-                                            label: Text('Everyone'),
+                                            label: Text('Everyone'.i18n),
                                           ),
                                           ButtonSegment(
                                             value: ClubInvitePermission.djs,
-                                            label: Text('Host & DJs'),
+                                            label: Text('Host & DJs'.i18n),
                                           ),
                                           ButtonSegment(
                                             value: ClubInvitePermission.host,
-                                            label: Text('Host only'),
+                                            label: Text('Host only'.i18n),
                                           ),
                                         ],
                                         selected: {_invitePermission},
@@ -1707,7 +1708,7 @@ class _ClubScreenState extends State<ClubScreen>
                                     obscureText: _obscureCreatePassword,
                                     decoration: _filledInputDecoration(
                                       colorScheme,
-                                      hintText: 'Password (optional)',
+                                      hintText: 'Password (optional)'.i18n,
                                       prefixIcon: Icons.lock_outline_rounded,
                                       suffixIcon: IconButton(
                                         icon: Icon(
@@ -1778,7 +1779,7 @@ class _ClubScreenState extends State<ClubScreen>
                         children: [
                           TextButton(
                             onPressed: () => Navigator.of(ctx).pop(),
-                            child: const Text('Cancel'),
+                            child: Text('Cancel'.i18n),
                           ),
                           const SizedBox(width: 8),
                           FilledButton.icon(
@@ -1864,7 +1865,7 @@ class _ClubScreenState extends State<ClubScreen>
         _serverSupportsClubs;
 
     return Scaffold(
-      appBar: FreezerAppBar('Clubs'),
+      appBar: FreezerAppBar('Clubs'.i18n),
       body: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
         child: Column(
@@ -1881,7 +1882,7 @@ class _ClubScreenState extends State<ClubScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Clubs',
+                      'Clubs'.i18n,
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -1938,13 +1939,13 @@ class _ClubScreenState extends State<ClubScreen>
                           ? () => _showJoinDialog()
                           : null,
                       icon: const Icon(Icons.login_rounded, size: 18),
-                      label: const Text('Join'),
+                      label: Text('Join'.i18n),
                     ),
                     if (canHost)
                       FilledButton.icon(
                         onPressed: _initialScanDone ? _showHostDialog : null,
                         icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Host'),
+                        label: Text('Host'.i18n),
                       ),
                     if (_serverSupportsClubs)
                       IconButton(
@@ -1990,7 +1991,7 @@ class _ClubScreenState extends State<ClubScreen>
                           ),
                           const SizedBox(height: 10),
                           Text(
-                            'No public clubs active right now',
+                            'No public clubs active right now'.i18n,
                             style: theme.textTheme.titleMedium?.copyWith(
                               color: colorScheme.onSurfaceVariant,
                             ),
@@ -2015,12 +2016,12 @@ class _ClubScreenState extends State<ClubScreen>
                                 FilledButton.icon(
                                   onPressed: _showHostDialog,
                                   icon: const Icon(Icons.add_rounded, size: 18),
-                                  label: const Text('Host a Club'),
+                                  label: Text('Host a Club'.i18n),
                                 ),
                               OutlinedButton.icon(
                                 onPressed: () => _showJoinDialog(),
                                 icon: const Icon(Icons.login_rounded, size: 18),
-                                label: const Text('Join with Code'),
+                                label: Text('Join with Code'.i18n),
                               ),
                             ],
                           ),
@@ -2055,7 +2056,7 @@ class _ClubScreenState extends State<ClubScreen>
                           onPressed: _busy
                               ? null
                               : () => _quickJoinPublicClub(club),
-                          child: const Text('Join'),
+                          child: Text('Join'.i18n),
                         );
                         final artwork = (artUrl != null && artUrl.isNotEmpty)
                             ? ClipRRect(
@@ -2224,10 +2225,10 @@ class _ClubScreenState extends State<ClubScreen>
                     padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Club Settings',
-                            style: TextStyle(
+                            'Club Settings'.i18n,
+                            style: const TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.bold,
                             ),
@@ -2250,7 +2251,7 @@ class _ClubScreenState extends State<ClubScreen>
                             controller: nameCtrl,
                             decoration: _filledInputDecoration(
                               colorScheme,
-                              hintText: 'Club name',
+                              hintText: 'Club name'.i18n,
                               prefixIcon: Icons.edit_outlined,
                             ),
                           ),
@@ -2289,8 +2290,8 @@ class _ClubScreenState extends State<ClubScreen>
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    const Text(
-                                      'Who can invite others',
+                                    Text(
+                                      'Who can invite others'.i18n,
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500,
@@ -2305,18 +2306,18 @@ class _ClubScreenState extends State<ClubScreen>
                                           fontSize: 12.5,
                                         ),
                                       ),
-                                      segments: const [
+                                      segments: [
                                         ButtonSegment(
                                           value: ClubInvitePermission.everyone,
-                                          label: Text('Everyone'),
+                                          label: Text('Everyone'.i18n),
                                         ),
                                         ButtonSegment(
                                           value: ClubInvitePermission.djs,
-                                          label: Text('Host & DJs'),
+                                          label: Text('Host & DJs'.i18n),
                                         ),
                                         ButtonSegment(
                                           value: ClubInvitePermission.host,
-                                          label: Text('Host only'),
+                                          label: Text('Host only'.i18n),
                                         ),
                                       ],
                                       selected: {invitePermission},
@@ -2370,7 +2371,7 @@ class _ClubScreenState extends State<ClubScreen>
                                   decoration: _filledInputDecoration(
                                     colorScheme,
                                     hintText:
-                                        'Club password (leave blank to clear)',
+                                        'Club password (leave blank to clear)'.i18n,
                                     prefixIcon: Icons.lock_outline_rounded,
                                     suffixIcon: IconButton(
                                       icon: Icon(
@@ -2435,7 +2436,7 @@ class _ClubScreenState extends State<ClubScreen>
                       children: [
                         TextButton(
                           onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Cancel'),
+                          child: Text('Cancel'.i18n),
                         ),
                         const SizedBox(width: 8),
                         FilledButton(
@@ -2454,9 +2455,9 @@ class _ClubScreenState extends State<ClubScreen>
                                   includePwInDiscord,
                             );
                             Navigator.of(ctx).pop();
-                            Fluttertoast.showToast(msg: 'Club settings updated');
+                            Fluttertoast.showToast(msg: 'Club settings updated'.i18n);
                           },
-                          child: const Text('Save'),
+                          child: Text('Save'.i18n),
                         ),
                       ],
                     ),
@@ -2696,13 +2697,13 @@ class _ClubScreenState extends State<ClubScreen>
                     }
                   },
                   itemBuilder: (ctx) => [
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'leave',
                       child: Row(
                         children: [
                           Icon(Icons.exit_to_app_rounded, size: 18),
                           SizedBox(width: 10),
-                          Text('Leave & pass host'),
+                          Text('Leave & pass host'.i18n),
                         ],
                       ),
                     ),
@@ -2717,7 +2718,7 @@ class _ClubScreenState extends State<ClubScreen>
                           ),
                           const SizedBox(width: 10),
                           Text(
-                            'End club for everyone',
+                            'End club for everyone'.i18n,
                             style: TextStyle(color: colorScheme.error),
                           ),
                         ],
@@ -2823,13 +2824,13 @@ class _ClubScreenState extends State<ClubScreen>
                 TabBar(
                   controller: _tabController,
                   tabs: [
-                    const Tab(
+                    Tab(
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.chat_bubble_outline_rounded, size: 18),
                           SizedBox(width: 6),
-                          Text('Chat'),
+                          Text('Chat'.i18n),
                         ],
                       ),
                     ),
@@ -2846,7 +2847,7 @@ class _ClubScreenState extends State<ClubScreen>
                             ),
                           ),
                           const SizedBox(width: 6),
-                          const Text('Requests'),
+                          Text('Requests'.i18n),
                         ],
                       ),
                     ),
@@ -3003,8 +3004,8 @@ class _ClubScreenState extends State<ClubScreen>
                   Expanded(
                     child: TextField(
                       controller: _chatCtrl,
-                      decoration: const InputDecoration(
-                        hintText: 'Message the club...',
+                      decoration: InputDecoration(
+                        hintText: 'Message the club...'.i18n,
                         border: InputBorder.none,
                         isDense: true,
                         contentPadding: EdgeInsets.symmetric(vertical: 11),
@@ -3534,7 +3535,7 @@ class _ClubScreenState extends State<ClubScreen>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'No song requests yet',
+                  'No song requests yet'.i18n,
                   style: TextStyle(
                     fontWeight: FontWeight.w500,
                     color: colorScheme.onSurfaceVariant,
@@ -3594,13 +3595,13 @@ class _ClubScreenState extends State<ClubScreen>
                   },
                   itemBuilder: (_) => [
                     if (m.role != ClubRole.dj)
-                      const PopupMenuItem(value: 'dj', child: Text('Make DJ'))
+                      PopupMenuItem(value: 'dj', child: Text('Make DJ'.i18n))
                     else
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'guest',
-                        child: Text('Remove DJ'),
+                        child: Text('Remove DJ'.i18n),
                       ),
-                    const PopupMenuItem(value: 'kick', child: Text('Remove')),
+                    PopupMenuItem(value: 'kick', child: Text('Remove'.i18n)),
                   ],
                 )
               : null,
@@ -3712,7 +3713,7 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
           .toList();
       if (!mounted) return;
       if (tracks.isEmpty) {
-        Fluttertoast.showToast(msg: 'No tracks found in album');
+        Fluttertoast.showToast(msg: 'No tracks found in album'.i18n);
         setState(() => _loadingCollection = false);
         return;
       }
@@ -3748,7 +3749,7 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
           .toList();
       if (!mounted) return;
       if (tracks.isEmpty) {
-        Fluttertoast.showToast(msg: 'No tracks found in playlist');
+        Fluttertoast.showToast(msg: 'No tracks found in playlist'.i18n);
         setState(() => _loadingCollection = false);
         return;
       }
@@ -3856,18 +3857,18 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: _ClubSearchCategory.tracks,
-                    label: Text('Tracks'),
+                    label: Text('Tracks'.i18n),
                   ),
                   ButtonSegment(
                     value: _ClubSearchCategory.albums,
-                    label: Text('Albums'),
+                    label: Text('Albums'.i18n),
                   ),
                   ButtonSegment(
                     value: _ClubSearchCategory.playlists,
-                    label: Text('Playlists'),
+                    label: Text('Playlists'.i18n),
                   ),
                 ],
                 selected: {_category},

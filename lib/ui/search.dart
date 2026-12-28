@@ -267,11 +267,17 @@ class _SearchScreenState extends State<SearchScreen> {
 
             //"Browse" Cards
             if (_showCards) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 8.0,
+                  horizontal: 16.0,
+                ),
                 child: Text(
-                  'Quick access',
-                  style: TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
+                  'Quick access'.i18n,
+                  style: const TextStyle(
+                    fontSize: 20.0,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               Builder(

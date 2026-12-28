@@ -146,8 +146,12 @@ class UpdateService extends ChangeNotifier {
     if (_notificationSetup) return;
     final initialization = InitializationSettings(
       android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
-      iOS: const DarwinInitializationSettings(),
-      macOS: const DarwinInitializationSettings(),
+      iOS: DarwinInitializationSettings(
+        notificationCategories: DiscordRPCService.darwinNotificationCategories,
+      ),
+      macOS: DarwinInitializationSettings(
+        notificationCategories: DiscordRPCService.darwinNotificationCategories,
+      ),
       linux: const LinuxInitializationSettings(defaultActionName: 'Open'),
       windows: const WindowsInitializationSettings(
         appName: 'Saturn',
@@ -166,6 +170,8 @@ class UpdateService extends ChangeNotifier {
           unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
         }
       },
+      onDidReceiveBackgroundNotificationResponse:
+          saturnJoinNotificationBackgroundHandler,
     );
     if (Platform.isAndroid) {
       await _notifications

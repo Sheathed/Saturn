@@ -8,6 +8,7 @@ import '../api/download_isolate.dart';
 import '../api/download_log.dart';
 import '../platform/youtube_music/youtube_music_javascript.dart';
 import '../settings.dart';
+import '../utils/rpc_service.dart';
 import '../service/download_background_service.dart';
 
 /// Download Service - acts as UI client for the download isolate coordinator
@@ -185,6 +186,11 @@ class DownloadServiceDart {
 
       final initialized = await _notificationsPlugin.initialize(
         settings: initSettings,
+        onDidReceiveNotificationResponse: (response) {
+          DiscordRPCService.handleNotificationResponse(response);
+        },
+        onDidReceiveBackgroundNotificationResponse:
+            saturnJoinNotificationBackgroundHandler,
       );
 
       if (initialized == false) {

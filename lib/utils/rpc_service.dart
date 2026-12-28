@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -25,6 +27,23 @@ export 'package:saturn/service/discord_presence/saturn_discord_presence.dart'
         RPCButton,
         DiscordActivityType,
         DiscordStatusDisplayType;
+
+const String _kJoinActionPortName = 'saturn_discord_join_action_port';
+
+/// Top-level background callback for `flutter_local_notifications` on Android
+/// when a notification action has `showsUserInterface: false`. Forwards the
+/// action to the running main isolate via [IsolateNameServer] so Approve and
+/// Reject work without forcing the app to the foreground.
+@pragma('vm:entry-point')
+void saturnJoinNotificationBackgroundHandler(NotificationResponse response) {
+  final payload = response.payload ?? '';
+  if (!payload.startsWith('discord_join:')) return;
+  final port = IsolateNameServer.lookupPortByName(_kJoinActionPortName);
+  port?.send(<String, String?>{
+    'actionId': response.actionId,
+    'payload': response.payload,
+  });
+}
 
 class _LastRpcParams {
   final String songName;
@@ -68,6 +87,7 @@ class DiscordRPCService {
   final Map<String, DiscordJoinRequest> _pendingJoinRequests = {};
   final Set<String> _handledJoinRequestIds = {};
   bool _notificationsInitialized = false;
+  ReceivePort? _joinActionPort;
   Timer? _reconnectTimer;
   Timer? _joinPollTimer;
   StreamSubscription<void>? _backendReadySubscription;
@@ -140,29 +160,55 @@ class DiscordRPCService {
     return true;
   }
 
+  static List<DarwinNotificationCategory> get darwinNotificationCategories =>
+      <DarwinNotificationCategory>[
+        DarwinNotificationCategory(
+          _joinNotifCategoryId,
+          actions: <DarwinNotificationAction>[
+            DarwinNotificationAction.plain('approve', 'Approve'),
+            DarwinNotificationAction.plain(
+              'reject',
+              'Reject',
+              options: <DarwinNotificationActionOption>{
+                DarwinNotificationActionOption.destructive,
+              },
+            ),
+          ],
+        ),
+      ];
+
+  void _registerJoinActionPort() {
+    if (kIsWeb || _joinActionPort != null) return;
+    IsolateNameServer.removePortNameMapping(_kJoinActionPortName);
+    final port = ReceivePort();
+    _joinActionPort = port;
+    IsolateNameServer.registerPortWithName(port.sendPort, _kJoinActionPortName);
+    port.listen((message) {
+      if (message is! Map) return;
+      final actionId = message['actionId'] as String?;
+      final payload = message['payload'] as String?;
+      handleNotificationResponse(
+        NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          actionId: actionId,
+          payload: payload,
+        ),
+      );
+    });
+  }
+
   Future<void> _ensureNotificationsInitialized() async {
     if (_notificationsInitialized || kIsWeb) return;
+    _registerJoinActionPort();
     try {
-      final darwinCategory = DarwinNotificationCategory(
-        _joinNotifCategoryId,
-        actions: <DarwinNotificationAction>[
-          DarwinNotificationAction.plain('approve', 'Approve'),
-          DarwinNotificationAction.plain(
-            'reject',
-            'Reject',
-            options: <DarwinNotificationActionOption>{
-              DarwinNotificationActionOption.destructive,
-            },
-          ),
-        ],
-      );
       final initialization = InitializationSettings(
         android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
         iOS: DarwinInitializationSettings(
-          notificationCategories: <DarwinNotificationCategory>[darwinCategory],
+          notificationCategories: darwinNotificationCategories,
         ),
         macOS: DarwinInitializationSettings(
-          notificationCategories: <DarwinNotificationCategory>[darwinCategory],
+          notificationCategories: darwinNotificationCategories,
         ),
         linux: const LinuxInitializationSettings(defaultActionName: 'Open'),
         windows: const WindowsInitializationSettings(
@@ -183,6 +229,8 @@ class DiscordRPCService {
             }
           }
         },
+        onDidReceiveBackgroundNotificationResponse:
+            saturnJoinNotificationBackgroundHandler,
       );
       if (Platform.isAndroid) {
         final androidPlugin = _notifications
@@ -252,6 +300,10 @@ class DiscordRPCService {
         ),
         linux: const LinuxNotificationDetails(
           urgency: LinuxNotificationUrgency.normal,
+          actions: <LinuxNotificationAction>[
+            LinuxNotificationAction(key: 'approve', label: 'Approve'),
+            LinuxNotificationAction(key: 'reject', label: 'Reject'),
+          ],
         ),
         windows: const WindowsNotificationDetails(),
       );

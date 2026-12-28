@@ -281,7 +281,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _SidebarItem(
       icon: const Icon(Icons.groups_outlined),
       selectedIcon: const Icon(Icons.groups_rounded),
-      label: 'Clubs',
+      label: 'Clubs'.i18n,
       route: AppRoutes.club,
       isVisible: (_) => ClubService.instance.showClubsNav,
     ),

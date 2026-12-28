@@ -81,7 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _categoryTitle(int index) => switch (index) {
     0 => 'General'.i18n,
-    9 => 'Player',
+    9 => 'Player'.i18n,
     1 => 'Download Settings'.i18n,
     2 => 'Appearance'.i18n,
     3 => 'Quality'.i18n,

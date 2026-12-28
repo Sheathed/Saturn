@@ -615,9 +615,12 @@ class SaturnPlaylistPlayer {
     _loadingTrack = true;
     try {
       final fresh = await _resolveFreshSource(idx);
-      if (_disposed || gen != _loadGeneration || _desiredPlaying) return;
+      if (_disposed || gen != _loadGeneration) return;
       _deckLoaded = true;
       _pendingInitialPosition = Duration.zero;
+      _loadingTrack = false;
+      // Note: play() may have arrived while _resolveFreshSource was in flight
+      // and returned early expecting this load to honor _desiredPlaying.
       await _safeSetTrack(
         fresh,
         initialPosition: initialPos,
@@ -628,6 +631,11 @@ class SaturnPlaylistPlayer {
     } catch (e) {
       if (gen == _loadGeneration) {
         _deckLoaded = false;
+        _loadingTrack = false;
+        if (_desiredPlaying) {
+          _desiredPlaying = false;
+          _errorController.add(SaturnPlayerError(e.toString(), index: idx));
+        }
       }
       Logger.root.fine('Background startup prebuffer skipped: $e');
     } finally {

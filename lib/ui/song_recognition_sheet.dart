@@ -763,75 +763,100 @@ class _SongRecognitionContentState extends State<_SongRecognitionContent>
           ] else if (_phase == _RecognitionPhase.matched &&
               _result != null) ...[
             const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.45,
-                ),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (_result!.coverArtUrl != null) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: CachedImage(
-                        url: _result!.coverArtUrl!,
-                        width: 76,
-                        height: 76,
-                      ),
+            Builder(
+              builder: (context) {
+                final trackCover =
+                    selectedTrack?.albumArt?.full?.trim().isNotEmpty == true
+                    ? selectedTrack!.albumArt!.full!.trim()
+                    : selectedTrack?.albumArt?.thumb?.trim().isNotEmpty == true
+                    ? selectedTrack!.albumArt!.thumb!.trim()
+                    : null;
+                final displayCoverUrl = trackCover ?? _result!.coverArtUrl;
+                final displayTitle =
+                    selectedTrack?.title?.trim().isNotEmpty == true
+                    ? selectedTrack!.title!.trim()
+                    : _result!.title;
+                final displayArtist =
+                    selectedTrack?.artistString?.trim().isNotEmpty == true
+                    ? selectedTrack!.artistString!.trim()
+                    : _result!.artist;
+                final trackAlbum = selectedTrack?.album?.title?.trim();
+                final displayMeta = selectedTrack != null
+                    ? (trackAlbum != null && trackAlbum.isNotEmpty
+                          ? trackAlbum
+                          : null)
+                    : [
+                        if (_result!.album?.isNotEmpty == true) _result!.album!,
+                        if (_result!.releaseDate?.isNotEmpty == true)
+                          _result!.releaseDate!,
+                      ].join(' • ');
+
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.45,
                     ),
-                    const SizedBox(width: 14),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _result!.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (displayCoverUrl != null) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: CachedImage(
+                            url: displayCoverUrl,
+                            width: 76,
+                            height: 76,
                           ),
                         ),
-                        if (_result!.artist.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            _result!.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                        if (_result!.album != null ||
-                            _result!.releaseDate != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            [
-                              if (_result!.album?.isNotEmpty == true)
-                                _result!.album!,
-                              if (_result!.releaseDate?.isNotEmpty == true)
-                                _result!.releaseDate!,
-                            ].join(' • '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: theme.disabledColor,
-                            ),
-                          ),
-                        ],
+                        const SizedBox(width: 14),
                       ],
-                    ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              displayTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            if (displayArtist.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                displayArtist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                            if (displayMeta != null &&
+                                displayMeta.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                displayMeta,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: theme.disabledColor,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             ),
             if (_platforms.isNotEmpty) ...[
               const SizedBox(height: 14),

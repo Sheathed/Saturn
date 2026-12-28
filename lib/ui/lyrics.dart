@@ -1208,7 +1208,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     final playerHandler = GetIt.I<AudioPlayerHandler>();
     final position = playerHandler.syncedPosition;
     final initialIndex = newLyrics.syncedLyrics?.isNotEmpty == true
-        ? _lyricIndexAt(position)
+        ? _lyricIndexAt(position, syncedLines: newLyrics.syncedLyrics)
         : 0;
 
     if (mounted) {
@@ -1717,8 +1717,11 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
   }
 
-  int _lyricIndexAt(Duration position) {
-    final lines = lyrics?.syncedLyrics;
+  int _lyricIndexAt(
+    Duration position, {
+    List<SynchronizedLyric>? syncedLines,
+  }) {
+    final lines = syncedLines ?? lyrics?.syncedLyrics;
     if (lines == null || lines.isEmpty) return -1;
     final positionMs = position.inMilliseconds;
     var low = 0;
@@ -1959,7 +1962,10 @@ class _LyricsScreenState extends State<LyricsScreen>
           if (!mounted || _isUserScrolling || _pendingAutoScrollIndex != null) {
             return;
           }
-          _scrollToIndex(_currentIndex >= 0 ? _currentIndex : 0);
+          _scrollToIndex(
+            _currentIndex >= 0 ? _currentIndex : 0,
+            animated: false,
+          );
         });
       }
     });

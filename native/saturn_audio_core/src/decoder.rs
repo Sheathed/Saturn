@@ -763,131 +763,236 @@ fn decode_hls_playlist(
     bit_perfect_atomic: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     let agent = build_http_agent_for(&spec.uri);
-    let playlist_text = fetch_text(&agent, &spec.uri, &spec.headers)?;
-    let (segments, init_segment, total_dur_ms) =
-        parse_m3u8_segments(&agent, &spec.uri, &playlist_text, &spec.headers)?;
-    if total_dur_ms > 0 {
-        duration_ms_out.store(total_dur_ms, Ordering::Relaxed);
+    let initial_text = fetch_text(&agent, &spec.uri, &spec.headers)?;
+    let (media_url, first_playlist) =
+        resolve_hls_media_playlist(&agent, &spec.uri, &initial_text, &spec.headers)?;
+
+    let is_live = first_playlist.is_live;
+    if !is_live && first_playlist.total_duration_ms > 0 {
+        duration_ms_out.store(first_playlist.total_duration_ms, Ordering::Relaxed);
     }
 
-    let init_bytes = if let Some(init_url) = init_segment {
-        fetch_bytes(&agent, &init_url, &spec.headers).ok()
-    } else {
-        None
-    };
-
+    let mut cached_init_url: Option<String> = None;
+    let mut cached_init_bytes: Option<Vec<u8>> = None;
     let mut resampler = LinearStereoResampler::new();
     let mut mp3_decoder: Option<Box<dyn Decoder>> = None;
-    let seek_ms = spec.initial_position_ms;
-    let target_segment = segments.iter().position(|s|
-        s.start_ms.saturating_add(s.duration_ms) > seek_ms
-    ).unwrap_or(segments.len().saturating_sub(1));
-    // Decode the previous segment for MP3 reservoir warmup, but do not emit it.
-    let start_segment = if seek_ms > 0 { target_segment.saturating_sub(1) } else { 0 };
-    for segment in segments.into_iter().skip(start_segment) {
-        let seg_url = segment.url;
+
+    let seek_ms = if is_live { 0 } else { spec.initial_position_ms };
+    let mut current_playlist = first_playlist;
+    let mut last_played_seq: Option<u64> = None;
+    let mut consecutive_refresh_errors = 0_u32;
+
+    loop {
         if cancel.load(Ordering::Acquire) {
             return Ok(());
         }
-        let seg_bytes = match fetch_bytes(&agent, &seg_url, &spec.headers) {
-            Ok(b) => b,
-            Err(_) => continue,
-        };
-        let combined = if let Some(ref init) = init_bytes {
-            let mut v = Vec::with_capacity(init.len() + seg_bytes.len());
-            v.extend_from_slice(init);
-            v.extend_from_slice(&seg_bytes);
-            v
+
+        if current_playlist.init_segment != cached_init_url {
+            cached_init_url = current_playlist.init_segment.clone();
+            cached_init_bytes = cached_init_url
+                .as_deref()
+                .and_then(|u| fetch_bytes(&agent, u, &spec.headers).ok());
+        }
+
+        let segments = std::mem::take(&mut current_playlist.segments);
+        let to_play: Vec<(u64, HlsSegment)> = if is_live {
+            match last_played_seq {
+                None => {
+                    // Start near the live edge (last 3 segments) so live radio
+                    // starts quickly without replaying an entire DVR window.
+                    let len = segments.len();
+                    let skip = len.saturating_sub(3);
+                    segments
+                        .into_iter()
+                        .enumerate()
+                        .skip(skip)
+                        .map(|(i, s)| (current_playlist.media_sequence + i as u64, s))
+                        .collect()
+                }
+                Some(last_seq) => segments
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| {
+                        let seq = current_playlist.media_sequence + i as u64;
+                        if seq > last_seq {
+                            Some((seq, s))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect(),
+            }
         } else {
-            seg_bytes
+            let target_segment = segments
+                .iter()
+                .position(|s| s.start_ms.saturating_add(s.duration_ms) > seek_ms)
+                .unwrap_or(segments.len().saturating_sub(1));
+            // Decode the previous segment for MP3 reservoir warmup, but do not emit it.
+            let start_segment = if seek_ms > 0 {
+                target_segment.saturating_sub(1)
+            } else {
+                0
+            };
+            segments
+                .into_iter()
+                .enumerate()
+                .skip(start_segment)
+                .map(|(i, s)| (current_playlist.media_sequence + i as u64, s))
+                .collect()
         };
 
-        let cursor = Cursor::new(combined);
-        let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = guess_ext_from_uri(&seg_url) {
-            hint.with_extension(&ext);
-        }
-        let probed = match symphonia::default::get_probe().format(
-            &hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        ) {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        let mut format = probed.format;
-        let Some(track) = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        else {
-            continue;
-        };
-        let track_id = track.id;
-        // MP3 frames can reference the previous segment's bit reservoir.
-        // Recreating the decoder at each HLS boundary loses those frames.
-        let Ok(mut decoder) = hls_segment_decoder(&track.codec_params, &mut mp3_decoder)
-        else {
-            continue;
-        };
-        let keep_mp3_state = track.codec_params.codec == CODEC_TYPE_MP3;
+        for (seq, segment) in to_play {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let seg_url = segment.url;
+            let seg_bytes = match fetch_bytes(&agent, &seg_url, &spec.headers) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let combined = if let Some(ref init) = cached_init_bytes {
+                let mut v = Vec::with_capacity(init.len() + seg_bytes.len());
+                v.extend_from_slice(init);
+                v.extend_from_slice(&seg_bytes);
+                v
+            } else {
+                seg_bytes
+            };
 
-        let mut sample_buf: Option<SampleBuffer<f32>> = None;
-        let mut segment_output_frames = 0_u64;
-        while !cancel.load(Ordering::Acquire) {
-            let packet = match format.next_packet() {
+            // YouTube live HLS delivers MPEG-TS (.ts) segments containing ADTS AAC
+            // (or MP3) audio. Symphonia doesn't have an MPEG-TS demuxer, so strip
+            // the TS/PES framing into raw elementary audio frames first.
+            let (payload_bytes, ext_hint) = if is_mpegts(&combined) {
+                match extract_mpegts_audio(&combined) {
+                    Some((audio, ext)) if !audio.is_empty() => (audio, Some(ext.to_string())),
+                    _ => continue,
+                }
+            } else {
+                (combined, guess_ext_from_uri(&seg_url))
+            };
+
+            let cursor = Cursor::new(payload_bytes);
+            let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
+            let mut hint = Hint::new();
+            if let Some(ext) = ext_hint {
+                hint.with_extension(&ext);
+            }
+            let probed = match symphonia::default::get_probe().format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            ) {
                 Ok(p) => p,
-                Err(_) => break,
+                Err(_) => continue,
             };
-            if packet.track_id() != track_id {
-                continue;
-            }
-            let Ok(decoded) = decoder.decode(&packet) else {
+            let mut format = probed.format;
+            let Some(track) = format
+                .tracks()
+                .iter()
+                .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            else {
                 continue;
             };
-            let pkt_sr = decoded.spec().rate;
-            let channels = decoded.spec().channels.count().max(1);
-            sample_rate_out.store(pkt_sr, Ordering::Relaxed);
+            let track_id = track.id;
+            // MP3 frames can reference the previous segment's bit reservoir.
+            // Recreating the decoder at each HLS boundary loses those frames.
+            let Ok(mut decoder) = hls_segment_decoder(&track.codec_params, &mut mp3_decoder)
+            else {
+                continue;
+            };
+            let keep_mp3_state = track.codec_params.codec == CODEC_TYPE_MP3;
 
-            let buf = sample_buf.get_or_insert_with(|| {
-                SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
-            });
-            if buf.capacity() < decoded.frames() * channels {
-                *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
-            }
-            buf.copy_interleaved_ref(decoded);
-            let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
-            let stereo_out = resampler.process(buf.samples(), channels, pkt_sr, out_sr);
-            let output_frames = (stereo_out.len() / 2) as u64;
-            let seek_frames = seek_ms.saturating_sub(segment.start_ms) * out_sr as u64 / 1000;
-            let trim_frames = seek_frames.saturating_sub(segment_output_frames).min(output_frames);
-            segment_output_frames += output_frames;
-            let samples = &stereo_out[(trim_frames * 2) as usize..];
-            if samples.is_empty() { continue; }
+            let mut sample_buf: Option<SampleBuffer<f32>> = None;
+            let mut segment_output_frames = 0_u64;
+            while !cancel.load(Ordering::Acquire) {
+                let packet = match format.next_packet() {
+                    Ok(p) => p,
+                    Err(_) => break,
+                };
+                if packet.track_id() != track_id {
+                    continue;
+                }
+                let Ok(decoded) = decoder.decode(&packet) else {
+                    continue;
+                };
+                let pkt_sr = decoded.spec().rate;
+                let channels = decoded.spec().channels.count().max(1);
+                sample_rate_out.store(pkt_sr, Ordering::Relaxed);
 
-            let (lock, cvar) = &**buffer;
-            let mut guard = lock.lock().unwrap();
-            while guard.samples.len() >= MAX_BUFFER_FRAMES * 2 && !cancel.load(Ordering::Acquire) {
-                let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
-                guard = g;
+                let buf = sample_buf.get_or_insert_with(|| {
+                    SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec())
+                });
+                if buf.capacity() < decoded.frames() * channels {
+                    *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
+                }
+                buf.copy_interleaved_ref(decoded);
+                let out_sr = effective_output_sr(pkt_sr, target_sr_atomic, bit_perfect_atomic);
+                let stereo_out = resampler.process(buf.samples(), channels, pkt_sr, out_sr);
+                let output_frames = (stereo_out.len() / 2) as u64;
+                let seek_frames = seek_ms.saturating_sub(segment.start_ms) * out_sr as u64 / 1000;
+                let trim_frames = seek_frames
+                    .saturating_sub(segment_output_frames)
+                    .min(output_frames);
+                segment_output_frames += output_frames;
+                let samples = &stereo_out[(trim_frames * 2) as usize..];
+                if samples.is_empty() {
+                    continue;
+                }
+
+                let (lock, cvar) = &**buffer;
+                let mut guard = lock.lock().unwrap();
+                while guard.samples.len() >= MAX_BUFFER_FRAMES * 2
+                    && !cancel.load(Ordering::Acquire)
+                {
+                    let (g, _) = cvar.wait_timeout(guard, Duration::from_millis(50)).unwrap();
+                    guard = g;
+                }
+                guard.pcm_sample_rate = out_sr;
+                if !ready_out.load(Ordering::Acquire) {
+                    guard.front_frame = seek_ms * out_sr as u64 / 1000;
+                    guard.decoded_frames = guard.front_frame;
+                }
+                guard.samples.extend(samples.iter().copied());
+                guard.decoded_frames += (samples.len() / 2) as u64;
+                buffered_ms_out.store(
+                    (guard.decoded_frames * 1000) / out_sr.max(8000) as u64,
+                    Ordering::Relaxed,
+                );
+                ready_out.store(true, Ordering::Release);
             }
-            guard.pcm_sample_rate = out_sr;
-            if !ready_out.load(Ordering::Acquire) {
-                guard.front_frame = seek_ms * out_sr as u64 / 1000;
-                guard.decoded_frames = guard.front_frame;
+            if keep_mp3_state {
+                mp3_decoder = Some(decoder);
             }
-            guard.samples.extend(samples.iter().copied());
-            guard.decoded_frames += (samples.len() / 2) as u64;
-            buffered_ms_out.store(
-                (guard.decoded_frames * 1000) / out_sr.max(8000) as u64,
-                Ordering::Relaxed,
-            );
-            ready_out.store(true, Ordering::Release);
+            last_played_seq = Some(seq);
         }
-        if keep_mp3_state {
-            mp3_decoder = Some(decoder);
+
+        if !is_live || !current_playlist.is_live {
+            break;
+        }
+
+        // Wait briefly before refreshing the live sliding-window playlist.
+        let wait_ms = ((current_playlist.target_duration_secs * 500.0) as u64).clamp(1200, 3500);
+        let mut waited = 0_u64;
+        while waited < wait_ms {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            waited += 100;
+        }
+
+        match fetch_text(&agent, &media_url, &spec.headers) {
+            Ok(refreshed) => {
+                consecutive_refresh_errors = 0;
+                current_playlist = parse_m3u8_media_playlist(&media_url, &refreshed);
+            }
+            Err(_) => {
+                consecutive_refresh_errors += 1;
+                if consecutive_refresh_errors >= 5 {
+                    break;
+                }
+            }
         }
     }
 
@@ -1119,35 +1224,91 @@ struct HlsSegment {
     duration_ms: u64,
 }
 
-fn parse_m3u8_segments(
+struct HlsMediaPlaylist {
+    segments: Vec<HlsSegment>,
+    init_segment: Option<String>,
+    total_duration_ms: u64,
+    media_sequence: u64,
+    target_duration_secs: f64,
+    is_live: bool,
+}
+
+fn resolve_hls_media_playlist(
     agent: &ureq::Agent,
     base_url: &str,
     text: &str,
     headers: &[(String, String)],
-) -> Result<(Vec<HlsSegment>, Option<String>, u64), String> {
-    // Handle master playlist by selecting the first variant stream
+) -> Result<(String, HlsMediaPlaylist), String> {
     if text.contains("#EXT-X-STREAM-INF") {
+        // Parse all variants; prefer the lowest-bandwidth AAC-LC (mp4a.40.2)
+        // stream so we get clean 128kbps audio without downloading 1080p video.
+        let mut variants: Vec<(u64, bool, String)> = Vec::new();
+        let mut pending_bw: Option<u64> = None;
+        let mut pending_aac_lc = false;
         for line in text.lines() {
             let trimmed = line.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                let variant_url = resolve_relative_url(base_url, trimmed);
-                let sub = fetch_text(agent, &variant_url, headers)?;
-                return parse_m3u8_segments(agent, &variant_url, &sub, headers);
+            if trimmed.is_empty() {
+                continue;
             }
+            if let Some(attrs) = trimmed.strip_prefix("#EXT-X-STREAM-INF:") {
+                pending_bw = attrs
+                    .split(',')
+                    .find_map(|kv| kv.trim().strip_prefix("BANDWIDTH="))
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .or(Some(u64::MAX));
+                pending_aac_lc = attrs.contains("mp4a.40.2");
+            } else if !trimmed.starts_with('#') {
+                let url = resolve_relative_url(base_url, trimmed);
+                variants.push((pending_bw.unwrap_or(u64::MAX), pending_aac_lc, url));
+                pending_bw = None;
+                pending_aac_lc = false;
+            }
+        }
+        let chosen = variants
+            .iter()
+            .filter(|(_, aac_lc, _)| *aac_lc)
+            .min_by_key(|(bw, _, _)| *bw)
+            .or_else(|| variants.first())
+            .map(|(_, _, url)| url.clone());
+        if let Some(variant_url) = chosen {
+            let sub = fetch_text(agent, &variant_url, headers)?;
+            return resolve_hls_media_playlist(agent, &variant_url, &sub, headers);
         }
     }
 
+    Ok((
+        base_url.to_string(),
+        parse_m3u8_media_playlist(base_url, text),
+    ))
+}
+
+fn parse_m3u8_media_playlist(base_url: &str, text: &str) -> HlsMediaPlaylist {
     let mut segments = Vec::new();
     let mut init_segment = None;
     let mut total_secs = 0.0_f64;
     let mut segment_secs = 0.0_f64;
+    let mut media_sequence = 0_u64;
+    let mut target_duration_secs = 5.0_f64;
+    let mut has_endlist = false;
 
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("#EXTINF:") {
+        if trimmed == "#EXT-X-ENDLIST" {
+            has_endlist = true;
+        } else if let Some(rest) = trimmed.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            if let Ok(seq) = rest.trim().parse::<u64>() {
+                media_sequence = seq;
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("#EXT-X-TARGETDURATION:") {
+            if let Ok(sec) = rest.trim().parse::<f64>() {
+                if sec > 0.0 {
+                    target_duration_secs = sec;
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("#EXTINF:") {
             if let Some(num) = rest.split(',').next() {
                 if let Ok(sec) = num.trim().parse::<f64>() {
                     segment_secs = sec.max(0.0);
@@ -1171,7 +1332,144 @@ fn parse_m3u8_segments(
         }
     }
 
-    Ok((segments, init_segment, (total_secs * 1000.0) as u64))
+    HlsMediaPlaylist {
+        segments,
+        init_segment,
+        total_duration_ms: (total_secs * 1000.0) as u64,
+        media_sequence,
+        target_duration_secs,
+        is_live: !has_endlist,
+    }
+}
+
+fn is_mpegts(data: &[u8]) -> bool {
+    data.len() >= 188 && data[0] == 0x47 && (data.len() < 376 || data[188] == 0x47)
+}
+
+/// Extracts the primary audio elementary stream (ADTS AAC or MPEG/MP3) from an
+/// MPEG-TS segment (188-byte packets) so Symphonia can decode YouTube live HLS.
+fn extract_mpegts_audio(data: &[u8]) -> Option<(Vec<u8>, &'static str)> {
+    const PACKET_SIZE: usize = 188;
+    let mut pmt_pid: Option<u16> = None;
+    let mut audio_pid: Option<u16> = None;
+    let mut audio_ext: &'static str = "aac";
+
+    // Pass 1: discover PMT PID (from PAT, PID 0) and audio elementary PID.
+    for pkt in data.chunks_exact(PACKET_SIZE) {
+        if pkt[0] != 0x47 {
+            continue;
+        }
+        let pusi = (pkt[1] & 0x40) != 0;
+        let pid = (((pkt[1] & 0x1F) as u16) << 8) | (pkt[2] as u16);
+        let afc = (pkt[3] >> 4) & 0x03;
+        if afc == 0 || afc == 2 {
+            continue;
+        }
+        let mut off = 4;
+        if afc == 3 {
+            let afl = pkt[4] as usize;
+            off = 5 + afl;
+        }
+        if off >= PACKET_SIZE {
+            continue;
+        }
+        let payload = &pkt[off..];
+
+        if pid == 0x0000 && pusi && pmt_pid.is_none() {
+            let pointer = payload[0] as usize;
+            let sec_start = 1 + pointer;
+            if sec_start + 8 <= payload.len() && payload[sec_start] == 0x00 {
+                let sec_len = ((((payload[sec_start + 1] & 0x0F) as usize) << 8)
+                    | (payload[sec_start + 2] as usize))
+                    .min(payload.len().saturating_sub(sec_start + 3));
+                let mut pos = sec_start + 8;
+                let end = (sec_start + 3 + sec_len).saturating_sub(4);
+                while pos + 4 <= end {
+                    let prog_num = ((payload[pos] as u16) << 8) | (payload[pos + 1] as u16);
+                    let prog_pid = (((payload[pos + 2] & 0x1F) as u16) << 8) | (payload[pos + 3] as u16);
+                    if prog_num != 0 {
+                        pmt_pid = Some(prog_pid);
+                        break;
+                    }
+                    pos += 4;
+                }
+            }
+        } else if Some(pid) == pmt_pid && pusi && audio_pid.is_none() {
+            let pointer = payload[0] as usize;
+            let sec_start = 1 + pointer;
+            if sec_start + 12 <= payload.len() && payload[sec_start] == 0x02 {
+                let sec_len = ((((payload[sec_start + 1] & 0x0F) as usize) << 8)
+                    | (payload[sec_start + 2] as usize))
+                    .min(payload.len().saturating_sub(sec_start + 3));
+                let prog_info_len = (((payload[sec_start + 10] & 0x0F) as usize) << 8)
+                    | (payload[sec_start + 11] as usize);
+                let mut pos = sec_start + 12 + prog_info_len;
+                let end = (sec_start + 3 + sec_len).saturating_sub(4);
+                while pos + 5 <= end {
+                    let stream_type = payload[pos];
+                    let elem_pid = (((payload[pos + 1] & 0x1F) as u16) << 8) | (payload[pos + 2] as u16);
+                    let es_info_len = (((payload[pos + 3] & 0x0F) as usize) << 8)
+                        | (payload[pos + 4] as usize);
+                    match stream_type {
+                        0x0F => {
+                            audio_pid = Some(elem_pid);
+                            audio_ext = "aac";
+                            break;
+                        }
+                        0x03 | 0x04 => {
+                            audio_pid = Some(elem_pid);
+                            audio_ext = "mp3";
+                            break;
+                        }
+                        _ => {}
+                    }
+                    pos += 5 + es_info_len;
+                }
+            }
+        }
+        if audio_pid.is_some() {
+            break;
+        }
+    }
+
+    let target_pid = audio_pid?;
+    let mut out = Vec::with_capacity(data.len() / 4);
+
+    // Pass 2: collect PES elementary stream payloads for the audio PID.
+    for pkt in data.chunks_exact(PACKET_SIZE) {
+        if pkt[0] != 0x47 {
+            continue;
+        }
+        let pid = (((pkt[1] & 0x1F) as u16) << 8) | (pkt[2] as u16);
+        if pid != target_pid {
+            continue;
+        }
+        let pusi = (pkt[1] & 0x40) != 0;
+        let afc = (pkt[3] >> 4) & 0x03;
+        if afc == 0 || afc == 2 {
+            continue;
+        }
+        let mut off = 4;
+        if afc == 3 {
+            let afl = pkt[4] as usize;
+            off = 5 + afl;
+        }
+        if off >= PACKET_SIZE {
+            continue;
+        }
+        let mut payload = &pkt[off..];
+        if pusi && payload.len() >= 9 && payload[0] == 0x00 && payload[1] == 0x00 && payload[2] == 0x01 {
+            let pes_hdr_len = payload[8] as usize;
+            let skip = 9 + pes_hdr_len;
+            if skip >= payload.len() {
+                continue;
+            }
+            payload = &payload[skip..];
+        }
+        out.extend_from_slice(payload);
+    }
+
+    Some((out, audio_ext))
 }
 
 fn resolve_relative_url(base: &str, rel: &str) -> String {

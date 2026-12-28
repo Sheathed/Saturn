@@ -289,7 +289,7 @@ JsonDict? parsePlaylistItem(
   var artistIndex = (isAlbum || !available) ? 1 : -1;
   var albumIndex = (isAlbum || !available) ? (isCollaborative ? 3 : 2) : -1;
   var durationIndex = -1;
-  var unrecognizedIndex = -1;
+  final unrecognizedIndexes = <int>[];
   final userChannelIndexes = <int>[];
   final flexColumns = data['flexColumns'] is List
       ? data['flexColumns'] as List
@@ -306,13 +306,14 @@ JsonDict? parsePlaylistItem(
       if (runMap != null && runMap['text'] is String) {
         if (parseSongRun(runMap)['type'] == 'duration') {
           durationIndex = index;
-        } else if (unrecognizedIndex < 0) {
-          unrecognizedIndex = index;
+        } else {
+          unrecognizedIndexes.add(index);
         }
       }
       continue;
     }
-    if (endpoint.containsKey('watchEndpoint')) {
+    if (endpoint.containsKey('watchEndpoint') ||
+        endpoint.containsKey('watchPlaylistEndpoint')) {
       titleIndex = index;
     } else if (endpoint.containsKey('browseEndpoint')) {
       final page = nav(endpoint, ['browseEndpoint', ...pageType], absent: true);
@@ -329,11 +330,26 @@ JsonDict? parsePlaylistItem(
       }
     }
   }
-  if (artistIndex < 0 && unrecognizedIndex >= 0) {
-    artistIndex = unrecognizedIndex;
+  // Live 24/7 radio stations and some non-standard items omit a watchEndpoint
+  // on flexColumn 0 (the watchEndpoint lives on the thumbnail play overlay).
+  if (titleIndex < 0 && flexColumns.isNotEmpty) {
+    titleIndex = 0;
+  }
+  if (artistIndex < 0) {
+    for (final idx in unrecognizedIndexes) {
+      if (idx != titleIndex) {
+        artistIndex = idx;
+        break;
+      }
+    }
   }
   if (artistIndex < 0 && userChannelIndexes.isNotEmpty) {
-    artistIndex = userChannelIndexes.last;
+    for (final idx in userChannelIndexes.reversed) {
+      if (idx != titleIndex) {
+        artistIndex = idx;
+        break;
+      }
+    }
   }
   final titleValue = titleIndex < 0 ? null : getItemText(data, titleIndex);
   if (titleValue == 'Song deleted') {

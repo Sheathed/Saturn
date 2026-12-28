@@ -1209,7 +1209,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
   @override
   List<QuickAccessItem> get searchQuickAccessItems => [
     QuickAccessItem(
-      title: 'Setlists',
+      title: 'Setlists'.i18n,
       icon: const Icon(
         Typicons.waves,
         color: Colors.white,
@@ -1231,20 +1231,20 @@ class NeuroKaraokePlatform extends MusicPlatform {
       },
     ),
     QuickAccessItem(
-      title: 'Charts',
+      title: 'Charts'.i18n,
       icon: const Icon(FontAwesome5.chart_line, color: Colors.white),
       color: const Color(0xffff555d), // Deezer Charts color
       onTap: (context) => pushPlaylist(
         context,
         Playlist(
           id: 'trending',
-          title: 'Trending This Week',
+          title: 'Trending This Week'.i18n,
           platformId: 'neurokaraoke',
         ),
       ),
     ),
     QuickAccessItem(
-      title: 'Artists',
+      title: 'Artists'.i18n,
       icon: const Icon(FontAwesome5.user, color: Colors.white),
       color: const Color(0xff7c42bb), // Deezer Shows color
       onTap: (context) {

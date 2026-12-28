@@ -1256,5 +1256,15 @@ const language_en_US = {
         'Optional separate Connect server URL used for Clubs. Leave empty to use your main Connect server.',
     'Output': 'Output',
     'Checking for updates…': 'Checking for updates…',
+    'Save %d track from this club as a local playlist.':
+        'Save %d track from this club as a local playlist.',
+    'Save %d tracks from this club as a local playlist.':
+        'Save %d tracks from this club as a local playlist.',
+    'Capped at %d listeners': 'Capped at %d listeners',
+    '%s listening': '%s listening',
+    '%d listening': '%d listening',
+    'Approve all (%d)': 'Approve all (%d)',
+    '%s (You)': '%s (You)',
+    'Hosted by %s': 'Hosted by %s',
   },
 };

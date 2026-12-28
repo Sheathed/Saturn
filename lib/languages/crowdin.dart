@@ -1043,7 +1043,15 @@ const crowdin = {
     "Unknown playlist": "قائمة تشغيل غير معروفة",
     "Unlimited members": "أعضاء غير محدودين",
     "Use \"Request a song\" or tap any track to suggest it.": "استخدم \"طلب أغنية\" أو انقر على أي أغنية لاقتراحها.",
-    "Web invite link": "رابط دعوة الويب"
+    "Web invite link": "رابط دعوة الويب",
+    "Save %d track from this club as a local playlist.": "حفظ %d مقطوعة من هذا النادي كقائمة تشغيل محلية.",
+    "Save %d tracks from this club as a local playlist.": "حفظ %d مقطوعة من هذا النادي كقائمة تشغيل محلية.",
+    "Hosted by %s": "بإدارة %s",
+    "%d listening": "%d يستمعون",
+    "%s listening": "%s يستمعون",
+    "Capped at %d listeners": "بحد أقصى %d مستمعين",
+    "Approve all (%d)": "الموافقة على الكل (%d)",
+    "%s (You)": "%s (أنت)"
   },
   "ast-es": {
     "Next": "Siguiente",
@@ -2089,7 +2097,15 @@ const crowdin = {
     "Unknown playlist": "Llista desconocida",
     "Unlimited members": "Miembros illimitaos",
     "Use \"Request a song\" or tap any track to suggest it.": "Usa \"Pidir una canción\" o toca cualquier pista pa suxerila.",
-    "Web invite link": "Enllaz web de convite"
+    "Web invite link": "Enllaz web de convite",
+    "Save %d track from this club as a local playlist.": "Guardar %d pista d'esti club como llista llocal.",
+    "Save %d tracks from this club as a local playlist.": "Guardar %d pistes d'esti club como llista llocal.",
+    "Hosted by %s": "Entamáu por %s",
+    "%d listening": "%d escuchando",
+    "%s listening": "%s escuchando",
+    "Capped at %d listeners": "Llimitáu a %d oyentes",
+    "Approve all (%d)": "Aprobar too (%d)",
+    "%s (You)": "%s (Tú)"
   },
   "bul-bg": {
     "Next": "Следващо",
@@ -3135,7 +3151,15 @@ const crowdin = {
     "Unknown playlist": "Неизвестен плейлист",
     "Unlimited members": "Неограничен брой членове",
     "Use \"Request a song\" or tap any track to suggest it.": "Използвайте \"Заявете песен\" или докоснете някоя песен, за да я предложите.",
-    "Web invite link": "Уеб връзка за покана"
+    "Web invite link": "Уеб връзка за покана",
+    "Save %d track from this club as a local playlist.": "Запазване на %d песен от този клуб като локален плейлист.",
+    "Save %d tracks from this club as a local playlist.": "Запазване на %d песни от този клуб като локален плейлист.",
+    "Hosted by %s": "Водещ: %s",
+    "%d listening": "%d слушат",
+    "%s listening": "%s слушат",
+    "Capped at %d listeners": "Ограничено до %d слушатели",
+    "Approve all (%d)": "Одобри всички (%d)",
+    "%s (You)": "%s (Вие)"
   },
   "cs-cz": {
     "Next": "Další",
@@ -4181,7 +4205,15 @@ const crowdin = {
     "Unknown playlist": "Neznámý playlist",
     "Unlimited members": "Neomezený počet členů",
     "Use \"Request a song\" or tap any track to suggest it.": "Použijte \"Požádat o skladbu\" nebo klepněte na libovolnou skladbu a navrhněte ji.",
-    "Web invite link": "Webový odkaz s pozvánkou"
+    "Web invite link": "Webový odkaz s pozvánkou",
+    "Save %d track from this club as a local playlist.": "Uložit %d skladbu z tohoto klubu jako místní playlist.",
+    "Save %d tracks from this club as a local playlist.": "Uložit %d skladeb z tohoto klubu jako místní playlist.",
+    "Hosted by %s": "Hostuje %s",
+    "%d listening": "%d poslouchá",
+    "%s listening": "%s poslouchá",
+    "Capped at %d listeners": "Limit %d posluchačů",
+    "Approve all (%d)": "Schválit vše (%d)",
+    "%s (You)": "%s (Vy)"
   },
   "de-de": {
     "Next": "Nächster",
@@ -5227,7 +5259,15 @@ const crowdin = {
     "Unknown playlist": "Unbekannte Playlist",
     "Unlimited members": "Unbegrenzte Mitglieder",
     "Use \"Request a song\" or tap any track to suggest it.": "Nutze \"Song wünschen\" oder tippe auf einen Titel, um ihn vorzuschlagen.",
-    "Web invite link": "Web-Einladungslink"
+    "Web invite link": "Web-Einladungslink",
+    "Save %d track from this club as a local playlist.": "%d Titel aus diesem Club als lokale Playlist speichern.",
+    "Save %d tracks from this club as a local playlist.": "%d Titel aus diesem Club als lokale Playlist speichern.",
+    "Hosted by %s": "Gehostet von %s",
+    "%d listening": "%d hören zu",
+    "%s listening": "%s hören zu",
+    "Capped at %d listeners": "Begrenzt auf %d Zuhörer",
+    "Approve all (%d)": "Alle genehmigen (%d)",
+    "%s (You)": "%s (Du)"
   },
   "el-gr": {
     "Next": "Επόμενο",
@@ -6273,7 +6313,15 @@ const crowdin = {
     "Unknown playlist": "Άγνωστη λίστα αναπαραγωγής",
     "Unlimited members": "Απεριόριστα μέλη",
     "Use \"Request a song\" or tap any track to suggest it.": "Χρησιμοποιήστε το \"Αίτημα τραγουδιού\" ή πατήστε οποιοδήποτε κομμάτι για να το προτείνετε.",
-    "Web invite link": "Σύνδεσμος πρόσκλησης ιστού"
+    "Web invite link": "Σύνδεσμος πρόσκλησης ιστού",
+    "Save %d track from this club as a local playlist.": "Αποθήκευση %d κομματιού από αυτό το κλαμπ ως τοπική λίστα.",
+    "Save %d tracks from this club as a local playlist.": "Αποθήκευση %d κομματιών από αυτό το κλαμπ ως τοπική λίστα.",
+    "Hosted by %s": "Διοργάνωση: %s",
+    "%d listening": "%d ακούνε",
+    "%s listening": "%s ακούνε",
+    "Capped at %d listeners": "Όριο %d ακροατών",
+    "Approve all (%d)": "Έγκριση όλων (%d)",
+    "%s (You)": "%s (Εσείς)"
   },
   "en-gb": {
     "Next": "Next",
@@ -7319,7 +7367,15 @@ const crowdin = {
     "Unknown playlist": "Unknown playlist",
     "Unlimited members": "Unlimited members",
     "Use \"Request a song\" or tap any track to suggest it.": "Use \"Request a song\" or tap any track to suggest it.",
-    "Web invite link": "Web invite link"
+    "Web invite link": "Web invite link",
+    "Save %d track from this club as a local playlist.": "Save %d track from this club as a local playlist.",
+    "Save %d tracks from this club as a local playlist.": "Save %d tracks from this club as a local playlist.",
+    "Hosted by %s": "Hosted by %s",
+    "%d listening": "%d listening",
+    "%s listening": "%s listening",
+    "Capped at %d listeners": "Capped at %d listeners",
+    "Approve all (%d)": "Approve all (%d)",
+    "%s (You)": "%s (You)"
   },
   "es-es": {
     "Next": "Siguiente",
@@ -8365,7 +8421,15 @@ const crowdin = {
     "Unknown playlist": "Lista de reproducción desconocida",
     "Unlimited members": "Miembros ilimitados",
     "Use \"Request a song\" or tap any track to suggest it.": "Usa \"Solicitar una canción\" o toca cualquier canción para sugerirla.",
-    "Web invite link": "Enlace de invitación web"
+    "Web invite link": "Enlace de invitación web",
+    "Save %d track from this club as a local playlist.": "Guardar %d canción de este club como lista local.",
+    "Save %d tracks from this club as a local playlist.": "Guardar %d canciones de este club como lista local.",
+    "Hosted by %s": "Anfitrión: %s",
+    "%d listening": "%d escuchando",
+    "%s listening": "%s escuchando",
+    "Capped at %d listeners": "Límite de %d oyentes",
+    "Approve all (%d)": "Aprobar todo (%d)",
+    "%s (You)": "%s (Tú)"
   },
   "fa-ir": {
     "Next": "بعدی",
@@ -9411,7 +9475,15 @@ const crowdin = {
     "Unknown playlist": "لیست پخش ناشناس",
     "Unlimited members": "اعضای نامحدود",
     "Use \"Request a song\" or tap any track to suggest it.": "از \"درخواست آهنگ\" استفاده کنید یا برای پیشنهاد دادن روی هر قطعه ضربه بزنید.",
-    "Web invite link": "لینک دعوت وب"
+    "Web invite link": "لینک دعوت وب",
+    "Save %d track from this club as a local playlist.": "ذخیره %d قطعه از این کلاب به‌عنوان فهرست پخش محلی.",
+    "Save %d tracks from this club as a local playlist.": "ذخیره %d قطعه از این کلاب به‌عنوان فهرست پخش محلی.",
+    "Hosted by %s": "میزبان: %s",
+    "%d listening": "%d نفر در حال گوش دادن",
+    "%s listening": "%s در حال گوش دادن",
+    "Capped at %d listeners": "محدود به %d شنونده",
+    "Approve all (%d)": "تأیید همه (%d)",
+    "%s (You)": "%s (شما)"
   },
   "fil-ph": {
     "Next": "Susunod",
@@ -10457,7 +10529,15 @@ const crowdin = {
     "Unknown playlist": "Hindi kilalang playlist",
     "Unlimited members": "Walang limitasyong miyembro",
     "Use \"Request a song\" or tap any track to suggest it.": "Gamitin ang \"Humiling ng kanta\" o i-tap ang alinmang track para imungkahi ito.",
-    "Web invite link": "Link ng imbitasyon sa web"
+    "Web invite link": "Link ng imbitasyon sa web",
+    "Save %d track from this club as a local playlist.": "I-save ang %d kanta mula sa club na ito bilang lokal na playlist.",
+    "Save %d tracks from this club as a local playlist.": "I-save ang %d kanta mula sa club na ito bilang lokal na playlist.",
+    "Hosted by %s": "Hino-host ni %s",
+    "%d listening": "%d ang nakikinig",
+    "%s listening": "%s ang nakikinig",
+    "Capped at %d listeners": "Hanggang %d tagapakinig lang",
+    "Approve all (%d)": "Aprubahan lahat (%d)",
+    "%s (You)": "%s (Ikaw)"
   },
   "fr-fr": {
     "Next": "Suivant",
@@ -11503,7 +11583,15 @@ const crowdin = {
     "Unknown playlist": "Playlist inconnue",
     "Unlimited members": "Membres illimités",
     "Use \"Request a song\" or tap any track to suggest it.": "Utilisez \"Demander un titre\" ou appuyez sur n'importe quel titre pour le suggérer.",
-    "Web invite link": "Lien d'invitation web"
+    "Web invite link": "Lien d'invitation web",
+    "Save %d track from this club as a local playlist.": "Enregistrer %d titre de ce club en playlist locale.",
+    "Save %d tracks from this club as a local playlist.": "Enregistrer %d titres de ce club en playlist locale.",
+    "Hosted by %s": "Animé par %s",
+    "%d listening": "%d à l'écoute",
+    "%s listening": "%s à l'écoute",
+    "Capped at %d listeners": "Limité à %d auditeurs",
+    "Approve all (%d)": "Tout approuver (%d)",
+    "%s (You)": "%s (Vous)"
   },
   "he-il": {
     "Next": "הבא",
@@ -12549,7 +12637,15 @@ const crowdin = {
     "Unknown playlist": "רשימת השמעה לא ידועה",
     "Unlimited members": "חברים ללא הגבלה",
     "Use \"Request a song\" or tap any track to suggest it.": "השתמש ב-\"בקש שיר\" או הקש על רצועה כלשהי כדי להציע אותה.",
-    "Web invite link": "קישור הזמנה באינטרנט"
+    "Web invite link": "קישור הזמנה באינטרנט",
+    "Save %d track from this club as a local playlist.": "שמור רצועה %d ממועדון זה כפלייליסט מקומי.",
+    "Save %d tracks from this club as a local playlist.": "שמור %d רצועות ממועדון זה כפלייליסט מקומי.",
+    "Hosted by %s": "מארח: %s",
+    "%d listening": "%d מאזינים",
+    "%s listening": "%s מאזינים",
+    "Capped at %d listeners": "מוגבל ל-%d מאזינים",
+    "Approve all (%d)": "אשר הכל (%d)",
+    "%s (You)": "%s (אתה)"
   },
   "hi-in": {
     "Next": "अगला",
@@ -13595,7 +13691,15 @@ const crowdin = {
     "Unknown playlist": "अज्ञात प्लेलिस्ट",
     "Unlimited members": "असीमित सदस्य",
     "Use \"Request a song\" or tap any track to suggest it.": "\"गाने का अनुरोध करें\" का उपयोग करें या सुझाव देने के लिए किसी भी गाने पर टैप करें।",
-    "Web invite link": "वेब आमंत्रण लिंक"
+    "Web invite link": "वेब आमंत्रण लिंक",
+    "Save %d track from this club as a local playlist.": "इस क्लब से %d ट्रैक को स्थानीय प्लेलिस्ट के रूप में सहेजें।",
+    "Save %d tracks from this club as a local playlist.": "इस क्लब से %d ट्रैक को स्थानीय प्लेलिस्ट के रूप में सहेजें।",
+    "Hosted by %s": "%s द्वारा होस्ट किया गया",
+    "%d listening": "%d सुन रहे हैं",
+    "%s listening": "%s सुन रहे हैं",
+    "Capped at %d listeners": "%d श्रोताओं तक सीमित",
+    "Approve all (%d)": "सभी को स्वीकृत करें (%d)",
+    "%s (You)": "%s (आप)"
   },
   "hr-hr": {
     "Next": "Sljedeće",
@@ -14641,7 +14745,15 @@ const crowdin = {
     "Unknown playlist": "Nepoznati popis za reprodukciju",
     "Unlimited members": "Neograničen broj članova",
     "Use \"Request a song\" or tap any track to suggest it.": "Upotrijebi \"Zatraži pjesmu\" ili dodirni bilo koju pjesmu da je predložiš.",
-    "Web invite link": "Web poveznica za pozivnicu"
+    "Web invite link": "Web poveznica za pozivnicu",
+    "Save %d track from this club as a local playlist.": "Spremi %d pjesmu iz ovog kluba kao lokalnu listu.",
+    "Save %d tracks from this club as a local playlist.": "Spremi %d pjesama iz ovog kluba kao lokalnu listu.",
+    "Hosted by %s": "Domaćin: %s",
+    "%d listening": "%d sluša",
+    "%s listening": "%s sluša",
+    "Capped at %d listeners": "Ograničeno na %d slušatelja",
+    "Approve all (%d)": "Odobri sve (%d)",
+    "%s (You)": "%s (Vi)"
   },
   "hu-hu": {
     "Next": "Következő",
@@ -15687,7 +15799,15 @@ const crowdin = {
     "Unknown playlist": "Ismeretlen lejátszási lista",
     "Unlimited members": "Korlátlan taglétszám",
     "Use \"Request a song\" or tap any track to suggest it.": "Használd a \"Dal kérése\" lehetőséget, vagy koppints bármelyik dalra a javasláshoz.",
-    "Web invite link": "Webes meghívó link"
+    "Web invite link": "Webes meghívó link",
+    "Save %d track from this club as a local playlist.": "%d szám mentése ebből a klubból helyi lejátszási listaként.",
+    "Save %d tracks from this club as a local playlist.": "%d szám mentése ebből a klubból helyi lejátszási listaként.",
+    "Hosted by %s": "Házigazda: %s",
+    "%d listening": "%d hallgatja",
+    "%s listening": "%s hallgatja",
+    "Capped at %d listeners": "Legfeljebb %d hallgató",
+    "Approve all (%d)": "Összes jóváhagyása (%d)",
+    "%s (You)": "%s (Te)"
   },
   "id-id": {
     "Next": "Selanjutnya",
@@ -16733,7 +16853,15 @@ const crowdin = {
     "Unknown playlist": "Daftar putar tidak diketahui",
     "Unlimited members": "Anggota tak terbatas",
     "Use \"Request a song\" or tap any track to suggest it.": "Gunakan \"Minta lagu\" atau ketuk lagu mana saja untuk mengusulkannya.",
-    "Web invite link": "Tautan undangan web"
+    "Web invite link": "Tautan undangan web",
+    "Save %d track from this club as a local playlist.": "Simpan %d lagu dari klub ini sebagai playlist lokal.",
+    "Save %d tracks from this club as a local playlist.": "Simpan %d lagu dari klub ini sebagai playlist lokal.",
+    "Hosted by %s": "Dipandu oleh %s",
+    "%d listening": "%d mendengarkan",
+    "%s listening": "%s mendengarkan",
+    "Capped at %d listeners": "Dibatasi hingga %d pendengar",
+    "Approve all (%d)": "Setujui semua (%d)",
+    "%s (You)": "%s (Anda)"
   },
   "it-it": {
     "Next": "Successivo",
@@ -17779,7 +17907,15 @@ const crowdin = {
     "Unknown playlist": "Playlist sconosciuta",
     "Unlimited members": "Membri illimitati",
     "Use \"Request a song\" or tap any track to suggest it.": "Usa \"Richiedi un brano\" o tocca qualsiasi brano per suggerirlo.",
-    "Web invite link": "Link di invito web"
+    "Web invite link": "Link di invito web",
+    "Save %d track from this club as a local playlist.": "Salva %d brano di questo club come playlist locale.",
+    "Save %d tracks from this club as a local playlist.": "Salva %d brani di questo club come playlist locale.",
+    "Hosted by %s": "Ospitato da %s",
+    "%d listening": "%d in ascolto",
+    "%s listening": "%s in ascolto",
+    "Capped at %d listeners": "Limite di %d ascoltatori",
+    "Approve all (%d)": "Approva tutto (%d)",
+    "%s (You)": "%s (Tu)"
   },
   "ko-ko": {
     "Next": "다음",
@@ -18825,7 +18961,15 @@ const crowdin = {
     "Unknown playlist": "알 수 없는 재생 목록",
     "Unlimited members": "멤버 무제한",
     "Use \"Request a song\" or tap any track to suggest it.": "\"곡 요청하기\"를 사용하거나 아무 트랙이나 탭하여 추천하세요.",
-    "Web invite link": "웹 초대 링크"
+    "Web invite link": "웹 초대 링크",
+    "Save %d track from this club as a local playlist.": "이 클럽의 트랙 %d곡을 로컬 재생목록으로 저장합니다.",
+    "Save %d tracks from this club as a local playlist.": "이 클럽의 트랙 %d곡을 로컬 재생목록으로 저장합니다.",
+    "Hosted by %s": "호스트: %s",
+    "%d listening": "%d명 감상 중",
+    "%s listening": "%s명 감상 중",
+    "Capped at %d listeners": "최대 %d명 청취자",
+    "Approve all (%d)": "모두 승인 (%d)",
+    "%s (You)": "%s (나)"
   },
   "lt-lt": {
     "Next": "Sekantis",
@@ -19871,7 +20015,15 @@ const crowdin = {
     "Unknown playlist": "Nežinomas grojaraštis",
     "Unlimited members": "Neribotas narių skaičius",
     "Use \"Request a song\" or tap any track to suggest it.": "Naudokite \"Paprašyti dainos\" arba bakstelėkite bet kurį įrašą, kad jį pasiūlytumėte.",
-    "Web invite link": "Žiniatinklio kvietimo nuoroda"
+    "Web invite link": "Žiniatinklio kvietimo nuoroda",
+    "Save %d track from this club as a local playlist.": "Išsaugoti %d įrašą iš šio klubo kaip vietinį grojaraštį.",
+    "Save %d tracks from this club as a local playlist.": "Išsaugoti %d įrašų iš šio klubo kaip vietinį grojaraštį.",
+    "Hosted by %s": "Vedėjas: %s",
+    "%d listening": "%d klausosi",
+    "%s listening": "%s klausosi",
+    "Capped at %d listeners": "Ribojama iki %d klausytojų",
+    "Approve all (%d)": "Patvirtinti visus (%d)",
+    "%s (You)": "%s (Jūs)"
   },
   "nl-nl": {
     "Next": "Volgende",
@@ -20917,7 +21069,15 @@ const crowdin = {
     "Unknown playlist": "Onbekende afspeellijst",
     "Unlimited members": "Onbeperkt aantal leden",
     "Use \"Request a song\" or tap any track to suggest it.": "Gebruik \"Nummer aanvragen\" of tik op een nummer om het voor te stellen.",
-    "Web invite link": "Web-uitnodigingslink"
+    "Web invite link": "Web-uitnodigingslink",
+    "Save %d track from this club as a local playlist.": "Sla %d nummer uit deze club op als lokale afspeellijst.",
+    "Save %d tracks from this club as a local playlist.": "Sla %d nummers uit deze club op als lokale afspeellijst.",
+    "Hosted by %s": "Gehost door %s",
+    "%d listening": "%d luisteren",
+    "%s listening": "%s luisteren",
+    "Capped at %d listeners": "Beperkt tot %d luisteraars",
+    "Approve all (%d)": "Alles goedkeuren (%d)",
+    "%s (You)": "%s (Jij)"
   },
   "pl-pl": {
     "Next": "Następny",
@@ -21963,7 +22123,15 @@ const crowdin = {
     "Unknown playlist": "Nieznana playlista",
     "Unlimited members": "Nieograniczona liczba członków",
     "Use \"Request a song\" or tap any track to suggest it.": "Użyj opcji \"Poproś o utwór\" lub dotknij dowolnego utworu, aby go zaproponować.",
-    "Web invite link": "Link zaproszenia w sieci"
+    "Web invite link": "Link zaproszenia w sieci",
+    "Save %d track from this club as a local playlist.": "Zapisz %d utwór z tego klubu jako lokalną playlistę.",
+    "Save %d tracks from this club as a local playlist.": "Zapisz %d utworów z tego klubu jako lokalną playlistę.",
+    "Hosted by %s": "Gospodarz: %s",
+    "%d listening": "%d słucha",
+    "%s listening": "%s słucha",
+    "Capped at %d listeners": "Limit %d słuchaczy",
+    "Approve all (%d)": "Zatwierdź wszystkie (%d)",
+    "%s (You)": "%s (Ty)"
   },
   "pt-br": {
     "Next": "Próximo",
@@ -23009,7 +23177,15 @@ const crowdin = {
     "Unknown playlist": "Playlist desconhecida",
     "Unlimited members": "Membros ilimitados",
     "Use \"Request a song\" or tap any track to suggest it.": "Use \"Pedir uma música\" ou toque em qualquer faixa para sugeri-la.",
-    "Web invite link": "Link de convite na web"
+    "Web invite link": "Link de convite na web",
+    "Save %d track from this club as a local playlist.": "Salvar %d faixa deste clube como playlist local.",
+    "Save %d tracks from this club as a local playlist.": "Salvar %d faixas deste clube como playlist local.",
+    "Hosted by %s": "Hospedado por %s",
+    "%d listening": "%d ouvindo",
+    "%s listening": "%s ouvindo",
+    "Capped at %d listeners": "Limitado a %d ouvintes",
+    "Approve all (%d)": "Aprovar tudo (%d)",
+    "%s (You)": "%s (Você)"
   },
   "ro-ro": {
     "Next": "Următorul",
@@ -24055,7 +24231,15 @@ const crowdin = {
     "Unknown playlist": "Playlist necunoscut",
     "Unlimited members": "Membri nelimitați",
     "Use \"Request a song\" or tap any track to suggest it.": "Folosește \"Cere o piesă\" sau atinge orice piesă pentru a o sugera.",
-    "Web invite link": "Link de invitație web"
+    "Web invite link": "Link de invitație web",
+    "Save %d track from this club as a local playlist.": "Salvează %d piesă din acest club ca playlist local.",
+    "Save %d tracks from this club as a local playlist.": "Salvează %d piese din acest club ca playlist local.",
+    "Hosted by %s": "Găzduit de %s",
+    "%d listening": "%d ascultă",
+    "%s listening": "%s ascultă",
+    "Capped at %d listeners": "Limitat la %d ascultători",
+    "Approve all (%d)": "Aprobă tot (%d)",
+    "%s (You)": "%s (Tu)"
   },
   "ru-ru": {
     "Next": "Следующий",
@@ -25101,7 +25285,15 @@ const crowdin = {
     "Unknown playlist": "Неизвестный плейлист",
     "Unlimited members": "Без ограничений по участникам",
     "Use \"Request a song\" or tap any track to suggest it.": "Используйте \"Предложить трек\" или нажмите на любой трек, чтобы предложить его.",
-    "Web invite link": "Веб-ссылка для приглашения"
+    "Web invite link": "Веб-ссылка для приглашения",
+    "Save %d track from this club as a local playlist.": "Сохранить %d трек из этого клуба как локальный плейлист.",
+    "Save %d tracks from this club as a local playlist.": "Сохранить %d треков из этого клуба как локальный плейлист.",
+    "Hosted by %s": "Ведущий: %s",
+    "%d listening": "%d слушают",
+    "%s listening": "%s слушают",
+    "Capped at %d listeners": "Ограничение: %d слушателей",
+    "Approve all (%d)": "Одобрить все (%d)",
+    "%s (You)": "%s (Вы)"
   },
   "sk-sk": {
     "Next": "Ďalšia",
@@ -26147,7 +26339,15 @@ const crowdin = {
     "Unknown playlist": "Neznámy playlist",
     "Unlimited members": "Neobmedzený počet členov",
     "Use \"Request a song\" or tap any track to suggest it.": "Použite \"Požiadať o skladbu\" alebo ťuknite na ľubovoľnú skladbu, ak ju chcete navrhnúť.",
-    "Web invite link": "Webový pozývací odkaz"
+    "Web invite link": "Webový pozývací odkaz",
+    "Save %d track from this club as a local playlist.": "Uložiť %d skladbu z tohto klubu ako lokálny playlist.",
+    "Save %d tracks from this club as a local playlist.": "Uložiť %d skladieb z tohto klubu ako lokálny playlist.",
+    "Hosted by %s": "Hostiteľ: %s",
+    "%d listening": "%d počúva",
+    "%s listening": "%s počúva",
+    "Capped at %d listeners": "Obmedzené na %d poslucháčov",
+    "Approve all (%d)": "Schváliť všetko (%d)",
+    "%s (You)": "%s (Vy)"
   },
   "sl-sl": {
     "Next": "Naslednja",
@@ -27193,7 +27393,15 @@ const crowdin = {
     "Unknown playlist": "Neznan seznam predvajanja",
     "Unlimited members": "Neomejeno število članov",
     "Use \"Request a song\" or tap any track to suggest it.": "Uporabite \"Zahtevaj skladbo\" ali tapnite katero koli skladbo, da jo predlagate.",
-    "Web invite link": "Spletna povezava za povabilo"
+    "Web invite link": "Spletna povezava za povabilo",
+    "Save %d track from this club as a local playlist.": "Shrani %d skladbo iz tega kluba kot lokalni seznam predvajanja.",
+    "Save %d tracks from this club as a local playlist.": "Shrani %d skladb iz tega kluba kot lokalni seznam predvajanja.",
+    "Hosted by %s": "Gostitelj: %s",
+    "%d listening": "%d posluša",
+    "%s listening": "%s posluša",
+    "Capped at %d listeners": "Omejeno na %d poslušalcev",
+    "Approve all (%d)": "Odobri vse (%d)",
+    "%s (You)": "%s (Vi)"
   },
   "tr-tr": {
     "Next": "Sonraki",
@@ -28239,7 +28447,15 @@ const crowdin = {
     "Unknown playlist": "Bilinmeyen çalma listesi",
     "Unlimited members": "Sınırsız üye",
     "Use \"Request a song\" or tap any track to suggest it.": "\"Şarkı iste\" seçeneğini kullanın veya önermek için herhangi bir parçaya dokunun.",
-    "Web invite link": "Web davet bağlantısı"
+    "Web invite link": "Web davet bağlantısı",
+    "Save %d track from this club as a local playlist.": "Bu kulüpteki %d parçayı yerel çalma listesi olarak kaydet.",
+    "Save %d tracks from this club as a local playlist.": "Bu kulüpteki %d parçayı yerel çalma listesi olarak kaydet.",
+    "Hosted by %s": "Sunucu: %s",
+    "%d listening": "%d kişi dinliyor",
+    "%s listening": "%s kişi dinliyor",
+    "Capped at %d listeners": "En fazla %d dinleyici",
+    "Approve all (%d)": "Tümünü onayla (%d)",
+    "%s (You)": "%s (Sen)"
   },
   "uk-ua": {
     "Next": "Наступний",
@@ -29285,7 +29501,15 @@ const crowdin = {
     "Unknown playlist": "Невідомий плейлист",
     "Unlimited members": "Необмежено учасників",
     "Use \"Request a song\" or tap any track to suggest it.": "Використовуйте \"Замовити пісню\" або торкніться будь-якого треку, щоб запропонувати його.",
-    "Web invite link": "Вебпосилання для запрошення"
+    "Web invite link": "Вебпосилання для запрошення",
+    "Save %d track from this club as a local playlist.": "Зберегти %d трек із цього клубу як локальний плейлист.",
+    "Save %d tracks from this club as a local playlist.": "Зберегти %d треків із цього клубу як локальний плейлист.",
+    "Hosted by %s": "Ведучий: %s",
+    "%d listening": "%d слухають",
+    "%s listening": "%s слухають",
+    "Capped at %d listeners": "Обмеження: %d слухачів",
+    "Approve all (%d)": "Схвалити все (%d)",
+    "%s (You)": "%s (Ви)"
   },
   "ur-pk": {
     "Next": "اگلا",
@@ -30331,7 +30555,15 @@ const crowdin = {
     "Unknown playlist": "نامعلوم پلے لسٹ",
     "Unlimited members": "لامحدود اراکین",
     "Use \"Request a song\" or tap any track to suggest it.": "\"گانے کی درخواست کریں\" استعمال کریں یا کوئی بھی ٹریک تجویز کرنے کے لیے اس پر ٹیپ کریں۔",
-    "Web invite link": "ویب دعوتی لنک"
+    "Web invite link": "ویب دعوتی لنک",
+    "Save %d track from this club as a local playlist.": "اس کلب سے %d ٹریک کو مقامی پلے لسٹ کے طور پر محفوظ کریں۔",
+    "Save %d tracks from this club as a local playlist.": "اس کلب سے %d ٹریکس کو مقامی پلے لسٹ کے طور پر محفوظ کریں۔",
+    "Hosted by %s": "میزبان: %s",
+    "%d listening": "%d سن رہے ہیں",
+    "%s listening": "%s سن رہے ہیں",
+    "Capped at %d listeners": "%d سامعین تک محدود",
+    "Approve all (%d)": "سب منظور کریں (%d)",
+    "%s (You)": "%s (آپ)"
   },
   "vi-vi": {
     "Next": "Tiếp theo",
@@ -31377,7 +31609,15 @@ const crowdin = {
     "Unknown playlist": "Danh sách phát không rõ",
     "Unlimited members": "Không giới hạn thành viên",
     "Use \"Request a song\" or tap any track to suggest it.": "Sử dụng \"Yêu cầu bài hát\" hoặc nhấn vào bất kỳ bài hát nào để đề xuất.",
-    "Web invite link": "Liên kết mời qua web"
+    "Web invite link": "Liên kết mời qua web",
+    "Save %d track from this club as a local playlist.": "Lưu %d bài hát từ câu lạc bộ này thành danh sách phát cục bộ.",
+    "Save %d tracks from this club as a local playlist.": "Lưu %d bài hát từ câu lạc bộ này thành danh sách phát cục bộ.",
+    "Hosted by %s": "Chủ phòng: %s",
+    "%d listening": "%d đang nghe",
+    "%s listening": "%s đang nghe",
+    "Capped at %d listeners": "Giới hạn %d người nghe",
+    "Approve all (%d)": "Chấp nhận tất cả (%d)",
+    "%s (You)": "%s (Bạn)"
   },
   "zh-cn": {
     "Next": "下一首",
@@ -32423,6 +32663,14 @@ const crowdin = {
     "Unknown playlist": "未知歌单",
     "Unlimited members": "成员人数不限",
     "Use \"Request a song\" or tap any track to suggest it.": "使用\"点歌\"或点击任意曲目来推荐歌曲。",
-    "Web invite link": "网页邀请链接"
+    "Web invite link": "网页邀请链接",
+    "Save %d track from this club as a local playlist.": "将此俱乐部中的 %d 首曲目保存为本地播放列表。",
+    "Save %d tracks from this club as a local playlist.": "将此俱乐部中的 %d 首曲目保存为本地播放列表。",
+    "Hosted by %s": "主持人：%s",
+    "%d listening": "%d 人正在收听",
+    "%s listening": "%s 人正在收听",
+    "Capped at %d listeners": "最多 %d 位听众",
+    "Approve all (%d)": "全部批准 (%d)",
+    "%s (You)": "%s（你）"
   }
 };

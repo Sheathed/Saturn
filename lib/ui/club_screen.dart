@@ -691,7 +691,10 @@ class _ClubScreenState extends State<ClubScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Save ${refs.length} ${refs.length == 1 ? 'track' : 'tracks'} from this club as a local playlist.',
+                (refs.length == 1
+                        ? 'Save %d track from this club as a local playlist.'.i18n
+                        : 'Save %d tracks from this club as a local playlist.'.i18n)
+                    .replaceFirst('%d', '${refs.length}'),
                 style: TextStyle(
                   fontSize: 13,
                   color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -1211,7 +1214,7 @@ class _ClubScreenState extends State<ClubScreen>
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Hosted by ${_joinPreview!.hostName} • ${_joinPreview!.memberCount} listening',
+                                "${'Hosted by %s'.i18n.replaceFirst('%s', _joinPreview!.hostName)} • ${'%d listening'.i18n.replaceFirst('%d', '${_joinPreview!.memberCount}')}",
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: colorScheme.onSurfaceVariant,
@@ -1675,7 +1678,8 @@ class _ClubScreenState extends State<ClubScreen>
                                   title: 'Unlimited members'.i18n,
                                   subtitle: _unlimitedMembers
                                       ? 'No listener cap'.i18n
-                                      : 'Capped at $_maxMembers listeners',
+                                      : 'Capped at %d listeners'.i18n
+                                          .replaceFirst('%d', '$_maxMembers'),
                                   value: _unlimitedMembers,
                                   onChanged: (v) => setDialogState(
                                     () => _unlimitedMembers = v,
@@ -2041,8 +2045,14 @@ class _ClubScreenState extends State<ClubScreen>
                         final track = club.currentTrack;
                         final artUrl = track?['artUrl']?.toString();
                         final countLabel = club.maxMembers > 0
-                            ? '${club.memberCount}/${club.maxMembers} listening'
-                            : '${club.memberCount} listening';
+                            ? '%s listening'.i18n.replaceFirst(
+                                '%s',
+                                '${club.memberCount}/${club.maxMembers}',
+                              )
+                            : '%d listening'.i18n.replaceFirst(
+                                '%d',
+                                '${club.memberCount}',
+                              );
                         final platformIcons = Wrap(
                           spacing: 6,
                           runSpacing: 4,
@@ -2112,7 +2122,7 @@ class _ClubScreenState extends State<ClubScreen>
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Hosted by ${club.hostName} • $countLabel',
+                              "${'Hosted by %s'.i18n.replaceFirst('%s', club.hostName)} • $countLabel",
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -2340,7 +2350,8 @@ class _ClubScreenState extends State<ClubScreen>
                                 title: 'Unlimited members'.i18n,
                                 subtitle: unlimited
                                     ? 'No listener cap'.i18n
-                                    : 'Capped at $maxMembers listeners',
+                                    : 'Capped at %d listeners'.i18n
+                                        .replaceFirst('%d', '$maxMembers'),
                                 value: unlimited,
                                 onChanged: (v) =>
                                     setDialogState(() => unlimited = v),
@@ -2600,7 +2611,7 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                     ),
                     Text(
-                      '${_club.members.length} listening • ${_club.selfRole.name.toUpperCase()}',
+                      "${'%d listening'.i18n.replaceFirst('%d', '${_club.members.length}')} • ${(_club.selfRole == ClubRole.host ? 'Host'.i18n : _club.selfRole == ClubRole.dj ? 'DJ' : 'Listener'.i18n).toUpperCase()}",
                       style: TextStyle(
                         fontSize: 12,
                         color: colorScheme.onSurfaceVariant,
@@ -2949,7 +2960,7 @@ class _ClubScreenState extends State<ClubScreen>
                                   ),
                                   child: Text(
                                     m.senderRole == ClubRole.host
-                                        ? 'HOST'
+                                        ? 'Host'.i18n.toUpperCase()
                                         : 'DJ',
                                     style: TextStyle(
                                       fontSize: 10,
@@ -3402,7 +3413,10 @@ class _ClubScreenState extends State<ClubScreen>
                     _buildRequestActionRow(
                       colorScheme,
                       playNextTooltip: 'Play all next'.i18n,
-                      approveTooltip: 'Approve all ($count)',
+                      approveTooltip: 'Approve all (%d)'.i18n.replaceFirst(
+                        '%d',
+                        '$count',
+                      ),
                       rejectTooltip: 'Reject all'.i18n,
                       onPlayNext: () =>
                           _club.resolveSongRequestBatch(ids, 'approve_next'),
@@ -3584,7 +3598,11 @@ class _ClubScreenState extends State<ClubScreen>
         final isSelf = m.id == _club.selfMemberId;
         return ListTile(
           leading: _buildAvatar(m.avatarUrl, m.displayName, size: 40),
-          title: Text(isSelf ? '${m.displayName} (You)' : m.displayName),
+          title: Text(
+            isSelf
+                ? '%s (You)'.i18n.replaceFirst('%s', m.displayName)
+                : m.displayName,
+          ),
           subtitle: Text(
             m.role == ClubRole.host
                 ? 'Host'.i18n

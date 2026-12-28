@@ -979,5 +979,8 @@
   "Only the host or DJs can change playback in a club": "Only the host or DJs can change playback in a club",
   "Only the host or DJs can modify the queue in a club": "Only the host or DJs can modify the queue in a club",
   "Discord Join Request": "Discord Join Request",
-  "Reject": "Reject"
+  "Reject": "Reject",
+  "Mic": "Mic",
+  "Play on": "Play on",
+  "Searching...": "Searching..."
 }

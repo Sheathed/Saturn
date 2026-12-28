@@ -1174,5 +1174,8 @@ const language_en_US = {
         'Only the host or DJs can modify the queue in a club',
     'Discord Join Request': 'Discord Join Request',
     'Reject': 'Reject',
+    'Mic': 'Mic',
+    'Play on': 'Play on',
+    'Searching...': 'Searching...',
   },
 };

@@ -11,7 +11,6 @@ import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/cache.dart';
 import 'music_link_navigation.dart';
-import '../platform/music_platform.dart';
 import '../platform/platform_manager.dart';
 import '../platform/platform_registry.dart';
 import '../api/definitions.dart';
@@ -446,20 +445,14 @@ class _SearchScreenState extends State<SearchScreen> {
             if (_showCards && AudioCaptureService.isSupported)
               Builder(
                 builder: (context) {
-                  MusicPlatform? recognizer;
+                  final isAll = PlatformManager.instance.isAllPlatformsSelected;
                   final active = PlatformManager.instance.active;
-                  if (active.capabilities.supportsSongRecognition) {
-                    recognizer = active;
-                  } else if (PlatformManager.instance.isAllPlatformsSelected) {
-                    for (final p in PlatformRegistry.instance.allPlatforms) {
-                      if (p.capabilities.supportsSongRecognition) {
-                        recognizer = p;
-                        break;
-                      }
-                    }
-                  }
-                  if (recognizer == null) return const SizedBox.shrink();
-                  final targetPlatform = recognizer;
+                  final supported = isAll
+                      ? PlatformRegistry.instance.allPlatforms.any(
+                          (p) => p.capabilities.supportsSongRecognition,
+                        )
+                      : active.capabilities.supportsSongRecognition;
+                  if (!supported) return const SizedBox.shrink();
                   return ListTile(
                     leading: const Icon(Icons.graphic_eq_rounded),
                     title: Text('Recognize song'.i18n),
@@ -468,7 +461,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     ),
                     onTap: () => showSongRecognitionSheet(
                       context,
-                      platform: targetPlatform,
+                      platform: isAll ? null : active,
                     ),
                   );
                 },

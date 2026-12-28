@@ -1132,21 +1132,17 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     );
   }
 
-  MusicPlatform? _resolveSongRecognitionPlatform() {
+  bool _canRecognizeSongs() {
     if (!AudioCaptureService.isSupported ||
         !PlatformManager.instance.isInitialized) {
-      return null;
-    }
-    final active = PlatformManager.instance.active;
-    if (active.capabilities.supportsSongRecognition) {
-      return active;
+      return false;
     }
     if (PlatformManager.instance.isAllPlatformsSelected) {
-      for (final p in PlatformRegistry.instance.allPlatforms) {
-        if (p.capabilities.supportsSongRecognition) return p;
-      }
+      return PlatformRegistry.instance.allPlatforms.any(
+        (p) => p.capabilities.supportsSongRecognition,
+      );
     }
-    return null;
+    return PlatformManager.instance.active.capabilities.supportsSongRecognition;
   }
 
   Widget _buildSearchBar(BuildContext context) {
@@ -1219,14 +1215,18 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               ),
             ),
           ),
-          if (_resolveSongRecognitionPlatform() case final recognizer?) ...[
+          if (_canRecognizeSongs()) ...[
             const SizedBox(width: 8.0),
             IconButton(
               icon: const Icon(Icons.graphic_eq_rounded),
               onPressed: () {
                 _hideSuggestions();
                 _searchFocusNode.unfocus();
-                showSongRecognitionSheet(context, platform: recognizer);
+                final preferred =
+                    PlatformManager.instance.isAllPlatformsSelected
+                    ? null
+                    : PlatformManager.instance.active;
+                showSongRecognitionSheet(context, platform: preferred);
               },
             ),
           ],

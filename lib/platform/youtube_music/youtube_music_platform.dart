@@ -1722,6 +1722,19 @@ class YouTubeMusicPlatform extends MusicPlatform {
 
     Track? matched;
     try {
+      matched = await resolveRecognizedTrack(result);
+    } catch (_) {}
+    if (matched != null) {
+      matched.platformId = platformId;
+    }
+
+    return result.copyWith(matchedTrack: matched);
+  }
+
+  @override
+  Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
+    Track? matched;
+    try {
       final searchResults = await _api.search(result.searchQuery);
       final tracks = searchResults.tracks ?? const <Track>[];
       if (tracks.isNotEmpty) {
@@ -1762,7 +1775,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
       );
     }
 
-    return result.copyWith(matchedTrack: matched);
+    return matched;
   }
 
   @override

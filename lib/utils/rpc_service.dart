@@ -86,6 +86,7 @@ class DiscordRPCService {
       FlutterLocalNotificationsPlugin();
   final Map<String, DiscordJoinRequest> _pendingJoinRequests = {};
   final Set<String> _handledJoinRequestIds = {};
+  final Map<String, BuildContext> _openJoinDialogContexts = {};
   bool _notificationsInitialized = false;
   ReceivePort? _joinActionPort;
   Timer? _reconnectTimer;
@@ -326,6 +327,10 @@ class DiscordRPCService {
     if (_handledJoinRequestIds.contains(userId)) return;
     _handledJoinRequestIds.add(userId);
     _pendingJoinRequests.remove(userId);
+    final dialogCtx = _openJoinDialogContexts.remove(userId);
+    if (dialogCtx != null && dialogCtx.mounted) {
+      Navigator.of(dialogCtx).pop();
+    }
     try {
       await _notifications.cancel(id: _notificationIdForUser(userId));
     } catch (_) {}
@@ -481,10 +486,13 @@ class DiscordRPCService {
     final initial = req.displayName.isNotEmpty
         ? req.displayName.substring(0, 1).toUpperCase()
         : '?';
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        final cs = Theme.of(ctx).colorScheme;
+    bool? accepted;
+    try {
+      accepted = await showDialog<bool>(
+        context: context,
+        builder: (ctx) {
+          _openJoinDialogContexts[req.id] = ctx;
+          final cs = Theme.of(ctx).colorScheme;
         return AlertDialog(
           title: Text('Discord Join Request'.i18n),
           content: SizedBox(
@@ -557,7 +565,10 @@ class DiscordRPCService {
           ],
         );
       },
-    );
+      );
+    } finally {
+      _openJoinDialogContexts.remove(req.id);
+    }
     if (accepted != null) {
       await _resolveJoinRequest(req.id, accepted: accepted);
     }

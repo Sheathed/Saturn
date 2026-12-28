@@ -196,45 +196,63 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(22),
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Icon(
-                                _updateAvailable
-                                    ? Icons.system_update_alt
-                                    : Icons.check_circle_outline,
-                                size: 34,
-                                color: statusColor,
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _updateAvailable
-                                          ? 'An update is available'.i18n
-                                          : 'You’re up to date'.i18n,
-                                      style: theme.textTheme.titleLarge
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
-                                          ),
+                              Row(
+                                children: [
+                                  Icon(
+                                    _updateAvailable
+                                        ? Icons.system_update_alt
+                                        : Icons.check_circle_outline,
+                                    size: 34,
+                                    color: statusColor,
+                                  ),
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _updateAvailable
+                                              ? 'An update is available'.i18n
+                                              : 'You’re up to date'.i18n,
+                                          style: theme.textTheme.titleLarge
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          _updateAvailable
+                                              ? 'Version $_latestVersion is ready to download.'
+                                              : 'You’re running the latest release of Saturn.'.i18n,
+                                          style: theme.textTheme.bodyMedium,
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _updateAvailable
-                                          ? 'Version $_latestVersion is ready to download.'
-                                          : 'You’re running the latest release of Saturn.'.i18n,
-                                      style: theme.textTheme.bodyMedium,
+                                  ),
+                                  if (_updateAvailable &&
+                                      constraints.maxWidth >= 520) ...[
+                                    const SizedBox(width: 16),
+                                    FilledButton.icon(
+                                      onPressed: _openRelease,
+                                      icon: const Icon(Icons.open_in_new),
+                                      label: Text('View update'.i18n),
                                     ),
                                   ],
-                                ),
+                                ],
                               ),
-                              if (_updateAvailable)
+                              if (_updateAvailable &&
+                                  constraints.maxWidth < 520) ...[
+                                const SizedBox(height: 16),
                                 FilledButton.icon(
                                   onPressed: _openRelease,
                                   icon: const Icon(Icons.open_in_new),
                                   label: Text('View update'.i18n),
                                 ),
+                              ],
                             ],
                           ),
                         ),
@@ -381,7 +399,7 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                       if (!_updateAvailable && _updateUrl != null) ...[
                         const SizedBox(height: 12),
                         Align(
-                          alignment: Alignment.centerLeft,
+                          alignment: AlignmentDirectional.centerStart,
                           child: TextButton.icon(
                             onPressed: _openRelease,
                             icon: const Icon(Icons.open_in_new),

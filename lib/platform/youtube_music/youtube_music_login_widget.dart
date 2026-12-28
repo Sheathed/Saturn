@@ -7,6 +7,7 @@ import 'package:webview_all/webview_all.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_music_platform.dart';
 import '../../settings.dart';
+import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../ui/login_components.dart';
 import '../../utils/app_webview_proxy.dart';
@@ -128,7 +129,7 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
       actions: [
         IconButton(
           icon: const Icon(Icons.refresh),
-          tooltip: 'Reload',
+          tooltip: 'Reload'.i18n,
           onPressed: () => controller.reload(),
         ),
         Builder(
@@ -136,7 +137,7 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
             currentWebViewContext = actionContext;
             return TextButton.icon(
               icon: const Icon(Icons.verified_user_outlined),
-              label: const Text('Use session'),
+              label: Text('Use session'.i18n),
               onPressed: () => _captureWebViewSession(
                 controller: controller,
                 onCaptured: closeWebView,
@@ -232,7 +233,7 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Log in to access your personal library, liked songs, and playlists.',
+            'Log in to access your personal library, liked songs, and playlists.'.i18n,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.textTheme.bodyMedium?.color?.withValues(
@@ -243,7 +244,7 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
           const SizedBox(height: 16),
           if (!kIsWeb) ...[
             LoginBrowserButton(
-              label: 'Sign in with Google',
+              label: 'Sign in with Google'.i18n,
               onPressed: _isLoading ? null : _startWebViewLogin,
             ),
             const LoginDivider(),
@@ -253,8 +254,8 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
             enabled: !_isLoading,
             maxLines: 3,
             minLines: 1,
-            labelText: 'Cookie Header',
-            hintText: 'Paste full Cookie header from music.youtube.com...',
+            labelText: 'Cookie Header'.i18n,
+            hintText: 'Paste full Cookie header from music.youtube.com...'.i18n,
             prefixIcon: const Icon(Icons.key),
             onSubmitted: (_) => _submit(),
           ),
@@ -272,18 +273,18 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.warning_amber_rounded,
                     color: Colors.amber,
                     size: 22,
                   ),
-                  SizedBox(width: 10),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Your previous YouTube Music session expired. You are currently browsing as a guest. Paste a new cookie or SAPISID token to re-link your library.',
-                      style: TextStyle(fontSize: 12),
+                      'Your previous YouTube Music session expired. You are currently browsing as a guest. Paste a new cookie or SAPISID token to re-link your library.'.i18n,
+                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 ],
@@ -291,27 +292,27 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
             ),
           ],
           const SizedBox(height: 10),
-          const LoginHelpSection(
-            title: 'How to get your YouTube Music cookie?',
+          LoginHelpSection(
+            title: 'How to get your YouTube Music cookie?'.i18n,
             content: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Follow these steps:',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  'Follow these steps:'.i18n,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
-                SizedBox(height: 6),
+                const SizedBox(height: 6),
                 Text(
                   '1. Open music.youtube.com in your web browser and sign in.\n'
                   '2. Open Developer Tools (F12) > Network tab, then reload the page.\n'
                   '3. Click any request to music.youtube.com (e.g. "browse") and find "cookie" under Request Headers.\n'
-                  '4. Copy the entire Cookie header value (not just SAPISID alone), paste it here, and click "Log In".',
-                  style: TextStyle(fontSize: 12, height: 1.45),
+                  '4. Copy the entire Cookie header value (not just SAPISID alone), paste it here, and click "Log In".'.i18n,
+                  style: const TextStyle(fontSize: 12, height: 1.45),
                 ),
-                SizedBox(height: 6),
+                const SizedBox(height: 6),
                 Text(
-                  'Supported formats: Full Cookie header, curl -H Cookie, and Metrolist/ytmusicapi exports. Once signed in, cookies are stored in the WebView and renewed automatically.',
-                  style: TextStyle(
+                  'Supported formats: Full Cookie header, curl -H Cookie, and Metrolist/ytmusicapi exports. Once signed in, cookies are stored in the WebView and renewed automatically.'.i18n,
+                  style: const TextStyle(
                     fontSize: 11,
                     fontStyle: FontStyle.italic,
                     color: Colors.grey,
@@ -322,13 +323,13 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
           ),
           const SizedBox(height: 16),
           LoginPrimaryButton(
-            label: 'Log In',
+            label: 'Log In'.i18n,
             onPressed: _submit,
             isLoading: _isLoading,
           ),
           const SizedBox(height: 8),
           LoginSecondaryButton(
-            label: 'Continue as Guest',
+            label: 'Continue as Guest'.i18n,
             onPressed: _isLoading ? null : _continueAsGuest,
           ),
         ],

@@ -1219,7 +1219,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text('All Setlists')),
+              appBar: AppBar(title: Text('All Setlists'.i18n)),
               body: HomePageScreen(
                 loadPage: () => PlatformManager.instance
                     .getPlatform('neurokaraoke')
@@ -1251,7 +1251,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text('Artists')),
+              appBar: AppBar(title: Text('Artists'.i18n)),
               body: const NeuroKaraokeArtistsGrid(),
             ),
           ),
@@ -1361,14 +1361,14 @@ class _NeuroKaraokeLoginFormState extends State<_NeuroKaraokeLoginForm> {
         children: [
           LoginTextField(
             controller: _usernameController,
-            labelText: 'Username',
+            labelText: 'Username'.i18n,
             prefixIcon: const Icon(Icons.person_outline),
             enabled: !isBusy,
           ),
           const SizedBox(height: 12),
           LoginTextField(
             controller: _passwordController,
-            labelText: 'Password',
+            labelText: 'Password'.i18n,
             isPassword: true,
             prefixIcon: const Icon(Icons.lock_outline),
             enabled: !isBusy,
@@ -1381,28 +1381,28 @@ class _NeuroKaraokeLoginFormState extends State<_NeuroKaraokeLoginForm> {
             ),
           const SizedBox(height: 16),
           LoginPrimaryButton(
-            label: 'Log In',
+            label: 'Log In'.i18n,
             onPressed: isBusy ? null : _submit,
             isLoading: _isLoading,
           ),
           const LoginDivider(),
           LoginTextField(
             controller: _tokenController,
-            labelText: 'Token',
-            hintText: 'Enter or paste your token...',
+            labelText: 'Token'.i18n,
+            hintText: 'Enter or paste your token...'.i18n,
             prefixIcon: const Icon(Icons.key),
             enabled: !isBusy,
             onSubmitted: (_) => _submitToken(),
           ),
           const SizedBox(height: 16),
           LoginPrimaryButton(
-            label: 'Connect with Token',
+            label: 'Connect with Token'.i18n,
             onPressed: isBusy ? null : _submitToken,
             isLoading: _isTokenLoading,
           ),
           const SizedBox(height: 8),
           LoginSecondaryButton(
-            label: 'Continue as Guest',
+            label: 'Continue as Guest'.i18n,
             onPressed: isBusy ? null : _continueAsGuest,
           ),
         ],

@@ -6,6 +6,7 @@ import 'package:webview_all/webview_all.dart';
 
 import '../../router/app_router.dart';
 import '../../settings.dart';
+import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../utils/app_webview_proxy.dart';
 import 'soundcloud_client.dart';
@@ -254,7 +255,7 @@ class SoundCloudWebFollow {
         Builder(
           builder: (actionContext) => TextButton(
             onPressed: () => Navigator.pop(actionContext, true),
-            child: const Text('Done'),
+            child: Text('Done'.i18n),
           ),
         ),
       ],
@@ -277,14 +278,14 @@ class SoundCloudWebFollow {
             Builder(
               builder: (btnContext) => TextButton(
                 onPressed: () => Navigator.pop(btnContext, false),
-                child: const Text('Cancel'),
+                child: Text('Cancel'.i18n),
               ),
             ),
             const SizedBox(width: 8),
             Builder(
               builder: (btnContext) => FilledButton(
                 onPressed: () => Navigator.pop(btnContext, true),
-                child: const Text('Done'),
+                child: Text('Done'.i18n),
               ),
             ),
           ],

@@ -158,7 +158,7 @@ class AudioPlayerHandler {
       _lastDrmNoticeAt = now;
       Fluttertoast.showToast(
         msg:
-            'SoundCloud only provides a DRM-protected stream for this track. Saturn cannot play it.',
+            'SoundCloud only provides a DRM-protected stream for this track. Saturn cannot play it.'.i18n,
         toastLength: Toast.LENGTH_LONG,
       );
     });
@@ -826,7 +826,7 @@ class AudioPlayerHandler {
     final pId = platformId ?? PlatformManager.instance.active.platformId;
     if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
       Fluttertoast.showToast(
-        msg: 'Only the host or DJs can change playback in a club',
+        msg: 'Only the host or DJs can change playback in a club'.i18n,
       );
       return;
     }
@@ -2341,7 +2341,7 @@ class AudioPlayerHandler {
         ClubService.instance.handleListenerMediaItemTap(mediaItems.first);
       } else {
         Fluttertoast.showToast(
-          msg: 'Only the host or DJs can modify the queue in a club',
+          msg: 'Only the host or DJs can modify the queue in a club'.i18n,
         );
       }
       return Future.value();
@@ -5623,7 +5623,7 @@ class AudioPlayerHandler {
   }) async {
     if (ClubService.instance.isListenerPlaybackLocked) {
       Fluttertoast.showToast(
-        msg: 'Only the host or DJs can change playback in a club',
+        msg: 'Only the host or DJs can change playback in a club'.i18n,
       );
       return;
     }
@@ -5740,7 +5740,7 @@ class AudioPlayerHandler {
         ClubService.instance.handleListenerTrackTap(tapped);
       } else {
         Fluttertoast.showToast(
-          msg: 'Only the host or DJs can change playback in a club',
+          msg: 'Only the host or DJs can change playback in a club'.i18n,
         );
       }
       return;

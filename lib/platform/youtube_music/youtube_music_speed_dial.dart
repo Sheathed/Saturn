@@ -878,7 +878,7 @@ class _SpeedDialRandomizeItemWidgetState
                   left: 8,
                   right: 8,
                   child: Text(
-                    'Discover',
+                    'Discover'.i18n,
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

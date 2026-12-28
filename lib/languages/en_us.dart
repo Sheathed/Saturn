@@ -1110,5 +1110,69 @@ const language_en_US = {
     'Add': 'Add',
     'Switch profile': 'Switch profile',
     'Admin privileges': 'Admin privileges',
+    'Paste your 192-character ARL token...':
+        'Paste your 192-character ARL token...',
+    '1. Open deezer.com in a desktop web browser and sign in.\n2. Press F12 to open Developer Tools.\n3. Navigate to Application (Chrome/Edge) or Storage (Firefox) > Cookies > https://www.deezer.com.\n4. Find the cookie named "arl" and copy its value (usually 192 characters).\n5. Paste the value into the field above and click "Connect with Token".':
+        '1. Open deezer.com in a desktop web browser and sign in.\n2. Press F12 to open Developer Tools.\n3. Navigate to Application (Chrome/Edge) or Storage (Firefox) > Cookies > https://www.deezer.com.\n4. Find the cookie named "arl" and copy its value (usually 192 characters).\n5. Paste the value into the field above and click "Connect with Token".',
+    'Setlists': 'Setlists',
+    'Download Setlist': 'Download Setlist',
+    'Show All Setlists': 'Show All Setlists',
+    'See All': 'See All',
+    'Top Genres': 'Top Genres',
+    'Cover Distribution': 'Cover Distribution',
+    'All Setlists': 'All Setlists',
+    'Added to favorites': 'Added to favorites',
+    'Removed from favorites': 'Removed from favorites',
+    'Station History': 'Station History',
+    'Could not load station history': 'Could not load station history',
+    'Try Again': 'Try Again',
+    'No recently played songs recorded yet':
+        'No recently played songs recorded yet',
+    'Play track': 'Play track',
+    'Request a Song': 'Request a Song',
+    'Search for a song': 'Search for a song',
+    'Loading songs...': 'Loading songs...',
+    'Could not load songs': 'Could not load songs',
+    'No matching songs found': 'No matching songs found',
+    'REQUESTED': 'REQUESTED',
+    'REQUEST': 'REQUEST',
+    'First Page': 'First Page',
+    'Previous Page': 'Previous Page',
+    'Next Page': 'Next Page',
+    'Last Page': 'Last Page',
+    'Request': 'Request',
+    'Up Next': 'Up Next',
+    'Sign in to access your SoundCloud library, playlists, and likes.':
+        'Sign in to access your SoundCloud library, playlists, and likes.',
+    'Mobile access token': 'Mobile access token',
+    'Paste the SoundCloud mobile API access token':
+        'Paste the SoundCloud mobile API access token',
+    'Refresh token (optional)': 'Refresh token (optional)',
+    'Paste for automatic renewal': 'Paste for automatic renewal',
+    'Use mobile API tokens. A website oauth_token cookie will not work. Without a refresh token, sign in again when the access token expires.':
+        'Use mobile API tokens. A website oauth_token cookie will not work. Without a refresh token, sign in again when the access token expires.',
+    'Connect with token': 'Connect with token',
+    'Log in to access your personal library, liked songs, and playlists.':
+        'Log in to access your personal library, liked songs, and playlists.',
+    'Cookie Header': 'Cookie Header',
+    'Paste full Cookie header from music.youtube.com...':
+        'Paste full Cookie header from music.youtube.com...',
+    'Your previous YouTube Music session expired. You are currently browsing as a guest. Paste a new cookie or SAPISID token to re-link your library.':
+        'Your previous YouTube Music session expired. You are currently browsing as a guest. Paste a new cookie or SAPISID token to re-link your library.',
+    'How to get your YouTube Music cookie?':
+        'How to get your YouTube Music cookie?',
+    'Follow these steps:': 'Follow these steps:',
+    '1. Open music.youtube.com in your web browser and sign in.\n2. Open Developer Tools (F12) > Network tab, then reload the page.\n3. Click any request to music.youtube.com (e.g. "browse") and find "cookie" under Request Headers.\n4. Copy the entire Cookie header value (not just SAPISID alone), paste it here, and click "Log In".':
+        '1. Open music.youtube.com in your web browser and sign in.\n2. Open Developer Tools (F12) > Network tab, then reload the page.\n3. Click any request to music.youtube.com (e.g. "browse") and find "cookie" under Request Headers.\n4. Copy the entire Cookie header value (not just SAPISID alone), paste it here, and click "Log In".',
+    'Supported formats: Full Cookie header, curl -H Cookie, and Metrolist/ytmusicapi exports. Once signed in, cookies are stored in the WebView and renewed automatically.':
+        'Supported formats: Full Cookie header, curl -H Cookie, and Metrolist/ytmusicapi exports. Once signed in, cookies are stored in the WebView and renewed automatically.',
+    'Discover': 'Discover',
+    'Add Account...': 'Add Account...',
+    'Only the host or DJs can change playback in a club':
+        'Only the host or DJs can change playback in a club',
+    'Only the host or DJs can modify the queue in a club':
+        'Only the host or DJs can modify the queue in a club',
+    'Discord Join Request': 'Discord Join Request',
+    'Reject': 'Reject',
   },
 };

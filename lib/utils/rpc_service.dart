@@ -13,6 +13,7 @@ import 'package:saturn/service/discord_presence/saturn_discord_presence.dart';
 import 'package:saturn/ui/cached_image.dart';
 import 'package:saturn/ui/music_link_navigation.dart';
 import 'package:saturn/settings.dart';
+import 'package:saturn/translations.i18n.dart';
 import 'package:saturn/utils/app_config.dart';
 import 'package:saturn/utils/desktop_window_state.dart';
 import 'package:saturn/utils/single_instance.dart';
@@ -433,7 +434,7 @@ class DiscordRPCService {
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
         return AlertDialog(
-          title: const Text('Discord Join Request'),
+          title: Text('Discord Join Request'.i18n),
           content: SizedBox(
             width: 360,
             child: Row(
@@ -495,11 +496,11 @@ class DiscordRPCService {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Reject'),
+              child: Text('Reject'.i18n),
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Approve'),
+              child: Text('Approve'.i18n),
             ),
           ],
         );

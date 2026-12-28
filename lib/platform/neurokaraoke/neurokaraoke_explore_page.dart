@@ -7,6 +7,7 @@ import '../../utils/page_cache.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../router/app_router.dart';
+import '../../translations.i18n.dart';
 import '../../ui/mosaic_image.dart';
 import '../../ui/tiles.dart';
 import '../../ui/menu.dart';
@@ -319,9 +320,9 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                     TextButton.icon(
                       onPressed: () {},
                       icon: const Icon(Icons.download, size: 16),
-                      label: const Text(
-                        'Download Setlist',
-                        style: TextStyle(
+                      label: Text(
+                        'Download Setlist'.i18n,
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
                         ),
@@ -333,9 +334,9 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                     onPressed: () {
                       context.go('/browse?tab=setlists');
                     },
-                    child: const Text(
-                      'Show All Setlists',
-                      style: TextStyle(
+                    child: Text(
+                      'Show All Setlists'.i18n,
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
                       ),
@@ -369,16 +370,16 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                     },
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
-                      children: const [
+                      children: [
                         Text(
-                          'See All',
-                          style: TextStyle(
+                          'See All'.i18n,
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        SizedBox(width: 4),
-                        Icon(Icons.arrow_forward, size: 16),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_forward, size: 16),
                       ],
                     ),
                   ),
@@ -608,7 +609,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Top Genres',
+            'Top Genres'.i18n,
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.bold,
             ),
@@ -681,7 +682,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Cover Distribution',
+                'Cover Distribution'.i18n,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),

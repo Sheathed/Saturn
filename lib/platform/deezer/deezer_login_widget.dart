@@ -427,14 +427,14 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
             maxLines: 2,
             minLines: 1,
             labelText: 'Token'.i18n,
-            hintText: 'Paste your 192-character ARL token...',
+            hintText: 'Paste your 192-character ARL token...'.i18n,
             prefixIcon: const Icon(Icons.key),
             onSubmitted: (_) => _submitArl(),
           ),
           const SizedBox(height: 10),
           LoginHelpSection(
             title: 'How to get your Deezer ARL token?'.i18n,
-            content: const Column(
+            content: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
@@ -442,8 +442,8 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
                   '2. Press F12 to open Developer Tools.\n'
                   '3. Navigate to Application (Chrome/Edge) or Storage (Firefox) > Cookies > https://www.deezer.com.\n'
                   '4. Find the cookie named "arl" and copy its value (usually 192 characters).\n'
-                  '5. Paste the value into the field above and click "Connect with Token".',
-                  style: TextStyle(fontSize: 12, height: 1.45),
+                  '5. Paste the value into the field above and click "Connect with Token".'.i18n,
+                  style: const TextStyle(fontSize: 12, height: 1.45),
                 ),
               ],
             ),

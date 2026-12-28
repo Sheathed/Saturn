@@ -1360,14 +1360,14 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                 ),
               );
             }),
-            const DropdownMenuItem<String>(
+            DropdownMenuItem<String>(
               value: 'manage_accounts',
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.add_circle_outline, size: 16),
-                  SizedBox(width: 8),
-                  Text('Add Account...', style: TextStyle(fontSize: 14)),
+                  const Icon(Icons.add_circle_outline, size: 16),
+                  const SizedBox(width: 8),
+                  Text('Add Account...'.i18n, style: const TextStyle(fontSize: 14)),
                 ],
               ),
             ),

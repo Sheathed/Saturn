@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
 import '../../settings.dart';
+import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../ui/login_components.dart';
 import '../../utils/app_webview_proxy.dart';
@@ -181,7 +182,7 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
       actions: [
         IconButton(
           icon: const Icon(Icons.refresh),
-          tooltip: 'Reload',
+          tooltip: 'Reload'.i18n,
           onPressed: () => controller.reload(),
         ),
         Builder(
@@ -235,7 +236,7 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            'Sign in to access your SoundCloud library, playlists, and likes.',
+            'Sign in to access your SoundCloud library, playlists, and likes.'.i18n,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.textTheme.bodyMedium?.color?.withValues(alpha: 0.75),
@@ -244,15 +245,15 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
           const SizedBox(height: 16),
           if (!kIsWeb) ...[
             LoginBrowserButton(
-              label: 'Sign in with SoundCloud',
+              label: 'Sign in with SoundCloud'.i18n,
               onPressed: _checking ? null : _startWebViewLogin,
             ),
             const LoginDivider(),
           ],
           LoginTextField(
             controller: _accessTokenController,
-            labelText: 'Mobile access token',
-            hintText: 'Paste the SoundCloud mobile API access token',
+            labelText: 'Mobile access token'.i18n,
+            hintText: 'Paste the SoundCloud mobile API access token'.i18n,
             prefixIcon: const Icon(Icons.key),
             enabled: !_checking,
             onSubmitted: (_) => _submitToken(),
@@ -260,8 +261,8 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
           const SizedBox(height: 8),
           LoginTextField(
             controller: _refreshTokenController,
-            labelText: 'Refresh token (optional)',
-            hintText: 'Paste for automatic renewal',
+            labelText: 'Refresh token (optional)'.i18n,
+            hintText: 'Paste for automatic renewal'.i18n,
             prefixIcon: const Icon(Icons.autorenew),
             enabled: !_checking,
             onSubmitted: (_) => _submitToken(),
@@ -269,12 +270,12 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
           const SizedBox(height: 8),
           Text(
             'Use mobile API tokens. A website oauth_token cookie will not work. '
-            'Without a refresh token, sign in again when the access token expires.',
+            'Without a refresh token, sign in again when the access token expires.'.i18n,
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
           LoginPrimaryButton(
-            label: 'Connect with token',
+            label: 'Connect with token'.i18n,
             onPressed: _checking ? null : _submitToken,
             isLoading: _checking,
           ),

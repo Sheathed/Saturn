@@ -33,6 +33,12 @@ Available actions vary by service. Saturn is an independent community project an
 
 See the [Saturn website](https://saturn.kim/) or the [releases page](https://github.com/WSOCK32/Saturn/releases) for installable builds and release notes.
 
+## Saturn Connect & Clubs
+
+Saturn includes optional self-hosted sync, remote playback control, device handoff (**Saturn Connect**), and synchronized group listening rooms (**Clubs**).
+
+See the [Saturn Connect & Clubs wiki guide](https://github.com/Sheathed/Saturn/wiki/Saturn-Connect-and-Clubs) for server setup and pairing instructions.
+
 ## Build from source
 
 ### Requirements

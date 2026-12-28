@@ -6,6 +6,7 @@ import 'languages/en_us.dart';
 
 List<Language> languages = [
   Language('en', 'US', 'English'),
+  Language('en', 'GB', 'English (UK)'),
   Language('ar', 'AR', 'Arabic'),
   Language('pt', 'BR', 'Brazil'),
   Language('it', 'IT', 'Italian'),
@@ -35,6 +36,7 @@ List<Language> languages = [
   Language('fil', 'PH', 'Filipino'),
   Language('ast', 'ES', 'Asturian'),
   Language('bul', 'BG', 'Bulgarian'),
+  Language('lt', 'LT', 'Lithuanian'),
 ];
 List<Locale> get supportedLocales => languages.map((l) => l.getLocale).toList();
 

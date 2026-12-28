@@ -83,7 +83,7 @@ class _SaturnConnectSettingsScreenState
       );
       _passwordController.clear();
       if (mounted) {
-        setState(() => _statusMessage = 'Connected to Saturn Connect');
+        setState(() => _statusMessage = 'Connected to Saturn Connect'.i18n);
       }
     } catch (e) {
       if (mounted) {
@@ -114,7 +114,7 @@ class _SaturnConnectSettingsScreenState
       setState(() {
         _pendingCode = res.code;
         _statusMessage =
-            'Approve this code in the Connect web dashboard or another paired Saturn app.';
+            'Approve this code in the Connect web dashboard or another paired Saturn app.'.i18n;
       });
 
       _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
@@ -142,7 +142,7 @@ class _SaturnConnectSettingsScreenState
             setState(() {
               _pendingCode = null;
               _error = null;
-              _statusMessage = 'Device paired successfully!';
+              _statusMessage = 'Device paired successfully!'.i18n;
             });
           } else if (status == 'expired') {
             timer.cancel();
@@ -150,7 +150,7 @@ class _SaturnConnectSettingsScreenState
             setState(() {
               _pendingCode = null;
               _statusMessage = null;
-              _error = 'Pairing code expired. Generate a new code to try again.';
+              _error = 'Pairing code expired. Generate a new code to try again.'.i18n;
             });
           }
         } on SaturnConnectServerException catch (error) {

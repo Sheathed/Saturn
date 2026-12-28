@@ -112,13 +112,16 @@ def strip_comments(src: str) -> str:
 def extract_i18n_keys_from_source(src: str) -> list[str]:
     """Extract all static string literals immediately followed by `.i18n` (supports adjacent concatenation)."""
     cleaned = strip_comments(src)
+    tokens = list(STRING_RE.finditer(cleaned))
+    if not tokens:
+        return []
+    # Map token end offset -> index in `tokens` for O(1) lookup
+    end_to_idx = {tok.end(): idx for idx, tok in enumerate(tokens)}
+
     keys: list[str] = []
     # Find every `.i18n` token not part of a longer identifier
     for m in re.finditer(r"\.i18n\b", cleaned):
-        end = m.start()
-        # Walk backwards over whitespace and adjacent string literals
-        # First skip whitespace before `.i18n`
-        pos = end
+        pos = m.start()
         while pos > 0 and cleaned[pos - 1].isspace():
             pos -= 1
         # Handle optional closing paren around adjacent literals: ('a ' 'b').i18n
@@ -129,19 +132,15 @@ def extract_i18n_keys_from_source(src: str) -> list[str]:
             while pos > 0 and cleaned[pos - 1].isspace():
                 pos -= 1
 
-        # Collect adjacent string literals ending at `pos`
-        # Scan a window before `pos` for string tokens
-        window_start = max(0, pos - 4000)
-        window = cleaned[window_start:pos]
-        tokens = list(STRING_RE.finditer(window))
-        if not tokens or tokens[-1].end() != len(window):
+        last_idx = end_to_idx.get(pos)
+        if last_idx is None:
             continue
 
         # Walk backwards through adjacent string literals (separated only by whitespace)
-        group = [tokens[-1]]
-        idx = len(tokens) - 2
+        group = [tokens[last_idx]]
+        idx = last_idx - 1
         while idx >= 0:
-            gap = window[tokens[idx].end() : group[-1].start()]
+            gap = cleaned[tokens[idx].end() : group[-1].start()]
             if gap.strip() == "":
                 group.append(tokens[idx])
                 idx -= 1
@@ -149,7 +148,7 @@ def extract_i18n_keys_from_source(src: str) -> list[str]:
                 break
 
         if wrapped_in_parens:
-            before = window[: group[-1].start()].rstrip()
+            before = cleaned[: group[-1].start()].rstrip()
             if not before.endswith("("):
                 continue
 

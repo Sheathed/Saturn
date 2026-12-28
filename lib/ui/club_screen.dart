@@ -741,7 +741,7 @@ class _ClubScreenState extends State<ClubScreen>
                         );
                       }
                     },
-              child: Text(saving ? 'Saving...' : 'Save'),
+              child: Text(saving ? 'Saving...'.i18n : 'Save'.i18n),
             ),
           ],
         ),
@@ -801,7 +801,8 @@ class _ClubScreenState extends State<ClubScreen>
                         const SizedBox(width: 8),
                         IconButton(
                           icon: const Icon(Icons.copy_rounded, size: 20),
-                          onPressed: () => _copyToClipboard(code, 'Club code'),
+                          onPressed: () =>
+                              _copyToClipboard(code, 'Club code'.i18n),
                         ),
                       ],
                     ),
@@ -823,7 +824,9 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                       trailing: const Icon(Icons.copy_rounded, size: 18),
                       onTap: () {
-                        unawaited(_copyToClipboard(webLink, 'Web invite link'));
+                        unawaited(
+                          _copyToClipboard(webLink, 'Web invite link'.i18n),
+                        );
                         Navigator.of(ctx).pop();
                       },
                     ),
@@ -843,7 +846,7 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                       trailing: const Icon(Icons.copy_rounded, size: 18),
                       onTap: () {
-                        unawaited(_copyToClipboard(link, 'Invite link'));
+                        unawaited(_copyToClipboard(link, 'Invite link'.i18n));
                         Navigator.of(ctx).pop();
                       },
                     ),
@@ -863,7 +866,7 @@ class _ClubScreenState extends State<ClubScreen>
                       ),
                       trailing: const Icon(Icons.copy_rounded, size: 18),
                       onTap: () {
-                        unawaited(_copyToClipboard(deep, 'Deep link'));
+                        unawaited(_copyToClipboard(deep, 'Deep link'.i18n));
                         Navigator.of(ctx).pop();
                       },
                     ),
@@ -1356,7 +1359,7 @@ class _ClubScreenState extends State<ClubScreen>
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.headphones_rounded, size: 18),
-                  label: Text(_busy ? 'Joining...' : 'Join Club'),
+                  label: Text(_busy ? 'Joining...'.i18n : 'Join Club'.i18n),
                 ),
               ],
             );
@@ -1530,7 +1533,7 @@ class _ClubScreenState extends State<ClubScreen>
                             const SizedBox(height: 16),
                             _buildDialogSection(
                               colorScheme,
-                              title: 'Platforms',
+                              title: 'Platforms'.i18n,
                               children: [
                                 Wrap(
                                   spacing: 8,
@@ -1591,14 +1594,14 @@ class _ClubScreenState extends State<ClubScreen>
                             const SizedBox(height: 16),
                             _buildDialogSection(
                               colorScheme,
-                              title: 'Access & Privacy',
+                              title: 'Access & Privacy'.i18n,
                               children: [
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: 'Public party',
+                                  title: 'Public party'.i18n,
                                   subtitle: _isPublic
-                                      ? 'Listed in Clubs & shows direct Join on Discord'
-                                      : 'Private: Ask to Join or invite link only',
+                                      ? 'Listed in Clubs & shows direct Join on Discord'.i18n
+                                      : 'Private: Ask to Join or invite link only'.i18n,
                                   value: _isPublic,
                                   onChanged: (v) =>
                                       setDialogState(() => _isPublic = v),
@@ -1606,9 +1609,9 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogDivider(colorScheme),
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: 'Allow guest links',
+                                  title: 'Allow guest links'.i18n,
                                   subtitle:
-                                      'Friends without a Connect account can join',
+                                      'Friends without a Connect account can join'.i18n,
                                   value: _allowGuests,
                                   onChanged: (v) =>
                                       setDialogState(() => _allowGuests = v),
@@ -1669,9 +1672,9 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogDivider(colorScheme),
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: 'Unlimited members',
+                                  title: 'Unlimited members'.i18n,
                                   subtitle: _unlimitedMembers
-                                      ? 'No listener cap'
+                                      ? 'No listener cap'.i18n
                                       : 'Capped at $_maxMembers listeners',
                                   value: _unlimitedMembers,
                                   onChanged: (v) => setDialogState(
@@ -1733,9 +1736,9 @@ class _ClubScreenState extends State<ClubScreen>
                                   _buildDialogSwitchRow(
                                     colorScheme,
                                     title:
-                                        'Include password in Discord invites',
+                                        'Include password in Discord invites'.i18n,
                                     subtitle:
-                                        'Discord invitees bypass typing the password',
+                                        'Discord invitees bypass typing the password'.i18n,
                                     value: _includePasswordInDiscordInvite,
                                     onChanged: (v) => setDialogState(
                                       () =>
@@ -1748,11 +1751,11 @@ class _ClubScreenState extends State<ClubScreen>
                             const SizedBox(height: 16),
                             _buildDialogSection(
                               colorScheme,
-                              title: 'Playback & Queue',
+                              title: 'Playback & Queue'.i18n,
                               children: [
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: 'Allow song requests',
+                                  title: 'Allow song requests'.i18n,
                                   value: _allowSongRequests,
                                   onChanged: (v) => setDialogState(
                                     () => _allowSongRequests = v,
@@ -1761,7 +1764,7 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogDivider(colorScheme),
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: 'Shared playback controls',
+                                  title: 'Shared playback controls'.i18n,
                                   value: _sharedPlayback,
                                   onChanged: (v) =>
                                       setDialogState(() => _sharedPlayback = v),
@@ -1805,7 +1808,9 @@ class _ClubScreenState extends State<ClubScreen>
                                     ),
                                   )
                                 : const Icon(Icons.group_add_rounded, size: 18),
-                            label: Text(_busy ? 'Starting...' : 'Start Club'),
+                            label: Text(
+                              _busy ? 'Starting...'.i18n : 'Start Club'.i18n,
+                            ),
                           ),
                         ],
                       ),
@@ -1889,8 +1894,8 @@ class _ClubScreenState extends State<ClubScreen>
                     ),
                     Text(
                       _serverSupportsClubs
-                          ? 'Public listening sessions on your Connect server'
-                          : 'Join a club with an invite code or link',
+                          ? 'Public listening sessions on your Connect server'.i18n
+                          : 'Join a club with an invite code or link'.i18n,
                       style: TextStyle(
                         fontSize: 13,
                         color: colorScheme.onSurfaceVariant,
@@ -1923,7 +1928,7 @@ class _ClubScreenState extends State<ClubScreen>
                             const SizedBox(width: 8),
                             Text(
                               _displayNameCtrl.text.trim().isEmpty
-                                  ? 'Profile'
+                                  ? 'Profile'.i18n
                                   : _displayNameCtrl.text.trim(),
                               style: const TextStyle(
                                 fontSize: 13,
@@ -1999,8 +2004,8 @@ class _ClubScreenState extends State<ClubScreen>
                           const SizedBox(height: 6),
                           Text(
                             canHost
-                                ? 'Start a club or join one using an invite code.'
-                                : 'Join a club using an invite code or link.',
+                                ? 'Start a club or join one using an invite code.'.i18n
+                                : 'Join a club using an invite code or link.'.i18n,
                             style: TextStyle(
                               fontSize: 13,
                               color: colorScheme.onSurfaceVariant.withValues(
@@ -2258,14 +2263,14 @@ class _ClubScreenState extends State<ClubScreen>
                           const SizedBox(height: 16),
                           _buildDialogSection(
                             colorScheme,
-                            title: 'Access & Privacy',
+                            title: 'Access & Privacy'.i18n,
                             children: [
                               _buildDialogSwitchRow(
                                 colorScheme,
-                                title: 'Public party',
+                                title: 'Public party'.i18n,
                                 subtitle: isPublic
-                                    ? 'Listed in Clubs & shows direct Join on Discord'
-                                    : 'Private: Ask to Join or invite link only',
+                                    ? 'Listed in Clubs & shows direct Join on Discord'.i18n
+                                    : 'Private: Ask to Join or invite link only'.i18n,
                                 value: isPublic,
                                 onChanged: (v) =>
                                     setDialogState(() => isPublic = v),
@@ -2273,7 +2278,7 @@ class _ClubScreenState extends State<ClubScreen>
                               _buildDialogDivider(colorScheme),
                               _buildDialogSwitchRow(
                                 colorScheme,
-                                title: 'Allow guest links',
+                                title: 'Allow guest links'.i18n,
                                 value: allowGuests,
                                 onChanged: (v) =>
                                     setDialogState(() => allowGuests = v),
@@ -2332,9 +2337,9 @@ class _ClubScreenState extends State<ClubScreen>
                               _buildDialogDivider(colorScheme),
                               _buildDialogSwitchRow(
                                 colorScheme,
-                                title: 'Unlimited members',
+                                title: 'Unlimited members'.i18n,
                                 subtitle: unlimited
-                                    ? 'No listener cap'
+                                    ? 'No listener cap'.i18n
                                     : 'Capped at $maxMembers listeners',
                                 value: unlimited,
                                 onChanged: (v) =>
@@ -2392,9 +2397,9 @@ class _ClubScreenState extends State<ClubScreen>
                                 _buildDialogDivider(colorScheme),
                                 _buildDialogSwitchRow(
                                   colorScheme,
-                                  title: 'Include password in Discord invites',
+                                  title: 'Include password in Discord invites'.i18n,
                                   subtitle:
-                                      'Embeds password in Discord Join secrets',
+                                      'Embeds password in Discord Join secrets'.i18n,
                                   value: includePwInDiscord,
                                   onChanged: (v) => setDialogState(
                                     () => includePwInDiscord = v,
@@ -2406,11 +2411,11 @@ class _ClubScreenState extends State<ClubScreen>
                           const SizedBox(height: 16),
                           _buildDialogSection(
                             colorScheme,
-                            title: 'Playback & Queue',
+                            title: 'Playback & Queue'.i18n,
                             children: [
                               _buildDialogSwitchRow(
                                 colorScheme,
-                                title: 'Allow song requests',
+                                title: 'Allow song requests'.i18n,
                                 value: allowSongRequests,
                                 onChanged: (v) =>
                                     setDialogState(() => allowSongRequests = v),
@@ -2418,7 +2423,7 @@ class _ClubScreenState extends State<ClubScreen>
                               _buildDialogDivider(colorScheme),
                               _buildDialogSwitchRow(
                                 colorScheme,
-                                title: 'Shared playback controls',
+                                title: 'Shared playback controls'.i18n,
                                 value: sharedPlayback,
                                 onChanged: (v) =>
                                     setDialogState(() => sharedPlayback = v),
@@ -2772,7 +2777,7 @@ class _ClubScreenState extends State<ClubScreen>
                               child: _buildWideColumnCard(
                                 colorScheme,
                                 icon: Icons.chat_bubble_outline_rounded,
-                                title: 'Chat',
+                                title: 'Chat'.i18n,
                                 child: _buildChatTab(colorScheme),
                               ),
                             ),
@@ -2781,7 +2786,7 @@ class _ClubScreenState extends State<ClubScreen>
                               child: _buildWideColumnCard(
                                 colorScheme,
                                 icon: Icons.playlist_add_rounded,
-                                title: 'Requests',
+                                title: 'Requests'.i18n,
                                 badgeCount: _club.requests.length,
                                 child: _buildRequestsTab(colorScheme),
                               ),
@@ -2791,7 +2796,7 @@ class _ClubScreenState extends State<ClubScreen>
                               child: _buildWideColumnCard(
                                 colorScheme,
                                 icon: Icons.people_outline_rounded,
-                                title: 'Members',
+                                title: 'Members'.i18n,
                                 badgeCount: _club.members.length,
                                 child: _buildMembersTab(colorScheme),
                               ),
@@ -3141,12 +3146,15 @@ class _ClubScreenState extends State<ClubScreen>
     required VoidCallback onPlayNext,
     required VoidCallback onApprove,
     required VoidCallback onReject,
-    String playNextTooltip = 'Play next',
-    String approveTooltip = 'Add to queue',
-    String rejectTooltip = 'Reject',
+    String? playNextTooltip,
+    String? approveTooltip,
+    String? rejectTooltip,
     double size = 28,
     double iconSize = 16,
   }) {
+    playNextTooltip ??= 'Play next'.i18n;
+    approveTooltip ??= 'Add to queue'.i18n;
+    rejectTooltip ??= 'Reject'.i18n;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -3393,9 +3401,9 @@ class _ClubScreenState extends State<ClubScreen>
                     const SizedBox(width: 8),
                     _buildRequestActionRow(
                       colorScheme,
-                      playNextTooltip: 'Play all next',
+                      playNextTooltip: 'Play all next'.i18n,
                       approveTooltip: 'Approve all ($count)',
-                      rejectTooltip: 'Reject all',
+                      rejectTooltip: 'Reject all'.i18n,
                       onPlayNext: () =>
                           _club.resolveSongRequestBatch(ids, 'approve_next'),
                       onApprove: () =>
@@ -3519,7 +3527,9 @@ class _ClubScreenState extends State<ClubScreen>
               onPressed: _openSongRequestSearch,
               icon: const Icon(Icons.playlist_add_rounded),
               label: Text(
-                _club.canControlPlayback ? 'Add to queue' : 'Request a song',
+                _club.canControlPlayback
+                    ? 'Add to queue'.i18n
+                    : 'Request a song'.i18n,
               ),
             ),
           ),
@@ -3544,8 +3554,8 @@ class _ClubScreenState extends State<ClubScreen>
                 const SizedBox(height: 4),
                 Text(
                   _club.allowSongRequests
-                      ? 'Use "Request a song" or tap any track to suggest it.'
-                      : 'Song requests are currently disabled in this club.',
+                      ? 'Use "Request a song" or tap any track to suggest it.'.i18n
+                      : 'Song requests are currently disabled in this club.'.i18n,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12.5,
@@ -3577,10 +3587,12 @@ class _ClubScreenState extends State<ClubScreen>
           title: Text(isSelf ? '${m.displayName} (You)' : m.displayName),
           subtitle: Text(
             m.role == ClubRole.host
-                ? 'Host'
+                ? 'Host'.i18n
                 : m.role == ClubRole.dj
                     ? 'DJ'
-                    : (m.isGuestAccount ? 'Guest (Invite)' : 'Listener'),
+                    : (m.isGuestAccount
+                        ? 'Guest (Invite)'.i18n
+                        : 'Listener'.i18n),
           ),
           trailing: _club.isHost && !isSelf
               ? PopupMenuButton<String>(
@@ -3789,8 +3801,8 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                 children: [
                   Text(
                     widget.canQueueDirectly
-                        ? 'Add to club queue'
-                        : 'Request for club',
+                        ? 'Add to club queue'.i18n
+                        : 'Request for club'.i18n,
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
@@ -3897,10 +3909,10 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                         autofocus: true,
                         decoration: InputDecoration(
                           hintText: switch (_category) {
-                            _ClubSearchCategory.tracks => 'Search tracks...',
-                            _ClubSearchCategory.albums => 'Search albums...',
+                            _ClubSearchCategory.tracks => 'Search tracks...'.i18n,
+                            _ClubSearchCategory.albums => 'Search albums...'.i18n,
                             _ClubSearchCategory.playlists =>
-                              'Search playlists...',
+                              'Search playlists...'.i18n,
                           },
                           border: InputBorder.none,
                           isDense: true,
@@ -3952,7 +3964,7 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                           cs: cs,
                           artUrl: art,
                           fallbackIcon: Icons.music_note_rounded,
-                          title: t.title ?? 'Unknown',
+                          title: t.title ?? 'Unknown'.i18n,
                           subtitle: t.artistString ?? '',
                           onTap: () {
                             if (t.platformId.isEmpty) {
@@ -3970,7 +3982,7 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                           cs: cs,
                           artUrl: art,
                           fallbackIcon: Icons.album_rounded,
-                          title: a.title ?? 'Unknown album',
+                          title: a.title ?? 'Unknown album'.i18n,
                           subtitle: a.artistString ?? '',
                           onTap: () => _selectAlbum(a),
                         );
@@ -3984,7 +3996,7 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                           cs: cs,
                           artUrl: art,
                           fallbackIcon: Icons.queue_music_rounded,
-                          title: p.title ?? 'Unknown playlist',
+                          title: p.title ?? 'Unknown playlist'.i18n,
                           subtitle: countLabel,
                           onTap: () => _selectPlaylist(p),
                         );
@@ -3997,9 +4009,9 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
                 Center(
                   child: Text(
                     switch (_category) {
-                      _ClubSearchCategory.tracks => 'No tracks found',
-                      _ClubSearchCategory.albums => 'No albums found',
-                      _ClubSearchCategory.playlists => 'No playlists found',
+                      _ClubSearchCategory.tracks => 'No tracks found'.i18n,
+                      _ClubSearchCategory.albums => 'No albums found'.i18n,
+                      _ClubSearchCategory.playlists => 'No playlists found'.i18n,
                     },
                     style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
                   ),

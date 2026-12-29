@@ -960,29 +960,34 @@ class DownloadManager {
     await showModalBottomSheet(
       context: context,
       builder: (context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(0, 12, 0, 2),
-              child: Text(
-                'Quality'.i18n,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 20.0,
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 12, 0, 2),
+                  child: Text(
+                    'Quality'.i18n,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 20.0,
+                    ),
+                  ),
                 ),
-              ),
+                ...options.map(
+                  (option) => ListTile(
+                    title: Text(option.label),
+                    onTap: () {
+                      quality = option.quality;
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                ),
+              ],
             ),
-            ...options.map(
-              (option) => ListTile(
-                title: Text(option.label),
-                onTap: () {
-                  quality = option.quality;
-                  Navigator.of(context).pop();
-                },
-              ),
-            ),
-          ],
+          ),
         );
       },
     );

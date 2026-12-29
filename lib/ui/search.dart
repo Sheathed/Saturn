@@ -162,7 +162,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 children: <Widget>[
                   Expanded(
                     child: Stack(
-                      alignment: const Alignment(1.0, 0.0),
+                      alignment: AlignmentDirectional.centerEnd,
                       children: [
                         KeyboardListener(
                           focusNode: _keyboardListenerFocusNode,
@@ -190,6 +190,13 @@ class _SearchScreenState extends State<SearchScreen> {
                             focusNode: _textFieldFocusNode,
                             decoration: InputDecoration(
                               labelText: 'Search or paste URL'.i18n,
+                              contentPadding:
+                                  const EdgeInsetsDirectional.fromSTEB(
+                                    12.0,
+                                    16.0,
+                                    44.0,
+                                    16.0,
+                                  ),
                               fillColor: Theme.of(
                                 context,
                               ).bottomAppBarTheme.color,

@@ -1437,7 +1437,7 @@ class _ClubScreenState extends State<ClubScreen>
             const SizedBox(width: 10),
             Transform.scale(
               scale: 0.86,
-              alignment: Alignment.centerRight,
+              alignment: AlignmentDirectional.centerEnd,
               child: Switch(value: value, onChanged: onChanged),
             ),
           ],

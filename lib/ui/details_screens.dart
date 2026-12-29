@@ -1776,7 +1776,7 @@ class _ArtistBiographySectionState extends State<ArtistBiographySection> {
                   ),
                   if (canExpand)
                     Align(
-                      alignment: Alignment.centerRight,
+                      alignment: AlignmentDirectional.centerEnd,
                       child: TextButton.icon(
                         onPressed: () => setState(() => _expanded = !_expanded),
                         icon: Icon(

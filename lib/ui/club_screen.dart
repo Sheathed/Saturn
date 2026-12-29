@@ -3770,7 +3770,7 @@ class _ClubSongSearchDialogState extends State<_ClubSongSearchDialog> {
     if (platform == null || playlist.id == null) return;
     setState(() => _loadingCollection = true);
     try {
-      final full = await platform.getPlaylist(playlist.id!);
+      final full = await platform.getFullPlaylist(playlist.id!);
       final tracks = (full.tracks ?? const <Track>[])
           .map((t) {
             if (t.platformId.isEmpty) t.platformId = pid;

@@ -1065,7 +1065,7 @@ class MenuSheet {
         _close(context);
         try {
           List<Track> tracks = album.tracks ?? const [];
-          if (tracks.isEmpty && album.id != null) {
+          if (album.id != null && (tracks.isEmpty || tracks.length <= 1)) {
             final platform = PlatformRegistry.instance.get(album.platformId);
             if (platform != null) {
               final full = await platform.getAlbum(album.id!);

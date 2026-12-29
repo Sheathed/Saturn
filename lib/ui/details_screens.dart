@@ -2722,7 +2722,46 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
               ),
               onPressed: () async {
                 final club = ClubService.instance;
-                final tracks = sortedTracks;
+                var tracks = sortedTracks;
+                final needsFullFetch =
+                    playlist.id != null &&
+                    (tracks.isEmpty ||
+                        _hasMoreTracks ||
+                        (playlist.trackCount != null &&
+                            tracks.length < playlist.trackCount!));
+                if (needsFullFetch) {
+                  try {
+                    final isLocal =
+                        playlist.id!.startsWith('local_') ||
+                        playlist.platformId == 'local';
+                    if (isLocal) {
+                      final cleanId = playlist.id!.startsWith('local_')
+                          ? playlist.id!.substring(6)
+                          : playlist.id!;
+                      final lp = await downloadManager.localPlaylistManager
+                          .getPlaylist(cleanId);
+                      if (lp != null) {
+                        tracks = await downloadManager.loadLocalPlaylistTracks(
+                          lp,
+                          start: 0,
+                          limit: lp.trackCount > 0 ? lp.trackCount : 10000,
+                        );
+                      }
+                    } else {
+                      final platform = PlatformRegistry.instance.get(
+                        playlist.platformId,
+                      );
+                      if (platform != null) {
+                        final full = await platform.getFullPlaylist(
+                          playlist.id!,
+                        );
+                        if (full.tracks != null && full.tracks!.isNotEmpty) {
+                          tracks = full.tracks!;
+                        }
+                      }
+                    }
+                  } catch (_) {}
+                }
                 if (tracks.isEmpty) return;
                 final label = 'playlist "${playlist.title ?? 'Playlist'}"';
                 if (club.canControlPlayback) {

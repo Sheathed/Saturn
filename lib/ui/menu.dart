@@ -89,16 +89,19 @@ class MenuSheet {
       isScrollControlled: true,
       context: sheetContext,
       builder: (BuildContext context) {
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight:
-                (MediaQuery.of(context).orientation == Orientation.landscape)
-                ? 220
-                : 350,
-          ),
-          child: SilkySingleChildScrollView(
-            silkyConfig: silkyScrollConfig,
-            child: Column(children: options),
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight:
+                  (MediaQuery.of(context).orientation == Orientation.landscape)
+                  ? 220
+                  : 350,
+            ),
+            child: SilkySingleChildScrollView(
+              silkyConfig: silkyScrollConfig,
+              child: Column(children: options),
+            ),
           ),
         );
       },
@@ -233,9 +236,11 @@ class MenuSheet {
           appRouter.push('/album/$id', extra: album);
         }
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
+        return SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
             const SizedBox(height: 16.0),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -386,6 +391,7 @@ class MenuSheet {
               ),
             ),
           ],
+          ),
         );
       },
     ).whenComplete(() {

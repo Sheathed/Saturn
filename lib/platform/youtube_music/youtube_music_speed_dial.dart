@@ -286,8 +286,12 @@ class YouTubeMusicSpeedDialItem {
               );
             }
           } else if (videoId != null && videoId.isNotEmpty) {
+            final videoType =
+                watch['watchEndpointMusicSupportedConfigs']?['watchEndpointMusicConfig']?['musicVideoType']
+                    as String?;
+            final isLive = videoType == 'MUSIC_VIDEO_TYPE_LIVE';
             parsed = YouTubeMusicSpeedDialItem(
-              id: videoId,
+              id: isLive ? 'radio:$videoId' : videoId,
               title: title,
               thumbnailUrl: image?.full ?? image?.thumb,
               type: SpeedDialItemType.song,
@@ -958,12 +962,22 @@ class _SpeedDialSectionState extends State<SpeedDialSection> {
   void _onItemTap(YouTubeMusicSpeedDialItem item) {
     switch (item.type) {
       case SpeedDialItemType.song:
-        GetIt.I<AudioPlayerHandler>().playMix(
-          item.id,
-          item.title,
-          platformId: 'youtube_music',
-          seedTrack: item.toTrack(),
-        );
+        if (item.id.startsWith('radio:')) {
+          GetIt.I<AudioPlayerHandler>().playRadio(
+            id: item.id.substring('radio:'.length),
+            title: item.title,
+            description: item.subtitle,
+            artUrl: item.thumbnailUrl,
+            platformId: 'youtube_music',
+          );
+        } else {
+          GetIt.I<AudioPlayerHandler>().playMix(
+            item.id,
+            item.title,
+            platformId: 'youtube_music',
+            seedTrack: item.toTrack(),
+          );
+        }
         break;
       case SpeedDialItemType.episode:
         final episode = item.toEpisode();

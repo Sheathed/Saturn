@@ -970,15 +970,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     //Update notification
     if (settings.blurPlayerBackground) {
       SystemChrome.setSystemUIOverlayStyle(
-        SystemUiOverlayStyle(
-          statusBarColor:
-              (palette.dominantColor?.color ?? scaffoldBackgroundColor)
-                  .withValues(alpha: 0.25),
-          systemNavigationBarColor: Color.alphaBlend(
-            (palette.dominantColor?.color ?? scaffoldBackgroundColor)
-                .withValues(alpha: 0.25),
-            scaffoldBackgroundColor,
-          ),
+        const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarContrastEnforced: false,
         ),
       );
     }
@@ -1042,13 +1037,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     scaffoldBackgroundColor = Theme.of(context).scaffoldBackgroundColor;
 
     return Scaffold(
-      body: SafeArea(
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: settings.blurPlayerBackground ? null : _bgGradient,
-          ),
-          child: Stack(
-            children: [
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: settings.blurPlayerBackground ? null : _bgGradient,
+        ),
+        child: Stack(
+          children: [
               if (settings.blurPlayerBackground && _blurImage != null)
                 Positioned.fill(
                   child: RepaintBoundary(
@@ -1119,11 +1113,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   );
                 },
               ),
-              StreamBuilder(
-                // Playback controls subscribe to playback state themselves.
-                // Rebuild the whole player layout only when the selected item
-                // changes, not for every playback-state update.
-                stream: _displayItemStream,
+              SafeArea(
+                child: StreamBuilder(
+                  // Playback controls subscribe to playback state themselves.
+                  // Rebuild the whole player layout only when the selected item
+                  // changes, not for every playback-state update.
+                  stream: _displayItemStream,
                 initialData: audioHandler.mediaItem.valueOrNull,
                 builder: (BuildContext context, AsyncSnapshot snapshot) {
                   //When disconnected
@@ -1195,12 +1190,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     },
                   );
                 },
+                ),
               ),
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 }
 

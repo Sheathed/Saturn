@@ -815,11 +815,14 @@ class _LibraryTracksState extends State<LibraryTracks> {
       appBar: FreezerAppBar(
         'Tracks'.i18n,
         actions: [
-          if (PlatformManager
-              .instance
-              .active
-              .capabilities
-              .supportsLibraryShuffle)
+          if ((kIsWeb ||
+                  (defaultTargetPlatform != TargetPlatform.android &&
+                      defaultTargetPlatform != TargetPlatform.iOS)) &&
+              PlatformManager
+                  .instance
+                  .active
+                  .capabilities
+                  .supportsLibraryShuffle)
             IconButton(
               icon: Icon(Icons.shuffle, semanticLabel: 'Library shuffle'.i18n),
               onPressed: _playLibraryShuffle,

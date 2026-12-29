@@ -2450,7 +2450,9 @@ class _LyricsScreenState extends State<LyricsScreen>
         initialChildSize: 0.58,
         minChildSize: 0.38,
         maxChildSize: 0.9,
-        builder: (context, scrollController) => Column(
+        builder: (context, scrollController) => SafeArea(
+          top: false,
+          child: Column(
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 12, bottom: 8),
@@ -2586,6 +2588,7 @@ class _LyricsScreenState extends State<LyricsScreen>
               ),
             ),
           ],
+          ),
         ),
       ),
     );

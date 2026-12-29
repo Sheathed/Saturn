@@ -953,6 +953,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                           ],
                         ),
                       ),
+                      OfflineProgressBanner(tracks: _playlist.tracks),
                       const FreezerDivider(),
                     ],
                   ],

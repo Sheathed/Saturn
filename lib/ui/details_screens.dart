@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
 import 'package:logging/logging.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
@@ -628,33 +629,16 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                                   .active
                                   .capabilities
                                   .supportsAlbums)
-                                TextButton(
-                                  style: ButtonStyle(
-                                    overlayColor:
-                                        WidgetStateProperty.resolveWith<Color?>(
-                                          (Set<WidgetState> states) {
-                                            if (states.contains(
-                                              WidgetState.pressed,
-                                            )) {
-                                              return Theme.of(context)
-                                                  .primaryColor
-                                                  .withValues(alpha: 0.3);
-                                            }
-                                            return null;
-                                          },
-                                        ),
-                                  ),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Icon(
-                                        (album.library ?? false)
-                                            ? Icons.favorite
-                                            : Icons.favorite_border,
-                                        size: 32,
-                                      ),
-                                      Container(width: 4),
-                                      Text('Library'.i18n),
-                                    ],
+                                IconButton(
+                                  tooltip: (album.library ?? false)
+                                      ? 'Remove from library'.i18n
+                                      : 'Add to library'.i18n,
+                                  icon: Icon(
+                                    (album.library ?? false)
+                                        ? Icons.favorite
+                                        : Icons.favorite_border,
+                                    size: 32.0,
+                                    semanticLabel: 'Library'.i18n,
                                   ),
                                   onPressed: () async {
                                     //Add to library
@@ -687,28 +671,12 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                                 size: 32.0,
                                 iconOnly: true,
                               ),
-                              TextButton(
-                                style: ButtonStyle(
-                                  overlayColor:
-                                      WidgetStateProperty.resolveWith<Color?>((
-                                        Set<WidgetState> states,
-                                      ) {
-                                        if (states.contains(
-                                          WidgetState.pressed,
-                                        )) {
-                                          return Theme.of(
-                                            context,
-                                          ).primaryColor.withValues(alpha: 0.3);
-                                        }
-                                        return null;
-                                      }),
-                                ),
-                                child: Row(
-                                  children: <Widget>[
-                                    const Icon(Icons.file_download, size: 32.0),
-                                    Container(width: 4),
-                                    Text('Download'.i18n),
-                                  ],
+                              IconButton(
+                                tooltip: 'Download'.i18n,
+                                icon: Icon(
+                                  Icons.file_download,
+                                  size: 32.0,
+                                  semanticLabel: 'Download'.i18n,
                                 ),
                                 onPressed: () async {
                                   if (await downloadManager.addOfflineAlbum(
@@ -727,6 +695,7 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                     );
                   },
                 ),
+                OfflineProgressBanner(tracks: album.tracks),
                 const FreezerDivider(),
                   ],
                 );
@@ -736,35 +705,50 @@ class _AlbumDetailsState extends State<AlbumDetails> {
   }
 }
 
-Future<({bool active, double? progress})> _offlineDownloadProgressForTracks(
+typedef _OfflineDownloadProgress = ({
+  bool active,
+  double? progress,
+  int completedTracks,
+  int totalTracks,
+});
+
+Future<_OfflineDownloadProgress> _offlineDownloadProgressForTracks(
   List<Track>? tracks,
 ) async {
   if (kIsWeb || tracks == null || tracks.isEmpty) {
-    return (active: false, progress: null);
+    return (active: false, progress: null, completedTracks: 0, totalTracks: 0);
   }
   final keys = <String>{};
   for (final t in tracks) {
     final id = t.id;
     if (id != null && id.isNotEmpty) {
-      keys.add('${t.platformId}:$id');
+      final pid = t.platformId.isEmpty ? 'deezer' : t.platformId;
+      keys.add('$pid:$id');
     }
   }
-  if (keys.isEmpty) return (active: false, progress: null);
+  if (keys.isEmpty) {
+    return (active: false, progress: null, completedTracks: 0, totalTracks: 0);
+  }
 
   final downloads = await downloadManager.getDownloads();
   var activeCount = 0;
   var matchedCount = 0;
+  var doneCount = 0;
   var progressSum = 0.0;
 
   for (final d in downloads) {
     if (d.private != true) continue;
     final tid = d.trackId;
-    if (tid == null || !keys.contains('${d.platformId ?? 'deezer'}:$tid')) {
+    final dPid = (d.platformId == null || d.platformId!.isEmpty)
+        ? 'deezer'
+        : d.platformId!;
+    if (tid == null || !keys.contains('$dPid:$tid')) {
       continue;
     }
     matchedCount++;
     switch (d.state) {
       case DownloadState.DONE:
+        doneCount++;
         progressSum += 1.0;
       case DownloadState.POST:
         activeCount++;
@@ -783,15 +767,171 @@ Future<({bool active, double? progress})> _offlineDownloadProgressForTracks(
     }
   }
 
-  if (activeCount == 0) return (active: false, progress: null);
+  if (activeCount == 0) {
+    return (
+      active: false,
+      progress: null,
+      completedTracks: keys.length,
+      totalTracks: keys.length,
+    );
+  }
   final denom = keys.length > matchedCount ? keys.length : matchedCount;
-  final alreadyOffline = keys.length - matchedCount;
-  final totalProgress =
-      ((alreadyOffline.clamp(0, keys.length) + progressSum) / denom).clamp(
-        0.02,
-        0.99,
-      );
-  return (active: true, progress: totalProgress);
+  final alreadyOffline = (keys.length - matchedCount).clamp(0, keys.length);
+  final completedTracks = (alreadyOffline + doneCount).clamp(0, keys.length);
+  final totalProgress = ((alreadyOffline + progressSum) / denom).clamp(
+    0.02,
+    0.99,
+  );
+  return (
+    active: true,
+    progress: totalProgress,
+    completedTracks: completedTracks,
+    totalTracks: keys.length,
+  );
+}
+
+class OfflineProgressBanner extends StatefulWidget {
+  final List<Track>? tracks;
+  const OfflineProgressBanner({super.key, this.tracks});
+
+  @override
+  State<OfflineProgressBanner> createState() => _OfflineProgressBannerState();
+}
+
+class _OfflineProgressBannerState extends State<OfflineProgressBanner> {
+  bool _active = false;
+  double? _progress;
+  int _completedTracks = 0;
+  int _totalTracks = 0;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
+      _refresh();
+    });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['type'] == 'progress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
+        _lastProgressRefresh = now;
+      }
+      _refresh();
+    });
+    _refresh();
+  }
+
+  @override
+  void didUpdateWidget(covariant OfflineProgressBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((oldWidget.tracks?.length ?? 0) != (widget.tracks?.length ?? 0) ||
+        (oldWidget.tracks?.firstOrNull?.id != widget.tracks?.firstOrNull?.id)) {
+      _refresh();
+    }
+  }
+
+  Future<void> _refresh() async {
+    final status = await _offlineDownloadProgressForTracks(widget.tracks);
+    if (!mounted) return;
+    if (status.active != _active ||
+        status.progress != _progress ||
+        status.completedTracks != _completedTracks ||
+        status.totalTracks != _totalTracks) {
+      setState(() {
+        _active = status.active;
+        _progress = status.progress;
+        _completedTracks = status.completedTracks;
+        _totalTracks = status.totalTracks;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (kIsWeb) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final pct = ((_progress ?? 0.0) * 100).round().clamp(0, 100);
+
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      child: !_active
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
+              child: Material(
+                color: primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12.0),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12.0),
+                  onTap: () => context.push('/downloads'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14.0,
+                      vertical: 10.0,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.downloading_rounded,
+                              size: 18.0,
+                              color: primary,
+                            ),
+                            const SizedBox(width: 8.0),
+                            Expanded(
+                              child: Text(
+                                'Downloading'.i18n,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              _totalTracks > 0
+                                  ? '$_completedTracks / $_totalTracks · $pct%'
+                                  : '$pct%',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8.0),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4.0),
+                          child: LinearProgressIndicator(
+                            value: _progress,
+                            minHeight: 5.0,
+                            color: primary,
+                            backgroundColor: primary.withValues(alpha: 0.2),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
 }
 
 class MakeAlbumOffline extends StatefulWidget {
@@ -813,6 +953,8 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
   bool _offline = false;
   bool _downloading = false;
   double? _progress;
+  int _completedTracks = 0;
+  int _totalTracks = 0;
   bool _busy = false;
   DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<void>? _offlineLibrarySub;
@@ -825,9 +967,9 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
       _refreshState();
     });
     _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
-      if (event is Map && event['action'] == 'onProgress') {
+      if (event is Map && event['type'] == 'progress') {
         final now = DateTime.now();
-        if (now.difference(_lastProgressRefresh).inMilliseconds < 400) return;
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
         _lastProgressRefresh = now;
       }
       _refreshDownloading();
@@ -853,11 +995,15 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
     if (!mounted) return;
     if (offline != _offline ||
         status.active != _downloading ||
-        status.progress != _progress) {
+        status.progress != _progress ||
+        status.completedTracks != _completedTracks ||
+        status.totalTracks != _totalTracks) {
       setState(() {
         _offline = offline;
         _downloading = status.active;
         _progress = status.progress;
+        _completedTracks = status.completedTracks;
+        _totalTracks = status.totalTracks;
       });
     }
   }
@@ -867,10 +1013,15 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
       widget.album?.tracks,
     );
     if (mounted &&
-        (status.active != _downloading || status.progress != _progress)) {
+        (status.active != _downloading ||
+            status.progress != _progress ||
+            status.completedTracks != _completedTracks ||
+            status.totalTracks != _totalTracks)) {
       setState(() {
         _downloading = status.active;
         _progress = status.progress;
+        _completedTracks = status.completedTracks;
+        _totalTracks = status.totalTracks;
       });
     }
   }
@@ -899,8 +1050,11 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
           )
         : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
 
+    final downloadingLabel = _totalTracks > 0 && !_busy
+        ? '${'Downloading'.i18n} ($_completedTracks/$_totalTracks)'
+        : 'Downloading'.i18n;
     final tooltip = isDownloading
-        ? 'Downloading'.i18n
+        ? downloadingLabel
         : (_offline ? 'Remove offline'.i18n : 'Make offline'.i18n);
 
     Future<void> handlePress() async {
@@ -970,8 +1124,8 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
       child: Row(
         children: <Widget>[
           iconWidget,
-          Container(width: 4),
-          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
+          Container(width: 6),
+          Text(isDownloading ? downloadingLabel : 'Offline'.i18n),
         ],
       ),
     );
@@ -3558,6 +3712,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 );
               },
             ),
+            OfflineProgressBanner(tracks: playlist.tracks),
             const FreezerDivider(),
               ],
             );
@@ -3588,6 +3743,8 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
   bool _offline = false;
   bool _downloading = false;
   double? _progress;
+  int _completedTracks = 0;
+  int _totalTracks = 0;
   bool _busy = false;
   DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<void>? _offlineLibrarySub;
@@ -3600,9 +3757,9 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
       _refreshOfflineState();
     });
     _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
-      if (event is Map && event['action'] == 'onProgress') {
+      if (event is Map && event['type'] == 'progress') {
         final now = DateTime.now();
-        if (now.difference(_lastProgressRefresh).inMilliseconds < 400) return;
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
         _lastProgressRefresh = now;
       }
       _refreshDownloading();
@@ -3630,11 +3787,15 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     if (!mounted) return;
     if (offline != _offline ||
         status.active != _downloading ||
-        status.progress != _progress) {
+        status.progress != _progress ||
+        status.completedTracks != _completedTracks ||
+        status.totalTracks != _totalTracks) {
       setState(() {
         _offline = offline;
         _downloading = status.active;
         _progress = status.progress;
+        _completedTracks = status.completedTracks;
+        _totalTracks = status.totalTracks;
       });
     }
   }
@@ -3644,10 +3805,15 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
       widget.playlist.tracks,
     );
     if (mounted &&
-        (status.active != _downloading || status.progress != _progress)) {
+        (status.active != _downloading ||
+            status.progress != _progress ||
+            status.completedTracks != _completedTracks ||
+            status.totalTracks != _totalTracks)) {
       setState(() {
         _downloading = status.active;
         _progress = status.progress;
+        _completedTracks = status.completedTracks;
+        _totalTracks = status.totalTracks;
       });
     }
   }
@@ -3691,8 +3857,11 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
           )
         : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
 
+    final downloadingLabel = _totalTracks > 0 && !_busy
+        ? '${'Downloading'.i18n} ($_completedTracks/$_totalTracks)'
+        : 'Downloading'.i18n;
     final tooltip = isDownloading
-        ? 'Downloading'.i18n
+        ? downloadingLabel
         : (_offline ? 'Remove offline'.i18n : 'Make offline'.i18n);
 
     Future<void> handlePress() async {
@@ -3759,8 +3928,8 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
       child: Row(
         children: <Widget>[
           iconWidget,
-          Container(width: 4),
-          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
+          Container(width: 6),
+          Text(isDownloading ? downloadingLabel : 'Offline'.i18n),
         ],
       ),
     );

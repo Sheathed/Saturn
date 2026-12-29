@@ -5504,22 +5504,30 @@ class AudioPlayerHandler {
     }
     final String cleanSeedVideoId = trackId.startsWith('RDAMVM')
         ? trackId.substring(6)
-        : trackId;
-    Track? resolvedSeed = seedTrack;
-    if (resolvedSeed == null) {
-      for (final track in tracks) {
-        if (track.id == trackId || track.id == cleanSeedVideoId) {
-          resolvedSeed = track;
-          break;
-        }
+        : (trackId.startsWith('radio:') ? trackId.substring(6) : trackId);
+    final String radioSeedId = 'radio:$cleanSeedVideoId';
+    Track? matchedFromMix;
+    for (final track in tracks) {
+      if (track.id == radioSeedId ||
+          track.id == trackId ||
+          track.id == cleanSeedVideoId) {
+        matchedFromMix = track;
+        break;
       }
     }
-    resolvedSeed ??= tracks.first;
+    // Speed Dial lockups omit live badges for 24/7 YouTube stations, while
+    // getMix() (watch next) includes the liveBadge and tags them as `radio:`.
+    // Prefer the resolved `radio:` entry so stations enter live radio mode.
+    final Track resolvedSeed =
+        (matchedFromMix?.id?.startsWith('radio:') == true)
+            ? matchedFromMix!
+            : (seedTrack ?? matchedFromMix ?? tracks.first);
 
     final isSeedTrackMatch =
         seedTrack != null ||
         resolvedSeed.id == trackId ||
-        resolvedSeed.id == cleanSeedVideoId;
+        resolvedSeed.id == cleanSeedVideoId ||
+        resolvedSeed.id == radioSeedId;
     final mixQueue = <Track>[resolvedSeed];
     for (var i = 0; i < tracks.length; i++) {
       final t = tracks[i];

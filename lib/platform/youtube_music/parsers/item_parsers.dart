@@ -743,6 +743,7 @@ class YouTubeMusicParsers {
         badges.any(
           (badge) =>
               badge['liveBadgeRenderer'] != null ||
+              badge['liveBadge'] != null ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] ==
                   'MUSIC_LIVE_BADGE' ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] == 'LIVE',
@@ -2033,6 +2034,7 @@ class YouTubeMusicParsers {
         badges.any(
           (badge) =>
               badge['liveBadgeRenderer'] != null ||
+              badge['liveBadge'] != null ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] ==
                   'MUSIC_LIVE_BADGE' ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] == 'LIVE',

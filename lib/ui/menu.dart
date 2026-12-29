@@ -1069,7 +1069,9 @@ class MenuSheet {
             final platform = PlatformRegistry.instance.get(album.platformId);
             if (platform != null) {
               final full = await platform.getAlbum(album.id!);
-              tracks = full.tracks ?? const [];
+              if (full.tracks != null && full.tracks!.isNotEmpty) {
+                tracks = full.tracks!;
+              }
             }
           }
           if (tracks.isEmpty) {
@@ -1104,7 +1106,13 @@ class MenuSheet {
         _close(context);
         try {
           List<Track> tracks = playlist.tracks ?? const [];
-          if (tracks.isEmpty && playlist.id != null) {
+          final needsFullFetch =
+              playlist.id != null &&
+              (tracks.isEmpty ||
+                  tracks.length <= 1 ||
+                  (playlist.trackCount != null &&
+                      tracks.length < playlist.trackCount!));
+          if (needsFullFetch) {
             final isLocal =
                 playlist.id!.startsWith('local_') ||
                 playlist.platformId == 'local';
@@ -1126,8 +1134,10 @@ class MenuSheet {
                 playlist.platformId,
               );
               if (platform != null) {
-                final full = await platform.getPlaylist(playlist.id!);
-                tracks = full.tracks ?? const [];
+                final full = await platform.getFullPlaylist(playlist.id!);
+                if (full.tracks != null && full.tracks!.isNotEmpty) {
+                  tracks = full.tracks!;
+                }
               }
             }
           }

@@ -58,6 +58,16 @@ pub struct AudioMixer {
     /// (zero allocations and single mutex lock per audio callback).
     crossfade_scratch: Vec<f32>,
 
+    /// Fractional playback-speed linear interpolation state (active when
+    /// `!bit_perfect && (speed - 1.0).abs() > 1e-4`).
+    speed_phase: f64,
+    speed_prev: [f32; 2],
+    speed_curr: [f32; 2],
+    speed_primed: bool,
+    /// Reusable stereo scratch buffer for batch-popping Deck A during
+    /// variable-speed playback (zero allocations on the audio callback thread).
+    speed_scratch: Vec<f32>,
+
     pub eq: TenBandEqualizer,
     pub normalizer: LoudnessNormalizer,
     pub visualizer: Arc<Mutex<FftVisualizer>>,
@@ -102,6 +112,11 @@ impl AudioMixer {
             crossfade_elapsed_frames: 0,
             crossfade_total_frames: 0,
             crossfade_scratch: Vec::with_capacity(4096),
+            speed_phase: 0.0,
+            speed_prev: [0.0, 0.0],
+            speed_curr: [0.0, 0.0],
+            speed_primed: false,
+            speed_scratch: Vec::with_capacity(8192),
             eq: TenBandEqualizer::new(sr),
             normalizer: LoudnessNormalizer::new(),
             visualizer: Arc::new(Mutex::new(FftVisualizer::new())),
@@ -135,6 +150,7 @@ impl AudioMixer {
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.crossfade_total_frames = 0;
+        self.reset_speed_resampler();
         let old = self.deck_a.replace(deck);
         self.normalizer.reset_for_new_track();
         self.eq.reset();
@@ -182,6 +198,7 @@ impl AudioMixer {
         self.playing = false;
         self.fade_gain = 0.0;
         self.crossfade_active = false;
+        self.reset_speed_resampler();
         self.deck_a = None;
         self.deck_b = None;
         if let Ok(mut viz) = self.visualizer.try_lock() {
@@ -195,6 +212,7 @@ impl AudioMixer {
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.fade_gain = 0.0;
+        self.reset_speed_resampler();
         if let Some(ref a) = self.deck_a {
             a.request_seek(position_ms);
             self.processing_state = ProcessingState::Buffering;
@@ -338,6 +356,18 @@ impl AudioMixer {
                 self.crossfade_total_frames =
                     ((self.crossfade_sec * self.sample_rate as f32) as u64).max(1);
             }
+        }
+
+        // Variable-speed path: when playback speed != 1.0 (e.g. Club drift
+        // micro-nudging or podcast speed) and not bit-perfect / crossfading,
+        // resample Deck A using allocation-free linear interpolation.
+        let variable_speed = !self.bit_perfect && (self.speed - 1.0).abs() > 1e-4;
+        if !self.crossfade_active && variable_speed {
+            self.render_stereo_variable_speed(out, fade_step);
+            return;
+        }
+        if self.speed_primed {
+            self.reset_speed_resampler();
         }
 
         // Fast-path: when not actively crossfading (even if crossfade is enabled
@@ -610,11 +640,219 @@ impl AudioMixer {
         }
     }
 
+    fn reset_speed_resampler(&mut self) {
+        self.speed_phase = 0.0;
+        self.speed_prev = [0.0, 0.0];
+        self.speed_curr = [0.0, 0.0];
+        self.speed_primed = false;
+    }
+
+    /// Renders `out` by resampling Deck A at `self.speed` using linear
+    /// interpolation. Computes the exact number of source frames needed so
+    /// Deck A is batch-popped under a single lock with zero dropped frames and
+    /// zero heap allocations on the audio callback thread.
+    fn render_stereo_variable_speed(&mut self, out: &mut [f32], fade_step: f32) {
+        let frames = out.len() / 2;
+        if frames == 0 {
+            return;
+        }
+        let rate = (self.speed as f64).clamp(0.25, 4.0);
+
+        // Compute exact number of source frames needed for `frames` output
+        // frames using the same recurrence as the interpolation loop below.
+        let mut sim_phase = if self.speed_primed {
+            self.speed_phase
+        } else {
+            0.0
+        };
+        let mut needed_frames: usize = if self.speed_primed { 0 } else { 2 };
+        for _ in 0..frames {
+            sim_phase += rate;
+            let adv = sim_phase.floor() as usize;
+            sim_phase -= adv as f64;
+            needed_frames += adv;
+        }
+
+        let needed_samples = needed_frames * 2;
+        if self.speed_scratch.len() < needed_samples {
+            self.speed_scratch.resize(needed_samples, 0.0);
+        }
+        let popped = if needed_frames > 0 {
+            let scratch_slice = &mut self.speed_scratch[..needed_samples];
+            self.deck_a
+                .as_ref()
+                .map(|a| a.pop_stereo_frames(scratch_slice))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        let mut src_idx: usize = 0;
+        let volume_gain = perceptual_volume_gain(self.volume);
+        let mut rendered = 0usize;
+
+        for f in 0..frames {
+            // Prime prev/curr on first callback or right after Deck B promotion.
+            while !self.speed_primed {
+                let first = if src_idx < popped {
+                    let s = [
+                        self.speed_scratch[src_idx * 2],
+                        self.speed_scratch[src_idx * 2 + 1],
+                    ];
+                    src_idx += 1;
+                    Some(s)
+                } else {
+                    self.deck_a
+                        .as_ref()
+                        .and_then(|a| a.pop_stereo_frame())
+                        .map(|(l, r)| [l, r])
+                };
+                let Some(s0) = first else {
+                    if !self.handle_deck_a_empty_for_speed() {
+                        out[f * 2..].fill(0.0);
+                        if self.should_push_visualizer() {
+                            if let Ok(mut viz) = self.visualizer.try_lock() {
+                                for i in 0..rendered {
+                                    viz.push_mono(0.5 * (out[i * 2] + out[i * 2 + 1]));
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    continue;
+                };
+                let second = if src_idx < popped {
+                    let s = [
+                        self.speed_scratch[src_idx * 2],
+                        self.speed_scratch[src_idx * 2 + 1],
+                    ];
+                    src_idx += 1;
+                    Some(s)
+                } else {
+                    self.deck_a
+                        .as_ref()
+                        .and_then(|a| a.pop_stereo_frame())
+                        .map(|(l, r)| [l, r])
+                };
+                let s1 = second.unwrap_or(s0);
+                self.speed_prev = s0;
+                self.speed_curr = s1;
+                self.speed_phase = 0.0;
+                self.speed_primed = true;
+            }
+
+            self.processing_state = ProcessingState::Ready;
+            let t = self.speed_phase as f32;
+            let mut l = self.speed_prev[0] + (self.speed_curr[0] - self.speed_prev[0]) * t;
+            let mut r = self.speed_prev[1] + (self.speed_curr[1] - self.speed_prev[1]) * t;
+
+            let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
+            (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
+            (l, r) = self.eq.process_stereo(l, r);
+            let g = if self.fade_gain < 1.0 {
+                self.fade_gain = (self.fade_gain + fade_step).min(1.0);
+                self.fade_gain
+            } else {
+                1.0
+            };
+            out[f * 2] = l * volume_gain * g;
+            out[f * 2 + 1] = r * volume_gain * g;
+            rendered = f + 1;
+
+            // Advance fractional source cursor.
+            self.speed_phase += rate;
+            let adv = self.speed_phase.floor() as usize;
+            self.speed_phase -= adv as f64;
+            for _ in 0..adv {
+                let next = if src_idx < popped {
+                    let s = [
+                        self.speed_scratch[src_idx * 2],
+                        self.speed_scratch[src_idx * 2 + 1],
+                    ];
+                    src_idx += 1;
+                    Some(s)
+                } else {
+                    self.deck_a
+                        .as_ref()
+                        .and_then(|a| a.pop_stereo_frame())
+                        .map(|(la, ra)| [la, ra])
+                };
+                match next {
+                    Some(s) => {
+                        self.speed_prev = self.speed_curr;
+                        self.speed_curr = s;
+                    }
+                    None => {
+                        if self.handle_deck_a_empty_for_speed() {
+                            // Deck B was promoted to Deck A; re-prime on next output frame.
+                            break;
+                        } else {
+                            // Completed or buffering: zero remaining output frames.
+                            if rendered < frames {
+                                out[rendered * 2..].fill(0.0);
+                            }
+                            if self.should_push_visualizer() {
+                                if let Ok(mut viz) = self.visualizer.try_lock() {
+                                    for i in 0..rendered {
+                                        viz.push_mono(0.5 * (out[i * 2] + out[i * 2 + 1]));
+                                    }
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        if self.should_push_visualizer() {
+            if let Ok(mut viz) = self.visualizer.try_lock() {
+                for i in 0..rendered {
+                    viz.push_mono(0.5 * (out[i * 2] + out[i * 2 + 1]));
+                }
+            }
+        }
+    }
+
+    /// Handles Deck A running out of frames during variable-speed rendering.
+    /// Returns `true` if Deck B was promoted and rendering should continue.
+    fn handle_deck_a_empty_for_speed(&mut self) -> bool {
+        let a_eof = self
+            .deck_a
+            .as_ref()
+            .map(|a| a.eof.load(Ordering::Acquire) && a.is_buffer_empty())
+            .unwrap_or(true);
+        if a_eof {
+            let a_premature_eof = self
+                .deck_a
+                .as_ref()
+                .map(|a| {
+                    let dur = a.duration_ms.load(Ordering::Relaxed);
+                    let pos = a.position_ms();
+                    dur >= 15_000 && pos.saturating_add(8_000) < dur
+                })
+                .unwrap_or(false);
+            if self.deck_b.is_some() && !a_premature_eof {
+                self.promote_deck_b();
+                return true;
+            }
+            self.processing_state = ProcessingState::Completed;
+            self.playing = false;
+            self.track_completed_seq += 1;
+            self.reset_speed_resampler();
+            false
+        } else {
+            self.processing_state = ProcessingState::Buffering;
+            false
+        }
+    }
+
     fn promote_deck_b(&mut self) {
         self.deck_a = self.deck_b.take();
         self.crossfade_active = false;
         self.crossfade_elapsed_frames = 0;
         self.crossfade_total_frames = 0;
+        self.reset_speed_resampler();
         self.normalizer.reset_for_new_track();
         self.next_transition_seq += 1;
     }
@@ -692,5 +930,56 @@ mod tests {
                 "Equal-power violation at t={t}: a^2+b^2={power}"
             );
         }
+    }
+
+    #[test]
+    fn variable_speed_advances_position_faster_and_renders_audio() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hls_mp3_0.mp3");
+        let spawn_ready = || {
+            let deck = DecodedDeck::spawn(
+                crate::decoder::TrackSpec {
+                    uri: path.to_string(),
+                    headers: Vec::new(),
+                    blowfish_stripe_key: None,
+                    loudness_db: None,
+                    initial_position_ms: 0,
+                    is_hls: false,
+                },
+                44100,
+                false,
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !deck.eof.load(Ordering::Acquire) {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            deck
+        };
+
+        let mut mixer_1x = AudioMixer::new(44100);
+        mixer_1x.swap_track(spawn_ready(), true);
+        mixer_1x.speed = 1.0;
+
+        let mut mixer_fast = AudioMixer::new(44100);
+        mixer_fast.swap_track(spawn_ready(), true);
+        mixer_fast.speed = 1.05;
+
+        let mut buf_1x = vec![0.0_f32; 1024 * 2];
+        let mut buf_fast = vec![0.0_f32; 1024 * 2];
+        let mut energy_fast = 0.0_f32;
+        for _ in 0..12 {
+            mixer_1x.render_stereo(&mut buf_1x);
+            mixer_fast.render_stereo(&mut buf_fast);
+            energy_fast += buf_fast.iter().map(|s| s * s).sum::<f32>();
+        }
+
+        let pos_1x = mixer_1x.snapshot().position_ms;
+        let pos_fast = mixer_fast.snapshot().position_ms;
+        assert!(energy_fast > 0.01, "expected non-silent variable-speed audio");
+        let ratio = pos_fast as f64 / pos_1x.max(1) as f64;
+        assert!(
+            (ratio - 1.05).abs() < 0.02,
+            "expected ~1.05x position advance, got pos_1x={pos_1x}ms pos_fast={pos_fast}ms (ratio={ratio:.4})"
+        );
     }
 }

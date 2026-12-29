@@ -1042,7 +1042,7 @@ class ClubService extends ChangeNotifier {
 
   void _startDriftCorrectionLoop() {
     _driftTimer?.cancel();
-    _driftTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+    _driftTimer = Timer.periodic(const Duration(milliseconds: 1000), (_) {
       unawaited(_checkAndCorrectDrift());
     });
   }
@@ -2010,12 +2010,15 @@ class ClubService extends ChangeNotifier {
           // Already playing the same track: jump immediately on manual seeks
           // (>500ms); tiny residual drift is handled smoothly by the speed nudger.
           final freshTargetMs = _estimatedClubPositionMs();
-          if ((localPosMs - freshTargetMs).abs() > 500) {
+          final residualDriftMs = (localPosMs - freshTargetMs).abs();
+          if (residualDriftMs > 500) {
             _restoreNudgedSpeed(targetSpeed: _playback.speed);
             await handler.seekLocalPlayback(
               Duration(milliseconds: freshTargetMs + 60),
             );
             _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
+          } else if (residualDriftMs > 80) {
+            unawaited(_checkAndCorrectDrift());
           }
         }
       }
@@ -2096,7 +2099,7 @@ class ClubService extends ChangeNotifier {
             } catch (_) {} finally {
               _releaseRemoteSyncSoon();
             }
-          } else if (driftMs.abs() > 110) {
+          } else if (driftMs.abs() > 80) {
             // Small residual latency: smoothly pull in with click-free speed nudge.
             await _checkAndCorrectDrift();
           }
@@ -2201,14 +2204,17 @@ class ClubService extends ChangeNotifier {
       return;
     }
 
-    if (absDrift > 110) {
+    if (absDrift > 80) {
       final magnitude = absDrift > 450
           ? 0.05
-          : (absDrift > 220 ? 0.035 : 0.02);
+          : (absDrift > 200 ? 0.035 : 0.02);
+      final baseSpeed = _playback.speed.clamp(0.5, 2.0);
+      final minSpeed = (baseSpeed - 0.08).clamp(0.5, 2.0);
+      final maxSpeed = (baseSpeed + 0.08).clamp(0.5, 2.0);
       final desiredSpeed =
-          (_playback.speed + (driftMs > 0 ? magnitude : -magnitude)).clamp(
-            0.92,
-            1.08,
+          (baseSpeed * (1.0 + (driftMs > 0 ? magnitude : -magnitude))).clamp(
+            minSpeed,
+            maxSpeed,
           );
       if (_appliedNudgeSpeed == null ||
           (_appliedNudgeSpeed! - desiredSpeed).abs() >= 0.005) {
@@ -2217,7 +2223,7 @@ class ClubService extends ChangeNotifier {
           await handler.player.setSpeed(desiredSpeed);
         } catch (_) {}
       }
-    } else if (absDrift < 55 && _appliedNudgeSpeed != null) {
+    } else if (absDrift < 35 && _appliedNudgeSpeed != null) {
       _restoreNudgedSpeed(targetSpeed: _playback.speed);
     }
   }

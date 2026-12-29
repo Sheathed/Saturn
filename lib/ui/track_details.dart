@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'toast.dart';
 import 'package:get_it/get_it.dart';
@@ -557,11 +559,10 @@ class _TrackDetailsState extends State<TrackDetails> {
         if (capabilities?.supportsDownload == true)
           MakeTrackOffline(track: _track, isWide: true),
         if (capabilities?.supportsDownload == true)
-          TextButton.icon(
-            style: _saturnButtonStyle(context),
-            icon: const Icon(Icons.file_download, size: 20),
-            label: Text('Download'.i18n),
-            onPressed: () async {
+          DownloadActionButton(
+            tracks: [_track],
+            size: 20.0,
+            onDownload: () async {
               if (await downloadManager.addOfflineTrack(
                     _track,
                     private: false,
@@ -680,9 +681,10 @@ class _TrackDetailsState extends State<TrackDetails> {
         if (capabilities?.supportsDownload == true)
           MakeTrackOffline(track: _track, isWide: false),
         if (capabilities?.supportsDownload == true)
-          TextButton(
-            style: _saturnButtonStyle(context),
-            onPressed: () async {
+          DownloadActionButton(
+            tracks: [_track],
+            size: 32.0,
+            onDownload: () async {
               if (await downloadManager.addOfflineTrack(
                     _track,
                     private: false,
@@ -691,13 +693,6 @@ class _TrackDetailsState extends State<TrackDetails> {
                 MenuSheet().showDownloadStartedToast();
               }
             },
-            child: Row(
-              children: [
-                const Icon(Icons.file_download, size: 32),
-                Container(width: 4),
-                Text('Download'.i18n),
-              ],
-            ),
           ),
         if (capabilities?.supportsSmartRadio == true)
           TextButton(
@@ -1424,13 +1419,75 @@ class MakeTrackOffline extends StatefulWidget {
 
 class _MakeTrackOfflineState extends State<MakeTrackOffline> {
   bool _offline = false;
+  bool _downloading = false;
+  double? _progress;
+  bool _busy = false;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
 
   @override
   void initState() {
     super.initState();
-    downloadManager.checkOffline(track: widget.track).then((v) {
-      if (mounted) setState(() => _offline = v);
+    _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
+      _refreshState();
     });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['type'] == 'progress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
+        _lastProgressRefresh = now;
+      }
+      _refreshDownloading();
+    });
+    _refreshState();
+  }
+
+  @override
+  void didUpdateWidget(covariant MakeTrackOffline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id) {
+      _refreshState();
+    }
+  }
+
+  Future<void> _refreshState() async {
+    final offline = await downloadManager.checkOffline(track: widget.track);
+    final status = await downloadProgressForTracks(
+      [widget.track],
+      private: true,
+    );
+    if (!mounted) return;
+    if (offline != _offline ||
+        status.active != _downloading ||
+        status.progress != _progress) {
+      setState(() {
+        _offline = offline;
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  Future<void> _refreshDownloading() async {
+    final status = await downloadProgressForTracks(
+      [widget.track],
+      private: true,
+    );
+    if (mounted &&
+        (status.active != _downloading || status.progress != _progress)) {
+      setState(() {
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -1445,41 +1502,65 @@ class _MakeTrackOfflineState extends State<MakeTrackOffline> {
         return null;
       }),
     );
+    final isDownloading = _busy || _downloading;
+    final size = widget.isWide ? 20.0 : 32.0;
+    final primary = Theme.of(context).colorScheme.primary;
+    final iconWidget = isDownloading
+        ? SizedBox(
+            width: size * 0.78,
+            height: size * 0.78,
+            child: CircularProgressIndicator(
+              value: _busy ? null : _progress,
+              strokeWidth: 2.5,
+              color: primary,
+              backgroundColor: primary.withValues(alpha: 0.2),
+            ),
+          )
+        : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: size);
 
-    if (widget.isWide) {
-      return TextButton.icon(
-        style: style,
-        icon: Icon(_offline ? Icons.wifi_off : Icons.wifi, size: 20.0),
-        label: Text('Offline'.i18n),
-        onPressed: _toggleOffline,
-      );
-    } else {
-      return TextButton(
-        style: style,
-        onPressed: _toggleOffline,
-        child: Row(
-          children: [
-            Icon(_offline ? Icons.wifi_off : Icons.wifi, size: 32.0),
-            Container(width: 4),
-            Text('Offline'.i18n),
-          ],
-        ),
-      );
-    }
+    return TextButton(
+      style: style,
+      onPressed: _toggleOffline,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          iconWidget,
+          Container(width: 4),
+          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
+        ],
+      ),
+    );
   }
 
   Future<void> _toggleOffline() async {
+    if (_busy) return;
     if (!_offline) {
-      final added = await downloadManager.addOfflineTrack(
-        widget.track,
-        private: true,
-      );
-      if (!added) return;
-      MenuSheet().showDownloadStartedToast();
-      if (mounted) setState(() => _offline = true);
+      setState(() {
+        _busy = true;
+        _downloading = true;
+      });
+      try {
+        final added = await downloadManager.addOfflineTrack(
+          widget.track,
+          private: true,
+        );
+        if (!added) return;
+        MenuSheet().showDownloadStartedToast();
+        if (mounted) setState(() => _offline = true);
+      } finally {
+        if (mounted) {
+          setState(() => _busy = false);
+          unawaited(_refreshDownloading());
+        }
+      }
     } else {
       await downloadManager.removeOfflineTracks([widget.track]);
-      if (mounted) setState(() => _offline = false);
+      if (mounted) {
+        setState(() {
+          _offline = false;
+          _downloading = false;
+        });
+      }
     }
   }
 }

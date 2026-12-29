@@ -3350,16 +3350,27 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                                   .value
                                   ?.extras?['show'] ==
                               null)
-                        IconButton(
-                          icon: Icon(
-                            Icons.file_download,
-                            size: actionIconSize,
-                            semanticLabel: 'Download'.i18n,
-                          ),
-                          onPressed: () async {
-                            Track t = Track.fromMediaItem(
-                              GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-                            );
+                        DownloadActionButton(
+                          tracks: GetIt.I<AudioPlayerHandler>()
+                                      .mediaItem
+                                      .value !=
+                                  null
+                              ? [
+                                  Track.fromMediaItem(
+                                    GetIt.I<AudioPlayerHandler>()
+                                        .mediaItem
+                                        .value!,
+                                  ),
+                                ]
+                              : null,
+                          size: actionIconSize,
+                          iconOnly: true,
+                          onDownload: () async {
+                            final item = GetIt.I<AudioPlayerHandler>()
+                                .mediaItem
+                                .value;
+                            if (item == null) return;
+                            Track t = Track.fromMediaItem(item);
                             if (await downloadManager.addOfflineTrack(
                                   t,
                                   private: false,
@@ -3534,16 +3545,22 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
                           .value
                           ?.extras?['show'] ==
                       null)
-                IconButton(
-                  icon: Icon(
-                    Icons.file_download,
-                    size: actionIconSize,
-                    semanticLabel: 'Download'.i18n,
-                  ),
-                  onPressed: () async {
-                    Track t = Track.fromMediaItem(
-                      GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-                    );
+                DownloadActionButton(
+                  tracks:
+                      GetIt.I<AudioPlayerHandler>().mediaItem.value != null
+                      ? [
+                          Track.fromMediaItem(
+                            GetIt.I<AudioPlayerHandler>().mediaItem.value!,
+                          ),
+                        ]
+                      : null,
+                  size: actionIconSize,
+                  iconOnly: true,
+                  onDownload: () async {
+                    final item =
+                        GetIt.I<AudioPlayerHandler>().mediaItem.value;
+                    if (item == null) return;
+                    Track t = Track.fromMediaItem(item);
                     if (await downloadManager.addOfflineTrack(
                           t,
                           private: false,

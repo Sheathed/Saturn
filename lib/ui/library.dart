@@ -917,30 +917,10 @@ class _LibraryTracksState extends State<LibraryTracks> {
                           mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: <Widget>[
                             MakePlaylistOffline(_playlist, size: 32.0),
-                            TextButton(
-                              style: ButtonStyle(
-                                overlayColor:
-                                    WidgetStateProperty.resolveWith<Color?>((
-                                      Set<WidgetState> states,
-                                    ) {
-                                      if (states.contains(
-                                        WidgetState.pressed,
-                                      )) {
-                                        return Theme.of(
-                                          context,
-                                        ).primaryColor.withValues(alpha: 0.3);
-                                      }
-                                      return null;
-                                    }),
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  const Icon(Icons.file_download, size: 32.0),
-                                  Container(width: 4),
-                                  Text('Download'.i18n),
-                                ],
-                              ),
-                              onPressed: () async {
+                            DownloadActionButton(
+                              tracks: _playlist.tracks,
+                              size: 32.0,
+                              onDownload: () async {
                                 if (await downloadManager.addOfflinePlaylist(
                                       _playlist,
                                       private: false,
@@ -953,7 +933,6 @@ class _LibraryTracksState extends State<LibraryTracks> {
                           ],
                         ),
                       ),
-                      OfflineProgressBanner(tracks: _playlist.tracks),
                       const FreezerDivider(),
                     ],
                   ],

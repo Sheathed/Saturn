@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:metatagger/metatagger.dart';
 import 'package:saturn/api/definitions.dart';
 import 'package:saturn/api/download_isolate.dart';
 import 'package:saturn/platform/download_metadata.dart';
@@ -196,6 +200,102 @@ void main() {
           translationMode: DownloadLyricsTranslationMode.newline,
         ),
         'こんにちは\nHello\n...\n世界\nWorld',
+      );
+    });
+
+    test('falls back to syncedLyrics when unsyncedLyrics is missing', () {
+      final syncedOnly = Lyrics(
+        syncedLyrics: [
+          SynchronizedLyric(
+            offset: const Duration(seconds: 1),
+            text: 'First line',
+          ),
+          SynchronizedLyric(offset: const Duration(seconds: 3), text: ''),
+          SynchronizedLyric(
+            offset: const Duration(seconds: 5),
+            text: 'Second line',
+          ),
+        ],
+      );
+      expect(
+        formatDownloadUnsyncedLyrics(
+          syncedOnly,
+          translationMode: DownloadLyricsTranslationMode.none,
+        ),
+        'First line\nSecond line',
+      );
+    });
+  });
+
+  group('embedMp3UnsyncedLyricsBytes', () {
+    test('embeds standard ID3v2.4 USLT frame while preserving tags and audio', () async {
+      // Minimal MP3 frame sync payload.
+      final rawAudio = Uint8List.fromList([0xFF, 0xFB, 0x90, 0x00, 0x11, 0x22]);
+      final tagged = await MetaTagger().writeTagsToBytes(rawAudio, [
+        MetadataTag.text(CommonTags.title, 'Track Title'),
+        MetadataTag.text(CommonTags.date, '2024-05-17'),
+      ]);
+
+      final withLyrics = embedMp3UnsyncedLyricsBytes(
+        tagged,
+        'Line one\nLine two',
+      );
+
+      // Verify ID3v2.4 header and synchsafe size.
+      expect(ascii.decode(withLyrics.sublist(0, 3)), 'ID3');
+      expect(withLyrics[3], 4);
+      final bodySize =
+          ((withLyrics[6] & 0x7F) << 21) |
+          ((withLyrics[7] & 0x7F) << 14) |
+          ((withLyrics[8] & 0x7F) << 7) |
+          (withLyrics[9] & 0x7F);
+      // Audio bytes are preserved intact right after the ID3 tag.
+      expect(withLyrics.sublist(10 + bodySize), rawAudio);
+
+      // Parse frames and verify TIT2, TDRC, and USLT are all present.
+      final frameIds = <String>[];
+      Uint8List? usltPayload;
+      var cursor = 10;
+      while (cursor + 10 <= 10 + bodySize && withLyrics[cursor] != 0) {
+        final id = ascii.decode(withLyrics.sublist(cursor, cursor + 4));
+        final size =
+            ((withLyrics[cursor + 4] & 0x7F) << 21) |
+            ((withLyrics[cursor + 5] & 0x7F) << 14) |
+            ((withLyrics[cursor + 6] & 0x7F) << 7) |
+            (withLyrics[cursor + 7] & 0x7F);
+        frameIds.add(id);
+        if (id == 'USLT') {
+          usltPayload = withLyrics.sublist(cursor + 10, cursor + 10 + size);
+        }
+        cursor += 10 + size;
+      }
+
+      expect(frameIds, containsAll(['TIT2', 'TDRC', 'USLT']));
+      expect(usltPayload, isNotNull);
+      expect(usltPayload![0], 0x03); // UTF-8
+      expect(ascii.decode(usltPayload.sublist(1, 4)), 'xxx');
+      expect(usltPayload[4], 0x00); // Empty descriptor
+      expect(utf8.decode(usltPayload.sublist(5)), 'Line one\nLine two');
+    });
+  });
+
+  group('PlatformDownloadMetadata.fromTrack releaseDate', () {
+    test('prefers valid override and ignores 0000-00-00 placeholders', () {
+      final track = Track(
+        id: '1',
+        title: 'Song',
+        album: Album(id: 'a1', title: 'Album', releaseDate: '0000-00-00'),
+      );
+      expect(
+        PlatformDownloadMetadata.fromTrack(track).releaseDate,
+        isNull,
+      );
+      expect(
+        PlatformDownloadMetadata.fromTrack(
+          track,
+          releaseDate: '2023-11-04',
+        ).releaseDate,
+        '2023-11-04',
       );
     });
   });

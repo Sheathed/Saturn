@@ -57,9 +57,17 @@ class PlatformDownloadMetadata {
     this.extraTags = const {},
   });
 
+  static String? _normalizeReleaseDate(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('0000')) return null;
+    return trimmed;
+  }
+
   factory PlatformDownloadMetadata.fromTrack(
     Track track, {
     int? trackTotal,
+    String? releaseDate,
     String? genre,
     String? label,
     String? isrc,
@@ -96,7 +104,9 @@ class PlatformDownloadMetadata {
       trackNumber: track.trackNumber,
       trackTotal: trackTotal,
       discNumber: track.diskNumber,
-      releaseDate: track.album?.releaseDate,
+      releaseDate:
+          _normalizeReleaseDate(releaseDate) ??
+          _normalizeReleaseDate(track.album?.releaseDate),
       explicit: track.explicit,
       duration: track.duration,
       lyricsTrackId: track.id,

@@ -1559,10 +1559,24 @@ class DeezerPlatform extends MusicPlatform {
         ? deezerImageUrl(art!.type, art.imageHash, resolution, resolution)
         : art?.full;
 
+    String? validReleaseDate(Object? raw) {
+      final value = raw?.toString().trim();
+      if (value == null || value.isEmpty || value.startsWith('0000')) {
+        return null;
+      }
+      return value;
+    }
+
+    final releaseDate =
+        validReleaseDate(publicTrack['release_date']) ??
+        validReleaseDate(publicAlbum['release_date']) ??
+        validReleaseDate(track.album?.releaseDate);
+
     final metadata = PlatformDownloadMetadata.fromTrack(
       track,
       coverUrl: coverUrl,
       trackTotal: publicAlbum['nb_tracks'] as int?,
+      releaseDate: releaseDate,
       genre: genre,
       label: publicAlbum['label']?.toString(),
       isrc: publicTrack['isrc']?.toString(),

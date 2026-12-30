@@ -1,6 +1,7 @@
 import '../utils/app_config.dart';
 import '../utils/soundcloud_relay.dart';
 import 'dart:async';
+import 'dart:convert';
 import '../utils/clear_hls_download.dart';
 import 'package:universal_io/io.dart';
 import 'dart:isolate';
@@ -1736,11 +1737,24 @@ class _DownloadWorker {
       textTag('label', CommonTags.label, metadata.label);
       textTag('isrc', CommonTags.isrc, metadata.isrc);
       textTag('upc', CommonTags.barcode, metadata.upc);
-      textTag(
-        'lyrics',
-        CommonTags.lyrics,
-        formatDownloadUnsyncedLyrics(lyrics, translationMode: translationMode),
+      final unsyncedLyrics = formatDownloadUnsyncedLyrics(
+        lyrics,
+        translationMode: translationMode,
       );
+      final lowerPath = audioFile.path.toLowerCase();
+      final isMp3File = lowerPath.endsWith('.mp3');
+      final isVorbisCommentFile =
+          lowerPath.endsWith('.flac') ||
+          lowerPath.endsWith('.ogg') ||
+          lowerPath.endsWith('.opus');
+      final shouldEmbedUnsyncedLyrics =
+          enabled.contains('lyrics') && unsyncedLyrics?.isNotEmpty == true;
+      if (shouldEmbedUnsyncedLyrics && !isMp3File) {
+        tags.add(MetadataTag.text(CommonTags.lyrics, unsyncedLyrics!));
+        if (isVorbisCommentFile) {
+          tags.add(MetadataTag.text('UNSYNCEDLYRICS', unsyncedLyrics));
+        }
+      }
       if (enabled.contains('replayGain')) {
         final reportedLoudness = metadata.track.loudnessDb;
         if (reportedLoudness != null && reportedLoudness.isFinite) {
@@ -1804,6 +1818,14 @@ class _DownloadWorker {
       }
       if (tags.isNotEmpty) {
         await MetaTagger().writeTags(audioFile.path, tags);
+      }
+      if (shouldEmbedUnsyncedLyrics && isMp3File) {
+        final mp3Bytes = await audioFile.readAsBytes();
+        final updatedBytes = embedMp3UnsyncedLyricsBytes(
+          mp3Bytes,
+          unsyncedLyrics!,
+        );
+        await audioFile.writeAsBytes(updatedBytes);
       }
     } catch (error, stackTrace) {
       _error('Tagging failed: $error\n$stackTrace');
@@ -2013,6 +2035,22 @@ String generateDownloadLrc(
   return output.toString();
 }
 
+String? _plainUnsyncedLyrics(Lyrics lyrics) {
+  final unsynced = lyrics.unsyncedLyrics?.trim();
+  if (unsynced != null && unsynced.isNotEmpty) {
+    return lyrics.unsyncedLyrics;
+  }
+  final syncedLines = lyrics.syncedLyrics;
+  if (syncedLines == null || syncedLines.isEmpty) return null;
+  final lines = syncedLines
+      .map((line) => line.text?.trimRight())
+      .whereType<String>()
+      .where((line) => line.isNotEmpty)
+      .toList();
+  if (lines.isEmpty) return null;
+  return lines.join('\n');
+}
+
 /// Formats unsynchronized lyrics for embedded audio tags according to
 /// [translationMode].
 String? formatDownloadUnsyncedLyrics(
@@ -2021,7 +2059,7 @@ String? formatDownloadUnsyncedLyrics(
 }) {
   if (lyrics == null) return null;
   if (translationMode != 'newline' && translationMode != 'translation_only') {
-    return lyrics.unsyncedLyrics;
+    return _plainUnsyncedLyrics(lyrics);
   }
 
   final syncedLines = lyrics.syncedLyrics ?? const <SynchronizedLyric>[];
@@ -2043,7 +2081,7 @@ String? formatDownloadUnsyncedLyrics(
           })
           .join('\n');
     }
-    return lyrics.unsyncedLyrics;
+    return _plainUnsyncedLyrics(lyrics);
   }
 
   // 'newline' mode
@@ -2063,11 +2101,11 @@ String? formatDownloadUnsyncedLyrics(
         buffer.write(translated);
       }
     }
-    return buffer.isEmpty ? lyrics.unsyncedLyrics : buffer.toString();
+    return buffer.isEmpty ? _plainUnsyncedLyrics(lyrics) : buffer.toString();
   }
 
   if (hasUnsyncedTranslation) {
-    final original = lyrics.unsyncedLyrics?.trim();
+    final original = _plainUnsyncedLyrics(lyrics)?.trim();
     if (original == null || original.isEmpty) return unsyncedTranslation;
     final originalLines = original.split('\n');
     final translatedLines = unsyncedTranslation.split('\n');
@@ -2088,7 +2126,120 @@ String? formatDownloadUnsyncedLyrics(
     return '$original\n\n$unsyncedTranslation';
   }
 
-  return lyrics.unsyncedLyrics;
+  return _plainUnsyncedLyrics(lyrics);
+}
+
+List<int> _encodeId3SynchsafeInt(int value) => <int>[
+  (value >> 21) & 0x7F,
+  (value >> 14) & 0x7F,
+  (value >> 7) & 0x7F,
+  value & 0x7F,
+];
+
+int _decodeId3SynchsafeInt(Uint8List bytes, int offset) =>
+    ((bytes[offset] & 0x7F) << 21) |
+    ((bytes[offset + 1] & 0x7F) << 14) |
+    ((bytes[offset + 2] & 0x7F) << 7) |
+    (bytes[offset + 3] & 0x7F);
+
+/// Embeds a standard ID3v2.4 `USLT` (unsynchronized lyrics) frame into [bytes].
+///
+/// `metatagger`'s `Mp3Writer` maps `CommonTags.lyrics` to a custom `TXXX`
+/// frame, which most music players ignore. This helper inserts (or replaces) a
+/// standard `USLT` frame inside the ID3v2.4 header while preserving all other
+/// frames and audio data.
+Uint8List embedMp3UnsyncedLyricsBytes(Uint8List bytes, String lyrics) {
+  final textBytes = utf8.encode(lyrics);
+  final usltPayload = <int>[
+    0x03, // UTF-8 text encoding
+    0x78, 0x78, 0x78, // ISO-639-2 language: "xxx" (undetermined)
+    0x00, // Empty content descriptor (null-terminated)
+    ...textBytes,
+  ];
+  final usltFrame = <int>[
+    0x55, 0x53, 0x4C, 0x54, // "USLT"
+    ..._encodeId3SynchsafeInt(usltPayload.length),
+    0x00, 0x00, // Frame flags
+    ...usltPayload,
+  ];
+
+  const paddingSize = 10;
+  final hasId3Header =
+      bytes.length >= 10 &&
+      bytes[0] == 0x49 &&
+      bytes[1] == 0x44 &&
+      bytes[2] == 0x33;
+
+  if (!hasId3Header) {
+    final header = <int>[
+      0x49, 0x44, 0x33, // "ID3"
+      0x04, 0x00, // ID3v2.4.0
+      0x00, // Flags
+      ..._encodeId3SynchsafeInt(usltFrame.length + paddingSize),
+    ];
+    return Uint8List.fromList(<int>[
+      ...header,
+      ...usltFrame,
+      ...List<int>.filled(paddingSize, 0),
+      ...bytes,
+    ]);
+  }
+
+  final majorVersion = bytes[3];
+  if (majorVersion != 0x04) {
+    // Only rewrite ID3v2.4 headers (the format MetaTagger writes).
+    return bytes;
+  }
+
+  final flags = bytes[5];
+  final hasExtendedHeader = (flags & 0x40) != 0;
+  final hasFooter = (flags & 0x10) != 0;
+  final oldBodySize = _decodeId3SynchsafeInt(bytes, 6);
+  final tagBodyEnd = 10 + oldBodySize;
+  final audioStart = tagBodyEnd + (hasFooter ? 10 : 0);
+  if (audioStart > bytes.length) return bytes;
+
+  var cursor = 10;
+  final preservedFrames = <int>[];
+  if (hasExtendedHeader) {
+    if (cursor + 4 > tagBodyEnd) return bytes;
+    final extSize = _decodeId3SynchsafeInt(bytes, cursor);
+    if (extSize < 6 || cursor + extSize > tagBodyEnd) return bytes;
+    preservedFrames.addAll(bytes.sublist(cursor, cursor + extSize));
+    cursor += extSize;
+  }
+
+  while (cursor + 10 <= tagBodyEnd) {
+    if (bytes[cursor] == 0x00) break; // Reached ID3 padding.
+    final frameSize = _decodeId3SynchsafeInt(bytes, cursor + 4);
+    final frameEnd = cursor + 10 + frameSize;
+    if (frameEnd > tagBodyEnd) break;
+    final isExistingUslt =
+        bytes[cursor] == 0x55 &&
+        bytes[cursor + 1] == 0x53 &&
+        bytes[cursor + 2] == 0x4C &&
+        bytes[cursor + 3] == 0x54;
+    if (!isExistingUslt) {
+      preservedFrames.addAll(bytes.sublist(cursor, frameEnd));
+    }
+    cursor = frameEnd;
+  }
+
+  final newBodySize = preservedFrames.length + usltFrame.length + paddingSize;
+  final newHeader = <int>[
+    0x49, 0x44, 0x33, // "ID3"
+    0x04, 0x00, // ID3v2.4.0
+    flags & ~0x10, // Clear footer flag since we do not emit a footer
+    ..._encodeId3SynchsafeInt(newBodySize),
+  ];
+
+  return Uint8List.fromList(<int>[
+    ...newHeader,
+    ...preservedFrames,
+    ...usltFrame,
+    ...List<int>.filled(paddingSize, 0),
+    ...bytes.sublist(audioStart),
+  ]);
 }
 
 String? _formatLrcTimestamp(Duration? offset) {

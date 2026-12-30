@@ -373,6 +373,7 @@ class ClubService extends ChangeNotifier {
   Timer? _applyingRemoteSyncTimer;
   String? _lastQueueKey;
   String? _lastPlaybackKey;
+  String? _lastPublishedTrackId;
   String? _pendingQueueAnnouncement;
   int _lastSentPosMs = 0;
   int _lastSentWallMs = 0;
@@ -1144,6 +1145,7 @@ class ClubService extends ChangeNotifier {
     _clubPassword = null;
     _lastQueueKey = null;
     _lastPlaybackKey = null;
+    _lastPublishedTrackId = null;
     _lastSentPosMs = 0;
     _lastSentWallMs = 0;
     _lastSentPlaying = false;
@@ -1436,22 +1438,33 @@ class ClubService extends ChangeNotifier {
     if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     final handler = GetIt.I<AudioPlayerHandler>();
 
-    void schedulePublish() {
+    void schedulePublish({required bool queueOnly}) {
       if (!_connected ||
           !canControlPlayback ||
           _applyingRemoteSync ||
           _handoffSyncPending) {
         return;
       }
+      // The Host is always the automatic playback clock authority; DJs only
+      // publish queue edits automatically and send playback changes on explicit
+      // user actions (via notifyLocalPlaybackAction / notifyLocalSeek) so a
+      // DJ's buffering or natural track end never fights the Host.
+      if (!queueOnly && !isHost) return;
       _outboundDebounce?.cancel();
       _outboundDebounce = Timer(const Duration(milliseconds: 120), () {
-        unawaited(_publishLocalStateToClub());
+        unawaited(_publishLocalStateToClub(queueOnly: queueOnly));
       });
     }
 
-    _audioSubs.add(handler.playbackState.listen((_) => schedulePublish()));
-    _audioSubs.add(handler.mediaItem.listen((_) => schedulePublish()));
-    _audioSubs.add(handler.queue.listen((_) => schedulePublish()));
+    _audioSubs.add(
+      handler.playbackState.listen((_) => schedulePublish(queueOnly: false)),
+    );
+    _audioSubs.add(
+      handler.mediaItem.listen((_) => schedulePublish(queueOnly: false)),
+    );
+    _audioSubs.add(
+      handler.queue.listen((_) => schedulePublish(queueOnly: !isHost)),
+    );
   }
 
   /// Unwraps any SoundCloud Relay `/fetch?url=...` wrapper (both this device's
@@ -1567,7 +1580,27 @@ class ClubService extends ChangeNotifier {
     }
     _outboundDebounce?.cancel();
     _outboundDebounce = null;
-    unawaited(_publishLocalStateToClub(force: true));
+    unawaited(_publishLocalStateToClub(force: true, queueOnly: !isHost));
+  }
+
+  /// Called by [AudioPlayerHandler] on explicit user-initiated playback
+  /// controls (play, pause, skip, jump, shuffle, repeat) so DJ commands
+  /// propagate to the Host without DJs ever auto-publishing background ticks.
+  void notifyLocalPlaybackAction({int? overridePositionMs}) {
+    if (!_connected ||
+        !canControlPlayback ||
+        _applyingRemoteSync ||
+        _handoffSyncPending) {
+      return;
+    }
+    _outboundDebounce?.cancel();
+    _outboundDebounce = null;
+    unawaited(
+      _publishLocalStateToClub(
+        force: true,
+        overridePositionMs: overridePositionMs,
+      ),
+    );
   }
 
   /// Called by [AudioPlayerHandler] right after a user-initiated seek (or
@@ -1586,6 +1619,7 @@ class ClubService extends ChangeNotifier {
 
   Future<void> _publishLocalStateToClub({
     bool force = false,
+    bool queueOnly = false,
     int? overridePositionMs,
   }) async {
     if (!_connected || !canControlPlayback || _applyingRemoteSync) return;
@@ -1615,7 +1649,19 @@ class ClubService extends ChangeNotifier {
         : 0;
     final safeIdx = idx < 0 ? 0 : idx;
 
-    final posMs = overridePositionMs ?? handler.player.position.inMilliseconds;
+    var posMs = overridePositionMs ?? handler.player.position.inMilliseconds;
+    final activeTrackId = activeTrackWire?['id']?.toString();
+    final isBufferingState =
+        pb.processingState == AudioProcessingState.buffering ||
+        pb.processingState == AudioProcessingState.loading;
+    // Never publish the outgoing track's end-of-song position for a newly
+    // selected track that hasn't finished resetting its player position yet.
+    if (overridePositionMs == null &&
+        activeTrackId != null &&
+        activeTrackId != _lastPublishedTrackId &&
+        isBufferingState) {
+      posMs = 0;
+    }
     final nowWallMs = DateTime.now().millisecondsSinceEpoch;
     final serverNow = nowWallMs + _clockOffsetMs;
 
@@ -1642,6 +1688,13 @@ class ClubService extends ChangeNotifier {
           'items': queueWire,
         },
       });
+    }
+
+    if (queueOnly) {
+      if (localUiChanged) {
+        notifyListeners();
+      }
+      return;
     }
 
     // 2. Only publish playback_update when track/playing/buffering/speed/index/
@@ -1671,6 +1724,7 @@ class ClubService extends ChangeNotifier {
       _lastPlaybackFromSelf = true;
       _restoreNudgedSpeed(targetSpeed: effectiveSpeed);
       _lastPlaybackKey = playbackKey;
+      _lastPublishedTrackId = activeTrackId;
       _lastSentPosMs = posMs;
       _lastSentWallMs = nowWallMs;
       _lastSentPlaying = pb.playing;
@@ -1928,13 +1982,19 @@ class ClubService extends ChangeNotifier {
       );
       if (needsTrackChange) {
         _restoreNudgedSpeed(targetSpeed: _playback.speed);
+        // When a brand-new track just started at 0:00, begin cleanly at 0:00
+        // rather than chopping off the opening second due to transit latency.
+        final startPos =
+            !isRadioTrack && _playback.positionMs == 0 && targetPosMs < 1200
+            ? Duration.zero
+            : targetPos;
         if (_playback.playing) {
           await handler.playFromTrackList(
             tracks,
             tracks[targetIdx].id!,
             source,
             fromConnect: true,
-            initialPosition: targetPos,
+            initialPosition: startPos,
             initialIndex: targetIdx,
             showUrlsById: showUrlsById.isNotEmpty ? showUrlsById : null,
           );

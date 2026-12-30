@@ -2002,6 +2002,7 @@ class AudioPlayerHandler {
     }
 
     await _player.play();
+    ClubService.instance.notifyLocalPlaybackAction();
   }
 
   Future<void> playFromMediaId(
@@ -2152,6 +2153,7 @@ class AudioPlayerHandler {
       return;
     }
     await _player.play();
+    ClubService.instance.notifyLocalPlaybackAction();
   }
 
   /// Seeks local audio directly without going through Club listener locks or
@@ -2298,6 +2300,7 @@ class AudioPlayerHandler {
       return;
     }
     await _player.pause();
+    ClubService.instance.notifyLocalPlaybackAction();
     unawaited(_saveQueueToFile());
   }
 
@@ -2617,10 +2620,12 @@ class AudioPlayerHandler {
     final nextIndex = currentIndex + 1;
     if (nextIndex < currentQueue.length) {
       await _playTrackAtIndex(nextIndex, autoPlay: true);
+      ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
       return;
     }
     if (playbackState.value.repeatMode == AudioServiceRepeatMode.all) {
       await _playTrackAtIndex(0, autoPlay: true);
+      ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
       return;
     }
 
@@ -2663,6 +2668,7 @@ class AudioPlayerHandler {
         ? currentIndex - 1
         : currentQueue.length - 1;
     await _playTrackAtIndex(previousIndex, autoPlay: true);
+    ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
   }
 
   Future<void> skipToQueueItem(int index) async {
@@ -2679,9 +2685,11 @@ class AudioPlayerHandler {
             _player.processingState == AudioProcessingState.idle ||
             _playerAtTrackEnd())) {
       await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
+      ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
       return;
     }
     await _playTrackAtIndex(index, autoPlay: true);
+    ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
   }
 
   Future<void> seek(Duration position) async {

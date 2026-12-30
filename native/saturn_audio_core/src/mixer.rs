@@ -689,6 +689,8 @@ impl AudioMixer {
 
         let mut src_idx: usize = 0;
         let volume_gain = perceptual_volume_gain(self.volume);
+        let mut track_loudness =
+            self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
         let mut rendered = 0usize;
 
         for f in 0..frames {
@@ -719,6 +721,10 @@ impl AudioMixer {
                         }
                         return;
                     }
+                    track_loudness = self
+                        .deck_a
+                        .as_ref()
+                        .and_then(|a| a.effective_loudness_db());
                     continue;
                 };
                 let second = if src_idx < popped {
@@ -746,7 +752,6 @@ impl AudioMixer {
             let mut l = self.speed_prev[0] + (self.speed_curr[0] - self.speed_prev[0]) * t;
             let mut r = self.speed_prev[1] + (self.speed_curr[1] - self.speed_prev[1]) * t;
 
-            let track_loudness = self.deck_a.as_ref().and_then(|a| a.effective_loudness_db());
             (l, r) = self.normalizer.process_stereo(l, r, track_loudness);
             (l, r) = self.eq.process_stereo(l, r);
             let g = if self.fade_gain < 1.0 {
@@ -784,7 +789,11 @@ impl AudioMixer {
                     }
                     None => {
                         if self.handle_deck_a_empty_for_speed() {
-                            // Deck B was promoted to Deck A; re-prime on next output frame.
+                            // Deck B was promoted to Deck A; refresh loudness and re-prime on next output frame.
+                            track_loudness = self
+                                .deck_a
+                                .as_ref()
+                                .and_then(|a| a.effective_loudness_db());
                             break;
                         } else {
                             // Completed or buffering: zero remaining output frames.

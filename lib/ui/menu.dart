@@ -21,9 +21,11 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import '../service/audio_service.dart';
 import '../service/club_service.dart';
+import '../service/new_year_service.dart';
 import '../platform/soundcloud/soundcloud_client.dart';
 import '../translations.i18n.dart';
 import '../ui/cached_image.dart';
+import '../ui/new_year_sync_dialog.dart';
 import '../ui/mosaic_image.dart';
 import '../ui/error.dart';
 import 'toast.dart';
@@ -471,6 +473,9 @@ class MenuSheet {
             addToQueueNext(effectiveTrack, context),
             addToQueue(effectiveTrack, context),
           ],
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              NewYearCountdownService.isInNewYearWindow())
+            syncToMidnight(effectiveTrack, context),
           if (capabilities?.supportsSmartRadio == true)
             playMix(effectiveTrack, context),
         ],
@@ -595,6 +600,9 @@ class MenuSheet {
             addToQueueNext(effectiveTrack, context),
             addToQueue(effectiveTrack, context),
           ],
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              NewYearCountdownService.isInNewYearWindow())
+            syncToMidnight(effectiveTrack, context),
           if (capabilities?.supportsSmartRadio == true)
             playMix(effectiveTrack, context),
         ],
@@ -985,6 +993,15 @@ class MenuSheet {
     navigateCallback();
     appRouter.push('/artist/${Uri.encodeComponent(id)}', extra: target);
   }
+
+  Widget syncToMidnight(Track track, BuildContext context) => ListTile(
+    title: Text('Sync to midnight'.i18n),
+    leading: const Icon(Icons.celebration),
+    onTap: () {
+      _close(context);
+      unawaited(showNewYearSyncDialog(context, track));
+    },
+  );
 
   //Redirect to artist page (ie from track)
   Widget showArtist(

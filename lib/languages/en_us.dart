@@ -170,14 +170,10 @@ const language_en_US = {
     'Flow': 'Flow',
     'Failed to download track! Please restart.':
         'Failed to download track! Please restart.',
-
-    //0.5.0 Strings:
     'Storage permission denied!': 'Storage permission denied!',
     'Failed': 'Failed',
     'Queued': 'Queued',
-    //Updated in 0.5.1 - used in context of download:
     'External': 'Storage',
-    //0.5.0
     'Restart failed downloads': 'Restart failed downloads',
     'Clear failed': 'Clear failed',
     'Download Settings': 'Download Settings',
@@ -189,9 +185,7 @@ const language_en_US = {
     'History': 'History',
     'On this device': 'On this device',
     'No listening history yet.': 'No listening history yet.',
-    //Updated 0.5.1
     'Download threads': 'Concurrent downloads',
-    //0.5.0
     'Lyrics unavailable, empty or failed to load!':
         'Lyrics unavailable, empty or failed to load!',
     'About': 'About',
@@ -205,37 +199,25 @@ const language_en_US = {
     'Update': 'Update',
     'Playlist updated!': 'Playlist updated!',
     'Downloads added!': 'Downloads added!',
-
-    //0.5.1 Strings:
     'Save cover file for every track': 'Save cover file for every track',
     'Download Log': 'Download Log',
     'Repository': 'Repository',
     'Source code, report issues there.': 'Source code, report issues there.',
-
-    //0.5.2 Strings:
     'Use system theme': 'Use system theme',
     'Light': 'Light',
-
-    //0.5.3 Strings:
     'Popularity': 'Popularity',
     'User': 'User',
     'Track count': 'Track count',
     "If you want to use custom directory naming - use '/' as directory separator.":
         "If you want to use custom directory naming - use '/' as directory separator.",
-
-    //0.5.4 Strings:
     'Share': 'Share',
     'Save album cover': 'Save album cover',
     'Warning': 'Warning',
     'Using too many concurrent downloads on older/weaker devices might cause crashes!':
         'Using too many concurrent downloads on older/weaker devices might cause crashes!',
-
-    //0.5.6 Strings:
     'Create .nomedia files': 'Create .nomedia files',
     'To prevent gallery being filled with album art':
         'To prevent gallery being filled with album art',
-
-    //0.5.7 Strings:
     'Sleep timer': 'Sleep timer',
     'Sleep timer set': 'Sleep timer set',
     'Sleep timer canceled': 'Sleep timer canceled',
@@ -244,23 +226,15 @@ const language_en_US = {
     'Hours:': 'Hours:',
     'Cancel current timer': 'Cancel current timer',
     'Current timer ends at': 'Current timer ends at',
-
-    //0.5.8 Strings:
     'Smart track list': 'Smart track list',
-
-    //0.6.0 Strings:
     'Shuffle': 'Shuffle',
     'Library shuffle': 'Library shuffle',
     'Ignore interruptions': 'Ignore interruptions',
     'Pause when app closes': 'Pause when app closes',
     'Requires app restart to apply!': 'Requires app restart to apply!',
     'Ask before downloading': 'Ask before downloading',
-
-    //0.6.1 Strings:
     'Search history': 'Search history',
     'Clear search history': 'Clear search history',
-
-    //0.6.2 Strings:
     'LastFM': 'LastFM',
     'Login to enable scrobbling.': 'Login to enable scrobbling.',
     'Login to LastFM': 'Login to LastFM',
@@ -271,12 +245,8 @@ const language_en_US = {
     'Logged out!': 'Logged out!',
     'Lyrics': 'Lyrics',
     'Player gradient background': 'Player gradient background',
-
-    //0.6.3 Strings:
     'Updates': 'Updates',
     'Release date': 'Release date',
-
-    //0.6.4 Strings:
     'Shows': 'Shows',
     'Charts': 'Charts',
     'Browse': 'Browse',
@@ -286,12 +256,8 @@ const language_en_US = {
     'Date added': 'Date added',
     'Discord': 'Discord',
     'Official Discord server': 'Official Discord server',
-
-    //0.6.6
     'Artist separator': 'Artist separator',
     'Singleton naming': 'Standalone tracks filename',
-
-    //0.6.7
     'Keep the screen on': 'Keep the screen on',
     'Wakelock enabled!': 'Wakelock enabled!',
     'Wakelock disabled!': 'Wakelock disabled!',
@@ -301,13 +267,9 @@ const language_en_US = {
     'Album cover resolution': 'Album cover resolution',
     "WARNING: Resolutions above 1200 aren't officially supported":
         "WARNING: Resolutions above 1200 aren't officially supported",
-
-    //0.6.8:
     'Album removed from library!': 'Album removed from library!',
     'Remove offline': 'Remove offline',
     'Playlist removed from library!': 'Playlist removed from library!',
-
-    //0.6.9:
     'Blur player background': 'Blur player background',
     'Might have impact on performance': 'Might have impact on performance',
     'Font': 'Font',
@@ -342,8 +304,6 @@ const language_en_US = {
         'Verification is still in progress. Finish it, then try again.',
     'Contributors': 'Contributors',
     'Album art': 'Album art',
-
-    //0.6.10
     'Deezer is unavailable in your country, Saturn might not work properly. Please use a VPN':
         'Deezer is unavailable in your country, Saturn might not work properly. Please use a VPN',
     'Deezer is unavailable': 'Deezer is unavailable',
@@ -362,13 +322,9 @@ const language_en_US = {
     'Invalid/Unsupported URL': 'Invalid/Unsupported URL',
     'Please wait...': 'Please wait...',
     'Login using email': 'Login using email',
-
-    //0.6.11, offline text OCD lol
     'Track removed from offline!': 'Track removed from offline!',
     'Removed album from offline!': 'Removed album from offline!',
     'Playlist removed from offline!': 'Playlist removed from offline!',
-
-    //0.6.11 - a11y by dangou
     'Repeat': 'Repeat',
     'Repeat one': 'Repeat one',
     'Repeat off': 'Repeat off',
@@ -392,12 +348,8 @@ const language_en_US = {
     'Fans': 'Fans',
     'Duration': 'Duration',
     'Sort': 'Sort',
-
-    //0.6.12
     'Your ARL might be expired, try logging out and logging back in using new ARL or browser.':
         'Your ARL might be expired, try logging out and logging back in using new ARL or browser.',
-
-    //0.7.05
     'The original freezer development team':
         'The original freezer development team',
     'Donate': 'Donate',
@@ -406,8 +358,6 @@ const language_en_US = {
     'Open system settings': 'Open system settings',
     'Application Log': 'Application Log',
     'Are you sure you want to log out?': 'Are you sure you want to log out?',
-
-    // Saturn v4 strings
     'Local Playlists': 'Local Playlists',
     'Note: Not all platforms support different audio qualities.':
         'Note: Not all platforms support different audio qualities.',
@@ -585,17 +535,8 @@ const language_en_US = {
         'Press Space to play or pause when no text field is selected.',
     'LastFM setup guide': 'LastFM setup guide',
     'How to set up LastFM scrobbling.': 'How to set up LastFM scrobbling.',
-    '''
-1. Open last.fm/api/account/create and sign in.
-2. Create an application and copy its API Key and Shared Secret into the fields above.
-3. Saturn does not use Last.fm web OAuth, so no callback URL is needed. You only need to enter app name nothing else.
-4. Tap LastFM, then sign in with your Last.fm username and password.
-''': '''
-1. Open last.fm/api/account/create and sign in.
-2. Create an application and copy its API Key and Shared Secret into the fields above.
-3. Saturn does not use Last.fm web OAuth, so no callback URL is needed. You only need to enter app name nothing else.
-4. Tap LastFM, then sign in with your Last.fm username and password.
-''',
+    '\n1. Open last.fm/api/account/create and sign in.\n2. Create an application and copy its API Key and Shared Secret into the fields above.\n3. Saturn does not use Last.fm web OAuth, so no callback URL is needed. You only need to enter app name nothing else.\n4. Tap LastFM, then sign in with your Last.fm username and password.\n':
+        '\n1. Open last.fm/api/account/create and sign in.\n2. Create an application and copy its API Key and Shared Secret into the fields above.\n3. Saturn does not use Last.fm web OAuth, so no callback URL is needed. You only need to enter app name nothing else.\n4. Tap LastFM, then sign in with your Last.fm username and password.\n',
     'Open LastFM API account page': 'Open LastFM API account page',
     'Current song in queue': 'Current song in queue',
     'Trending': 'Trending',
@@ -621,7 +562,8 @@ const language_en_US = {
     '6-character pairing code': '6-character pairing code',
     'AGREE': 'AGREE',
     'Active platform': 'Active platform',
-    'Active — direct hardware DAC access, bypassing mixer & DSP': 'Active — direct hardware DAC access, bypassing mixer & DSP',
+    'Active — direct hardware DAC access, bypassing mixer & DSP':
+        'Active — direct hardware DAC access, bypassing mixer & DSP',
     'Active:': 'Active:',
     'Add podcast to library': 'Add podcast to library',
     'Added Show to library': 'Added Show to library',
@@ -629,12 +571,14 @@ const language_en_US = {
     'Album removed from offline!': 'Album removed from offline!',
     'Approve': 'Approve',
     'Approve another device': 'Approve another device',
-    'Approve in the Connect web UI or another paired Saturn app': 'Approve in the Connect web UI or another paired Saturn app',
+    'Approve in the Connect web UI or another paired Saturn app':
+        'Approve in the Connect web UI or another paired Saturn app',
     'App': 'App',
     'App name': 'App name',
     'App version': 'App version',
     'Audio quality': 'Audio quality',
-    'Are you sure you want to clear the download log?': 'Are you sure you want to clear the download log?',
+    'Are you sure you want to clear the download log?':
+        'Are you sure you want to clear the download log?',
     'All artists': 'All artists',
     'Artist message': 'Artist message',
     'Private SoundCloud relay': 'Private SoundCloud relay',
@@ -652,13 +596,15 @@ const language_en_US = {
     'By Deezer': 'By Deezer',
     'Choose a match': 'Choose a match',
     'Choose lyrics': 'Choose lyrics',
-    'Choose what Discord shows in your status line': 'Choose what Discord shows in your status line',
+    'Choose what Discord shows in your status line':
+        'Choose what Discord shows in your status line',
     'Clear Log': 'Clear Log',
     'Clear log': 'Clear log',
     'Connected as': 'Connected as',
     'Copy code': 'Copy code',
     'Could not update artist follow': 'Could not update artist follow',
-    'Could not verify your Deezer session. Please log in again.': 'Could not verify your Deezer session. Please log in again.',
+    'Could not verify your Deezer session. Please log in again.':
+        'Could not verify your Deezer session. Please log in again.',
     'Crossfade': 'Crossfade',
     'Current Tier:': 'Current Tier:',
     'Currently active': 'Currently active',
@@ -666,12 +612,15 @@ const language_en_US = {
     'Customise quick access': 'Customise quick access',
     'Delete playlist?': 'Delete playlist?',
     'Device name': 'Device name',
-    'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)': 'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)',
+    'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)':
+        'Direct hardware DAC access (bypasses system mixer, EQ, normalization & crossfade)',
     'Disconnect from Saturn Connect': 'Disconnect from Saturn Connect',
     'Discord "Listening to" text': 'Discord "Listening to" text',
-    'Download original lyrics without translations.': 'Download original lyrics without translations.',
+    'Download original lyrics without translations.':
+        'Download original lyrics without translations.',
     'Edit': 'Edit',
-    'Enter a 6-character code from another Saturn app': 'Enter a 6-character code from another Saturn app',
+    'Enter a 6-character code from another Saturn app':
+        'Enter a 6-character code from another Saturn app',
     'Exclusive / Bit-Perfect Output': 'Exclusive / Bit-Perfect Output',
     'Explore': 'Explore',
     'Export': 'Export',
@@ -684,12 +633,15 @@ const language_en_US = {
     'Following': 'Following',
     'Generate new pairing code': 'Generate new pairing code',
     'Generate pairing code': 'Generate pairing code',
-    'Huge thanks to all contributors! <3': 'Huge thanks to all contributors! <3',
+    'Huge thanks to all contributors! <3':
+        'Huge thanks to all contributors! <3',
     'Import Playlist': 'Import Playlist',
     'Imported': 'Imported',
     'Insert variable': 'Insert variable',
-    'Include each translation on a new line below the original.': 'Include each translation on a new line below the original.',
-    'Keep local and offline playlists in sync': 'Keep local and offline playlists in sync',
+    'Include each translation on a new line below the original.':
+        'Include each translation on a new line below the original.',
+    'Keep local and offline playlists in sync':
+        'Keep local and offline playlists in sync',
     'Last synced': 'Last synced',
     'License': 'License',
     'Links': 'Links',
@@ -718,7 +670,8 @@ const language_en_US = {
     'No license text available': 'No license text available',
     'No online Saturn devices found': 'No online Saturn devices found',
     'No paired devices found': 'No paired devices found',
-    'No platforms connected. Please connect an account first.': 'No platforms connected. Please connect an account first.',
+    'No platforms connected. Please connect an account first.':
+        'No platforms connected. Please connect an account first.',
     'No token available (guest mode)': 'No token available (guest mode)',
     'Non-Premium Account': 'Non-Premium Account',
     'Nothing playing': 'Nothing playing',
@@ -728,7 +681,8 @@ const language_en_US = {
     'Offline Playlists': 'Offline Playlists',
     'Online': 'Online',
     'Open-Source Licenses & Libs': 'Open-Source Licenses & Libs',
-    'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are never synced.': 'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are never synced.',
+    'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are never synced.':
+        'Optional sync for playback, queue, listening and search history, lyric preferences, and offline playlists. Platform logins are never synced.',
     'Orb': 'Orb',
     'Output Device': 'Output Device',
     'Output Devices': 'Output Devices',
@@ -741,23 +695,31 @@ const language_en_US = {
     'Platform': 'Platform',
     'Playing on': 'Playing on',
     'Playlist': 'Playlist',
-    'Please enter or paste your ARL token.': 'Please enter or paste your ARL token.',
-    'Portable settings & lyric preferences': 'Portable settings & lyric preferences',
+    'Please enter or paste your ARL token.':
+        'Please enter or paste your ARL token.',
+    'Portable settings & lyric preferences':
+        'Portable settings & lyric preferences',
     'Preview: Listening to': 'Preview: Listening to',
     'Public': 'Public',
-    'Push and pull portable settings, listening and search history, and playlists': 'Push and pull portable settings, listening and search history, and playlists',
-    'Quick access is full (maximum 8 items)': 'Quick access is full (maximum 8 items)',
+    'Push and pull portable settings, listening and search history, and playlists':
+        'Push and pull portable settings, listening and search history, and playlists',
+    'Quick access is full (maximum 8 items)':
+        'Quick access is full (maximum 8 items)',
     'Recent Setlist': 'Recent Setlist',
-    'Recommended for Authentik SSO or quick linking': 'Recommended for Authentik SSO or quick linking',
+    'Recommended for Authentik SSO or quick linking':
+        'Recommended for Authentik SSO or quick linking',
     'Reconnecting to Connect Hub...': 'Reconnecting to Connect Hub...',
     'Reconnecting...': 'Reconnecting...',
     'Refresh audio devices': 'Refresh audio devices',
     'Refresh devices': 'Refresh devices',
     'Removed from quick access': 'Removed from quick access',
-    'Replace lines with their translation when available.': 'Replace lines with their translation when available.',
-    'Requested — locks hardware device and bypasses EQ, normalization & crossfade': 'Requested — locks hardware device and bypasses EQ, normalization & crossfade',
+    'Replace lines with their translation when available.':
+        'Replace lines with their translation when available.',
+    'Requested — locks hardware device and bypasses EQ, normalization & crossfade':
+        'Requested — locks hardware device and bypasses EQ, normalization & crossfade',
     'Reset EQ': 'Reset EQ',
-    'Respects each lyrics provider\'s translation toggle from the lyrics page. Translated .LRC files use line sync.': 'Respects each lyrics provider\'s translation toggle from the lyrics page. Translated .LRC files use line sync.',
+    "Respects each lyrics provider's translation toggle from the lyrics page. Translated .LRC files use line sync.":
+        "Respects each lyrics provider's translation toggle from the lyrics page. Translated .LRC files use line sync.",
     'Retry': 'Retry',
     'Revoke device': 'Revoke device',
     'Romanization': 'Romanization',
@@ -772,7 +734,8 @@ const language_en_US = {
         'Disconnected · Opened in another tab or window',
     'Auto-reconnect is paused because a newer connection took over.':
         'Auto-reconnect is paused because a newer connection took over.',
-    'Saturn doesn\'t allow for usage of non-paid accounts.': 'Saturn doesn\'t allow for usage of non-paid accounts.',
+    "Saturn doesn't allow for usage of non-paid accounts.":
+        "Saturn doesn't allow for usage of non-paid accounts.",
     'Select country': 'Select country',
     'Self-Hosted Saturn Connect': 'Self-Hosted Saturn Connect',
     'Server URL': 'Server URL',
@@ -782,7 +745,8 @@ const language_en_US = {
     'Sign in & pair device': 'Sign in & pair device',
     'Song title': 'Song title',
     'Storage Permission Required': 'Storage Permission Required',
-    'Storage permission is required to download content.\\nPlease open system settings and grant storage permission to Saturn.': 'Storage permission is required to download content.\\nPlease open system settings and grant storage permission to Saturn.',
+    'Storage permission is required to download content.\\nPlease open system settings and grant storage permission to Saturn.':
+        'Storage permission is required to download content.\\nPlease open system settings and grant storage permission to Saturn.',
     'Style': 'Style',
     'Suggestions': 'Suggestions',
     'Switch or browse': 'Switch or browse',
@@ -804,7 +768,8 @@ const language_en_US = {
     'Test connection': 'Test connection',
     'This cannot be undone.': 'This cannot be undone.',
     'This device': 'This device',
-    'To download files to the external storage, please grant access to the SD card or USB root directory in the following screen.': 'To download files to the external storage, please grant access to the SD card or USB root directory in the following screen.',
+    'To download files to the external storage, please grant access to the SD card or USB root directory in the following screen.':
+        'To download files to the external storage, please grant access to the SD card or USB root directory in the following screen.',
     'Track': 'Track',
     'Track disliked!': 'Track disliked!',
     'Translation': 'Translation',
@@ -815,7 +780,8 @@ const language_en_US = {
     'Visit my site!': 'Visit my site!',
     'Waiting for approval...': 'Waiting for approval...',
     'Wave': 'Wave',
-    'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.': 'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.',
+    'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.':
+        'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.',
     'Word-by-word': 'Word-by-word',
     'Your mix': 'Your mix',
     'across platforms': 'across platforms',
@@ -923,8 +889,7 @@ const language_en_US = {
     'OAuth Client ID': 'OAuth Client ID',
     'OAuth Client Secret': 'OAuth Client Secret',
     'Waiting for authorization...': 'Waiting for authorization...',
-    'Copy Code & Open google.com/device':
-        'Copy Code & Open google.com/device',
+    'Copy Code & Open google.com/device': 'Copy Code & Open google.com/device',
     'Reconnect Google Account': 'Reconnect Google Account',
     'Connect Google Account': 'Connect Google Account',
     'Authorize in your browser using a device code':
@@ -1279,5 +1244,25 @@ const language_en_US = {
     'Close app when dismissed': 'Close app when dismissed',
     'Shut down Saturn when swiped away and keep Android Media Resumption active':
         'Shut down Saturn when swiped away and keep Android Media Resumption active',
+    'New Year Midnight Sync': 'New Year Midnight Sync',
+    'Sync to midnight': 'Sync to midnight',
+    'Midnight in': 'Midnight in',
+    'Start song at midnight': 'Start song at midnight',
+    'End song at midnight': 'End song at midnight',
+    'Hit timestamp at midnight': 'Hit timestamp at midnight',
+    'Use current position': 'Use current position',
+    'Will start immediately to stay synced with midnight':
+        'Will start immediately to stay synced with midnight',
+    'Schedule': 'Schedule',
+    'Synced to midnight!': 'Synced to midnight!',
+    'Sync a song to start, end, or hit a beat drop at midnight':
+        'Sync a song to start, end, or hit a beat drop at midnight',
+    'Sync current': 'Sync current',
+    'Pick song': 'Pick song',
+    'Target position': 'Target position',
+    'Starts at': 'Starts at',
+    'Starts in': 'Starts in',
+    'Playing for midnight': 'Playing for midnight',
+    'Happy New Year': 'Happy New Year',
   },
 };

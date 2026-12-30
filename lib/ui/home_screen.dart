@@ -20,6 +20,7 @@ import '../ui/error.dart';
 import '../ui/menu.dart';
 import 'tiles.dart';
 import 'cached_image.dart';
+import 'new_year_sync_dialog.dart';
 import '../utils/logging.dart';
 import '../utils/app_config.dart';
 import '../utils/page_cache.dart';
@@ -44,7 +45,12 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const HomeAppBar(),
-      body: PlatformManager.instance.active.getHomeWidget(context),
+      body: Column(
+        children: [
+          const NewYearCountdownBanner(),
+          Expanded(child: PlatformManager.instance.active.getHomeWidget(context)),
+        ],
+      ),
     );
   }
 }

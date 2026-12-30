@@ -56,6 +56,29 @@ class NewYearCountdownService extends ChangeNotifier {
   Timer? _midnightTimer;
   Timer? _catchUpTimer;
 
+  /// Temporary test overrides (toggled by tapping the egg icon in Settings 5x).
+  static bool testModeEnabled = false;
+  static DateTime? testTargetMidnight;
+
+  void setTestMode(bool enabled) {
+    testModeEnabled = enabled;
+    if (!enabled) {
+      testTargetMidnight = null;
+    }
+    notifyListeners();
+  }
+
+  void setTestMidnightFromNow(Duration offset) {
+    testModeEnabled = true;
+    testTargetMidnight = DateTime.now().add(offset);
+    notifyListeners();
+  }
+
+  void clearTestMidnight() {
+    testTargetMidnight = null;
+    notifyListeners();
+  }
+
   NewYearSchedule? get schedule => _schedule;
   bool get hasSchedule => _schedule != null;
 
@@ -63,6 +86,7 @@ class NewYearCountdownService extends ChangeNotifier {
   /// (all of December 31 and January 1 in local time), unless easter eggs are
   /// disabled in settings.
   static bool isInNewYearWindow([DateTime? now]) {
+    if (testModeEnabled) return true;
     if (settings.eastereggsDisabled) return false;
     final d = now ?? DateTime.now();
     return (d.month == 12 && d.day == 31) || (d.month == 1 && d.day == 1);
@@ -74,9 +98,13 @@ class NewYearCountdownService extends ChangeNotifier {
   }
 
   /// Next local midnight target. On Dec 31 this is Jan 1 00:00:00; on Jan 1
-  /// this is Jan 2 00:00:00.
+  /// this is Jan 2 00:00:00. Uses [testTargetMidnight] when testing.
   static DateTime nextMidnight([DateTime? now]) {
     final d = now ?? DateTime.now();
+    final testTarget = testTargetMidnight;
+    if (testModeEnabled && testTarget != null && testTarget.isAfter(d)) {
+      return testTarget;
+    }
     return DateTime(d.year, d.month, d.day + 1);
   }
 

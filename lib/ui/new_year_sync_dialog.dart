@@ -289,6 +289,41 @@ class _NewYearSyncDialogState extends State<_NewYearSyncDialog> {
                 ),
               ],
               const SizedBox(height: 8),
+              if (NewYearCountdownService.testModeEnabled) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      label: const Text('Test: +30s'),
+                      onPressed: () {
+                        NewYearCountdownService.instance.setTestMidnightFromNow(
+                          const Duration(seconds: 30),
+                        );
+                        setState(() {});
+                      },
+                    ),
+                    ActionChip(
+                      label: const Text('Test: +2m'),
+                      onPressed: () {
+                        NewYearCountdownService.instance.setTestMidnightFromNow(
+                          const Duration(minutes: 2),
+                        );
+                        setState(() {});
+                      },
+                    ),
+                    if (NewYearCountdownService.testTargetMidnight != null)
+                      ActionChip(
+                        label: const Text('Real midnight'),
+                        onPressed: () {
+                          NewYearCountdownService.instance.clearTestMidnight();
+                          setState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
               Text(
                 startsImmediately
                     ? 'Will start immediately to stay synced with midnight'.i18n
@@ -336,9 +371,6 @@ class NewYearCountdownBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!NewYearCountdownService.isInNewYearWindow()) {
-      return const SizedBox.shrink();
-    }
     return ListenableBuilder(
       listenable: NewYearCountdownService.instance,
       builder: (context, _) {

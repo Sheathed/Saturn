@@ -30,6 +30,7 @@ import '../utils/logging.dart';
 import '../api/cache.dart';
 import '../main.dart';
 import '../service/audio_service.dart';
+import '../service/new_year_service.dart';
 import '../ui/web_profiles_screen.dart';
 import '../utils/web_backend.dart';
 import '../settings.dart';
@@ -1793,6 +1794,29 @@ class _TagSelectionScreenState extends State<TagSelectionScreen> {
   }
 }
 
+int _newYearEggTapCount = 0;
+DateTime? _lastNewYearEggTap;
+
+void _handleNewYearTestEggTap() {
+  final now = DateTime.now();
+  if (_lastNewYearEggTap != null &&
+      now.difference(_lastNewYearEggTap!) > const Duration(seconds: 3)) {
+    _newYearEggTapCount = 0;
+  }
+  _lastNewYearEggTap = now;
+  _newYearEggTapCount++;
+  if (_newYearEggTapCount >= 5) {
+    _newYearEggTapCount = 0;
+    final next = !NewYearCountdownService.testModeEnabled;
+    NewYearCountdownService.instance.setTestMode(next);
+    Fluttertoast.showToast(
+      msg: next ? 'New Year test mode ON' : 'New Year test mode OFF',
+      toastLength: Toast.LENGTH_SHORT,
+      gravity: ToastGravity.BOTTOM,
+    );
+  }
+}
+
 class GeneralSettings extends StatefulWidget {
   const GeneralSettings({super.key});
 
@@ -2475,7 +2499,10 @@ class _GeneralSettingsState extends State<GeneralSettings> {
             ),
           ListTile(
             title: Text('Disable Eastereggs'.i18n),
-            leading: const Icon(Icons.egg),
+            leading: GestureDetector(
+              onTap: _handleNewYearTestEggTap,
+              child: const Icon(Icons.egg),
+            ),
             trailing: Switch(
               value: settings.eastereggsDisabled,
               onChanged: (bool v) async {

@@ -51,13 +51,25 @@ class NewYearCountdownService extends ChangeNotifier {
   static final NewYearCountdownService instance = NewYearCountdownService._();
 
   NewYearSchedule? _schedule;
-  bool _hasSyncedOnce = false;
+  bool _testModeSyncedOnce = false;
   Timer? _tickTimer;
   Timer? _triggerTimer;
   Timer? _midnightTimer;
   Timer? _catchUpTimer;
 
-  bool get hasSyncedOnce => _hasSyncedOnce;
+  /// The New Year's season year (e.g. 2027 for Dec 31, 2026 and Jan 1, 2027).
+  static int currentSeasonYear([DateTime? now]) {
+    final d = now ?? DateTime.now();
+    return d.month == 12 ? d.year + 1 : d.year;
+  }
+
+  /// Whether the idle promo banner should be hidden because the user already
+  /// synced a song for this New Year's season (resets automatically next year,
+  /// and resets whenever test mode is re-toggled on).
+  bool get shouldHidePromoBanner {
+    if (testModeEnabled) return _testModeSyncedOnce;
+    return settings.newYearBannerSyncedYear == currentSeasonYear();
+  }
 
   /// Temporary test overrides (toggled by tapping the egg icon in Settings 5x).
   static bool testModeEnabled = false;
@@ -65,7 +77,9 @@ class NewYearCountdownService extends ChangeNotifier {
 
   void setTestMode(bool enabled) {
     testModeEnabled = enabled;
-    if (!enabled) {
+    if (enabled) {
+      _testModeSyncedOnce = false;
+    } else {
       testTargetMidnight = null;
     }
     notifyListeners();
@@ -155,7 +169,15 @@ class NewYearCountdownService extends ChangeNotifier {
       startAt: startAt,
     );
     _schedule = entry;
-    _hasSyncedOnce = true;
+    if (testModeEnabled) {
+      _testModeSyncedOnce = true;
+    } else {
+      final seasonYear = currentSeasonYear(now);
+      if (settings.newYearBannerSyncedYear != seasonYear) {
+        settings.newYearBannerSyncedYear = seasonYear;
+        unawaited(settings.save());
+      }
+    }
     notifyListeners();
 
     // 1-second UI countdown ticker while a schedule is active.

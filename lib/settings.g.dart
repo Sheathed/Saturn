@@ -38,6 +38,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..enableVisualizer = json['enableVisualizer'] as bool? ?? true
       ..visualizerStyle = json['visualizerStyle'] as String? ?? 'bars'
       ..eastereggsDisabled = json['eastereggsDisabled'] as bool? ?? false
+      ..newYearBannerSyncedYear =
+          (json['newYearBannerSyncedYear'] as num?)?.toInt() ?? 0
       ..spacebarPlaybackToggle = json['spacebarPlaybackToggle'] as bool? ?? true
       ..playerVolume = (json['playerVolume'] as num?)?.toDouble() ?? 1.0
       ..mobileVolumeBoost =
@@ -228,6 +230,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'enableVisualizer': instance.enableVisualizer,
   'visualizerStyle': instance.visualizerStyle,
   'eastereggsDisabled': instance.eastereggsDisabled,
+  'newYearBannerSyncedYear': instance.newYearBannerSyncedYear,
   'spacebarPlaybackToggle': instance.spacebarPlaybackToggle,
   'playerVolume': instance.playerVolume,
   'mobileVolumeBoost': instance.mobileVolumeBoost,

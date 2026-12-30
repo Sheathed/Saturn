@@ -73,6 +73,8 @@ class Settings {
   String visualizerStyle = 'bars';
   @JsonKey(defaultValue: false)
   late bool eastereggsDisabled;
+  @JsonKey(defaultValue: 0)
+  int newYearBannerSyncedYear = 0;
   @JsonKey(defaultValue: true)
   late bool spacebarPlaybackToggle;
   @JsonKey(defaultValue: 1.0)

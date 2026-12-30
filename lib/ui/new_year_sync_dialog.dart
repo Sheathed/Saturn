@@ -463,7 +463,7 @@ class NewYearCountdownBanner extends StatelessWidget {
           );
         }
 
-        if (service.hasSyncedOnce) {
+        if (service.shouldHidePromoBanner) {
           return const SizedBox.shrink();
         }
 

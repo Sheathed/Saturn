@@ -311,27 +311,42 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     }
   }
 
+  http.Client? _probeClient;
+  http.Client get _sharedProbeClient =>
+      _probeClient ??= WebBackend.createHttpClient();
+
   Future<bool> _canReadAudio(
     StreamInfo stream,
     Map<String, String> headers,
   ) async {
-    final client = http.Client();
     try {
       final request = http.Request('GET', stream.url)
         ..headers.addAll(headers)
-        ..headers['Range'] = 'bytes=0-';
-      final response = await client
+        ..headers['Range'] = 'bytes=0-1';
+      final response = await _sharedProbeClient
           .send(request)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 6));
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {
+        final len = response.contentLength;
+        if (len != null && len >= 0 && len <= 4096) {
+          await response.stream.drain<void>().catchError((_) {});
+        }
         _log.info(
           'YouTube audio itag ${stream.tag} returned HTTP ${response.statusCode}',
         );
         return false;
       }
+      if (response.statusCode == HttpStatus.partialContent) {
+        // Drain the tiny 2-byte 206 response cleanly so the keep-alive socket
+        // can be reused on the next track load without a fresh TLS handshake.
+        final bytes = await response.stream
+            .fold<int>(0, (sum, chunk) => sum + chunk.length)
+            .timeout(const Duration(seconds: 6));
+        return bytes > 0;
+      }
       final first = await response.stream.first.timeout(
-        const Duration(seconds: 8),
+        const Duration(seconds: 6),
       );
       return first.isNotEmpty;
     } on TimeoutException {
@@ -342,8 +357,6 @@ class YouTubeMusicStreamProvider extends StreamProvider {
         'Could not read YouTube audio itag ${stream.tag}: ${error.runtimeType}',
       );
       return false;
-    } finally {
-      client.close();
     }
   }
 
@@ -442,12 +455,21 @@ class YouTubeMusicStreamProvider extends StreamProvider {
 
     await _refreshCookie();
 
-    final directResponse = await _tryGetDirectExternalPodcastStream(
-      track,
-      videoId,
-    );
-    if (directResponse != null) {
-      return directResponse;
+    // Only probe for externally hosted podcast RSS streams up front when the
+    // track looks like a podcast episode; regular music tracks skip this extra
+    // /youtubei/v1/player round-trip and fall back to it only if getManifest
+    // finds no playable audio streams.
+    final albumId = track.album?.id ?? '';
+    final likelyPodcast =
+        albumId.startsWith('MPSP') || albumId.startsWith('MPED');
+    if (likelyPodcast) {
+      final directResponse = await _tryGetDirectExternalPodcastStream(
+        track,
+        videoId,
+      );
+      if (directResponse != null) {
+        return directResponse;
+      }
     }
 
     final cookie = _cookieGetter?.call() ?? '';
@@ -596,6 +618,15 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     }
     final stream = selected;
     if (stream == null) {
+      if (!likelyPodcast) {
+        final directResponse = await _tryGetDirectExternalPodcastStream(
+          track,
+          videoId,
+        );
+        if (directResponse != null) {
+          return directResponse;
+        }
+      }
       final liveUrl = await getLiveStreamUrl(videoId);
       if (liveUrl != null) {
         return StreamResponse(

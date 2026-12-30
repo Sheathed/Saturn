@@ -950,14 +950,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() {
         _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
       });
-      // When blurred artwork is used on desktop, the palette is only ever used
-      // for mobile system-bar styling; skip CPU palette quantization on desktop.
+      // Blurred background uses transparent system bars and never reads the
+      // quantized palette; skip GPU readback + CPU palette extraction entirely.
       if (!kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.macOS ||
-              defaultTargetPlatform == TargetPlatform.windows ||
-              defaultTargetPlatform == TargetPlatform.linux)) {
-        return;
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)) {
+        SystemChrome.setSystemUIOverlayStyle(
+          const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          ),
+        );
       }
+      return;
     }
 
     // Debounce GPU palette readback during rapid skips.
@@ -967,38 +973,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final palette = await imagesDatabase.getPaletteGenerator(source);
     if (!mounted || requestId != _paletteRequestId) return;
 
-    //Update notification
-    if (settings.blurPlayerBackground) {
-      SystemChrome.setSystemUIOverlayStyle(
-        const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarContrastEnforced: false,
-        ),
-      );
-    }
-
     //Color gradient
-    if (!settings.blurPlayerBackground) {
-      SystemChrome.setSystemUIOverlayStyle(
-        SystemUiOverlayStyle(
-          statusBarColor:
-              (palette.dominantColor?.color ?? scaffoldBackgroundColor)
-                  .withValues(alpha: 0.7),
-        ),
-      );
-      setState(
-        () => _bgGradient = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            palette.dominantColor!.color.withValues(alpha: 0.7),
-            const Color.fromARGB(0, 0, 0, 0),
-          ],
-          stops: const [0.0, 0.6],
-        ),
-      );
-    }
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor:
+            (palette.dominantColor?.color ?? scaffoldBackgroundColor)
+                .withValues(alpha: 0.7),
+      ),
+    );
+    setState(
+      () => _bgGradient = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          palette.dominantColor!.color.withValues(alpha: 0.7),
+          const Color.fromARGB(0, 0, 0, 0),
+        ],
+        stops: const [0.0, 0.6],
+      ),
+    );
   }
 
   @override

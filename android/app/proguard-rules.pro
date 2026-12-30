@@ -34,6 +34,7 @@
 
 # Suppress harmless missing optional annotation / Play Core deferred-component warnings
 -dontwarn com.google.android.play.core.**
+-dontwarn com.google.android.gms.tasks.**
 -dontwarn javax.annotation.**
 -dontwarn org.slf4j.**
 -dontwarn com.google.errorprone.annotations.**

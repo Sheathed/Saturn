@@ -752,6 +752,9 @@ public class MainActivity extends FlutterActivity {
         new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), DISCORD_SOCIAL_CHANNEL)
                 .setMethodCallHandler((call, result) -> {
                     switch (call.method) {
+                        case "hasSdkContext":
+                            result.success(discordBridge.hasSdkContext());
+                            break;
                         case "initialize": {
                             String appId = call.argument("applicationId");
                             result.success(discordBridge.initialize(appId));

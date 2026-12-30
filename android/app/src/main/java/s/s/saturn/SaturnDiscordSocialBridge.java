@@ -35,7 +35,7 @@ public class SaturnDiscordSocialBridge {
         return false;
     }
 
-    private boolean hasSdkContext() {
+    public boolean hasSdkContext() {
         try {
             Class<?> initCls = Class.forName("com.discord.socialsdk.DiscordSocialSdkInit");
             Object appCtx = initCls.getMethod("getApplicationContext").invoke(null);

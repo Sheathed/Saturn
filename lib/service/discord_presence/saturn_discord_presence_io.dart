@@ -5,6 +5,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
 import '../../settings.dart';
@@ -225,6 +226,26 @@ class MobileDiscordSocialBackend extends DiscordPresenceBackend {
 
   @override
   Future<bool> initialize(String applicationId) async {
+    if (Platform.isAndroid) {
+      // During headless background boots (e.g. Android Media Resumption or
+      // Android Auto before MainActivity.onCreate runs), DiscordSocialSdkInit
+      // has no engine Activity/Context yet and calling native Client_Init +
+      // connect crashes DiscordRpcClient.resolveServiceIntent() with a fatal
+      // NPE on the Android main thread.
+      try {
+        final ready = await const MethodChannel(
+          's.s.saturn/discord_social',
+        ).invokeMethod<bool>('hasSdkContext');
+        if (ready != true) {
+          _log.fine(
+            'Deferring Discord Social SDK init until MainActivity attaches context',
+          );
+          return false;
+        }
+      } catch (_) {
+        return false;
+      }
+    }
     final sdk = DiscordSocialSdkFfi.tryLoad();
     if (sdk == null) {
       _log.fine('Discord Social SDK native library not bundled');

@@ -40,6 +40,8 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..eastereggsDisabled = json['eastereggsDisabled'] as bool? ?? false
       ..spacebarPlaybackToggle = json['spacebarPlaybackToggle'] as bool? ?? true
       ..playerVolume = (json['playerVolume'] as num?)?.toDouble() ?? 1.0
+      ..mobileVolumeBoost =
+          (json['mobileVolumeBoost'] as num?)?.toDouble() ?? 0.0
       ..privateSoundCloudRelayEnabled =
           json['privateSoundCloudRelayEnabled'] as bool? ?? false
       ..privateSoundCloudRelayUrl = json['privateSoundCloudRelayUrl'] as String?
@@ -228,6 +230,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'eastereggsDisabled': instance.eastereggsDisabled,
   'spacebarPlaybackToggle': instance.spacebarPlaybackToggle,
   'playerVolume': instance.playerVolume,
+  'mobileVolumeBoost': instance.mobileVolumeBoost,
   'privateSoundCloudRelayEnabled': instance.privateSoundCloudRelayEnabled,
   'privateSoundCloudRelayUrl': instance.privateSoundCloudRelayUrl,
   'privateSoundCloudRelayToken': instance.privateSoundCloudRelayToken,

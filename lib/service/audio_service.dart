@@ -199,6 +199,9 @@ class AudioPlayerHandler {
 
   SaturnPlaylistPlayer get player => _player;
 
+  double get _mobileEffectiveVolume =>
+      (0.7 + settings.mobileVolumeBoost.clamp(0.0, 1.0) * 0.3).clamp(0.7, 1.0);
+
   /// Applies crossfade, loudness normalization, 10-band EQ, exclusive mode,
   /// and bit-perfect settings to Saturn's native Rust / Android audio engine.
   Future<void> applyAudioEngineSettings() async {
@@ -217,6 +220,11 @@ class AudioPlayerHandler {
           ? settings.equalizerBands
           : List<double>.filled(10, 0.0),
     );
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final targetVol = _mobileEffectiveVolume;
+      settings.playerVolume = targetVol;
+      await _player.setVolume(targetVol);
+    }
     await eng.setBitPerfectMode(settings.enableExclusiveMode);
     await eng.setOutputDevice(settings.audioOutputDevice);
     await eng.setExclusiveMode(settings.enableExclusiveMode);
@@ -2932,16 +2940,15 @@ class AudioPlayerHandler {
     );
     await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      // Mobile uses system media volume rather than an in-app slider. Keep a
-      // calmer -6 dB internal gain (0.7 on the quadratic curve = 0.49 linear)
-      // so the lowest hardware volume steps aren't overly loud, and reset any
-      // previously Connect-synced desktop volume automatically.
-      const mobileDefaultVolume = 0.7;
-      if (settings.playerVolume != mobileDefaultVolume) {
-        settings.playerVolume = mobileDefaultVolume;
+      // Mobile uses system media volume rather than an in-app slider. Default
+      // to a calmer -6 dB internal gain (0.7 on the quadratic curve = 0.49
+      // linear) and let users optionally boost across the remaining 0.3 range.
+      final targetVol = _mobileEffectiveVolume;
+      if (settings.playerVolume != targetVol) {
+        settings.playerVolume = targetVol;
         unawaited(settings.save());
       }
-      await _player.setVolume(mobileDefaultVolume);
+      await _player.setVolume(targetVol);
     } else {
       await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
     }

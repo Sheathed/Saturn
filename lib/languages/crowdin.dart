@@ -1239,6 +1239,13 @@ const crowdin = {
     'Flip UI (RTL)': 'عكس الواجهة (من اليمين إلى اليسار)',
     'Mirror the interface right-to-left regardless of language':
         'عكس الواجهة من اليمين إلى اليسار بغض النظر عن اللغة',
+    'Volume boost': 'تعزيز مستوى الصوت',
+    'Increase maximum playback volume on mobile':
+        'زيادة الحد الأقصى لمستوى صوت التشغيل على الهاتف',
+    'Off': 'إيقاف',
+    'Close app when dismissed': 'إغلاق التطبيق عند إزالته',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'إيقاف تشغيل Saturn عند تمريره للإغلاق مع إبقاء استئناف الوسائط في Android نشطاً',
   },
   'ast-es': {
     'Next': 'Siguiente',
@@ -2116,7 +2123,7 @@ const crowdin = {
     'Credentials stay local on this device and are never synced over Saturn Connect.':
         'Les credenciales queden de mou llocal nesti preséu y enxamás se sincronicen per Saturn Connect.',
     'Connect your own Google Cloud OAuth app (YouTube Data API v3, read-only) so Saturn can fetch exact "Date added" timestamps for your Liked Songs and playlists. Credentials stay local on this device and are never synced over Saturn Connect.':
-        "Coneuta la to propia aplicación OAuth de Google Cloud (YouTube Data API v3, namái llectura) pa que Saturn pueda consiguir les marques de tiempu esautes de \"Data d'amestáu\" pa les tos canciones que te presten y llistes. Les credenciales queden de mou llocal nesti preséu y enxamás se sincronicen per Saturn Connect.",
+        'Coneuta la to propia aplicación OAuth de Google Cloud (YouTube Data API v3, namái llectura) pa que Saturn pueda consiguir les marques de tiempu esautes de "Data d\'amestáu" pa les tos canciones que te presten y llistes. Les credenciales queden de mou llocal nesti preséu y enxamás se sincronicen per Saturn Connect.',
     'Enhanced Login Connected': 'Aniciu de sesión ameyoráu coneutáu',
     'Enhanced Login Not Connected': 'Aniciu de sesión ameyoráu ensin coneutar',
     'Sync timestamps': 'Sincronizar marques de tiempu',
@@ -2131,22 +2138,22 @@ const crowdin = {
         'Aplicación OAuth personal de baldre (~2 minutos, cuota de 10.000 solicitúes/día)',
     'Create a Google Cloud project': 'Crear un proyeutu de Google Cloud',
     'Open Google Cloud Console, click the project dropdown at the top, and create a new project (e.g. "Saturn YouTube").':
-        "Abre Google Cloud Console, fai clic nel desplegable de proyeutos d'enriba y crea un proyeutu nuevu (p. ex. \"Saturn YouTube\").",
+        'Abre Google Cloud Console, fai clic nel desplegable de proyeutos d\'enriba y crea un proyeutu nuevu (p. ex. "Saturn YouTube").',
     'Enable YouTube Data API v3': 'Activar YouTube Data API v3',
     'Go to APIs & Services → Library, search for "YouTube Data API v3", and click Enable.':
-        "Ve a APIs & Services → Library, busca \"YouTube Data API v3\" y fai clic n'Enable.",
+        'Ve a APIs & Services → Library, busca "YouTube Data API v3" y fai clic n\'Enable.',
     'Configure OAuth consent & add yourself as a Test User':
         "Configurar el consentimientu d'OAuth y amestate como usuariu de pruebes",
     'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.':
-        "Ve a Google Auth Platform → Branding / Audience (o OAuth consent screen), escueyi External, introduz un nome d'aplicación (p. ex. \"Saturn\") y en Test users amiesta la to direición de corréu de Google. NUN fai falta publicar nin verificar l'aplicación.",
+        'Ve a Google Auth Platform → Branding / Audience (o OAuth consent screen), escueyi External, introduz un nome d\'aplicación (p. ex. "Saturn") y en Test users amiesta la to direición de corréu de Google. NUN fai falta publicar nin verificar l\'aplicación.',
     'Create a "TVs and Limited Input devices" OAuth Client ID':
-        "Crear un Client ID d'OAuth de tipu \"TVs and Limited Input devices\"",
+        'Crear un Client ID d\'OAuth de tipu "TVs and Limited Input devices"',
     'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.':
         'Ve a Clients (o Credentials → Create Credentials → OAuth client ID) y escueyi como Application type: "TVs and Limited Input devices". Nun faen falta URIs de redireición.',
     'Paste credentials below & connect':
         'Pegar les credenciales abaxo y coneutar',
     'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.':
-        "Copia'l Client ID y el Client Secret nos campos d'abaxo (o fai clic en Download JSON y usa \"Pegar el JSON d'OAuth\") y depués calca en Coneutar cuenta de Google.",
+        'Copia\'l Client ID y el Client Secret nos campos d\'abaxo (o fai clic en Download JSON y usa "Pegar el JSON d\'OAuth") y depués calca en Coneutar cuenta de Google.',
     'Open Google Cloud Console': 'Abrir Google Cloud Console',
     'console.cloud.google.com': 'console.cloud.google.com',
     'OAuth App Credentials': "Credenciales de l'aplicación OAuth",
@@ -2309,7 +2316,7 @@ const crowdin = {
     'Open-Source Licenses & Libraries':
         'Llicencies y biblioteques de códigu abiertu',
     'Enable global "Log tracks" above to use per-platform logging':
-        "Activa'l \"Rexistru de pistes\" global d'enriba pa usar el rexistru por plataforma",
+        'Activa\'l "Rexistru de pistes" global d\'enriba pa usar el rexistru por plataforma',
     'Connected to Discord': 'Coneutáu a Discord',
     'Discord account connected': 'Cuenta de Discord coneutada',
     'Connect Discord account': 'Coneutar cuenta de Discord',
@@ -2351,7 +2358,7 @@ const crowdin = {
     'Paste your 192-character ARL token...':
         "Pega'l to token ARL de 192 carauteres...",
     '1. Open deezer.com in a desktop web browser and sign in.\n2. Press F12 to open Developer Tools.\n3. Navigate to Application (Chrome/Edge) or Storage (Firefox) > Cookies > https://www.deezer.com.\n4. Find the cookie named "arl" and copy its value (usually 192 characters).\n5. Paste the value into the field above and click "Connect with Token".':
-        "1. Abre deezer.com nun restolador web d'escritoriu y anicia sesión.\n2. Primi F12 p'abrir les ferramientes de desendolcu (Developer Tools).\n3. Ve a Application (Chrome/Edge) o Storage (Firefox) > Cookies > https://www.deezer.com.\n4. Atopa la cookie llamada \"arl\" y copia'l so valor (de normal 192 carauteres).\n5. Pega'l valor nel campu d'enriba y fai clic en \"Coneutar con token\".",
+        '1. Abre deezer.com nun restolador web d\'escritoriu y anicia sesión.\n2. Primi F12 p\'abrir les ferramientes de desendolcu (Developer Tools).\n3. Ve a Application (Chrome/Edge) o Storage (Firefox) > Cookies > https://www.deezer.com.\n4. Atopa la cookie llamada "arl" y copia\'l so valor (de normal 192 carauteres).\n5. Pega\'l valor nel campu d\'enriba y fai clic en "Coneutar con token".',
     'Setlists': 'Setlists',
     'Download Setlist': 'Descargar el setlist',
     'Show All Setlists': 'Amosar tolos setlists',
@@ -2512,6 +2519,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Voltiar interfaz (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Reflexar la interfaz de derecha a esquierda ensin importar la llingua',
+    'Volume boost': 'Refuerzu de volume',
+    'Increase maximum playback volume on mobile':
+        'Aumentar el volume máximu de reproducción nel móvil',
+    'Off': 'Desactiváu',
+    'Close app when dismissed': "Zarrar l'aplicación al descartala",
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        "Zarrar Saturn al deslizalu y caltener activa la continuación multimedia d'Android",
   },
   'bul-bg': {
     'Next': 'Следващо',
@@ -3786,6 +3800,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Обръщане на интерфейса (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Огледално обръщане на интерфейса отдясно наляво независимо от езика',
+    'Volume boost': 'Усилване на звука',
+    'Increase maximum playback volume on mobile':
+        'Увеличаване на максималната сила на звука на мобилни устройства',
+    'Off': 'Изкл.',
+    'Close app when dismissed': 'Затваряне на приложението при премахване',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Спиране на Saturn при плъзгане за затваряне и запазване на Android Media Resumption активно',
   },
   'cs-cz': {
     'Next': 'Další',
@@ -5043,6 +5064,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Převrátit rozhraní (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Zrcadlit rozhraní zprava doleva bez ohledu na jazyk',
+    'Volume boost': 'Zesílení hlasitosti',
+    'Increase maximum playback volume on mobile':
+        'Zvýšit maximální hlasitost přehrávání na mobilu',
+    'Off': 'Vypnuto',
+    'Close app when dismissed': 'Zavřít aplikaci při odsunutí',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Ukončit Saturn při odsunutí a ponechat aktivní obnovení médií v Androidu',
   },
   'de-de': {
     'Next': 'Nächster',
@@ -6308,6 +6336,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Oberfläche spiegeln (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Oberfläche unabhängig von der Sprache von rechts nach links spiegeln',
+    'Volume boost': 'Lautstärkeverstärkung',
+    'Increase maximum playback volume on mobile':
+        'Maximale Wiedergabelautstärke auf Mobilgeräten erhöhen',
+    'Off': 'Aus',
+    'Close app when dismissed': 'App beim Wegwischen schließen',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Saturn beim Wegwischen beenden und die Android-Medienfortsetzung aktiv halten',
   },
   'el-gr': {
     'Next': 'Επόμενο',
@@ -7599,6 +7634,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Αναστροφή διεπαφής (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Κατοπτρισμός της διεπαφής από δεξιά προς αριστερά ανεξάρτητα από τη γλώσσα',
+    'Volume boost': 'Ενίσχυση έντασης',
+    'Increase maximum playback volume on mobile':
+        'Αύξηση μέγιστης έντασης αναπαραγωγής σε κινητά',
+    'Off': 'Απενεργοποιημένο',
+    'Close app when dismissed': 'Κλείσιμο εφαρμογής κατά την απόρριψη',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Τερματισμός του Saturn όταν κλείνει με σάρωση και διατήρηση ενεργής της συνέχισης πολυμέσων Android',
   },
   'en-gb': {
     'Next': 'Next',
@@ -8838,6 +8880,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Flip UI (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Mirror the interface right-to-left regardless of language',
+    'Volume boost': 'Volume boost',
+    'Increase maximum playback volume on mobile':
+        'Increase maximum playback volume on mobile',
+    'Off': 'Off',
+    'Close app when dismissed': 'Close app when dismissed',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Shut down Saturn when swiped away and keep Android Media Resumption active',
   },
   'es-es': {
     'Next': 'Siguiente',
@@ -10120,6 +10169,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Invertir interfaz (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Reflejar la interfaz de derecha a izquierda sin importar el idioma',
+    'Volume boost': 'Aumento de volumen',
+    'Increase maximum playback volume on mobile':
+        'Aumentar el volumen máximo de reproducción en móviles',
+    'Off': 'Desactivado',
+    'Close app when dismissed': 'Cerrar la aplicación al descartarla',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Cerrar Saturn al deslizarlo y mantener activa la reanudación multimedia de Android',
   },
   'fa-ir': {
     'Next': 'بعدی',
@@ -11368,6 +11424,13 @@ const crowdin = {
     'Flip UI (RTL)': 'راست‌چین کردن رابط کاربری (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'آینه‌ای کردن رابط کاربری از راست به چپ بدون توجه به زبان',
+    'Volume boost': 'تقویت صدا',
+    'Increase maximum playback volume on mobile':
+        'افزایش حداکثر بلندی صدای پخش در موبایل',
+    'Off': 'خاموش',
+    'Close app when dismissed': 'بستن برنامه هنگام کنار زدن',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'خاموش کردن Saturn هنگام کنار زدن و فعال نگه داشتن ادامه رسانه در اندروید',
   },
   'fil-ph': {
     'Next': 'Susunod',
@@ -12630,6 +12693,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Baliktarin ang UI (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'I-mirror ang interface mula kanan pakaliwa anuman ang wika',
+    'Volume boost': 'Palakas ng volume',
+    'Increase maximum playback volume on mobile':
+        'Dagdagan ang pinakamataas na volume ng playback sa mobile',
+    'Off': 'Naka-off',
+    'Close app when dismissed': 'Isara ang app kapag inalis',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Isara nang tuluyan ang Saturn kapag na-swipe paalis at panatilihing aktibo ang Android Media Resumption',
   },
   'fr-fr': {
     'Next': 'Suivant',
@@ -13866,7 +13936,7 @@ const crowdin = {
     'Reject all': 'Tout refuser',
     'Request a song': 'Demander un titre',
     'Use "Request a song" or tap any track to suggest it.':
-        "Utilisez \"Demander un titre\" ou appuyez sur n'importe quel titre pour le suggérer.",
+        'Utilisez "Demander un titre" ou appuyez sur n\'importe quel titre pour le suggérer.',
     'Song requests are currently disabled in this club.':
         'Les demandes de titres sont actuellement désactivées dans ce club.',
     'Guest (Invite)': 'Invité (Invitation)',
@@ -13912,6 +13982,13 @@ const crowdin = {
     'Flip UI (RTL)': "Inverser l'interface (RTL)",
     'Mirror the interface right-to-left regardless of language':
         "Afficher l'interface de droite à gauche quelle que soit la langue",
+    'Volume boost': 'Amplification du volume',
+    'Increase maximum playback volume on mobile':
+        'Augmenter le volume maximal de lecture sur mobile',
+    'Off': 'Désactivé',
+    'Close app when dismissed': "Fermer l'application lorsqu'elle est balayée",
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        "Arrêter Saturn lorsqu'il est balayé et garder active la reprise multimédia Android",
   },
   'he-il': {
     'Next': 'הבא',
@@ -15143,6 +15220,13 @@ const crowdin = {
     'Flip UI (RTL)': 'היפוך ממשק (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'הצג את הממשק מימין לשמאל ללא קשר לשפה',
+    'Volume boost': 'הגברת עוצמת שמע',
+    'Increase maximum playback volume on mobile':
+        'הגדל את עוצמת השמע המרבית בנייד',
+    'Off': 'כבוי',
+    'Close app when dismissed': 'סגור את האפליקציה בעת החלקה',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'כבה את Saturn בעת החלקה החוצה ושמור על חידוש מדיה של Android פעיל',
   },
   'hi-in': {
     'Next': 'अगला',
@@ -16396,6 +16480,13 @@ const crowdin = {
     'Flip UI (RTL)': 'UI पलटें (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'भाषा की परवाह किए बिना इंटरफ़ेस को दाएँ से बाएँ मिरर करें',
+    'Volume boost': 'वॉल्यूम बूस्ट',
+    'Increase maximum playback volume on mobile':
+        'मोबाइल पर अधिकतम प्लेबैक वॉल्यूम बढ़ाएँ',
+    'Off': 'बंद',
+    'Close app when dismissed': 'हटाने पर ऐप बंद करें',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'स्वाइप करके हटाने पर Saturn को बंद करें और Android मीडिया रिज़्यूम सक्रिय रखें',
   },
   'hr-hr': {
     'Next': 'Sljedeće',
@@ -17659,6 +17750,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Okreni sučelje (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Zrcali sučelje zdesna nalijevo bez obzira na jezik',
+    'Volume boost': 'Pojačanje glasnoće',
+    'Increase maximum playback volume on mobile':
+        'Povećaj maksimalnu glasnoću reprodukcije na mobilnom uređaju',
+    'Off': 'Isključeno',
+    'Close app when dismissed': 'Zatvori aplikaciju pri odbacivanju',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Ugasi Saturn kada se povuče za zatvaranje i zadrži Android Media Resumption aktivnim',
   },
   'hu-hu': {
     'Next': 'Következő',
@@ -18934,6 +19032,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Felület tükrözése (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'A felület jobbról balra tükrözése a nyelvtől függetlenül',
+    'Volume boost': 'Hangerő-növelés',
+    'Increase maximum playback volume on mobile':
+        'A maximális lejátszási hangerő növelése mobilon',
+    'Off': 'Ki',
+    'Close app when dismissed': 'Alkalmazás bezárása elhúzáskor',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'A Saturn leállítása elhúzáskor, miközben az Android médiafolytatás aktív marad',
   },
   'id-id': {
     'Next': 'Selanjutnya',
@@ -20186,6 +20291,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Balik UI (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Cerminkan antarmuka dari kanan ke kiri tanpa memandang bahasa',
+    'Volume boost': 'Penguat volume',
+    'Increase maximum playback volume on mobile':
+        'Tingkatkan volume pemutaran maksimum di ponsel',
+    'Off': 'Mati',
+    'Close app when dismissed': 'Tutup aplikasi saat dihapus dari daftar',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Matikan Saturn saat digeser keluar dan biarkan Android Media Resumption tetap aktif',
   },
   'it-it': {
     'Next': 'Successivo',
@@ -21085,7 +21197,7 @@ const crowdin = {
     'Configure OAuth consent & add yourself as a Test User':
         'Configura il consenso OAuth e aggiungiti come Utente di test',
     'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.':
-        "Vai su Google Auth Platform → Branding / Pubblico (o Schermata consenso OAuth), scegli Esterno, inserisci un nome per l'app (es. \"Saturn\") e in Utenti di test aggiungi il tuo indirizzo email Google. NON è necessario pubblicare o verificare l'app.",
+        'Vai su Google Auth Platform → Branding / Pubblico (o Schermata consenso OAuth), scegli Esterno, inserisci un nome per l\'app (es. "Saturn") e in Utenti di test aggiungi il tuo indirizzo email Google. NON è necessario pubblicare o verificare l\'app.',
     'Create a "TVs and Limited Input devices" OAuth Client ID':
         'Crea un ID client OAuth per "TV e dispositivi di input limitati"',
     'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.':
@@ -21254,7 +21366,7 @@ const crowdin = {
     'Original Freezer App': 'App Freezer originale',
     'Open-Source Licenses & Libraries': 'Licenze e librerie open source',
     'Enable global "Log tracks" above to use per-platform logging':
-        "Abilita l'opzione globale \"Log delle tracce\" sopra per usare la registrazione per piattaforma",
+        'Abilita l\'opzione globale "Log delle tracce" sopra per usare la registrazione per piattaforma',
     'Connected to Discord': 'Connesso a Discord',
     'Discord account connected': 'Account Discord connesso',
     'Connect Discord account': 'Connetti account Discord',
@@ -21348,7 +21460,7 @@ const crowdin = {
         'Come ottenere il tuo cookie di YouTube Music?',
     'Follow these steps:': 'Segui questi passaggi:',
     '1. Open music.youtube.com in your web browser and sign in.\n2. Open Developer Tools (F12) > Network tab, then reload the page.\n3. Click any request to music.youtube.com (e.g. "browse") and find "cookie" under Request Headers.\n4. Copy the entire Cookie header value (not just SAPISID alone), paste it here, and click "Log In".':
-        "1. Apri music.youtube.com nel browser web e accedi.\n2. Apri gli Strumenti per sviluppatori (F12) > scheda Rete, quindi ricarica la pagina.\n3. Fai clic su una qualsiasi richiesta a music.youtube.com (es. \"browse\") e trova \"cookie\" sotto Intestazioni della richiesta.\n4. Copia l'intero valore dell'intestazione Cookie (non solo SAPISID), incollalo qui e fai clic su \"Accedi\".",
+        '1. Apri music.youtube.com nel browser web e accedi.\n2. Apri gli Strumenti per sviluppatori (F12) > scheda Rete, quindi ricarica la pagina.\n3. Fai clic su una qualsiasi richiesta a music.youtube.com (es. "browse") e trova "cookie" sotto Intestazioni della richiesta.\n4. Copia l\'intero valore dell\'intestazione Cookie (non solo SAPISID), incollalo qui e fai clic su "Accedi".',
     'Supported formats: Full Cookie header, curl -H Cookie, and Metrolist/ytmusicapi exports. Once signed in, cookies are stored in the WebView and renewed automatically.':
         "Formati supportati: intestazione Cookie completa, curl -H Cookie ed esportazioni Metrolist/ytmusicapi. Una volta effettuato l'accesso, i cookie vengono salvati nella WebView e rinnovati automaticamente.",
     'Discover': 'Scopri',
@@ -21458,6 +21570,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Inverti interfaccia (RTL)',
     'Mirror the interface right-to-left regardless of language':
         "Specchia l'interfaccia da destra a sinistra indipendentemente dalla lingua",
+    'Volume boost': 'Amplificazione volume',
+    'Increase maximum playback volume on mobile':
+        'Aumenta il volume massimo di riproduzione su mobile',
+    'Off': 'Disattivo',
+    'Close app when dismissed': "Chiudi l'app quando viene rimossa",
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Arresta Saturn quando viene chiuso con uno scorrimento e mantieni attiva la ripresa multimediale di Android',
   },
   'ko-ko': {
     'Next': '다음',
@@ -22649,6 +22768,12 @@ const crowdin = {
     'Flip UI (RTL)': 'UI 반전 (RTL)',
     'Mirror the interface right-to-left regardless of language':
         '언어와 관계없이 인터페이스를 오른쪽에서 왼쪽으로 반전',
+    'Volume boost': '볼륨 부스트',
+    'Increase maximum playback volume on mobile': '모바일에서 최대 재생 볼륨 높이기',
+    'Off': '끄기',
+    'Close app when dismissed': '앱을 닫을 때 종료',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        '스와이프하여 닫을 때 Saturn을 완전히 종료하고 Android 미디어 재개를 활성 상태로 유지',
   },
   'lt-lt': {
     'Next': 'Sekantis',
@@ -23921,6 +24046,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Apversti sąsają (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Veidrodiniu būdu apversti sąsają iš dešinės į kairę nepriklausomai nuo kalbos',
+    'Volume boost': 'Garsumo padidinimas',
+    'Increase maximum playback volume on mobile':
+        'Padidinti maksimalų atkūrimo garsumą mobiliuosiuose įrenginiuose',
+    'Off': 'Išjungta',
+    'Close app when dismissed': 'Uždaryti programą ją pašalinus',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Išjungti „Saturn“ jį nubraukus ir palikti aktyvų „Android“ medijos tęsimą',
   },
   'nl-nl': {
     'Next': 'Volgende',
@@ -24812,7 +24944,7 @@ const crowdin = {
     'Create a "TVs and Limited Input devices" OAuth Client ID':
         'Een OAuth Client ID van het type "TVs and Limited Input devices" aanmaken',
     'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.':
-        "Ga naar Clients (of Credentials → Create Credentials → OAuth client ID) en kies bij Application type: \"TVs and Limited Input devices\". Er zijn geen omleidings-URI's nodig.",
+        'Ga naar Clients (of Credentials → Create Credentials → OAuth client ID) en kies bij Application type: "TVs and Limited Input devices". Er zijn geen omleidings-URI\'s nodig.',
     'Paste credentials below & connect':
         'Plak inloggegevens hieronder en verbind',
     'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.':
@@ -25176,6 +25308,13 @@ const crowdin = {
     'Flip UI (RTL)': 'UI spiegelen (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Spiegel de interface van rechts naar links ongeacht de taal',
+    'Volume boost': 'Volumeversterking',
+    'Increase maximum playback volume on mobile':
+        'Verhoog het maximale afspeelvolume op mobiel',
+    'Off': 'Uit',
+    'Close app when dismissed': 'App afsluiten bij wegvegen',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Sluit Saturn af bij het wegvegen en houd Android Media Resumption actief',
   },
   'pl-pl': {
     'Next': 'Następny',
@@ -26437,6 +26576,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Odwróć interfejs (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Odbij interfejs od prawej do lewej niezależnie od języka',
+    'Volume boost': 'Wzmocnienie głośności',
+    'Increase maximum playback volume on mobile':
+        'Zwiększ maksymalną głośność odtwarzania na urządzeniach mobilnych',
+    'Off': 'Wyłączone',
+    'Close app when dismissed': 'Zamknij aplikację po odrzuceniu',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Wyłącz Saturn po przesunięciu z listy ostatnich aplikacji i pozostaw aktywne wznawianie multimediów Androida',
   },
   'pt-br': {
     'Next': 'Próximo',
@@ -27697,6 +27843,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Inverter interface (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Espelhar a interface da direita para a esquerda independentemente do idioma',
+    'Volume boost': 'Aumento de volume',
+    'Increase maximum playback volume on mobile':
+        'Aumentar o volume máximo de reprodução no celular',
+    'Off': 'Desativado',
+    'Close app when dismissed': 'Fechar o app ao dispensar',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Encerrar o Saturn ao deslizar para fechar e manter ativa a retomada de mídia do Android',
   },
   'ro-ro': {
     'Next': 'Următorul',
@@ -28966,6 +29119,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Inversează interfața (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Oglindește interfața de la dreapta la stânga indiferent de limbă',
+    'Volume boost': 'Amplificare volum',
+    'Increase maximum playback volume on mobile':
+        'Crește volumul maxim de redare pe mobil',
+    'Off': 'Oprit',
+    'Close app when dismissed': 'Închide aplicația la glisare',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Oprește Saturn când este închis prin glisare și păstrează activă reluarea media Android',
   },
   'ru-ru': {
     'Next': 'Следующий',
@@ -30224,6 +30384,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Отразить интерфейс (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Отражать интерфейс справа налево независимо от выбранного языка',
+    'Volume boost': 'Усиление громкости',
+    'Increase maximum playback volume on mobile':
+        'Увеличить максимальную громкость воспроизведения на мобильных устройствах',
+    'Off': 'Выкл.',
+    'Close app when dismissed': 'Закрывать приложение при смахивании',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Завершать работу Saturn при смахивании и оставлять активным возобновление медиа в Android',
   },
   'sk-sk': {
     'Next': 'Ďalšia',
@@ -31484,6 +31651,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Prevrátiť rozhranie (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Zrkadliť rozhranie sprava doľava bez ohľadu na jazyk',
+    'Volume boost': 'Zosilnenie hlasitosti',
+    'Increase maximum playback volume on mobile':
+        'Zvýšiť maximálnu hlasitosť prehrávania na mobile',
+    'Off': 'Vypnuté',
+    'Close app when dismissed': 'Zavrieť aplikáciu pri odsunutí',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Ukončiť Saturn pri odsunutí a ponechať aktívne obnovenie médií v Androide',
   },
   'sl-sl': {
     'Next': 'Naslednja',
@@ -32751,6 +32925,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Zrcali vmesnik (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Zrcali vmesnik od desne proti levi ne glede na jezik',
+    'Volume boost': 'Ojačanje glasnosti',
+    'Increase maximum playback volume on mobile':
+        'Povečaj največjo glasnost predvajanja na mobilnih napravah',
+    'Off': 'Izklopljeno',
+    'Close app when dismissed': 'Zapri aplikacijo ob podrsanju',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Izklopi Saturn ob podrsanju in ohrani aktivno nadaljevanje predvajanja v Androidu',
   },
   'tr-tr': {
     'Next': 'Sonraki',
@@ -33621,7 +33802,7 @@ const crowdin = {
     'Credentials stay local on this device and are never synced over Saturn Connect.':
         'Kimlik bilgileri bu cihazda yerel olarak kalır ve asla Saturn Connect üzerinden senkronize edilmez.',
     'Connect your own Google Cloud OAuth app (YouTube Data API v3, read-only) so Saturn can fetch exact "Date added" timestamps for your Liked Songs and playlists. Credentials stay local on this device and are never synced over Saturn Connect.':
-        "Saturn'ün Beğenilen Şarkılarınız ve çalma listeleriniz için tam \"Eklenme tarihi\" zaman damgalarını alabilmesi amacıyla kendi Google Cloud OAuth uygulamanızı (YouTube Data API v3, salt okunur) bağlayın. Kimlik bilgileri bu cihazda yerel olarak kalır ve asla Saturn Connect üzerinden senkronize edilmez.",
+        'Saturn\'ün Beğenilen Şarkılarınız ve çalma listeleriniz için tam "Eklenme tarihi" zaman damgalarını alabilmesi amacıyla kendi Google Cloud OAuth uygulamanızı (YouTube Data API v3, salt okunur) bağlayın. Kimlik bilgileri bu cihazda yerel olarak kalır ve asla Saturn Connect üzerinden senkronize edilmez.',
     'Enhanced Login Connected': 'Gelişmiş Giriş Bağlı',
     'Enhanced Login Not Connected': 'Gelişmiş Giriş Bağlı Değil',
     'Sync timestamps': 'Zaman damgalarını senkronize et',
@@ -33636,22 +33817,22 @@ const crowdin = {
         'Ücretsiz kişisel OAuth uygulaması (~2 dakika, günde 10.000 istek kotası)',
     'Create a Google Cloud project': 'Bir Google Cloud projesi oluşturun',
     'Open Google Cloud Console, click the project dropdown at the top, and create a new project (e.g. "Saturn YouTube").':
-        "Google Cloud Console'u açın, üstteki proje açılır menüsüne tıklayın ve yeni bir proje oluşturun (ör. \"Saturn YouTube\").",
+        'Google Cloud Console\'u açın, üstteki proje açılır menüsüne tıklayın ve yeni bir proje oluşturun (ör. "Saturn YouTube").',
     'Enable YouTube Data API v3': "YouTube Data API v3'ü etkinleştirin",
     'Go to APIs & Services → Library, search for "YouTube Data API v3", and click Enable.':
-        "APIs & Services → Library (API'ler ve Hizmetler → Kitaplık) bölümüne gidin, \"YouTube Data API v3\" araması yapın ve Enable (Etkinleştir) düğmesine tıklayın.",
+        'APIs & Services → Library (API\'ler ve Hizmetler → Kitaplık) bölümüne gidin, "YouTube Data API v3" araması yapın ve Enable (Etkinleştir) düğmesine tıklayın.',
     'Configure OAuth consent & add yourself as a Test User':
         'OAuth onay ekranını yapılandırın ve kendinizi Test Kullanıcısı olarak ekleyin',
     'Go to Google Auth Platform → Branding / Audience (or OAuth consent screen), choose External, enter an app name (e.g. "Saturn"), and under Test users add your Google email address. You do NOT need to publish or verify the app.':
         'Google Auth Platform → Branding / Audience (veya OAuth consent screen) bölümüne gidin, External (Harici) seçeneğini seçin, bir uygulama adı girin (ör. "Saturn") ve Test users (Test kullanıcıları) altına Google e-posta adresinizi ekleyin. Uygulamayı yayınlamanıza veya doğrulamanıza GEREK YOKTUR.',
     'Create a "TVs and Limited Input devices" OAuth Client ID':
-        "\"TV'ler ve Sınırlı Girişli cihazlar\" OAuth İstemci Kimliği oluşturun",
+        '"TV\'ler ve Sınırlı Girişli cihazlar" OAuth İstemci Kimliği oluşturun',
     'Go to Clients (or Credentials → Create Credentials → OAuth client ID) and choose Application type: "TVs and Limited Input devices". No redirect URIs are needed.':
-        "Clients (veya Credentials → Create Credentials → OAuth client ID) bölümüne gidin ve Uygulama türü olarak \"TVs and Limited Input devices\" (TV'ler ve Sınırlı Girişli cihazlar) seçeneğini seçin. Yönlendirme URI'si gerekmez.",
+        'Clients (veya Credentials → Create Credentials → OAuth client ID) bölümüne gidin ve Uygulama türü olarak "TVs and Limited Input devices" (TV\'ler ve Sınırlı Girişli cihazlar) seçeneğini seçin. Yönlendirme URI\'si gerekmez.',
     'Paste credentials below & connect':
         'Kimlik bilgilerini aşağıya yapıştırın ve bağlanın',
     'Copy the Client ID and Client Secret into the fields below (or click Download JSON and use "Paste OAuth JSON"), then tap Connect Google Account.':
-        "Client ID ve Client Secret değerlerini aşağıdaki alanlara kopyalayın (veya JSON İndir'e tıklayıp \"OAuth JSON Yapıştır\" seçeneğini kullanın), ardından Google Hesabını Bağla'ya dokunun.",
+        'Client ID ve Client Secret değerlerini aşağıdaki alanlara kopyalayın (veya JSON İndir\'e tıklayıp "OAuth JSON Yapıştır" seçeneğini kullanın), ardından Google Hesabını Bağla\'ya dokunun.',
     'Open Google Cloud Console': "Google Cloud Console'u aç",
     'console.cloud.google.com': 'console.cloud.google.com',
     'OAuth App Credentials': 'OAuth Uygulama Kimlik Bilgileri',
@@ -34013,6 +34194,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Arayüzü çevir (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Dilden bağımsız olarak arayüzü sağdan sola yansıt',
+    'Volume boost': 'Ses artırma',
+    'Increase maximum playback volume on mobile':
+        'Mobilde maksimum oynatma ses düzeyini artır',
+    'Off': 'Kapalı',
+    'Close app when dismissed': 'Kapatıldığında uygulamayı sonlandır',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        "Kaydırılarak kapatıldığında Saturn'ü sonlandır ve Android Medya Devam Ettirme özelliğini etkin tut",
   },
   'uk-ua': {
     'Next': 'Наступний',
@@ -35276,6 +35464,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Віддзеркалити інтерфейс (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Віддзеркалювати інтерфейс справа наліво незалежно від мови',
+    'Volume boost': 'Підсилення гучності',
+    'Increase maximum playback volume on mobile':
+        'Збільшити максимальну гучність відтворення на мобільних пристроях',
+    'Off': 'Вимк.',
+    'Close app when dismissed': 'Закривати застосунок при змахуванні',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Завершувати роботу Saturn при змахуванні та залишати активним відновлення медіа в Android',
   },
   'ur-pk': {
     'Next': 'اگلا',
@@ -36530,6 +36725,13 @@ const crowdin = {
     'Flip UI (RTL)': 'انٹرفیس الٹیں (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'زبان سے قطع نظر انٹرفیس کو دائیں سے بائیں دکھائیں',
+    'Volume boost': 'والیوم بوسٹ',
+    'Increase maximum playback volume on mobile':
+        'موبائل پر پلے بیک کا زیادہ سے زیادہ والیوم بڑھائیں',
+    'Off': 'بند',
+    'Close app when dismissed': 'ہٹانے پر ایپ بند کریں',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'سوائپ کر کے ہٹانے پر Saturn کو بند کریں اور Android میڈیا ریزیوم کو فعال رکھیں',
   },
   'vi-vi': {
     'Next': 'Tiếp theo',
@@ -37786,6 +37988,13 @@ const crowdin = {
     'Flip UI (RTL)': 'Lật giao diện (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Phản chiếu giao diện từ phải sang trái bất kể ngôn ngữ',
+    'Volume boost': 'Tăng cường âm lượng',
+    'Increase maximum playback volume on mobile':
+        'Tăng âm lượng phát tối đa trên thiết bị di động',
+    'Off': 'Tắt',
+    'Close app when dismissed': 'Đóng ứng dụng khi vuốt tắt',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Tắt hẳn Saturn khi vuốt bỏ và giữ tính năng tiếp tục phát phương tiện của Android hoạt động',
   },
   'zh-cn': {
     'Next': '下一首',
@@ -38958,5 +39167,11 @@ const crowdin = {
     'Flip UI (RTL)': '翻转界面 (RTL)',
     'Mirror the interface right-to-left regardless of language':
         '无论语言如何，均从右到左镜像显示界面',
+    'Volume boost': '音量增强',
+    'Increase maximum playback volume on mobile': '提高移动设备上的最大播放音量',
+    'Off': '关闭',
+    'Close app when dismissed': '划掉应用时彻底关闭',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        '划掉关闭时退出 Saturn，并保持 Android 媒体恢复功能处于启用状态',
   },
 };

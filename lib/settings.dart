@@ -77,6 +77,8 @@ class Settings {
   late bool spacebarPlaybackToggle;
   @JsonKey(defaultValue: 1.0)
   late double playerVolume;
+  @JsonKey(defaultValue: 0.0)
+  double mobileVolumeBoost = 0.0;
 
   @JsonKey(defaultValue: false)
   bool privateSoundCloudRelayEnabled = false;

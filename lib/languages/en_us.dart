@@ -1272,5 +1272,12 @@ const language_en_US = {
     'Flip UI (RTL)': 'Flip UI (RTL)',
     'Mirror the interface right-to-left regardless of language':
         'Mirror the interface right-to-left regardless of language',
+    'Volume boost': 'Volume boost',
+    'Increase maximum playback volume on mobile':
+        'Increase maximum playback volume on mobile',
+    'Off': 'Off',
+    'Close app when dismissed': 'Close app when dismissed',
+    'Shut down Saturn when swiped away and keep Android Media Resumption active':
+        'Shut down Saturn when swiped away and keep Android Media Resumption active',
   },
 };

@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
 
@@ -41,6 +42,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
   late double _crossfadeSec;
   late bool _normEnabled;
   late double _targetLufs;
+  late double _mobileVolumeBoost;
   late bool _exclusive;
   late bool _visualizer;
   late String _visualizerStyle;
@@ -74,6 +76,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     _crossfadeSec = settings.crossfadeSeconds;
     _normEnabled = settings.enableNormalization;
     _targetLufs = settings.normalizationTargetLufs;
+    _mobileVolumeBoost = settings.mobileVolumeBoost.clamp(0.0, 1.0);
     _exclusive = settings.enableExclusiveMode;
     _visualizer = settings.enableVisualizer;
     _visualizerStyle = settings.visualizerStyle;
@@ -110,6 +113,7 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
     settings.crossfadeSeconds = _crossfadeSec;
     settings.enableNormalization = _normEnabled;
     settings.normalizationTargetLufs = _targetLufs;
+    settings.mobileVolumeBoost = _mobileVolumeBoost;
     settings.enableExclusiveMode = _exclusive;
     settings.enableBitPerfectMode = _exclusive;
     settings.audioOutputDevice = _outputDevice;
@@ -186,6 +190,33 @@ class _AudioEngineDspSheetState extends State<AudioEngineDspSheet> {
                 _applyAndSave();
               },
             ),
+          if (!kIsWeb &&
+              (defaultTargetPlatform == TargetPlatform.android ||
+                  defaultTargetPlatform == TargetPlatform.iOS)) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.volume_up),
+              title: Text('Volume boost'.i18n),
+              subtitle: Text(
+                _mobileVolumeBoost <= 0.005
+                    ? 'Increase maximum playback volume on mobile'.i18n
+                    : '+${(_mobileVolumeBoost * 100).round()}%',
+              ),
+            ),
+            Slider(
+              min: 0.0,
+              max: 1.0,
+              divisions: 30,
+              label: _mobileVolumeBoost <= 0.005
+                  ? 'Off'.i18n
+                  : '+${(_mobileVolumeBoost * 100).round()}%',
+              value: _mobileVolumeBoost.clamp(0.0, 1.0),
+              onChanged: (v) {
+                setState(() => _mobileVolumeBoost = v);
+                _applyAndSave();
+              },
+            ),
+          ],
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.compare_arrows),

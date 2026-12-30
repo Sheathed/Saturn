@@ -2449,8 +2449,12 @@ class _GeneralSettingsState extends State<GeneralSettings> {
             ),
           if (!kIsWeb && Platform.isAndroid)
             ListTile(
-              title: Text('Pause when app closes'.i18n),
-              leading: const Icon(Icons.swipe_down_alt),
+              title: Text('Close app when dismissed'.i18n),
+              subtitle: Text(
+                'Shut down Saturn when swiped away and keep Android Media Resumption active'
+                    .i18n,
+              ),
+              leading: const Icon(Icons.power_settings_new),
               trailing: Switch(
                 value: settings.pauseOnTaskRemoved,
                 onChanged: (bool value) async {

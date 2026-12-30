@@ -1180,11 +1180,36 @@ public class SaturnMediaSessionService extends MediaLibraryService {
 
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
-        boolean pauseOnTaskRemoved = getSharedPreferences(
+        boolean shutdownOnTaskRemoved = getSharedPreferences(
                 "saturn_playback_behavior", MODE_PRIVATE
         ).getBoolean("pauseOnTaskRemoved", false);
-        if (pauseOnTaskRemoved && proxyPlayer != null && proxyPlayer.playing) {
-            proxyPlayer.pause();
+        if (shutdownOnTaskRemoved) {
+            if (proxyPlayer != null && proxyPlayer.playing) {
+                proxyPlayer.pause();
+            }
+            cancelPauseForegroundGrace();
+            abandonAudioFocus();
+            updateWakeLock(false);
+            // Detach the foreground notification instead of removing it so
+            // Android 11+ SystemUI hands the session off to Media Resumption,
+            // then stop the service and exit the process once Dart flushes
+            // the saved queue/position to disk.
+            try {
+                stopForeground(STOP_FOREGROUND_DETACH);
+            } catch (Throwable ignored) {
+            }
+            safeUpdateNotification(false);
+            mainHandler.postDelayed(() -> {
+                if (proxyPlayer != null && proxyPlayer.playing) {
+                    return;
+                }
+                try {
+                    stopSelf();
+                } catch (Throwable ignored) {
+                }
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }, 400);
+            return;
         }
         // Do NOT call super.onTaskRemoved() — MediaSessionService's default
         // implementation calls stopSelf() when paused, which destroys the

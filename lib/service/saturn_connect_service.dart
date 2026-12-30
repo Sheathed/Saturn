@@ -287,6 +287,7 @@ class SaturnConnectService extends ChangeNotifier {
     'songRecognitionDeviceId',
     'songRecognitionDeviceIsOutput',
     'playerVolume',
+    'mobileVolumeBoost',
     'enableExclusiveMode',
     'enableBitPerfectMode',
     'connectServerUrl',

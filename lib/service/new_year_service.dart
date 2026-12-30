@@ -216,19 +216,46 @@ class NewYearCountdownService extends ChangeNotifier {
     }
 
     try {
-      await handler.playFromTrackList(
-        [entry.track],
-        entry.track.id ?? '',
-        QueueSource(
-          id: 'new_year:${entry.targetMidnight.millisecondsSinceEpoch}',
-          source: 'new_year',
-          text: 'New Year Midnight Sync'.i18n,
-        ),
-        initialPosition: initialPos,
-        initialIndex: 0,
-      );
-      if (!handler.player.playing) {
-        await handler.play();
+      final currentQueue = handler.queue.value;
+      if (currentQueue.isNotEmpty) {
+        final currentId = handler.mediaItem.value?.id;
+        if (currentId == entry.track.id) {
+          await handler.seek(initialPos);
+          if (!handler.player.playing) {
+            await handler.play();
+          }
+        } else {
+          final currentIdx = handler.playbackState.value.queueIndex ?? 0;
+          final insertIdx = (currentIdx + 1).clamp(0, currentQueue.length);
+          final alreadyNext =
+              insertIdx < currentQueue.length &&
+              currentQueue[insertIdx].id == entry.track.id;
+          if (!alreadyNext) {
+            await handler.insertQueueItem(insertIdx, entry.track.toMediaItem());
+          }
+          await handler.skipToQueueItem(insertIdx);
+          if (initialPos > Duration.zero) {
+            await handler.seek(initialPos);
+          }
+          if (!handler.player.playing) {
+            await handler.play();
+          }
+        }
+      } else {
+        await handler.playFromTrackList(
+          [entry.track],
+          entry.track.id ?? '',
+          QueueSource(
+            id: 'new_year:${entry.targetMidnight.millisecondsSinceEpoch}',
+            source: 'new_year',
+            text: 'New Year Midnight Sync'.i18n,
+          ),
+          initialPosition: initialPos,
+          initialIndex: 0,
+        );
+        if (!handler.player.playing) {
+          await handler.play();
+        }
       }
       _scheduleCatchUpSeek(entry);
     } catch (_) {}

@@ -1201,10 +1201,6 @@ class _LyricsScreenState extends State<LyricsScreen>
     _syncTimer?.cancel();
     _activeSyncInterval = null;
 
-    if (newLyrics.syncedLyrics?.isNotEmpty == true) {
-      _startSyncTimer();
-    }
-
     final playerHandler = GetIt.I<AudioPlayerHandler>();
     final position = playerHandler.syncedPosition;
     final initialIndex = newLyrics.syncedLyrics?.isNotEmpty == true
@@ -1222,6 +1218,9 @@ class _LyricsScreenState extends State<LyricsScreen>
         _positionNotifier.value = position;
         _currentIndex = initialIndex;
       });
+      if (newLyrics.syncedLyrics?.isNotEmpty == true) {
+        _startSyncTimer();
+      }
       _syncLyricsChoicesButton();
       if (newLyrics.syncedLyrics?.isNotEmpty == true) {
         WidgetsBinding.instance.addPostFrameCallback((_) {

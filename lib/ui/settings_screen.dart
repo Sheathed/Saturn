@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -30,10 +30,15 @@ import '../utils/logging.dart';
 import '../api/cache.dart';
 import '../main.dart';
 import '../service/audio_service.dart';
+import '../service/new_year_service.dart';
+import '../ui/web_profiles_screen.dart';
+import '../utils/web_backend.dart';
 import '../settings.dart';
 import '../platform/platform_registry.dart';
 import '../platform/platform_settings.dart';
 import '../lyrics/lyrics_registry.dart';
+import '../ui/audio_engine_settings.dart';
+import '../ui/connect_settings_screen.dart';
 import '../ui/login_screen.dart';
 import '../translations.i18n.dart';
 import '../ui/downloads_screen.dart';
@@ -42,8 +47,10 @@ import '../ui/error.dart';
 import '../ui/home_screen.dart';
 import '../ui/updater.dart';
 import '../utils/file_utils.dart';
+import '../utils/rpc_service.dart';
 import '../utils/app_http_proxy.dart';
 import '../utils/app_config.dart';
+import 'private_soundcloud_relay_screen.dart';
 import '../utils/app_webview_proxy.dart';
 import '../utils/update_service.dart';
 
@@ -75,17 +82,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _categoryTitle(int index) => switch (index) {
     0 => 'General'.i18n,
+    9 => 'Player'.i18n,
     1 => 'Download Settings'.i18n,
     2 => 'Appearance'.i18n,
     3 => 'Quality'.i18n,
     4 => 'Platforms'.i18n,
     5 => 'Language'.i18n,
     6 => 'Updates'.i18n,
+    8 => 'Saturn Connect',
     _ => 'About'.i18n,
   };
 
   IconData _categoryIcon(int index) => switch (index) {
     0 => Icons.settings,
+    9 => Icons.equalizer,
     1 => Icons.cloud_download,
     2 => Icons.color_lens,
     3 => Icons.high_quality,
@@ -99,62 +109,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : UpdateService.instance.errorMessage != null
           ? Icons.cloud_off_outlined
           : Icons.update,
+    8 => Icons.hub_rounded,
     _ => Icons.info,
   };
 
   Color _categoryColor(int index) => switch (index) {
     0 => const Color(0xffeca704),
+    9 => const Color(0xff1e88e5),
     1 => const Color(0xffbe3266),
     2 => const Color(0xff4b2e7e),
     3 => const Color(0xff384697),
     4 => const Color(0xff8e44ad),
     5 => const Color(0xff009a85),
     6 => const Color(0xff2ba766),
+    8 => const Color(0xff7c4dff),
     _ => Colors.grey,
   };
 
   Widget _settingsPage(int index) => switch (index) {
     0 => const GeneralSettings(),
+    9 => const AudioEngineDspSheet(asPage: true),
     1 => const DownloadsSettings(),
     2 => const AppearanceSettings(),
     3 => const QualitySettings(),
     4 => const PlatformSettingsScreen(),
     5 => _LanguageSettingsPage(onChanged: () => setState(() {})),
     6 => const UpdaterScreen(),
+    8 => const SaturnConnectSettingsScreen(),
     _ => const CreditsScreen(),
   };
 
   void _openCategory(int index) {
-    if (index == 5) {
-      showDialog(
-        context: context,
-        builder: (dialogContext) => SimpleDialog(
-          title: Text('Select language'.i18n),
-          children: List.generate(languages.length, (languageIndex) {
-            final language = languages[languageIndex];
-            return ListTile(
-              title: Text(language.name),
-              subtitle: Text('${language.locale}-${language.country}'),
-              onTap: () async {
-                I18n.of(dialogContext).locale = Locale(
-                  language.locale,
-                  language.country,
-                );
-                setState(
-                  () => settings.language =
-                      '${language.locale}-${language.country}',
-                );
-                await settings.save();
-                if (dialogContext.mounted) {
-                  Navigator.of(dialogContext).pop();
-                }
-              },
-            );
-          }),
-        ),
-      );
-      return;
-    }
     final page = _settingsPage(index);
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
   }
@@ -185,8 +170,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     },
   );
 
+  List<int> get _visibleCategories =>
+      kIsWeb ? const [0, 9, 2, 3, 4, 8, 5, 7] : const [0, 9, 1, 2, 3, 4, 8, 5, 6, 7];
+
   @override
   Widget build(BuildContext context) {
+    final visible = _visibleCategories;
+    final activeCategory =
+        visible.contains(_selectedCategory) ? _selectedCategory : visible.first;
     if (MediaQuery.sizeOf(context).width >= 1000) {
       final isScrolledUnder = ScrollUnderScope.maybeOf(context) ?? false;
       return Scaffold(
@@ -206,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? Theme.of(context).colorScheme.surfaceContainerLow
                           : Theme.of(context).scaffoldBackgroundColor,
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: Text(
                         'Settings'.i18n,
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -214,15 +205,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ),
+                    if (kIsWeb &&
+                        WebBackend.profilesEnabled &&
+                        WebBackend.activeProfile != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          title: Text(
+                            WebBackend.activeProfile!.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            'Switch or manage profile'.i18n,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          leading: LeadingIcon(
+                            Icons.switch_account_rounded,
+                            color: parseProfileColor(
+                              WebBackend.activeProfile!.avatarColor,
+                            ),
+                          ),
+                          onTap: () async {
+                            await showWebProfilesManagerDialog(context);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      ),
                     Expanded(
                       child: SilkyListView.builder(
                         silkyConfig: silkyScrollConfig,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
-                        itemCount: 8,
-                        itemBuilder: (context, index) => _categoryTile(
-                          index,
-                          selected: index == _selectedCategory,
-                        ),
+                        itemCount: visible.length,
+                        itemBuilder: (context, i) {
+                          final catIndex = visible[i];
+                          return _categoryTile(
+                            catIndex,
+                            selected: catIndex == activeCategory,
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -230,7 +256,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             const VerticalDivider(width: 1, thickness: 1),
-            Expanded(child: _settingsPage(_selectedCategory)),
+            Expanded(child: _settingsPage(activeCategory)),
           ],
         ),
       );
@@ -240,35 +266,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: FreezerAppBar('Settings'.i18n),
       body: SilkyListView(
         silkyConfig: silkyScrollConfig,
-        children: List.generate(
-          8,
-          (index) => ListTile(
-            title: Text(_categoryTitle(index)),
-            leading: LeadingIcon(
-              _categoryIcon(index),
-              color: _categoryColor(index),
+        children: [
+          if (kIsWeb &&
+              WebBackend.profilesEnabled &&
+              WebBackend.activeProfile != null)
+            ListTile(
+              title: Text(WebBackend.activeProfile!.name),
+              subtitle: Text('Manage or switch web profile'.i18n),
+              leading: LeadingIcon(
+                Icons.switch_account_rounded,
+                color: parseProfileColor(WebBackend.activeProfile!.avatarColor),
+              ),
+              onTap: () async {
+                await showWebProfilesManagerDialog(context);
+                if (mounted) setState(() {});
+              },
             ),
-            onTap: () => _openCategory(index),
-          ),
-        ),
+          for (final catIndex in visible)
+            ListTile(
+              title: Text(_categoryTitle(catIndex)),
+              leading: LeadingIcon(
+                _categoryIcon(catIndex),
+                color: _categoryColor(catIndex),
+              ),
+              onTap: () => _openCategory(catIndex),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _LanguageSettingsPage extends StatelessWidget {
+class _LanguageSettingsPage extends StatefulWidget {
   final VoidCallback onChanged;
 
   const _LanguageSettingsPage({required this.onChanged});
 
   @override
+  State<_LanguageSettingsPage> createState() => _LanguageSettingsPageState();
+}
+
+class _LanguageSettingsPageState extends State<_LanguageSettingsPage> {
+  @override
   Widget build(BuildContext context) => Scaffold(
     appBar: FreezerAppBar('Language'.i18n),
     body: SilkyListView.builder(
       silkyConfig: silkyScrollConfig,
-      itemCount: languages.length,
+      itemCount: languages.length + 3,
       itemBuilder: (context, index) {
-        final language = languages[index];
+        if (index == 0) {
+          return SwitchListTile(
+            title: Text('Auto-flip UI for RTL languages'.i18n),
+            subtitle: Text(
+              'Automatically flip layout for right-to-left languages'.i18n,
+            ),
+            value: settings.autoFlipRtl,
+            onChanged: (value) async {
+              setState(() => settings.autoFlipRtl = value);
+              await settings.save();
+              updateTheme();
+              widget.onChanged();
+            },
+          );
+        }
+        if (index == 1) {
+          return SwitchListTile(
+            title: Text('Flip UI (RTL)'.i18n),
+            subtitle: Text(
+              'Mirror the interface right-to-left regardless of language'.i18n,
+            ),
+            value: settings.flipUi,
+            onChanged: (value) async {
+              setState(() => settings.flipUi = value);
+              await settings.save();
+              updateTheme();
+              widget.onChanged();
+            },
+          );
+        }
+        if (index == 2) {
+          return const Divider(height: 1);
+        }
+        final language = languages[index - 3];
         final value = '${language.locale}-${language.country}';
         return ListTile(
           title: Text(language.name),
@@ -276,9 +355,10 @@ class _LanguageSettingsPage extends StatelessWidget {
           trailing: settings.language == value ? const Icon(Icons.check) : null,
           onTap: () async {
             I18n.of(context).locale = Locale(language.locale, language.country);
-            settings.language = value;
+            setState(() => settings.language = value);
             await settings.save();
-            onChanged();
+            updateTheme();
+            widget.onChanged();
           },
         );
       },
@@ -318,6 +398,10 @@ class AppearanceSettings extends StatefulWidget {
 class _AppearanceSettingsState extends State<AppearanceSettings> {
   @override
   Widget build(BuildContext context) {
+    final isOrientationLockedPhone =
+        !kIsWeb &&
+        (Platform.isAndroid || Platform.isIOS) &&
+        MediaQuery.sizeOf(context).shortestSide < 600;
     return Scaffold(
       appBar: FreezerAppBar('Appearance'.i18n),
       body: SilkyListView(
@@ -593,24 +677,26 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
               onChanged: (v) => setState(() => settings.updateUseArtColor(v)),
             ),
           ),
-          ListTile(
-            title: Text('Keep Sidebar Open'.i18n),
-            leading: const Icon(Icons.view_sidebar),
-            trailing: Switch(
-              value: settings.keepSidebarOpen,
-              onChanged: (v) =>
-                  setState(() => settings.updateKeepSidebar(v, true)),
+          if (!isOrientationLockedPhone) ...[
+            ListTile(
+              title: Text('Keep Sidebar Open'.i18n),
+              leading: const Icon(Icons.view_sidebar),
+              trailing: Switch(
+                value: settings.keepSidebarOpen,
+                onChanged: (v) =>
+                    setState(() => settings.updateKeepSidebar(v, true)),
+              ),
             ),
-          ),
-          ListTile(
-            title: Text('Keep Sidebar Closed'.i18n),
-            leading: const Icon(Icons.view_sidebar),
-            trailing: Switch(
-              value: settings.keepSidebarClosed,
-              onChanged: (v) =>
-                  setState(() => settings.updateKeepSidebar(v, false)),
+            ListTile(
+              title: Text('Keep Sidebar Closed'.i18n),
+              leading: const Icon(Icons.view_sidebar),
+              trailing: Switch(
+                value: settings.keepSidebarClosed,
+                onChanged: (v) =>
+                    setState(() => settings.updateKeepSidebar(v, false)),
+              ),
             ),
-          ),
+          ],
           //Display mode
           if (Platform.isAndroid)
             ListTile(
@@ -678,34 +764,41 @@ class _FontSelectorState extends State<FontSelector> {
               .i18n,
         ),
         actions: [
-          TextButton(
-            style: ButtonStyle(
-              overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
-                Set<material.WidgetState> states,
-              ) {
-                if (states.contains(material.WidgetState.pressed)) {
-                  return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-                }
-                return null;
-              }),
-            ),
-            onPressed: () async {
-              setState(() => settings.font = font);
-              await settings.save();
-              if (context.mounted) Navigator.of(context).pop();
-              widget.callback();
-              //Global setState
-              updateTheme();
-            },
-            child: Text('Apply'.i18n),
-          ),
-          TextButton(
-            style: const ButtonStyle(),
-            onPressed: () {
-              Navigator.of(context).pop();
-              widget.callback();
-            },
-            child: const Text('Cancel'),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                style: ButtonStyle(
+                  overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
+                    Set<material.WidgetState> states,
+                  ) {
+                    if (states.contains(material.WidgetState.pressed)) {
+                      return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                    }
+                    return null;
+                  }),
+                ),
+                onPressed: () async {
+                  setState(() => settings.font = font);
+                  await settings.save();
+                  if (context.mounted) Navigator.of(context).pop();
+                  widget.callback();
+                  //Global setState
+                  updateTheme();
+                },
+                child: Text('Apply'.i18n),
+              ),
+              TextButton(
+                style: const ButtonStyle(),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.callback();
+                },
+                child: Text('Cancel'.i18n),
+              ),
+            ],
           ),
         ],
       ),
@@ -987,69 +1080,76 @@ class _FilenameTemplateDialogState extends State<FilenameTemplateDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Cancel'.i18n),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Reset'.i18n),
-          onPressed: () {
-            _controller.value = _controller.value.copyWith(
-              text: '%artist% - %title%',
-            );
-            _new = '%artist% - %title%';
-          },
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Clear'.i18n),
-          onPressed: () => _controller.clear(),
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
-              Set<material.WidgetState> states,
-            ) {
-              if (states.contains(material.WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Save'.i18n),
-          onPressed: () {
-            widget.onSave(_new);
-            Navigator.of(context).pop();
-          },
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Cancel'.i18n),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Reset'.i18n),
+              onPressed: () {
+                _controller.value = _controller.value.copyWith(
+                  text: '%artist% - %title%',
+                );
+                _new = '%artist% - %title%';
+              },
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Clear'.i18n),
+              onPressed: () => _controller.clear(),
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: material.WidgetStateProperty.resolveWith<Color?>((
+                  Set<material.WidgetState> states,
+                ) {
+                  if (states.contains(material.WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Save'.i18n),
+              onPressed: () {
+                widget.onSave(_new);
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -1201,22 +1301,29 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
                 ),
               ),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text('Cancel'.i18n),
-                ),
-                FilledButton(
-                  onPressed: () async {
-                    settings.downloadLyricsProviders = List<String>.from(
-                      ordered,
-                    );
-                    await settings.save();
-                    if (dialogContext.mounted) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                    if (mounted) setState(() {});
-                  },
-                  child: Text('Save'.i18n),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text('Cancel'.i18n),
+                    ),
+                    FilledButton(
+                      onPressed: () async {
+                        settings.downloadLyricsProviders = List<String>.from(
+                          ordered,
+                        );
+                        await settings.save();
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                        if (mounted) setState(() {});
+                      },
+                      child: Text('Save'.i18n),
+                    ),
+                  ],
                 ),
               ],
             );
@@ -1338,22 +1445,29 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
                             .i18n,
                       ),
                       actions: [
-                        TextButton(
-                          style: ButtonStyle(
-                            overlayColor:
-                                WidgetStateProperty.resolveWith<Color?>((
-                                  Set<WidgetState> states,
-                                ) {
-                                  if (states.contains(WidgetState.pressed)) {
-                                    return Theme.of(
-                                      context,
-                                    ).primaryColor.withValues(alpha: 0.3);
-                                  }
-                                  return null;
-                                }),
-                          ),
-                          child: Text('Dismiss'.i18n),
-                          onPressed: () => Navigator.of(context).pop(),
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            TextButton(
+                              style: ButtonStyle(
+                                overlayColor:
+                                    WidgetStateProperty.resolveWith<Color?>((
+                                      Set<WidgetState> states,
+                                    ) {
+                                      if (states.contains(WidgetState.pressed)) {
+                                        return Theme.of(
+                                          context,
+                                        ).primaryColor.withValues(alpha: 0.3);
+                                      }
+                                      return null;
+                                    }),
+                              ),
+                              child: Text('Dismiss'.i18n),
+                              onPressed: () => Navigator.of(context).pop(),
+                            ),
+                          ],
                         ),
                       ],
                     );
@@ -1560,20 +1674,21 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
               ),
             ),
           ),
-          ListTile(
-            title: Text('Create .nomedia files'.i18n),
-            subtitle: Text(
-              'To prevent gallery being filled with album art'.i18n,
+          if (!kIsWeb && Platform.isAndroid)
+            ListTile(
+              title: Text('Create .nomedia files'.i18n),
+              subtitle: Text(
+                'To prevent gallery being filled with album art'.i18n,
+              ),
+              trailing: Switch(
+                value: settings.nomediaFiles,
+                onChanged: (v) {
+                  setState(() => settings.nomediaFiles = v);
+                  settings.save();
+                },
+              ),
+              leading: const Icon(Icons.insert_drive_file),
             ),
-            trailing: Switch(
-              value: settings.nomediaFiles,
-              onChanged: (v) {
-                setState(() => settings.nomediaFiles = v);
-                settings.save();
-              },
-            ),
-            leading: const Icon(Icons.insert_drive_file),
-          ),
           ListTile(
             title: Text('Artist separator'.i18n),
             leading: const Icon(WebSymbols.tag),
@@ -1645,6 +1760,7 @@ class _TagSelectionScreenState extends State<TagSelectionScreen> {
     TagOption('Unsynchronized lyrics'.i18n, 'lyrics'),
     TagOption('Genre'.i18n, 'genre'),
     TagOption('Contributors'.i18n, 'contributors'),
+    TagOption('ReplayGain track gain'.i18n, 'replayGain'),
     TagOption('Album art'.i18n, 'art'),
   ];
 
@@ -1678,6 +1794,29 @@ class _TagSelectionScreenState extends State<TagSelectionScreen> {
   }
 }
 
+int _newYearEggTapCount = 0;
+DateTime? _lastNewYearEggTap;
+
+void _handleNewYearTestEggTap() {
+  final now = DateTime.now();
+  if (_lastNewYearEggTap != null &&
+      now.difference(_lastNewYearEggTap!) > const Duration(seconds: 3)) {
+    _newYearEggTapCount = 0;
+  }
+  _lastNewYearEggTap = now;
+  _newYearEggTapCount++;
+  if (_newYearEggTapCount >= 5) {
+    _newYearEggTapCount = 0;
+    final next = !NewYearCountdownService.testModeEnabled;
+    NewYearCountdownService.instance.setTestMode(next);
+    Fluttertoast.showToast(
+      msg: next ? 'New Year test mode ON' : 'New Year test mode OFF',
+      toastLength: Toast.LENGTH_SHORT,
+      gravity: ToastGravity.BOTTOM,
+    );
+  }
+}
+
 class GeneralSettings extends StatefulWidget {
   const GeneralSettings({super.key});
 
@@ -1686,6 +1825,29 @@ class GeneralSettings extends StatefulWidget {
 }
 
 class _GeneralSettingsState extends State<GeneralSettings> {
+  bool _checkingProxy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkProxyStatusIfNeeded();
+  }
+
+  Future<void> _checkProxyStatusIfNeeded() async {
+    if (kIsWeb) return;
+    final address = settings.proxyAddress;
+    if (address == null || address.isEmpty || AppHttpProxy.lastTestResult != null) {
+      return;
+    }
+    if (mounted) setState(() => _checkingProxy = true);
+    await AppHttpProxy.testConnection(
+      address,
+      username: settings.proxyUsername,
+      password: settings.proxyPassword,
+    );
+    if (mounted) setState(() => _checkingProxy = false);
+  }
+
   Future<void> _editProxy() async {
     final controller = TextEditingController(text: settings.proxyAddress ?? '');
     final usernameController = TextEditingController(
@@ -1696,14 +1858,54 @@ class _GeneralSettingsState extends State<GeneralSettings> {
     );
     String? error;
     String? authError;
+    bool testing = false;
+    ProxyTestResult? testResult = AppHttpProxy.lastTestResult;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) {
+          Future<void> runProxyTest() async {
+            final address = AppHttpProxy.normalize(controller.text);
+            if (address == null) {
+              setDialogState(() => error = 'Enter a valid host:port');
+              return;
+            }
+            if (usernameController.text.trim().isEmpty &&
+                passwordController.text.isNotEmpty) {
+              setDialogState(
+                () => authError = 'Username required with a password',
+              );
+              return;
+            }
+            setDialogState(() {
+              error = null;
+              authError = null;
+              testing = true;
+              testResult = null;
+            });
+            final res = await AppHttpProxy.testConnection(
+              address,
+              username: usernameController.text.trim().isEmpty
+                  ? null
+                  : usernameController.text.trim(),
+              password: passwordController.text,
+            );
+            if (dialogContext.mounted) {
+              setDialogState(() {
+                testing = false;
+                testResult = res;
+              });
+            }
+            if (mounted) setState(() {});
+          }
+
+          final cs = Theme.of(context).colorScheme;
+          return AlertDialog(
           title: Text('Proxy'.i18n),
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: controller,
@@ -1712,23 +1914,33 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 enableSuggestions: false,
                 keyboardType: TextInputType.url,
                 decoration: InputDecoration(
-                  labelText: 'HTTP proxy',
+                  labelText: 'HTTP proxy'.i18n,
                   hintText: 'host:port',
                   errorText: error,
                 ),
                 onChanged: (_) {
-                  if (error != null) setDialogState(() => error = null);
+                  if (error != null || testResult != null) {
+                    setDialogState(() {
+                      error = null;
+                      testResult = null;
+                    });
+                  }
                 },
               ),
               TextField(
                 controller: usernameController,
                 autocorrect: false,
                 decoration: InputDecoration(
-                  labelText: 'Username (optional)',
+                  labelText: 'Username (optional)'.i18n,
                   errorText: authError,
                 ),
                 onChanged: (_) {
-                  if (authError != null) setDialogState(() => authError = null);
+                  if (authError != null || testResult != null) {
+                    setDialogState(() {
+                      authError = null;
+                      testResult = null;
+                    });
+                  }
                 },
               ),
               TextField(
@@ -1736,105 +1948,182 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: const InputDecoration(
-                  labelText: 'Password (optional)',
+                decoration: InputDecoration(
+                  labelText: 'Password (optional)'.i18n,
                 ),
+                onChanged: (_) {
+                  if (testResult != null) {
+                    setDialogState(() => testResult = null);
+                  }
+                },
               ),
               const SizedBox(height: 12),
-              const Text(
-                'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+. Windows needs a restart after changes.',
+              if (testing)
+                Row(
+                  children: [
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Testing proxy connection...'.i18n,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                )
+              else if (testResult != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (testResult!.ok ? cs.primary : cs.error)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        testResult!.ok
+                            ? Icons.check_circle_outline
+                            : Icons.error_outline,
+                        size: 18,
+                        color: testResult!.ok ? cs.primary : cs.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          testResult!.message,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: testResult!.ok ? cs.onSurface : cs.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Text(
+                'WebView proxy: Android, Linux, Windows, iOS 17+, macOS 14+.'
+                    .i18n,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
               ),
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text('Cancel'.i18n),
-            ),
-            TextButton(
-              onPressed: () async {
-                settings.proxyAddress = null;
-                settings.proxyUsername = null;
-                settings.proxyPassword = null;
-                AppHttpProxy.configure(null);
-                try {
-                  await AppWebViewProxy.configure(null);
-                } on PlatformException catch (error) {
-                  Logger.root.warning(
-                    'WebView proxy reset failed: ${error.code}',
-                  );
-                } on MissingPluginException {
-                  Logger.root.warning('WebView proxy reset is unavailable');
-                }
-                await settings.save();
-                if (mounted) setState(() {});
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                if (Platform.isWindows) {
-                  Fluttertoast.showToast(
-                    msg: 'Restart Saturn to remove the WebView proxy.',
-                  );
-                }
-              },
-              child: Text('Reset'.i18n),
-            ),
-            TextButton(
-              onPressed: () async {
-                final address = AppHttpProxy.normalize(controller.text);
-                if (address == null) {
-                  setDialogState(() => error = 'Enter a valid host:port');
-                  return;
-                }
-                if (usernameController.text.trim().isEmpty &&
-                    passwordController.text.isNotEmpty) {
-                  setDialogState(
-                    () => authError = 'Username required with a password',
-                  );
-                  return;
-                }
-                settings.proxyAddress = address;
-                settings.proxyUsername = usernameController.text.trim().isEmpty
-                    ? null
-                    : usernameController.text.trim();
-                settings.proxyPassword = settings.proxyUsername == null
-                    ? null
-                    : passwordController.text;
-                AppHttpProxy.configure(
-                  address,
-                  username: settings.proxyUsername,
-                  password: settings.proxyPassword,
-                );
-                var webViewProxyAvailable = true;
-                try {
-                  await AppWebViewProxy.configure(
-                    address,
-                    username: settings.proxyUsername,
-                    password: settings.proxyPassword,
-                  );
-                } on PlatformException catch (error) {
-                  Logger.root.warning(
-                    'WebView proxy setup failed: ${error.code}',
-                  );
-                  webViewProxyAvailable = false;
-                } on MissingPluginException {
-                  webViewProxyAvailable = false;
-                }
-                await settings.save();
-                if (mounted) setState(() {});
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-                if (Platform.isWindows) {
-                  Fluttertoast.showToast(
-                    msg: 'Restart Saturn to apply the proxy to WebViews.',
-                  );
-                } else if (!webViewProxyAvailable) {
-                  Fluttertoast.showToast(
-                    msg: 'Proxy saved, but this WebView cannot use it.',
-                  );
-                }
-              },
-              child: Text('Save'.i18n),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: testing ? null : runProxyTest,
+                  child: Text('Test'.i18n),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text('Cancel'.i18n),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    settings.proxyAddress = null;
+                    settings.proxyUsername = null;
+                    settings.proxyPassword = null;
+                    AppHttpProxy.configure(null);
+                    try {
+                      await AppWebViewProxy.configure(null);
+                    } on PlatformException catch (error) {
+                      Logger.root.warning(
+                        'WebView proxy reset failed: ${error.code}',
+                      );
+                    } on MissingPluginException {
+                      Logger.root.warning('WebView proxy reset is unavailable');
+                    }
+                    await settings.save();
+                    if (mounted) setState(() {});
+                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                  },
+                  child: Text('Reset'.i18n),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final address = AppHttpProxy.normalize(controller.text);
+                    if (address == null) {
+                      setDialogState(() => error = 'Enter a valid host:port');
+                      return;
+                    }
+                    if (usernameController.text.trim().isEmpty &&
+                        passwordController.text.isNotEmpty) {
+                      setDialogState(
+                        () => authError = 'Username required with a password',
+                      );
+                      return;
+                    }
+                    settings.proxyAddress = address;
+                    settings.proxyUsername = usernameController.text.trim().isEmpty
+                        ? null
+                        : usernameController.text.trim();
+                    settings.proxyPassword = settings.proxyUsername == null
+                        ? null
+                        : passwordController.text;
+                    AppHttpProxy.configure(
+                      address,
+                      username: settings.proxyUsername,
+                      password: settings.proxyPassword,
+                    );
+                    var webViewProxyAvailable = true;
+                    try {
+                      await AppWebViewProxy.configure(
+                        address,
+                        username: settings.proxyUsername,
+                        password: settings.proxyPassword,
+                      );
+                    } on PlatformException catch (error) {
+                      Logger.root.warning(
+                        'WebView proxy setup failed: ${error.code}',
+                      );
+                      webViewProxyAvailable = false;
+                    } on MissingPluginException {
+                      webViewProxyAvailable = false;
+                    }
+                    await settings.save();
+                    // Verify connectivity in the background so General Settings
+                    // shows a live Connected / Error status right on the tile.
+                    if (mounted) setState(() => _checkingProxy = true);
+                    unawaited(
+                      AppHttpProxy.testConnection(
+                        address,
+                        username: settings.proxyUsername,
+                        password: settings.proxyPassword,
+                      ).whenComplete(() {
+                        if (mounted) setState(() => _checkingProxy = false);
+                      }),
+                    );
+                    if (mounted) setState(() {});
+                    if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+                    if (Platform.isWindows) {
+                      Fluttertoast.showToast(
+                        msg: 'Restart Saturn to apply the proxy to WebViews.'.i18n,
+                      );
+                    } else if (!webViewProxyAvailable) {
+                      Fluttertoast.showToast(
+                        msg: 'Proxy saved, but this WebView cannot use it.'.i18n,
+                      );
+                    }
+                  },
+                  child: Text('Save'.i18n),
+                ),
+              ],
             ),
           ],
-        ),
+        );
+        },
       ),
     );
     controller.dispose();
@@ -1849,61 +2138,74 @@ class _GeneralSettingsState extends State<GeneralSettings> {
       body: SilkyListView(
         silkyConfig: silkyScrollConfig,
         children: <Widget>[
-          ListTile(
-            title: Text('Offline mode'.i18n),
-            subtitle: Text('Will be overwritten on start.'.i18n),
-            trailing: Switch(
-              value: settings.offlineMode,
-              onChanged: (bool v) {
-                if (v) {
-                  setState(() => settings.offlineMode = true);
-                  return;
-                }
-
-                // When disabling offline mode, check if we have any logged in platforms
-                PlatformRegistry.instance.loggedInPlatforms.then((loggedIn) {
-                  if (loggedIn.isNotEmpty) {
-                    setState(() => settings.offlineMode = false);
-                    unawaited(
-                      GetIt.I<AudioPlayerHandler>().retryPendingListenLogs(),
-                    );
-                  } else {
-                    Fluttertoast.showToast(
-                      msg:
-                          'No platforms connected. Please connect an account first.'
-                              .i18n,
-                      gravity: ToastGravity.BOTTOM,
-                      toastLength: Toast.LENGTH_SHORT,
-                    );
-                  }
-                });
-              },
-            ),
-            leading: const Icon(Icons.lock),
-          ),
-          if (Platform.isAndroid)
+          if (!kIsWeb)
             ListTile(
-              title: Text('Enable equalizer'.i18n),
-              subtitle: Text(
-                'Might enable some equalizer apps to work. Requires restart of Saturn'
-                    .i18n,
-              ),
-              leading: const Icon(Icons.equalizer),
+              title: Text('Offline mode'.i18n),
+              subtitle: Text('Will be overwritten on start.'.i18n),
               trailing: Switch(
-                value: settings.enableEqualizer,
-                onChanged: (v) async {
-                  setState(() => settings.enableEqualizer = v);
-                  settings.save();
+                value: settings.offlineMode,
+                onChanged: (bool v) {
+                  if (v) {
+                    setState(() => settings.offlineMode = true);
+                    return;
+                  }
+
+                  // When disabling offline mode, check if we have any logged in platforms
+                  PlatformRegistry.instance.loggedInPlatforms.then((loggedIn) {
+                    if (loggedIn.isNotEmpty) {
+                      setState(() => settings.offlineMode = false);
+                      unawaited(
+                        GetIt.I<AudioPlayerHandler>().retryPendingListenLogs(),
+                      );
+                    } else {
+                      Fluttertoast.showToast(
+                        msg:
+                            'No platforms connected. Please connect an account first.'
+                                .i18n,
+                        gravity: ToastGravity.BOTTOM,
+                        toastLength: Toast.LENGTH_SHORT,
+                      );
+                    }
+                  });
                 },
               ),
+              leading: const Icon(Icons.lock),
             ),
-          ListTile(
-            title: Text('Proxy'.i18n),
-            subtitle: Text(settings.proxyAddress ?? 'Not set'.i18n),
-            leading: const Icon(Icons.language),
-            onTap: _editProxy,
-          ),
-          if (!Platform.isAndroid && !Platform.isIOS)
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Proxy'.i18n),
+              subtitle: Text(
+                settings.proxyAddress == null
+                    ? 'Not set'.i18n
+                    : _checkingProxy
+                        ? '${settings.proxyAddress!} • Checking connection...'
+                        : AppHttpProxy.lastTestResult == null
+                            ? settings.proxyAddress!
+                            : '${settings.proxyAddress!} • ${AppHttpProxy.lastTestResult!.message}',
+              ),
+              leading: const Icon(Icons.language),
+              trailing:
+                  settings.proxyAddress == null
+                      ? null
+                      : _checkingProxy
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : AppHttpProxy.lastTestResult == null
+                              ? null
+                              : Icon(
+                                  AppHttpProxy.lastTestResult!.ok
+                                      ? Icons.check_circle_outline
+                                      : Icons.error_outline,
+                                  color: AppHttpProxy.lastTestResult!.ok
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.error,
+                                ),
+              onTap: _editProxy,
+            ),
+          if (!kIsWeb)
             ListTile(
               title: Text('Enable Discord RPC'.i18n),
               leading: const Icon(Icons.discord),
@@ -1911,35 +2213,87 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                 value: settings.enableDiscordRPC,
                 onChanged: (v) async {
                   setState(() => settings.enableDiscordRPC = v);
-                  settings.save();
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+                  }
                 },
               ),
             ),
-          ListTile(
-            title: Text('Crop artwork for media controls'.i18n),
-            subtitle: Text(
-              'Crops cover art to a square before sending it to platform media controls.'
-                  .i18n,
-            ),
-            leading: const Icon(Icons.crop),
-            trailing: Switch(
-              value: settings.cropMediaArtwork,
-              onChanged: (value) async {
-                setState(() => settings.cropMediaArtwork = value);
-                await settings.save();
-                if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
-                  GetIt.I<AudioPlayerHandler>().refreshMediaMetadata();
-                }
-              },
-            ),
-          ),
-          if (Platform.isLinux || Platform.isWindows || Platform.isMacOS)
+          if (!kIsWeb && settings.enableDiscordRPC)
             ListTile(
-              title: Text('Spacebar playback control'.i18n),
+              title: Text('Discord "Listening to" text'.i18n),
               subtitle: Text(
-                'Press Space to play or pause when no text field is selected.'
+                'Choose what Discord shows in your status line'.i18n,
+              ),
+              leading: const Icon(Icons.subtitles_outlined),
+              trailing: DropdownButton<String>(
+                value: const {'details', 'state', 'name', 'custom'}.contains(
+                      settings.discordRpcDisplayMode,
+                    )
+                    ? settings.discordRpcDisplayMode
+                    : 'details',
+                items: [
+                  DropdownMenuItem(value: 'details', child: Text('Song title'.i18n)),
+                  DropdownMenuItem(value: 'state', child: Text('Artist'.i18n)),
+                  DropdownMenuItem(value: 'name', child: Text('Saturn'.i18n)),
+                  DropdownMenuItem(value: 'custom', child: Text('Custom'.i18n)),
+                ],
+                onChanged: (v) async {
+                  if (v == null) return;
+                  setState(() => settings.discordRpcDisplayMode = v);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+                  }
+                },
+              ),
+            ),
+          if (!kIsWeb &&
+              settings.enableDiscordRPC &&
+              settings.discordRpcDisplayMode == 'custom')
+            const _DiscordCustomTemplateEditor(),
+          if (!kIsWeb && settings.enableDiscordRPC)
+            ListTile(
+              title: Text('Show artist picture in Discord RPC'.i18n),
+              leading: const Icon(Icons.account_circle_outlined),
+              trailing: Switch(
+                value: settings.discordRpcShowArtistPic,
+                onChanged: (v) async {
+                  setState(() => settings.discordRpcShowArtistPic = v);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+                  }
+                },
+              ),
+            ),
+          if (!kIsWeb &&
+              (Platform.isAndroid || Platform.isIOS) &&
+              settings.enableDiscordRPC)
+            const _DiscordAccountTile(),
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Crop artwork for media controls'.i18n),
+              subtitle: Text(
+                'Crops cover art to a square before sending it to platform media controls.'
                     .i18n,
               ),
+              leading: const Icon(Icons.crop),
+              trailing: Switch(
+                value: settings.cropMediaArtwork,
+                onChanged: (value) async {
+                  setState(() => settings.cropMediaArtwork = value);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    GetIt.I<AudioPlayerHandler>().refreshMediaMetadata();
+                  }
+                },
+              ),
+            ),
+          if (kIsWeb || Platform.isLinux || Platform.isWindows || Platform.isMacOS)
+            ListTile(
+              title: Text('Spacebar playback control'.i18n),
               leading: const Icon(Icons.space_bar),
               trailing: Switch(
                 value: settings.spacebarPlaybackToggle,
@@ -2048,15 +2402,22 @@ class _GeneralSettingsState extends State<GeneralSettings> {
                     ),
                   ),
                   actions: [
-                    TextButton(
-                      onPressed: () => launchUrlString(
-                        'https://www.last.fm/api/account/create',
-                      ),
-                      child: Text('Open LastFM API account page'.i18n),
-                    ),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text('Close'.i18n),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: () => launchUrlString(
+                            'https://www.last.fm/api/account/create',
+                          ),
+                          child: Text('Open LastFM API account page'.i18n),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text('Close'.i18n),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -2088,21 +2449,60 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               },
             ),
           ),
-          ListTile(
-            title: Text('Ignore interruptions'.i18n),
-            subtitle: Text('Requires app restart to apply!'.i18n),
-            leading: const Icon(Icons.not_interested),
-            trailing: Switch(
-              value: settings.ignoreInterruptions,
-              onChanged: (bool v) async {
-                setState(() => settings.ignoreInterruptions = v);
-                await settings.save();
-              },
+          if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+            ListTile(
+              title: Text('Ignore interruptions'.i18n),
+              subtitle: Text(
+                'Keep playing during notifications, navigation, or other apps'
+                    .i18n,
+              ),
+              leading: const Icon(Icons.not_interested),
+              trailing: Switch(
+                value: settings.ignoreInterruptions,
+                onChanged: (bool v) async {
+                  setState(() => settings.ignoreInterruptions = v);
+                  await settings.save();
+                  if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+                    unawaited(
+                      GetIt.I<AudioPlayerHandler>().player.engine
+                          .setIgnoreInterruptions(v),
+                    );
+                  }
+                },
+              ),
             ),
-          ),
+          if (!kIsWeb && Platform.isAndroid)
+            ListTile(
+              title: Text('Close app when dismissed'.i18n),
+              subtitle: Text(
+                'Shut down Saturn when swiped away and keep Android Media Resumption active'
+                    .i18n,
+              ),
+              leading: const Icon(Icons.power_settings_new),
+              trailing: Switch(
+                value: settings.pauseOnTaskRemoved,
+                onChanged: (bool value) async {
+                  setState(() => settings.pauseOnTaskRemoved = value);
+                  await settings.save();
+                  try {
+                    await const MethodChannel('s.s.saturn/audio_bridge')
+                        .invokeMethod('setPauseOnTaskRemoved', {
+                          'enabled': value,
+                        });
+                  } on PlatformException catch (error) {
+                    Logger.root.warning(
+                      'Could not update pause-on-dismiss preference: ${error.code}',
+                    );
+                  }
+                },
+              ),
+            ),
           ListTile(
             title: Text('Disable Eastereggs'.i18n),
-            leading: const Icon(Icons.egg),
+            leading: GestureDetector(
+              onTap: _handleNewYearTestEggTap,
+              child: const Icon(Icons.egg),
+            ),
             trailing: Switch(
               value: settings.eastereggsDisabled,
               onChanged: (bool v) async {
@@ -2111,15 +2511,16 @@ class _GeneralSettingsState extends State<GeneralSettings> {
               },
             ),
           ),
-          ListTile(
-            title: Text('Application Log'.i18n),
-            leading: const Icon(Icons.sticky_note_2),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => const ApplicationLogViewer(),
+          if (!kIsWeb)
+            ListTile(
+              title: Text('Application Log'.i18n),
+              leading: const Icon(Icons.sticky_note_2),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const ApplicationLogViewer(),
+                ),
               ),
             ),
-          ),
           const FreezerDivider(),
           ListTile(
             title: Text(
@@ -2243,53 +2644,60 @@ class _LastFMLoginState extends State<LastFMLogin> {
         ],
       ),
       actions: [
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Cancel'.i18n),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Login'.i18n),
-          onPressed: () async {
-            LastFM last;
-            try {
-              last = await LastFM.authenticate(
-                apiKey: settings.lastFMAPIKey ?? '',
-                apiSecret: settings.lastFMAPISecret ?? '',
-                username: _username,
-                password: _password,
-              );
-            } catch (e) {
-              Logger.root.severe('Error authorizing LastFM: $e');
-              Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
-              return;
-            }
-            //Save
-            settings.lastFMUsername = last.username;
-            settings.lastFMPassword = last.passwordHash;
-            await settings.save();
-            await GetIt.I<AudioPlayerHandler>().authorizeLastFM();
-            if (context.mounted) Navigator.of(context).pop();
-          },
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Cancel'.i18n),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Login'.i18n),
+              onPressed: () async {
+                LastFM last;
+                try {
+                  last = await LastFM.authenticate(
+                    apiKey: settings.lastFMAPIKey ?? '',
+                    apiSecret: settings.lastFMAPISecret ?? '',
+                    username: _username,
+                    password: _password,
+                  );
+                } catch (e) {
+                  Logger.root.severe('Error authorizing LastFM: $e');
+                  Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
+                  return;
+                }
+                //Save
+                settings.lastFMUsername = last.username;
+                settings.lastFMPassword = last.passwordHash;
+                await settings.save();
+                await GetIt.I<AudioPlayerHandler>().authorizeLastFM();
+                if (context.mounted) Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -2578,6 +2986,13 @@ class CreditsScreen extends StatefulWidget {
 class _CreditsScreenState extends State<CreditsScreen> {
   String _version = '';
 
+  Future<void> _openPrivateRelay() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const PrivateSoundCloudRelayScreen()),
+    );
+  }
+
+
   // static final List<List<String>> translators = [
   //   ['Xandar Null', 'Arabic'],
   //   ['Markus', 'German'],
@@ -2619,10 +3034,10 @@ class _CreditsScreenState extends State<CreditsScreen> {
         silkyConfig: silkyScrollConfig,
         children: [
           const FreezerTitle(),
-          Text(
-            _version,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontStyle: FontStyle.italic),
+          GestureDetector(
+            onLongPress: _openPrivateRelay,
+            child:Text(_version,textAlign:TextAlign.center,
+              style:const TextStyle(fontStyle:FontStyle.italic)),
           ),
           const FreezerDivider(),
           ListTile(
@@ -2670,9 +3085,9 @@ class _CreditsScreenState extends State<CreditsScreen> {
             },
           ),
           ListTile(
-            title: const Text('Donate'),
-            subtitle: const Text(
-              'Send crypto to the Saturn fund to support the development.',
+            title: Text('Donate'.i18n),
+            subtitle: Text(
+              'Send crypto to the Saturn fund to support the development.'.i18n,
             ),
             leading: const Icon(
               FontAwesome5.bitcoin,
@@ -2686,7 +3101,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           const FreezerDivider(),
           ListTile(
             title: const Text('bw86'),
-            subtitle: const Text('Logo Designer, Developer'),
+            subtitle: Text('Logo Designer, Developer'.i18n),
             onTap: () {
               showDialog(
                 context: context,
@@ -2712,7 +3127,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
           ),
           ListTile(
             title: const Text('Matt'),
-            subtitle: const Text('Developer'),
+            subtitle: Text('Developer'.i18n),
             onTap: () {
               showDialog(
                 context: context,
@@ -2736,12 +3151,12 @@ class _CreditsScreenState extends State<CreditsScreen> {
               );
             },
           ),
-          const ListTile(
-            title: Text('ettex, Xander Null, Francesco, Tobs'),
-            subtitle: Text('Original Freezer App'),
+          ListTile(
+            title: const Text('ettex, Xander Null, Francesco, Tobs'),
+            subtitle: Text('Original Freezer App'.i18n),
           ),
           ListTile(
-            title: const Text('Open-Source Licenses & Libraries'),
+            title: Text('Open-Source Licenses & Libraries'.i18n),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const LicensesScreen()),
@@ -3040,7 +3455,7 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
             ),
             leading: const Icon(Icons.history_toggle_off),
           ),
-          const Divider(),
+          const FreezerDivider(),
           ...PlatformRegistry.instance.allPlatforms
               .where(
                 (platform) =>
@@ -3048,7 +3463,9 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
               )
               .expand((platform) {
                 final settingsList = platform.settings;
-                if (settingsList.isEmpty) return <Widget>[];
+                final supportsLogging =
+                    platform.capabilities.supportsListenLogging;
+                if (settingsList.isEmpty && !supportsLogging) return <Widget>[];
 
                 return [
                   Padding(
@@ -3072,6 +3489,31 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
                       ],
                     ),
                   ),
+                  if (supportsLogging)
+                    SwitchListTile(
+                      title: Text('Log tracks'.i18n),
+                      subtitle: Text(
+                        settings.logListen
+                            ? 'Send track listen logs to ${platform.platformName}'
+                            : 'Enable global "Log tracks" above to use per-platform logging'
+                                .i18n,
+                      ),
+                      secondary: const Icon(Icons.history_toggle_off),
+                      value:
+                          settings.logListen &&
+                          settings.getPlatformLogListen(platform.platformId),
+                      onChanged: settings.logListen
+                          ? (bool v) {
+                              setState(() {
+                                settings.setPlatformLogListen(
+                                  platform.platformId,
+                                  v,
+                                );
+                              });
+                              settings.save();
+                            }
+                          : null,
+                    ),
                   ...settingsList.map((setting) {
                     if (setting is BooleanPlatformSetting) {
                       return SwitchListTile(
@@ -3123,6 +3565,8 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
                           setState(() {});
                         },
                       );
+                    } else if (setting is WidgetPlatformSetting) {
+                      return setting.builder(context);
                     }
                     return const SizedBox.shrink();
                   }),
@@ -3130,6 +3574,282 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
               }),
         ],
       ),
+    );
+  }
+}
+
+class _DiscordCustomTemplateEditor extends StatefulWidget {
+  const _DiscordCustomTemplateEditor();
+
+  @override
+  State<_DiscordCustomTemplateEditor> createState() =>
+      _DiscordCustomTemplateEditorState();
+}
+
+class _DiscordCustomTemplateEditorState
+    extends State<_DiscordCustomTemplateEditor> {
+  late final TextEditingController _controller;
+  final ScrollController _placeholderScrollController = ScrollController();
+  Timer? _debounce;
+
+  bool get _isDesktop =>
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux ||
+      defaultTargetPlatform == TargetPlatform.macOS;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(
+      text: settings.discordRpcCustomTemplate,
+    );
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _controller.dispose();
+    _placeholderScrollController.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      _saveAndRefresh(value);
+    });
+  }
+
+  Future<void> _saveAndRefresh(String value) async {
+    settings.discordRpcCustomTemplate = value;
+    await settings.save();
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+    }
+  }
+
+  void _insertPlaceholder(String token) {
+    final text = _controller.text;
+    final sel = _controller.selection;
+    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+    final updated = text.replaceRange(start, end, token);
+    _controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + token.length),
+    );
+    _onChanged(updated);
+  }
+
+  String _previewText() {
+    String title = 'Song Title';
+    String artist = 'Artist Name';
+    String album = 'Album Name';
+    String? platform = 'Deezer';
+    if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      final item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
+      if (item != null) {
+        title = item.title;
+        artist = item.artist ?? artist;
+        album = item.album ?? '';
+        platform = item.extras?['platformName'] as String?;
+      }
+    }
+    return DiscordRPCService.formatCustomTemplate(
+      _controller.text,
+      songName: title,
+      artist: artist,
+      album: album,
+      platformName: platform,
+      appName: 'Saturn',
+      appVersion: '1.0',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(56, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            decoration: InputDecoration(
+              labelText: 'Custom "Listening to" template'.i18n,
+              hintText: '%title% — %artist%',
+              isDense: true,
+              border: const OutlineInputBorder(),
+              counter: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${'Preview: Listening to'.i18n} ${_previewText()}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    '${_controller.text.length}/128',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            maxLength: 128,
+            onChanged: _onChanged,
+            onSubmitted: (v) {
+              _debounce?.cancel();
+              _saveAndRefresh(v);
+            },
+          ),
+          const SizedBox(height: 8),
+          _isDesktop
+              ? Scrollbar(
+                  controller: _placeholderScrollController,
+                  thumbVisibility: true,
+                  interactive: true,
+                  child: _buildPlaceholderList(),
+                )
+              : _buildPlaceholderList(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlaceholderList() => SilkySingleChildScrollView(
+    silkyConfig: silkyHorizontalScrollConfig.copyWith(
+      mouseWheelVerticalDeltaBehavior: MouseWheelVerticalDeltaBehavior.always,
+    ),
+    controller: _placeholderScrollController,
+    scrollDirection: Axis.horizontal,
+    padding: EdgeInsets.only(bottom: _isDesktop ? 12 : 0),
+    physics: const AlwaysScrollableScrollPhysics(),
+    child: Row(
+      children: [
+        for (final p in DiscordRPCService.customPlaceholders)
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ActionChip(
+              label: Text('${p.token}  ${p.label.i18n}'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _insertPlaceholder(p.token),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _DiscordAccountTile extends StatefulWidget {
+  const _DiscordAccountTile();
+
+  @override
+  State<_DiscordAccountTile> createState() => _DiscordAccountTileState();
+}
+
+class _DiscordAccountTileState extends State<_DiscordAccountTile> {
+  bool _busy = false;
+  bool _signedIn = false;
+  String? _username;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncState();
+  }
+
+  Future<void> _syncState() async {
+    final rpc = await DiscordRPCService.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _signedIn = rpc.isDiscordOAuthSignedIn;
+      _username = rpc.discordOAuthUsername ?? settings.discordOAuthUsername;
+    });
+  }
+
+  Future<void> _signIn() async {
+    setState(() => _busy = true);
+    try {
+      final rpc = await DiscordRPCService.getInstance();
+      final err = await rpc.signInWithDiscord();
+      if (!mounted) return;
+      if (err != null) {
+        Fluttertoast.showToast(
+          msg: err,
+          toastLength: Toast.LENGTH_LONG,
+          gravity: ToastGravity.BOTTOM,
+        );
+      } else {
+        if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+          unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+        }
+        Fluttertoast.showToast(
+          msg: 'Connected to Discord'.i18n,
+          toastLength: Toast.LENGTH_SHORT,
+          gravity: ToastGravity.BOTTOM,
+        );
+      }
+      await _syncState();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signOut() async {
+    setState(() => _busy = true);
+    try {
+      final rpc = await DiscordRPCService.getInstance();
+      await rpc.signOutOfDiscord();
+      if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
+        unawaited(GetIt.I<AudioPlayerHandler>().refreshDiscordRPC());
+      }
+      await _syncState();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _signedIn
+        ? (_username != null && _username!.isNotEmpty
+              ? 'Discord: $_username'
+              : 'Discord account connected'.i18n)
+        : 'Connect Discord account'.i18n;
+    final subtitle = _signedIn
+        ? 'Join & Ask-to-Join notifications enabled'.i18n
+        : (Platform.isIOS
+              ? 'Sign in with Discord to enable Rich Presence and Club invites'
+                    .i18n
+              : 'Optional: enables in-app Join & Ask-to-Join notifications'
+                    .i18n);
+    return ListTile(
+      leading: const Icon(Icons.link),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: _busy
+          ? const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : (_signedIn
+                ? TextButton(
+                    onPressed: _signOut,
+                    child: Text('Sign out'.i18n),
+                  )
+                : FilledButton.tonal(
+                    onPressed: _signIn,
+                    child: Text('Sign in'.i18n),
+                  )),
     );
   }
 }

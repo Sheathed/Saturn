@@ -1,18 +1,16 @@
 import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get_it/get_it.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:marquee/marquee.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:silky_scroll/silky_scroll.dart';
@@ -21,17 +19,24 @@ import 'package:visibility_detector/visibility_detector.dart';
 import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../platform/platform_registry.dart';
 import '../router/app_router.dart';
 
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
+import '../service/new_year_service.dart';
+import '../service/saturn_connect_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'app_theme.dart';
+import 'audio_visualizer.dart';
 import 'cached_image.dart';
+import 'connect_devices_sheet.dart';
 import 'elements.dart';
 import 'toast.dart';
 import 'lyrics.dart';
 import 'menu.dart';
+import 'new_year_sync_dialog.dart';
 import 'playback_tick_builder.dart';
 import 'player_bar.dart';
 import 'router.dart';
@@ -40,6 +45,7 @@ import 'smooth_scroll_config.dart';
 import 'tiles.dart';
 import '../utils/app_config.dart';
 import '../utils/desktop_window_state.dart';
+import '../utils/web_backend.dart';
 import '../utils/logging.dart';
 import '../utils/seasonal_track_matcher.dart';
 
@@ -67,15 +73,14 @@ bool _queueHasMixedPlatforms(List<MediaItem> items) {
   return hasMultiplePlatforms;
 }
 
+final Expando<Track> _sharedQueueTrackCache = Expando<Track>('queueTrack');
+
 // Keep desktop queue position across player routes and app restarts.
 double _desktopQueueScrollOffset = 0;
-int _desktopQueueWindowStart = 0;
-int _desktopQueueWindowEnd = 100;
-const int _desktopQueueWindowSize = 100;
 // Queue rows use the compact 48 px artwork tile plus a small vertical inset.
 // Keep the virtual list and its placeholders at this same compact height so
 // windowed rendering does not introduce visible gaps between tracks.
-const double _desktopQueueItemExtent = 56.0;
+const double _desktopQueueItemExtent = 64.0;
 int _desktopQueueAnchorIndex = 0;
 double _desktopQueueAnchorOffset = 0;
 bool _desktopQueueHasAnchor = false;
@@ -86,10 +91,18 @@ Timer? _desktopQueuePositionSaveTimer;
 Future<void> _ensureDesktopQueuePositionLoaded() {
   return _desktopQueuePositionLoad ??= () async {
     try {
-      final directory = await getFlavorSupportDirectory();
-      final file = File('${directory.path}/desktop_queue_position.json');
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
+      String? raw;
+      if (kIsWeb) {
+        raw = WebBackend.readState('desktop_queue_position');
+      } else {
+        final directory = await getFlavorSupportDirectory();
+        final file = File('${directory.path}/desktop_queue_position.json');
+        if (await file.exists()) {
+          raw = await file.readAsString();
+        }
+      }
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
         if (decoded is Map) {
           final index = decoded['index'];
           final offset = decoded['offset'];
@@ -97,12 +110,6 @@ Future<void> _ensureDesktopQueuePositionLoaded() {
             _desktopQueueAnchorIndex = math.max(0, index.toInt());
             _desktopQueueAnchorOffset = math.max(0.0, offset.toDouble());
             _desktopQueueHasAnchor = true;
-            _desktopQueueWindowStart = math.max(
-              0,
-              _desktopQueueAnchorIndex - _desktopQueueWindowSize ~/ 2,
-            );
-            _desktopQueueWindowEnd =
-                _desktopQueueWindowStart + _desktopQueueWindowSize;
           }
         }
       }
@@ -125,15 +132,17 @@ void _scheduleDesktopQueuePositionSave() {
 Future<void> _writeDesktopQueuePosition() async {
   if (!_desktopQueuePositionLoaded || !_desktopQueueHasAnchor) return;
   try {
+    final encoded = jsonEncode({
+      'index': _desktopQueueAnchorIndex,
+      'offset': _desktopQueueAnchorOffset,
+    });
+    if (kIsWeb) {
+      await WebBackend.writeState('desktop_queue_position', encoded);
+      return;
+    }
     final directory = await getFlavorSupportDirectory();
     final file = File('${directory.path}/desktop_queue_position.json');
-    await file.writeAsString(
-      jsonEncode({
-        'index': _desktopQueueAnchorIndex,
-        'offset': _desktopQueueAnchorOffset,
-      }),
-      flush: true,
-    );
+    await file.writeAsString(encoded, flush: true);
   } catch (_) {
     // Keep queue scrolling usable if the position cannot be persisted.
   }
@@ -198,33 +207,50 @@ class _SeasonalPlayerEffectsState extends State<_SeasonalPlayerEffects>
       vsync: this,
       duration: const Duration(seconds: 1),
     );
-    if (widget.season != null) _startEffectClock();
+    DesktopWindowState.instance.renderingActive.addListener(_syncEffectClock);
+    _syncEffectClock();
   }
 
   @override
   void didUpdateWidget(covariant _SeasonalPlayerEffects oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.season == null && widget.season != null) {
-      _startEffectClock();
-    } else if (widget.season == null && oldWidget.season != null) {
-      _stopEffectClock();
+    if (oldWidget.season != widget.season) {
+      if (widget.season == null) {
+        _stopEffectClock(resetClock: true);
+      } else {
+        _syncEffectClock();
+      }
     }
   }
 
-  void _startEffectClock() {
-    _clock.start();
-    if (!_animation.isAnimating) _animation.repeat();
+  void _syncEffectClock() {
+    if (!mounted) return;
+    // Animate whenever a seasonal effect is active and the window is visible
+    // (focused or unfocused on a second monitor). Minimized/occluded/tray still
+    // freezes the ticker via the root TickerMode(enabled: renderingActive).
+    final shouldRun =
+        widget.season != null && DesktopWindowState.instance.isRenderingActive;
+    if (shouldRun) {
+      _clock.start();
+      if (!_animation.isAnimating) _animation.repeat();
+    } else {
+      _stopEffectClock(resetClock: widget.season == null);
+    }
   }
 
-  void _stopEffectClock() {
+  void _stopEffectClock({required bool resetClock}) {
     _animation.stop();
-    _clock
-      ..stop()
-      ..reset();
+    _clock.stop();
+    if (resetClock) {
+      _clock.reset();
+    }
   }
 
   @override
   void dispose() {
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _syncEffectClock,
+    );
     _animation.dispose();
     super.dispose();
   }
@@ -500,22 +526,23 @@ class _SeasonalEffectsPainter extends CustomPainter {
       final phase = (math.sin(timeSeconds * 5.2 + phaseOffset) + 1) / 2;
       final twinkle = 0.12 + 0.88 * phase * phase;
       final color = colors[i % colors.length];
-      final glowBounds = Rect.fromCircle(
-        center: Offset(x, y + 7),
-        radius: 18 * twinkle,
-      );
-      canvas.drawRect(
-        glowBounds,
+      final glowCenter = Offset(x, y + 7);
+      final glowRadius = 18 * twinkle;
+      // Layered translucent circles avoid allocating up to 28 RadialGradient
+      // shaders per frame at 60fps while preserving the soft bulb halo.
+      canvas.drawCircle(
+        glowCenter,
+        glowRadius,
         Paint()
           ..isAntiAlias = true
-          ..shader = RadialGradient(
-            colors: [
-              color.withValues(alpha: 0.42 * twinkle),
-              color.withValues(alpha: 0.14 * twinkle),
-              color.withValues(alpha: 0),
-            ],
-            stops: const [0, 0.38, 1],
-          ).createShader(glowBounds),
+          ..color = color.withValues(alpha: 0.14 * twinkle),
+      );
+      canvas.drawCircle(
+        glowCenter,
+        glowRadius * 0.45,
+        Paint()
+          ..isAntiAlias = true
+          ..color = color.withValues(alpha: 0.34 * twinkle),
       );
       // Socket straddles the wire; the rounded bulb hangs below it.
       final socket = RRect.fromRectAndRadius(
@@ -654,8 +681,9 @@ class _SeasonalEffectsPainter extends CustomPainter {
 
     final facePaint = Paint()..color = const Color(0xFFFFE28A);
     final faceGlow = Paint()
-      ..color = const Color(0xFFFFB52E).withValues(alpha: 0.22)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+      ..color = const Color(0xFFFFB52E).withValues(alpha: 0.24)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5;
     final face = Path()
       ..moveTo(-12, -4)
       ..lineTo(-5, -1)
@@ -713,17 +741,24 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   bool _isHovered = false;
   bool _isPointerDown = false;
 
+  bool get _canAnimate =>
+      DesktopWindowState.instance.isRenderingActive &&
+      DesktopWindowState.instance.isAnimationsActive;
+
   @override
   void initState() {
     super.initState();
     DesktopWindowState.instance.renderingActive.addListener(
-      _onRenderingActiveChanged,
+      _onActivityChanged,
+    );
+    DesktopWindowState.instance.animationsActive.addListener(
+      _onActivityChanged,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) => _startMarquee());
   }
 
-  void _onRenderingActiveChanged() {
-    if (DesktopWindowState.instance.isRenderingActive) {
+  void _onActivityChanged() {
+    if (_canAnimate) {
       _resumeMarquee();
     } else {
       _pauseMarquee();
@@ -734,13 +769,15 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   void didUpdateWidget(covariant _SelectableMarquee oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) {
-      _scrollController.jumpTo(0);
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) => _startMarquee());
     }
   }
 
   void _startMarquee() {
-    if (!DesktopWindowState.instance.isRenderingActive) return;
+    if (!_canAnimate) return;
     final run = ++_animationRun;
     unawaited(_animateMarquee(run));
   }
@@ -750,9 +787,7 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   void _resumeMarquee() {
-    if (_isHovered ||
-        _isPointerDown ||
-        !DesktopWindowState.instance.isRenderingActive) {
+    if (_isHovered || _isPointerDown || !_canAnimate) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -763,9 +798,11 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   Future<void> _animateMarquee(int run) async {
     final textDirection = Directionality.of(context);
     await Future<void>.delayed(const Duration(seconds: 1));
+    var waitingForAttach = 0;
     while (mounted && run == _animationRun) {
       if (!_scrollController.hasClients ||
           _scrollController.position.maxScrollExtent <= 0) {
+        if (++waitingForAttach > 4) return;
         await Future<void>.delayed(const Duration(milliseconds: 250));
         continue;
       }
@@ -777,8 +814,8 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
       final maxScrollExtent = _scrollController.position.maxScrollExtent;
       final distance = painter.width + _gap;
       if (distance <= 0 || maxScrollExtent < distance) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-        continue;
+        // Text fits within viewport — stop polling until text/layout changes.
+        return;
       }
       final milliseconds = (distance * 18).clamp(2500, 12000).toInt();
       await _scrollController.animateTo(
@@ -797,7 +834,10 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   @override
   void dispose() {
     DesktopWindowState.instance.renderingActive.removeListener(
-      _onRenderingActiveChanged,
+      _onActivityChanged,
+    );
+    DesktopWindowState.instance.animationsActive.removeListener(
+      _onActivityChanged,
     );
     _animationRun++;
     _scrollController.dispose();
@@ -805,41 +845,43 @@ class _SelectableMarqueeState extends State<_SelectableMarquee> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: widget.height,
-    child: MouseRegion(
-      onEnter: (_) {
-        _isHovered = true;
-        _pauseMarquee();
-      },
-      onExit: (_) {
-        _isHovered = false;
-        _resumeMarquee();
-      },
-      child: Listener(
-        onPointerDown: (_) {
-          _isPointerDown = true;
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: SizedBox(
+      height: widget.height,
+      child: MouseRegion(
+        onEnter: (_) {
+          _isHovered = true;
           _pauseMarquee();
         },
-        onPointerUp: (_) {
-          _isPointerDown = false;
+        onExit: (_) {
+          _isHovered = false;
           _resumeMarquee();
         },
-        onPointerCancel: (_) {
-          _isPointerDown = false;
-          _resumeMarquee();
-        },
-        child: SingleChildScrollView(
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          physics: const NeverScrollableScrollPhysics(),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SelectableText(widget.text, maxLines: 1, style: widget.style),
-              const SizedBox(width: _gap),
-              SelectableText(widget.text, maxLines: 1, style: widget.style),
-            ],
+        child: Listener(
+          onPointerDown: (_) {
+            _isPointerDown = true;
+            _pauseMarquee();
+          },
+          onPointerUp: (_) {
+            _isPointerDown = false;
+            _resumeMarquee();
+          },
+          onPointerCancel: (_) {
+            _isPointerDown = false;
+            _resumeMarquee();
+          },
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SelectableText(widget.text, maxLines: 1, style: widget.style),
+                const SizedBox(width: _gap),
+                SelectableText(widget.text, maxLines: 1, style: widget.style),
+              ],
+            ),
           ),
         ),
       ),
@@ -879,6 +921,8 @@ String? _displayArtworkSource(MediaItem? item) {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
+  static Size? _lastScreenUtilSize;
+  double _verticalDragDistance = 0.0;
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
   LinearGradient? _bgGradient;
   StreamSubscription? _mediaItemSub;
@@ -903,66 +947,59 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _lastPaletteSource = source;
     final requestId = ++_paletteRequestId;
 
-    //BG Image
+    //BG Image (downscale to 128px before blurring to avoid full-res raster stalls)
     if (settings.blurPlayerBackground) {
       setState(() {
-        _blurImage = imageProviderForSource(source);
+        _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
       });
-      // When blurred artwork is used on desktop, the palette is only ever used
-      // for mobile system-bar styling; skip CPU palette quantization on desktop.
+      // Blurred background uses transparent system bars and never reads the
+      // quantized palette; skip GPU readback + CPU palette extraction entirely.
       if (!kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.macOS ||
-              defaultTargetPlatform == TargetPlatform.windows ||
-              defaultTargetPlatform == TargetPlatform.linux)) {
-        return;
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)) {
+        SystemChrome.setSystemUIOverlayStyle(
+          const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          ),
+        );
       }
+      return;
     }
+
+    // Debounce GPU palette readback during rapid skips.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted || requestId != _paletteRequestId) return;
 
     final palette = await imagesDatabase.getPaletteGenerator(source);
     if (!mounted || requestId != _paletteRequestId) return;
 
-    //Update notification
-    if (settings.blurPlayerBackground) {
-      SystemChrome.setSystemUIOverlayStyle(
-        SystemUiOverlayStyle(
-          statusBarColor:
-              (palette.dominantColor?.color ?? scaffoldBackgroundColor)
-                  .withValues(alpha: 0.25),
-          systemNavigationBarColor: Color.alphaBlend(
-            (palette.dominantColor?.color ?? scaffoldBackgroundColor)
-                .withValues(alpha: 0.25),
-            scaffoldBackgroundColor,
-          ),
-        ),
-      );
-    }
-
     //Color gradient
-    if (!settings.blurPlayerBackground) {
-      SystemChrome.setSystemUIOverlayStyle(
-        SystemUiOverlayStyle(
-          statusBarColor:
-              (palette.dominantColor?.color ?? scaffoldBackgroundColor)
-                  .withValues(alpha: 0.7),
-        ),
-      );
-      setState(
-        () => _bgGradient = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            palette.dominantColor!.color.withValues(alpha: 0.7),
-            const Color.fromARGB(0, 0, 0, 0),
-          ],
-          stops: const [0.0, 0.6],
-        ),
-      );
-    }
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor:
+            (palette.dominantColor?.color ?? scaffoldBackgroundColor)
+                .withValues(alpha: 0.7),
+      ),
+    );
+    setState(
+      () => _bgGradient = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          palette.dominantColor!.color.withValues(alpha: 0.7),
+          const Color.fromARGB(0, 0, 0, 0),
+        ],
+        stops: const [0.0, 0.6],
+      ),
+    );
   }
 
   @override
   void initState() {
-    _updateColor;
+    super.initState();
+    _updateColor();
     _mediaItemSub = audioHandler.mediaItem.listen((event) {
       if (event == null) return;
       final source = _displayArtworkSource(event);
@@ -970,19 +1007,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
 
     updateColor = _updateColor;
-    super.initState();
   }
 
   @override
   void dispose() {
     _mediaItemSub?.cancel();
-    //Fix bottom buttons
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
-        statusBarColor: Colors.transparent,
-      ),
-    );
+    // Only update system bar overlay styles on mobile platforms.
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      SystemChrome.setSystemUIOverlayStyle(
+        SystemUiOverlayStyle(
+          systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
+          statusBarColor: Colors.transparent,
+        ),
+      );
+    }
     super.dispose();
   }
 
@@ -992,31 +1032,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
     scaffoldBackgroundColor = Theme.of(context).scaffoldBackgroundColor;
 
     return Scaffold(
-      body: SafeArea(
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: settings.blurPlayerBackground ? null : _bgGradient,
-          ),
-          child: Stack(
-            children: [
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: settings.blurPlayerBackground ? null : _bgGradient,
+        ),
+        child: Stack(
+          children: [
               if (settings.blurPlayerBackground && _blurImage != null)
                 Positioned.fill(
                   child: RepaintBoundary(
                     child: ClipRect(
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(
-                          sigmaX: 20,
-                          sigmaY: 20,
-                          tileMode: TileMode.clamp,
-                        ),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            image: DecorationImage(
-                              image: _blurImage!,
-                              fit: BoxFit.cover,
-                              colorFilter: ColorFilter.mode(
-                                Colors.black.withValues(alpha: 0.25),
-                                BlendMode.dstATop,
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: 160,
+                          height: 160,
+                          child: ImageFiltered(
+                            imageFilter: ImageFilter.blur(
+                              sigmaX: 4.5,
+                              sigmaY: 4.5,
+                              tileMode: TileMode.clamp,
+                            ),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                image: DecorationImage(
+                                  image: _blurImage!,
+                                  fit: BoxFit.cover,
+                                  filterQuality: FilterQuality.low,
+                                  colorFilter: ColorFilter.mode(
+                                    Colors.black.withValues(alpha: 0.25),
+                                    BlendMode.dstATop,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1025,8 +1072,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                 ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: visualizerConfigNotifier,
+                    builder: (context, _, _) {
+                      if (!settings.enableVisualizer) {
+                        return const SizedBox.shrink();
+                      }
+                      return SaturnAudioVisualizer(
+                        backgroundMode: true,
+                        bandCount: 48,
+                        style: VisualizerStyle.fromId(settings.visualizerStyle),
+                      );
+                    },
+                  ),
+                ),
+              ),
               StreamBuilder<MediaItem?>(
-                stream: audioHandler.mediaItem,
+                stream: _displayItemStream,
                 initialData: audioHandler.mediaItem.value,
                 builder: (context, snapshot) {
                   final item = snapshot.data;
@@ -1044,11 +1108,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   );
                 },
               ),
-              StreamBuilder(
-                // Playback controls subscribe to playback state themselves.
-                // Rebuild the whole player layout only when the selected item
-                // changes, not for every playback-state update.
-                stream: _displayItemStream,
+              SafeArea(
+                child: StreamBuilder(
+                  // Playback controls subscribe to playback state themselves.
+                  // Rebuild the whole player layout only when the selected item
+                  // changes, not for every playback-state update.
+                  stream: _displayItemStream,
                 initialData: audioHandler.mediaItem.valueOrNull,
                 builder: (BuildContext context, AsyncSnapshot snapshot) {
                   //When disconnected
@@ -1063,49 +1128,69 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
                   return LayoutBuilder(
                     builder: (context, constraints) {
-                      //Responsive
-                      ScreenUtil.init(context, minTextAdapt: true);
                       final isDesktop =
-                          !kIsWeb &&
-                          (defaultTargetPlatform == TargetPlatform.macOS ||
-                              defaultTargetPlatform == TargetPlatform.windows ||
-                              defaultTargetPlatform == TargetPlatform.linux);
+                          kIsWeb ||
+                          defaultTargetPlatform == TargetPlatform.macOS ||
+                          defaultTargetPlatform == TargetPlatform.windows ||
+                          defaultTargetPlatform == TargetPlatform.linux;
+                      final windowSize = MediaQuery.sizeOf(context);
+                      if (_lastScreenUtilSize != windowSize) {
+                        ScreenUtil.init(context, minTextAdapt: true);
+                        _lastScreenUtilSize = windowSize;
+                      }
                       final useDesktopLayout =
                           isDesktop &&
                           constraints.maxWidth >= 900 &&
                           constraints.maxHeight >= 600;
                       if (useDesktopLayout) {
-                        // This screen reads the current MediaItem in build.
-                        // Returning the same canonical const widget prevents
-                        // it from rebuilding when the outer stream emits a
-                        // new track.
+                        // Non-const so title/artist/actions refresh on track
+                        // change, while const BigAlbumArt & _DesktopPlayerTabs
+                        // stay mounted without rebuilding.
+                        // ignore: prefer_const_constructors
                         return PlayerScreenDesktop();
                       }
                       // The player can be hosted in a route or dialog whose
                       // constraints do not match the actual desktop window.
                       // Use the window aspect ratio so compact but wide
                       // desktop windows still select the landscape layout.
-                      final windowSize = MediaQuery.sizeOf(context);
                       final isWideScreen =
                           windowSize.width >= windowSize.height * 1.15 &&
                           (!isDesktop || windowSize.width >= 850);
-                      //Wide screen (desktop/landscape)
-                      if (isWideScreen) {
-                        // ignore: prefer_const_constructors
-                        return PlayerScreenHorizontal();
-                      }
-                      //Narrow screen (portrait)
                       // ignore: prefer_const_constructors
-                      return PlayerScreenVertical();
+                      final compactPlayer = isWideScreen
+                          ? PlayerScreenHorizontal()
+                          : PlayerScreenVertical();
+                      return GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onVerticalDragStart: (_) {
+                          _verticalDragDistance = 0.0;
+                        },
+                        onVerticalDragUpdate: (details) {
+                          _verticalDragDistance += details.delta.dy;
+                        },
+                        onVerticalDragEnd: (details) {
+                          final velocity = details.primaryVelocity ?? 0.0;
+                          final shouldDismiss =
+                              velocity > 300 || _verticalDragDistance > 90;
+                          _verticalDragDistance = 0.0;
+                          if (shouldDismiss && mounted) {
+                            Navigator.of(context).maybePop();
+                          }
+                        },
+                        onVerticalDragCancel: () {
+                          _verticalDragDistance = 0.0;
+                        },
+                        child: compactPlayer,
+                      );
                     },
                   );
                 },
+                ),
               ),
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 }
 
@@ -1131,21 +1216,42 @@ class PlayerScreenDesktop extends StatelessWidget {
                   child: Row(
                     children: [
                       IconButton(
-                        tooltip: MaterialLocalizations.of(
-                          context,
-                        ).closeButtonTooltip,
                         onPressed: () => Navigator.of(context).maybePop(),
                         icon: const Icon(Icons.close),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          'Playing from:'.i18n +
-                              ' ' +
-                              (handler.queueSource?.text ?? ''),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleMedium,
+                        child: Builder(
+                          builder: (context) {
+                            final qs = handler.queueSource;
+                            final clickable = _canOpenQueueSource(qs);
+                            final label =
+                                'Playing from:'.i18n +
+                                ' ' +
+                                (qs?.text ?? '');
+                            final text = Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            );
+                            if (!clickable) return text;
+                            return Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () =>
+                                    _openQueueSource(context, handler),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 4,
+                                  ),
+                                  child: text,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -1206,17 +1312,19 @@ class PlayerScreenDesktop extends StatelessWidget {
                                   );
                           }
                           if (painter.didExceedMaxLines) {
-                            return SizedBox(
-                              height: 34,
-                              child: Marquee(
-                                text: title,
-                                style: style,
-                                blankSpace: 32,
-                                startPadding: 8,
-                                accelerationDuration: const Duration(
-                                  seconds: 1,
+                            return RepaintBoundary(
+                              child: SizedBox(
+                                height: 34,
+                                child: Marquee(
+                                  text: title,
+                                  style: style,
+                                  blankSpace: 32,
+                                  startPadding: 8,
+                                  accelerationDuration: const Duration(
+                                    seconds: 1,
+                                  ),
+                                  pauseAfterRound: const Duration(seconds: 2),
                                 ),
-                                pauseAfterRound: const Duration(seconds: 2),
                               ),
                             );
                           }
@@ -1230,30 +1338,15 @@ class PlayerScreenDesktop extends StatelessWidget {
                         },
                       ),
                       const SizedBox(height: 4),
-                      settings.selectablePlayerText
-                          ? SelectableText(
-                              item.displaySubtitle ?? item.artist ?? '',
-                              maxLines: 1,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
-                            )
-                          : Text(
-                              item.displaySubtitle ?? item.artist ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
+                      _ClickablePlayerArtist(
+                        item: item,
+                        text: item.displaySubtitle ?? item.artist ?? '',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              color: Theme.of(context).colorScheme.primary,
                             ),
+                        selectable: settings.selectablePlayerText,
+                      ),
                       const SizedBox(height: 12),
                       const SeekBar(11, horizontalPadding: 24),
                       const SizedBox(height: 8),
@@ -1265,6 +1358,7 @@ class PlayerScreenDesktop extends StatelessWidget {
                           children: [
                             Expanded(child: _DesktopTrackActions(item: item)),
                             const SizedBox(width: 8),
+                            const ConnectDevicesButton(),
                             const _DesktopVolumeControl(),
                           ],
                         ),
@@ -1368,6 +1462,18 @@ class _DesktopTrackActions extends StatelessWidget {
             .whereType<ListTile>(),
       menuEntry(menu.sleepTimer(context)),
       menuEntry(menu.wakelock(context)),
+      if (!isDeezerRadioWithoutTrack &&
+          NewYearCountdownService.isInNewYearWindow())
+        ListTile(
+          title: Text('Sync to midnight'.i18n),
+          leading: Icon(
+            Icons.celebration,
+            color: NewYearCountdownService.instance.hasSchedule
+                ? Theme.of(context).colorScheme.primary
+                : null,
+          ),
+          onTap: () => showNewYearSyncDialog(context, track),
+        ),
     ];
 
     final actions = entries.map((entry) {
@@ -1409,7 +1515,6 @@ class _DesktopTrackActions extends StatelessWidget {
             const _DesktopRepeatButton(),
             ...visibleActions.map(
               (action) => IconButton(
-                tooltip: action.label,
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(
@@ -1444,6 +1549,7 @@ Widget _desktopActionIcon(Widget source, Color defaultColor) {
       Icons.online_prediction => 25.0,
       Icons.access_time => 22.0,
       Icons.screen_lock_portrait => 21.0,
+      Icons.celebration => 22.0,
       _ => 24.0,
     };
     return SizedBox(
@@ -1480,7 +1586,7 @@ class _DesktopTrackOverflowButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final iconColor = Theme.of(context).colorScheme.onSurfaceVariant;
     return PopupMenuButton<_DesktopPlayerAction>(
-      tooltip: 'Options'.i18n,
+      tooltip: '',
       padding: EdgeInsets.zero,
       child: SizedBox(
         width: 32,
@@ -1515,28 +1621,32 @@ class _DesktopRepeatButton extends StatefulWidget {
 
 class _DesktopRepeatButtonState extends State<_DesktopRepeatButton> {
   final AudioPlayerHandler _handler = GetIt.I<AudioPlayerHandler>();
+  late final Stream<AudioServiceRepeatMode> _repeatModeStream = _handler
+      .playbackState
+      .map((s) => s.repeatMode)
+      .distinct();
 
   @override
   Widget build(BuildContext context) {
-    final mode = _handler.getLoopMode();
-    final isRepeating = mode != LoopMode.off;
-    return IconButton(
-      tooltip: mode == LoopMode.one
-          ? 'Repeat one'.i18n
-          : isRepeating
-          ? 'Repeat'.i18n
-          : 'Repeat off'.i18n,
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 36),
-      color: isRepeating ? Theme.of(context).colorScheme.primary : null,
-      icon: Icon(
-        mode == LoopMode.one ? Icons.repeat_one : Icons.repeat,
-        size: 22,
-      ),
-      onPressed: () async {
-        await _handler.changeRepeat();
-        if (mounted) setState(() {});
+    return StreamBuilder<AudioServiceRepeatMode>(
+      stream: _repeatModeStream,
+      initialData: _handler.playbackState.value.repeatMode,
+      builder: (context, snapshot) {
+        final mode = _handler.getLoopMode();
+        final isRepeating = mode != LoopMode.off;
+        return IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 32, height: 36),
+          color: isRepeating ? Theme.of(context).colorScheme.primary : null,
+          icon: Icon(
+            mode == LoopMode.one ? Icons.repeat_one : Icons.repeat,
+            size: 22,
+          ),
+          onPressed: () async {
+            await _handler.changeRepeat();
+          },
+        );
       },
     );
   }
@@ -1587,7 +1697,7 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                 children: [
                   Expanded(
                     child: Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: TabBar(
                         isScrollable: true,
                         tabAlignment: TabAlignment.start,
@@ -1640,35 +1750,52 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                                       snapshot.data ?? handler.queueState,
                                 ),
                                 IconButton(
-                                  tooltip: 'Scroll to current item'.i18n,
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () => _queueTabKey.currentState
                                       ?.scrollToCurrentItem(),
                                   icon: const Icon(Icons.my_location),
                                 ),
-                                IconButton(
-                                  tooltip: 'Shuffle'.i18n,
-                                  visualDensity: VisualDensity.compact,
-                                  color: shuffleEnabled
-                                      ? Theme.of(context).primaryColor
-                                      : null,
-                                  onPressed: handler.isPreparingQueueForShuffle
-                                      ? null
-                                      : () => handler.toggleShuffle(),
-                                  icon: const Icon(Icons.shuffle),
-                                ),
-                                IconButton(
-                                  tooltip: 'Clear all'.i18n,
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () async {
-                                    final navigator = Navigator.of(context);
-                                    await handler.clearQueue();
-                                    if (navigator.mounted &&
-                                        navigator.canPop()) {
-                                      navigator.pop();
-                                    }
+                                ListenableBuilder(
+                                  listenable: ClubService.instance,
+                                  builder: (context, _) {
+                                    final locked =
+                                        ClubService.instance.isClubListener;
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          color: (!locked && shuffleEnabled)
+                                              ? Theme.of(context).primaryColor
+                                              : null,
+                                          onPressed:
+                                              (locked ||
+                                                  handler
+                                                      .isPreparingQueueForShuffle)
+                                              ? null
+                                              : () => handler.toggleShuffle(),
+                                          icon: const Icon(Icons.shuffle),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: (locked ||
+                                                  ClubService
+                                                      .instance.isConnected)
+                                              ? null
+                                              : () async {
+                                                  final navigator =
+                                                      Navigator.of(context);
+                                                  await handler.clearQueue();
+                                                  if (navigator.mounted &&
+                                                      navigator.canPop()) {
+                                                    navigator.pop();
+                                                  }
+                                                },
+                                          icon: const Icon(Icons.close),
+                                        ),
+                                      ],
+                                    );
                                   },
-                                  icon: const Icon(Icons.close),
                                 ),
                               ],
                             );
@@ -1699,16 +1826,25 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                         builder: (context, state, child) => Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (state.canEditSearchTerms)
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                style: IconButton.styleFrom(
+                                  foregroundColor: state.isSearchTermsSupported
+                                      ? null
+                                      : Theme.of(context).disabledColor,
+                                ),
+                                onPressed: _lyricsController.editSearchTerms,
+                                icon: const Icon(Icons.manage_search),
+                              ),
                             if (state.canChooseLyrics)
                               IconButton(
-                                tooltip: 'Choose lyrics'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: _lyricsController.showLyricsChoices,
                                 icon: const Icon(Icons.lyrics_outlined),
                               ),
                             if (state.hasTranslation)
                               IconButton(
-                                tooltip: 'Translation'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 style: IconButton.styleFrom(
                                   foregroundColor: state.showTranslation
@@ -1720,7 +1856,6 @@ class _DesktopPlayerTabsState extends State<_DesktopPlayerTabs> {
                               ),
                             if (state.hasRomanization)
                               IconButton(
-                                tooltip: 'Romanization'.i18n,
                                 visualDensity: VisualDensity.compact,
                                 style: IconButton.styleFrom(
                                   foregroundColor: state.showRomanization
@@ -1867,29 +2002,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     final itemCount = _queueDisplayItemCount(state);
     _saveVisibleAnchor(position, itemCount);
 
-    if (itemCount > 0) {
-      final visibleIndex = (offset / _desktopQueueItemExtent)
-          .floor()
-          .clamp(0, itemCount - 1)
-          .toInt();
-      final prefetchRows = _desktopQueueWindowSize ~/ 4;
-      if (visibleIndex < _desktopQueueWindowStart + prefetchRows ||
-          visibleIndex >= _desktopQueueWindowEnd - prefetchRows) {
-        final maxStart = math.max(0, itemCount - _desktopQueueWindowSize);
-        final nextStart = math.min(
-          maxStart,
-          math.max(0, visibleIndex - _desktopQueueWindowSize ~/ 2),
-        );
-        if (nextStart != _desktopQueueWindowStart) {
-          _desktopQueueWindowStart = nextStart;
-          _desktopQueueWindowEnd = math.min(
-            itemCount,
-            nextStart + _desktopQueueWindowSize,
-          );
-          setState(() {});
-        }
-      }
-    }
     _maybeLoadMore(direction);
   }
 
@@ -1913,15 +2025,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           _desktopQueueAnchorIndex = itemCount - 1;
           _desktopQueueAnchorOffset = 0;
         }
-        final maxWindowStart = math.max(0, itemCount - _desktopQueueWindowSize);
-        _desktopQueueWindowStart = math.min(
-          maxWindowStart,
-          math.max(0, _desktopQueueAnchorIndex - _desktopQueueWindowSize ~/ 2),
-        );
-        _desktopQueueWindowEnd = math.min(
-          itemCount,
-          _desktopQueueWindowStart + _desktopQueueWindowSize,
-        );
         savedOffset =
             _desktopQueueAnchorIndex * _desktopQueueItemExtent +
             _desktopQueueAnchorOffset;
@@ -1968,26 +2071,13 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     final state = _handler.queueState;
     if (state.queue.isEmpty || !_scrollController.hasClients) return;
     final queueIndex = state.queueIndex ?? 0;
-    final displayIndex = state.shuffleMode == AudioServiceShuffleMode.all
-        ? state.indices.indexOf(queueIndex)
-        : queueIndex;
+    final displayIndex = state.displayIndexOf(queueIndex);
     if (displayIndex < 0 || displayIndex >= state.queue.length) return;
 
-    final itemCount = _queueDisplayItemCount(state);
-    final maxStart = math.max(0, itemCount - _desktopQueueWindowSize);
-    _desktopQueueWindowStart = math.min(
-      maxStart,
-      math.max(0, displayIndex - _desktopQueueWindowSize ~/ 2),
-    );
-    _desktopQueueWindowEnd = math.min(
-      itemCount,
-      _desktopQueueWindowStart + _desktopQueueWindowSize,
-    );
     _desktopQueueAnchorIndex = displayIndex;
     _desktopQueueAnchorOffset = 0;
     _desktopQueueHasAnchor = true;
     _scheduleDesktopQueuePositionSave();
-    setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       final currentPosition = _scrollController.position;
@@ -2040,12 +2130,11 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
     }
   }
 
-  final Expando<Track> _queueTrackCache = Expando<Track>('desktopQueueTrack');
   late final Stream<QueueState> _queueListStream = _handler.queueStateStream
       .distinct(
         (prev, next) =>
             identical(prev.queue, next.queue) &&
-            identical(prev.indices, next.indices) &&
+            identical(prev.shuffleIndices, next.shuffleIndices) &&
             prev.shuffleMode == next.shuffleMode &&
             prev.totalCount == next.totalCount,
       );
@@ -2061,121 +2150,191 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
           final state = snapshot.data ?? _handler.queueState;
           final itemCount = _queueDisplayItemCount(state);
           final loadedItemCount = state.queue.length;
-          final maxWindowStart = math.max(
-            0,
-            itemCount - _desktopQueueWindowSize,
-          );
-          final windowStart = _desktopQueueWindowStart.clamp(0, maxWindowStart);
-          if (windowStart != _desktopQueueWindowStart) {
-            _desktopQueueWindowStart = windowStart;
-            _desktopQueueWindowEnd = math.min(
-              itemCount,
-              windowStart + _desktopQueueWindowSize,
-            );
-          }
-          final windowEnd = math.min(itemCount, _desktopQueueWindowEnd);
           _restoreQueueScrollOffsetWhenReady(state);
           final showPlatformBadges = _queueHasMixedPlatforms(state.queue);
-          final canReorder = state.shuffleMode != AudioServiceShuffleMode.all;
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final isCompact = constraints.maxWidth < 668;
+          return ListenableBuilder(
+            listenable: ClubService.instance,
+            builder: (context, _) {
+              final clubLocked = ClubService.instance.isClubListener;
+              final canReorder =
+                  !clubLocked && state.shuffleMode != AudioServiceShuffleMode.all;
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  // Gradually shed queue row actions as the panel narrows:
+                  // 1) Add to playlist (< 560), 2) Remove/Close (< 500), 3) Favorite (< 440).
+                  // Priority to keep: Favorite 1st, Close 2nd, Add to playlist 3rd.
+                  // Options (⋮) is always kept right before the drag handle (=),
+                  // and includes all actions (including any hidden row buttons).
+                  final queueWidth = constraints.maxWidth - 28;
+                  final showFavorite = queueWidth >= 440;
+                  final showRemove = !clubLocked && queueWidth >= 500;
+                  final showAddToPlaylist = queueWidth >= 560;
               return SilkyScroll.fromConfig(
                 config: silkyScrollConfig,
                 controller: _scrollController,
                 builder: (context, controller, physics, _) {
                   Widget buildQueueItem(int localIndex) {
-                    if (localIndex < windowStart ||
-                        localIndex >= windowEnd ||
-                        localIndex >= loadedItemCount) {
+                    if (localIndex >= loadedItemCount) {
                       return SizedBox(
                         key: ValueKey('queue-placeholder:$localIndex'),
                         height: _desktopQueueItemExtent,
                       );
                     }
-                    final displayIndex = localIndex;
-                    final queueIndex =
-                        state.shuffleMode == AudioServiceShuffleMode.all &&
-                            displayIndex < state.indices.length
-                        ? state.indices[displayIndex]
-                        : displayIndex;
+                    final queueIndex = state.queueIndexAt(localIndex);
                     final item = state.queue[queueIndex];
-                    final track = _queueTrackCache[item] ??=
+                    final track = _sharedQueueTrackCache[item] ??=
                         Track.fromMediaItem(item);
+                    final capabilities = PlatformRegistry.instance
+                        .get(track.platformId)
+                        ?.capabilities;
+                    final isDeezerRadioStation =
+                        track.platformId == 'deezer' &&
+                        track.id?.startsWith('radio:') == true;
                     final removeFromQueueOption = ListTile(
                       title: Text('Remove from queue'.i18n),
                       leading: const Icon(Icons.remove_circle_outline),
-                      onTap: () => _handler.removeQueueItem(item),
+                      onTap: () => _handler.removeQueueItemAt(queueIndex),
                     );
-                    final trailing = isCompact
-                        ? Builder(
-                            builder: (buttonContext) => IconButton(
-                              tooltip: 'Options'.i18n,
-                              icon: const Icon(Icons.more_vert),
-                              onPressed: () {
-                                final button =
-                                    buttonContext.findRenderObject()
-                                        as RenderBox;
-                                final overlay =
-                                    Overlay.of(
-                                          buttonContext,
-                                        ).context.findRenderObject()
-                                        as RenderBox;
-                                final position = RelativeRect.fromRect(
-                                  Rect.fromPoints(
-                                    button.localToGlobal(
-                                      Offset.zero,
-                                      ancestor: overlay,
-                                    ),
-                                    button.localToGlobal(
-                                      button.size.bottomRight(Offset.zero),
-                                      ancestor: overlay,
-                                    ),
-                                  ),
-                                  Offset.zero & overlay.size,
-                                );
-                                MenuSheet().defaultTrackPopup(
-                                  track,
-                                  context: context,
-                                  position: position,
-                                  leadingOptions: [removeFromQueueOption],
-                                );
-                              },
+                    final optionsButton = Builder(
+                      builder: (buttonContext) => IconButton(
+                        icon: const Icon(Icons.more_vert),
+                        onPressed: () {
+                          final button =
+                              buttonContext.findRenderObject() as RenderBox;
+                          final overlay =
+                              Overlay.of(buttonContext)
+                                      .context
+                                      .findRenderObject()
+                                  as RenderBox;
+                          final position = RelativeRect.fromRect(
+                            Rect.fromPoints(
+                              button.localToGlobal(
+                                Offset.zero,
+                                ancestor: overlay,
+                              ),
+                              button.localToGlobal(
+                                button.size.bottomRight(Offset.zero),
+                                ancestor: overlay,
+                              ),
                             ),
-                          )
-                        : IconButton(
-                            tooltip: 'Remove from queue'.i18n,
-                            icon: const Icon(Icons.close),
-                            onPressed: () => _handler.removeQueueItem(item),
+                            Offset.zero & overlay.size,
                           );
+                          MenuSheet(closeOnAction: false).defaultTrackPopup(
+                            track,
+                            context: context,
+                            position: position,
+                            leadingOptions: clubLocked
+                                ? const []
+                                : [removeFromQueueOption],
+                          );
+                        },
+                      ),
+                    );
+                    final trailing = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showFavorite &&
+                            !isDeezerRadioStation &&
+                            capabilities?.supportsLibrarySync == true)
+                          ValueListenableBuilder<int>(
+                            valueListenable: cache.trackFavoriteRevision,
+                            builder: (context, _, _) {
+                              final isFavorite = cache.checkTrackFavorite(
+                                track,
+                              );
+                              return IconButton(
+                                icon: isFavorite
+                                    ? const Icon(Icons.favorite)
+                                    : const Icon(Icons.favorite_border),
+                                onPressed: () async {
+                                  final pId = track.platformId;
+                                  final trackId = track.id ?? '';
+                                  final platform = PlatformManager.instance
+                                      .getPlatform(pId);
+                                  cache.updateTrackFavorite(
+                                    track,
+                                    favorite: !isFavorite,
+                                  );
+                                  try {
+                                    if (isFavorite) {
+                                      await platform.removeFavoriteTrack(
+                                        trackId,
+                                      );
+                                    } else {
+                                      await platform.addFavoriteTrack(trackId);
+                                    }
+                                  } catch (error, stackTrace) {
+                                    appLogger.warning(
+                                      '[UI] Could not update queue favorite: trackId=$trackId',
+                                      error,
+                                      stackTrace,
+                                    );
+                                    cache.updateTrackFavorite(
+                                      track,
+                                      favorite: isFavorite,
+                                    );
+                                    Fluttertoast.showToast(
+                                      msg: 'Could not update favorite: $error',
+                                    );
+                                    return;
+                                  }
+                                  await cache.save();
+                                },
+                              );
+                            },
+                          ),
+                        if (showRemove)
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () =>
+                                _handler.removeQueueItemAt(queueIndex),
+                          ),
+                        if (showAddToPlaylist &&
+                            !isDeezerRadioStation &&
+                            capabilities?.supportsPlaylistEdit == true)
+                          IconButton(
+                            icon: const Icon(Icons.playlist_add_outlined),
+                            onPressed: () async {
+                              await showDialog(
+                                context: context,
+                                builder: (context) => SelectPlaylistDialog(
+                                  track: track,
+                                  callback: (Playlist p) async {
+                                    final platform = PlatformManager.instance
+                                        .getPlatform(track.platformId);
+                                    await platform.addToPlaylist(
+                                      track.id!,
+                                      p.id!,
+                                    );
+                                    Fluttertoast.showToast(
+                                      msg: 'Added to playlist'.i18n,
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                        optionsButton,
+                        if (canReorder)
+                          ReorderableDragStartListener(
+                            index: localIndex,
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 8),
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.grab,
+                                child: Icon(Icons.drag_handle),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
                     return TrackTile(
                       track,
                       key: ValueKey('${item.id}:$queueIndex'),
                       minTileHeight: _desktopQueueItemExtent,
                       showPlatformBadge: showPlatformBadges,
                       onTap: () => _handler.skipToQueueItem(queueIndex),
-                      trailing: canReorder
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                trailing,
-                                ReorderableDragStartListener(
-                                  index: localIndex,
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.grab,
-                                      child: Icon(Icons.drag_handle),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : trailing,
-                      trailingBypass: true,
-                      popupLeadingOptions: [removeFromQueueOption],
+                      trailing: trailing,
                     );
                   }
 
@@ -2183,7 +2342,11 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                     final queueList = ListView.builder(
                       controller: controller,
                       physics: physics,
-                      padding: const EdgeInsets.only(right: 14),
+                      padding: const EdgeInsets.only(
+                        top: 4,
+                        left: 14,
+                        right: 14,
+                      ),
                       itemExtent: _desktopQueueItemExtent,
                       itemCount: itemCount,
                       itemBuilder: (context, index) => buildQueueItem(index),
@@ -2193,7 +2356,11 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                   final queueList = ReorderableListView.builder(
                     scrollController: controller,
                     physics: physics,
-                    padding: const EdgeInsets.only(right: 14),
+                    padding: const EdgeInsets.only(
+                      top: 4,
+                      left: 14,
+                      right: 14,
+                    ),
                     buildDefaultDragHandles: false,
                     itemExtent: _desktopQueueItemExtent,
                     itemCount: itemCount,
@@ -2201,7 +2368,6 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                       if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
                         return;
                       }
-                      if (newIndex > oldIndex) newIndex--;
                       newIndex = newIndex.clamp(0, loadedItemCount - 1);
                       if (oldIndex != newIndex) {
                         await _handler.moveQueueItem(oldIndex, newIndex);
@@ -2212,6 +2378,8 @@ class _DesktopQueueTabState extends State<_DesktopQueueTab>
                   return _buildQueueViewport(controller, queueList);
                 },
               );
+            },
+          );
             },
           );
         },
@@ -2260,40 +2428,70 @@ class _DesktopInfoTab extends StatelessWidget {
             );
         final albumId = album?.id;
         final albumTitle = album?.title ?? item.album ?? '';
+        final radioTrackId = item.extras?['radioTrackId']?.toString().trim();
+        final radioHasNowPlayingTrack =
+            radioTrackId != null && radioTrackId.isNotEmpty;
+        final radioWithoutNowPlayingTrack =
+            AudioPlayerHandler.isRadioItem(item) && !radioHasNowPlayingTrack;
         // Match the artist entries exposed by the track menu: prefer
         // navigable artists when the platform provides them.
-        final artists =
-            track.navigableArtists ?? track.artists ?? const <Artist>[];
+        final artists = _playerArtistTargets(track);
         final textTheme = Theme.of(context).textTheme;
 
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final cardColor = isDark
+            ? Colors.white.withValues(alpha: 0.07)
+            : colorScheme.surfaceContainerHighest.withValues(alpha: 0.40);
+        final cardBorder = BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : colorScheme.outlineVariant.withValues(alpha: 0.45),
+        );
         final sectionShape = RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
+          side: cardBorder,
         );
         Widget section(String title, Widget content) => Card(
           margin: EdgeInsets.zero,
-          elevation: 1,
-          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          elevation: 0,
+          shadowColor: Colors.transparent,
+          color: cardColor,
           shape: sectionShape,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 2, bottom: 6),
-                  child: Text(
-                    title.i18n,
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                child: Text(
+                  title.i18n,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                content,
-              ],
-            ),
+              ),
+              content,
+            ],
           ),
         );
 
+        final canOpenTrackPage =
+            !radioWithoutNowPlayingTrack &&
+            !isPodcastEpisode &&
+            track.id != null &&
+            track.id!.isNotEmpty &&
+            PlatformRegistry.instance
+                    .get(track.platformId)
+                    ?.capabilities
+                    .supportsTrackPage ==
+                true;
+        final hasArtistsOrShow =
+            show != null ||
+            artists.isNotEmpty ||
+            (!isPodcastEpisode && track.artistString != null);
+        final hasAlbumSection = !isPodcastEpisode && albumTitle.trim().isNotEmpty;
         final metadata = <(String, String?)>[
           ('Quality'.i18n, _qualityDescription(item)),
           ('Duration'.i18n, track.durationString),
@@ -2307,13 +2505,21 @@ class _DesktopInfoTab extends StatelessWidget {
           ('ID'.i18n, item.id),
         ].where((entry) => entry.$2?.trim().isNotEmpty == true).toList();
 
+        final titleText = Text(
+          item.displayTitle ?? item.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+        );
+
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
             Card(
               margin: EdgeInsets.zero,
-              elevation: 2,
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              elevation: 0,
+              shadowColor: Colors.transparent,
+              color: cardColor,
               shape: sectionShape,
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -2332,19 +2538,30 @@ class _DesktopInfoTab extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            item.displayTitle ?? item.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                          if (canOpenTrackPage)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () => _popPlayerThenOpen(
+                                context,
+                                trackRoutePath(
+                                  track.id!,
+                                  platformId: track.platformId,
+                                ),
+                                track,
+                              ),
+                              child: titleText,
+                            )
+                          else
+                            titleText,
                           const SizedBox(height: 6),
-                          Text(
-                            track.artistString ?? item.displaySubtitle ?? '',
+                          _ClickablePlayerArtist(
+                            item: radioWithoutNowPlayingTrack ? null : item,
+                            text:
+                                track.artistString ??
+                                item.displaySubtitle ??
+                                '',
                             maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.start,
                             style: textTheme.bodyLarge?.copyWith(
                               color: Theme.of(context).colorScheme.primary,
                             ),
@@ -2357,24 +2574,6 @@ class _DesktopInfoTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-            if (!isPodcastEpisode && albumTitle.trim().isNotEmpty)
-              section(
-                'Album',
-                AlbumTile(
-                  albumForTile,
-                  onTap: albumId == null
-                      ? null
-                      : () => _popPlayerThenOpen(
-                          context,
-                          '/album/${Uri.encodeComponent(albumId)}',
-                          albumForTile,
-                        ),
-                ),
-              ),
-            if (!isPodcastEpisode &&
-                albumTitle.trim().isNotEmpty &&
-                artists.isNotEmpty)
-              const SizedBox(height: 14),
             if (show != null)
               section(
                 'Podcast',
@@ -2384,7 +2583,7 @@ class _DesktopInfoTab extends StatelessWidget {
                       ? null
                       : () => _popPlayerThenOpen(
                           context,
-                          '/show/${Uri.encodeComponent(show.id!)}',
+                          showRoutePath(show.id!, platformId: show.platformId),
                           show,
                         ),
                 ),
@@ -2393,26 +2592,52 @@ class _DesktopInfoTab extends StatelessWidget {
               section(
                 'Artists',
                 Column(
-                  children: artists
-                      .map(
-                        (artist) => ArtistHorizontalTile(
-                          artist,
-                          onTap: artist.id == null || artist.id!.isEmpty
-                              ? null
-                              : () => _popPlayerThenOpen(
-                                  context,
-                                  '/artist/${Uri.encodeComponent(artist.id!)}',
-                                  artist,
-                                ),
+                  children: [
+                    for (var i = 0; i < artists.length; i++)
+                      ArtistHorizontalTile(
+                        artists[i],
+                        contentPadding: EdgeInsets.fromLTRB(
+                          16,
+                          4,
+                          16,
+                          i == artists.length - 1 ? 10 : 4,
                         ),
-                      )
-                      .toList(),
+                        onTap: radioWithoutNowPlayingTrack
+                            ? null
+                            : () => unawaited(
+                                _openPlayerArtistPage(context, artists[i]),
+                              ),
+                      ),
+                  ],
+                ),
+              )
+            else if (!isPodcastEpisode && track.artistString != null)
+              section(
+                'Artists',
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(track.artistString!),
                 ),
               ),
-            if (!isPodcastEpisode &&
-                artists.isEmpty &&
-                track.artistString != null)
-              section('Artists', Text(track.artistString!)),
+            if (hasArtistsOrShow && hasAlbumSection) const SizedBox(height: 14),
+            if (hasAlbumSection)
+              section(
+                'Album',
+                AlbumTile(
+                  albumForTile,
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  onTap: albumId == null
+                      ? null
+                      : () => _popPlayerThenOpen(
+                          context,
+                          albumRoutePath(
+                            albumId,
+                            platformId: albumForTile.platformId,
+                          ),
+                          albumForTile,
+                        ),
+                ),
+              ),
             if (metadata.isNotEmpty) ...[
               const SizedBox(height: 18),
               Text(
@@ -2433,12 +2658,12 @@ class _DesktopInfoTab extends StatelessWidget {
                         width: cardWidth,
                         child: Card(
                           margin: EdgeInsets.zero,
-                          elevation: 1,
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.surfaceContainerLow,
+                          elevation: 0,
+                          shadowColor: Colors.transparent,
+                          color: cardColor,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
+                            side: cardBorder,
                           ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -2489,12 +2714,374 @@ class _DesktopInfoTab extends StatelessWidget {
   }
 }
 
-void _popPlayerThenOpen(BuildContext context, String route, Object extra) {
+void _popPlayerThenOpen(
+  BuildContext context,
+  String route, [
+  Object? extra,
+  bool replace = false,
+]) {
   final navigator = Navigator.of(context);
   if (navigator.canPop()) navigator.pop();
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    appRouter.push(route, extra: extra);
+    if (replace) {
+      appRouter.go(route, extra: extra);
+    } else {
+      appRouter.push(route, extra: extra);
+    }
   });
+}
+
+bool _canOpenQueueSource(QueueSource? qs) {
+  if (qs == null) return false;
+  final source = qs.source ?? '';
+  final id = qs.id ?? '';
+  if (source == 'favorites_page' ||
+      source == 'favorites_mixed' ||
+      source == 'offline' ||
+      source == 'library_tracks' ||
+      source == 'favorites' ||
+      source == 'history_page' ||
+      source == 'platform_history_page') {
+    return true;
+  }
+  if (id.isEmpty) return false;
+  return source == 'playlist_page' ||
+      source == 'album_page' ||
+      source == 'artist_top' ||
+      source == 'show_page' ||
+      source == 'show_page_partial';
+}
+
+void _openQueueSource(BuildContext context, AudioPlayerHandler handler) {
+  final qs = handler.queueSource;
+  if (!_canOpenQueueSource(qs)) return;
+  final source = qs!.source ?? '';
+  final id = qs.id ?? '';
+  final itemPlatformId =
+      handler.mediaItem.value?.extras?['platformId'] as String?;
+  final fallbackPlatformId =
+      (itemPlatformId != null && itemPlatformId.isNotEmpty)
+          ? itemPlatformId
+          : PlatformManager.instance.activePlatformId;
+
+  switch (source) {
+    case 'playlist_page':
+      String platformId;
+      String playlistId;
+      if (id.startsWith('local_')) {
+        platformId = 'local';
+        playlistId = id;
+      } else {
+        final sep = id.indexOf(':');
+        if (sep > 0) {
+          platformId = id.substring(0, sep);
+          playlistId = id.substring(sep + 1);
+        } else {
+          platformId = fallbackPlatformId;
+          playlistId = id;
+        }
+      }
+      if (playlistId.isEmpty) return;
+      final playlist = Playlist(
+        id: playlistId,
+        title: qs.text,
+        platformId: platformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        playlistRoutePath(playlistId, platformId: platformId),
+        playlist,
+      );
+    case 'album_page':
+      final album = Album(
+        id: id,
+        title: qs.text,
+        platformId: fallbackPlatformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        albumRoutePath(id, platformId: fallbackPlatformId),
+        album,
+      );
+    case 'artist_top':
+      final artistName = (qs.text ?? '').startsWith('Top ')
+          ? qs.text!.substring(4)
+          : qs.text;
+      final artist = Artist(
+        id: id,
+        name: artistName,
+        platformId: fallbackPlatformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        artistRoutePath(id, platformId: fallbackPlatformId),
+        artist,
+      );
+    case 'show_page':
+    case 'show_page_partial':
+      final show = Show(
+        id: id,
+        name: qs.text,
+        platformId: fallbackPlatformId,
+      );
+      _popPlayerThenOpen(
+        context,
+        showRoutePath(id, platformId: fallbackPlatformId),
+        show,
+      );
+    case 'favorites_page':
+    case 'favorites_mixed':
+    case 'offline':
+    case 'library_tracks':
+    case 'favorites':
+      _popPlayerThenOpen(context, '/library/tracks', null, true);
+    case 'history_page':
+    case 'platform_history_page':
+      _popPlayerThenOpen(context, '/library/history', null, true);
+  }
+}
+
+List<Artist> _playerArtistTargets(Track track) {
+  final seen = <String>{};
+  final source = track.navigableArtists?.isNotEmpty == true
+      ? track.navigableArtists!
+      : track.artists ?? const <Artist>[];
+  final artists = <Artist>[];
+  for (final artist in source) {
+    final name = artist.name?.trim();
+    final id = artist.id?.trim();
+    if (name == null || name.isEmpty) continue;
+    final key = id?.isNotEmpty == true
+        ? '${artist.platformId}:$id'
+        : '${track.platformId}:${name.toLowerCase()}';
+    if (!seen.add(key)) continue;
+    artists.add(
+      Artist(
+        id: id?.isNotEmpty == true ? id : null,
+        name: name,
+        picture: artist.picture,
+        platformId: track.platformId,
+      ),
+    );
+  }
+  if (artists.isEmpty) {
+    final names = (track.displayArtistName ?? track.artistString ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty);
+    for (final name in names) {
+      final key = '${track.platformId}:${name.toLowerCase()}';
+      if (seen.add(key)) {
+        artists.add(Artist(name: name, platformId: track.platformId));
+      }
+    }
+  }
+  return artists;
+}
+
+Future<void> _openPlayerArtistPage(BuildContext context, Artist artist) async {
+  var target = artist;
+  if (target.id?.isNotEmpty != true) {
+    final name = target.name?.trim();
+    final platform = PlatformRegistry.instance.get(target.platformId);
+    if (name == null || name.isEmpty || platform == null) return;
+    try {
+      final results = await platform.search(name);
+      if (!context.mounted) return;
+      final artists = results.artists ?? const <Artist>[];
+      final normalizedName = name.toLowerCase();
+      target =
+          artists
+              .where(
+                (result) =>
+                    result.name?.trim().toLowerCase() == normalizedName &&
+                    result.id?.isNotEmpty == true,
+              )
+              .firstOrNull ??
+          (artists.length == 1 && artists.first.id?.isNotEmpty == true
+              ? artists.first
+              : target);
+    } catch (error, stack) {
+      appLogger.warning('Artist lookup failed for "$name"', error, stack);
+      return;
+    }
+  }
+  final id = target.id;
+  if (id == null || id.isEmpty) return;
+  _popPlayerThenOpen(context, '/artist/${Uri.encodeComponent(id)}', target);
+}
+
+class _ClickablePlayerArtist extends StatelessWidget {
+  final MediaItem? item;
+  final String text;
+  final TextStyle? style;
+  final int maxLines;
+  final TextAlign textAlign;
+  final TextOverflow overflow;
+  final bool selectable;
+
+  const _ClickablePlayerArtist({
+    required this.item,
+    required this.text,
+    this.style,
+    this.maxLines = 1,
+    this.textAlign = TextAlign.center,
+    this.overflow = TextOverflow.ellipsis,
+    this.selectable = false,
+  });
+
+  Future<void> _handleTap(BuildContext context) async {
+    final mediaItem = item;
+    if (mediaItem == null) return;
+
+    final show = _podcastShowFromMediaItem(mediaItem);
+    if (show != null && show.id != null && show.id!.isNotEmpty) {
+      _popPlayerThenOpen(
+        context,
+        '/show/${Uri.encodeComponent(show.id!)}',
+        show,
+      );
+      return;
+    }
+
+    final track = Track.fromMediaItem(mediaItem);
+    final artists = _playerArtistTargets(track);
+    if (artists.isEmpty && text.trim().isNotEmpty) {
+      artists.add(Artist(name: text.trim(), platformId: track.platformId));
+    }
+    if (artists.isEmpty) return;
+
+    if (artists.length > 1) {
+      _showArtistPicker(context, artists);
+      return;
+    }
+    await _openPlayerArtistPage(context, artists.first);
+  }
+
+  void _showArtistPicker(BuildContext context, List<Artist> artists) {
+    void openArtist(Artist artist, BuildContext pickerContext) {
+      Navigator.of(pickerContext).pop();
+      unawaited(_openPlayerArtistPage(context, artist));
+    }
+
+    if (MediaQuery.sizeOf(context).width >= 720) {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Artists'.i18n),
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: artists
+                  .map(
+                    (artist) => ArtistHorizontalTile(
+                      artist,
+                      onTap: () => openArtist(artist, dialogContext),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                'Artists'.i18n,
+                style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ...artists.map(
+              (artist) => ArtistHorizontalTile(
+                artist,
+                onTap: () => openArtist(artist, sheetContext),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaItem = item;
+    final show = mediaItem != null
+        ? _podcastShowFromMediaItem(mediaItem)
+        : null;
+    final hasTarget =
+        (show != null && show.id != null && show.id!.isNotEmpty) ||
+        (mediaItem != null &&
+            (_playerArtistTargets(Track.fromMediaItem(mediaItem)).isNotEmpty ||
+                text.trim().isNotEmpty));
+
+    if (!hasTarget) {
+      return selectable
+          ? SelectableText(
+              text,
+              maxLines: maxLines,
+              textAlign: textAlign,
+              style: style,
+            )
+          : Text(
+              text,
+              maxLines: maxLines,
+              overflow: overflow,
+              textAlign: textAlign,
+              style: style,
+            );
+    }
+
+    if (selectable) {
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: SelectableText(
+          text,
+          maxLines: maxLines,
+          textAlign: textAlign,
+          style: style,
+          onTap: () => unawaited(_handleTap(context)),
+        ),
+      );
+    }
+
+    return Align(
+      alignment: textAlign == TextAlign.start
+          ? AlignmentDirectional.centerStart
+          : Alignment.center,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        mouseCursor: SystemMouseCursors.click,
+        onTap: () => unawaited(_handleTap(context)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            text,
+            maxLines: maxLines,
+            overflow: overflow,
+            textAlign: textAlign,
+            style: style,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Show? _podcastShowFromMediaItem(MediaItem item) {
@@ -2546,51 +3133,76 @@ class _DesktopVolumeControlState extends State<_DesktopVolumeControl> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<double>(
-      stream: _handler.player.volumeStream,
-      initialData: _handler.player.volume,
-      builder: (context, snapshot) {
-        final volume = (snapshot.data ?? _handler.player.volume)
-            .clamp(0.0, 1.0)
-            .toDouble();
-        if (volume > 0) _lastVolume = volume;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: volume == 0 ? 'Unmute'.i18n : 'Mute'.i18n,
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 40, height: 34),
-              onPressed: () =>
-                  _handler.player.setVolume(volume == 0 ? _lastVolume : 0),
-              icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up),
-            ),
-            SizedBox(
-              width: 200,
-              child: Slider(
-                value: volume,
-                onChanged: (value) => _handler.player.setVolume(value),
-              ),
-            ),
-            SizedBox(
-              width: 64,
-              child: Padding(
-                // Align the text's visible edge with the slider track, whose
-                // painted track is inset inside its hit target.
-                padding: const EdgeInsets.only(right: 24),
-                child: Text(
-                  '${(volume * 100).round()}%',
-                  maxLines: 1,
-                  softWrap: false,
-                  textAlign: TextAlign.end,
-                  style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()],
+    final connect = SaturnConnectService.instance;
+    return ListenableBuilder(
+      listenable: connect,
+      builder: (context, _) {
+        final isRemote = connect.isControllingRemoteDevice;
+        return StreamBuilder<double>(
+          stream: _handler.player.volumeStream,
+          initialData: _handler.player.volume,
+          builder: (context, snapshot) {
+            final volume = (isRemote
+                    ? connect.remotePlayback.volume
+                    : (snapshot.data ?? _handler.player.volume))
+                .clamp(0.0, 1.0)
+                .toDouble();
+            if (volume > 0) _lastVolume = volume;
+            void setVol(double v) {
+              if (isRemote) {
+                connect.sendRemoteVolume(v);
+              } else {
+                _handler.player.setVolume(v);
+              }
+            }
+
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  onPressed: () => setVol(volume == 0 ? _lastVolume : 0),
+                  icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up),
+                ),
+                const SizedBox(width: 4),
+                SizedBox(
+                  width: 176,
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 6,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 12,
+                      ),
+                    ),
+                    child: Slider(value: volume, onChanged: setVol),
                   ),
                 ),
-              ),
-            ),
-          ],
+                SizedBox(
+                  width: 64,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 24),
+                    child: Text(
+                      '${(volume * 100).round()}%',
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -2677,15 +3289,17 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                                 );
                         }
                         return overflowing
-                            ? Marquee(
-                                text: title,
-                                style: style,
-                                blankSpace: 32.0,
-                                startPadding: 10.0,
-                                accelerationDuration: const Duration(
-                                  seconds: 1,
+                            ? RepaintBoundary(
+                                child: Marquee(
+                                  text: title,
+                                  style: style,
+                                  blankSpace: 32.0,
+                                  startPadding: 10.0,
+                                  accelerationDuration: const Duration(
+                                    seconds: 1,
+                                  ),
+                                  pauseAfterRound: const Duration(seconds: 2),
                                 ),
-                                pauseAfterRound: const Duration(seconds: 2),
                               )
                             : Text(
                                 title,
@@ -2697,34 +3311,21 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                     ),
                   ),
                   Container(height: 4),
-                  settings.selectablePlayerText
-                      ? SelectableText(
-                          GetIt.I<AudioPlayerHandler>()
-                                  .mediaItem
-                                  .value!
-                                  .displaySubtitle ??
-                              '',
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: ScreenUtil().setSp(32),
-                            color: Theme.of(context).primaryColor,
-                          ),
-                        )
-                      : Text(
-                          GetIt.I<AudioPlayerHandler>()
-                                  .mediaItem
-                                  .value!
-                                  .displaySubtitle ??
-                              '',
-                          maxLines: 1,
-                          overflow: TextOverflow.clip,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: ScreenUtil().setSp(32),
-                            color: Theme.of(context).primaryColor,
-                          ),
-                        ),
+                  _ClickablePlayerArtist(
+                    item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                    text:
+                        GetIt.I<AudioPlayerHandler>()
+                            .mediaItem
+                            .value!
+                            .displaySubtitle ??
+                        '',
+                    overflow: TextOverflow.clip,
+                    selectable: settings.selectablePlayerText,
+                    style: TextStyle(
+                      fontSize: ScreenUtil().setSp(32),
+                      color: Theme.of(context).primaryColor,
+                    ),
+                  ),
                 ],
               ),
               Container(
@@ -2757,16 +3358,27 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                                   .value
                                   ?.extras?['show'] ==
                               null)
-                        IconButton(
-                          icon: Icon(
-                            Icons.file_download,
-                            size: actionIconSize,
-                            semanticLabel: 'Download'.i18n,
-                          ),
-                          onPressed: () async {
-                            Track t = Track.fromMediaItem(
-                              GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-                            );
+                        DownloadActionButton(
+                          tracks: GetIt.I<AudioPlayerHandler>()
+                                      .mediaItem
+                                      .value !=
+                                  null
+                              ? [
+                                  Track.fromMediaItem(
+                                    GetIt.I<AudioPlayerHandler>()
+                                        .mediaItem
+                                        .value!,
+                                  ),
+                                ]
+                              : null,
+                          size: actionIconSize,
+                          iconOnly: true,
+                          onDownload: () async {
+                            final item = GetIt.I<AudioPlayerHandler>()
+                                .mediaItem
+                                .value;
+                            if (item == null) return;
+                            Track t = Track.fromMediaItem(item);
                             if (await downloadManager.addOfflineTrack(
                                   t,
                                   private: false,
@@ -2880,13 +3492,15 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
                           );
                   }
                   return overflowing
-                      ? Marquee(
-                          text: title,
-                          style: style,
-                          blankSpace: 32.0,
-                          startPadding: 10.0,
-                          accelerationDuration: const Duration(seconds: 1),
-                          pauseAfterRound: const Duration(seconds: 2),
+                      ? RepaintBoundary(
+                          child: Marquee(
+                            text: title,
+                            style: style,
+                            blankSpace: 32.0,
+                            startPadding: 10.0,
+                            accelerationDuration: const Duration(seconds: 1),
+                            pauseAfterRound: const Duration(seconds: 2),
+                          ),
                         )
                       : Text(
                           title,
@@ -2898,34 +3512,21 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
               ),
             ),
             Container(height: 4),
-            settings.selectablePlayerText
-                ? SelectableText(
-                    GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value
-                            ?.displaySubtitle ??
-                        '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: ScreenUtil().setSp(16),
-                      color: Theme.of(context).primaryColor,
-                    ),
-                  )
-                : Text(
-                    GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value
-                            ?.displaySubtitle ??
-                        '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      fontSize: ScreenUtil().setSp(16),
-                      color: Theme.of(context).primaryColor,
-                    ),
-                  ),
+            _ClickablePlayerArtist(
+              item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
+              text:
+                  GetIt.I<AudioPlayerHandler>()
+                      .mediaItem
+                      .value
+                      ?.displaySubtitle ??
+                  '',
+              overflow: TextOverflow.clip,
+              selectable: settings.selectablePlayerText,
+              style: TextStyle(
+                fontSize: ScreenUtil().setSp(16),
+                color: Theme.of(context).primaryColor,
+              ),
+            ),
           ],
         ),
         const SeekBar(12.0),
@@ -2952,16 +3553,22 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
                           .value
                           ?.extras?['show'] ==
                       null)
-                IconButton(
-                  icon: Icon(
-                    Icons.file_download,
-                    size: actionIconSize,
-                    semanticLabel: 'Download'.i18n,
-                  ),
-                  onPressed: () async {
-                    Track t = Track.fromMediaItem(
-                      GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-                    );
+                DownloadActionButton(
+                  tracks:
+                      GetIt.I<AudioPlayerHandler>().mediaItem.value != null
+                      ? [
+                          Track.fromMediaItem(
+                            GetIt.I<AudioPlayerHandler>().mediaItem.value!,
+                          ),
+                        ]
+                      : null,
+                  size: actionIconSize,
+                  iconOnly: true,
+                  onDownload: () async {
+                    final item =
+                        GetIt.I<AudioPlayerHandler>().mediaItem.value;
+                    if (item == null) return;
+                    Track t = Track.fromMediaItem(item);
                     if (await downloadManager.addOfflineTrack(
                           t,
                           private: false,
@@ -3042,9 +3649,11 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
       return const SizedBox.shrink();
     }
 
+    final normalizedFormat =
+        _format!.startsWith('MP3_') ? 'MP3' : _format!;
     final label = (_bitrate != null && _bitrate! > 0)
-        ? '$_format ${_bitrate}kbps'
-        : _format!;
+        ? '$normalizedFormat ${_bitrate}kbps'
+        : normalizedFormat;
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -3181,13 +3790,31 @@ class PlayerMenuButton extends StatelessWidget {
               AudioPlayerHandler.isRadioItem(currentItem) &&
               (currentItem.extras?['radioTrackId'] as String?)?.isNotEmpty !=
                   true;
-          final options = [m.sleepTimer(context), m.wakelock(context)];
+          final connect = SaturnConnectService.instance;
+          final options = [
+            if (connect.isSignedIn)
+              ListTile(
+                leading: const Icon(Icons.speaker_group_rounded),
+                title: Text('Output Devices'.i18n),
+                subtitle: Text(
+                  connect.activeDevice != null
+                      ? 'Playing on ${connect.activeDevice!.name}'
+                      : 'Saturn Connect',
+                ),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showConnectDevicesSheet(context);
+                },
+              ),
+            m.sleepTimer(context),
+            m.wakelock(context),
+          ];
           if (includeAlbumAndArtists) {
             m.defaultTrackMenu(t, context: context, options: options);
           } else {
             final platform = PlatformManager.instance.getPlatform(t.platformId);
             final capabilities = platform.capabilities;
-            m.show(context, [
+            final libraryGroup = [
               if (!isDeezerRadioWithoutTrack &&
                   capabilities.supportsLibrarySync)
                 cache.checkTrackFavorite(t)
@@ -3196,22 +3823,36 @@ class PlayerMenuButton extends StatelessWidget {
               if (!isDeezerRadioWithoutTrack &&
                   capabilities.supportsPlaylistEdit)
                 m.addToPlaylist(t, context),
+            ];
+            final discoveryGroup = [
+              if (!isDeezerRadioWithoutTrack && capabilities.supportsSmartRadio)
+                m.playMix(t, context),
+              if (!isDeezerRadioWithoutTrack && capabilities.supportsTrackPage)
+                m.showTrack(t, context),
+            ];
+            final downloadGroup = [
               if (!isDeezerRadioWithoutTrack &&
                   capabilities.supportsDownload) ...[
                 m.offlineTrack(t, context),
                 m.downloadTrack(t, context),
               ],
+            ];
+            final shareGroup = [
+              ...platform.getExtraMenuOptions(context, t),
               if (!isDeezerRadioWithoutTrack)
                 m.shareTile('track', t.id ?? '', platformId: t.platformId),
-              if (!isDeezerRadioWithoutTrack && capabilities.supportsSmartRadio)
-                m.playMix(t, context),
-              if (!isDeezerRadioWithoutTrack && capabilities.supportsTrackPage)
-                m.showTrack(t, context),
-              ...platform.getExtraMenuOptions(context, t),
+            ];
+            final grouped = <Widget>[
+              ...libraryGroup,
+              ...discoveryGroup,
+              ...downloadGroup,
+              ...shareGroup,
               ...options,
-            ]);
+            ];
+            m.show(context, grouped);
           }
         } else {
+          final connect = SaturnConnectService.instance;
           m.defaultShowEpisodeMenu(
             Show.fromJson(
               jsonDecode(
@@ -3224,6 +3865,20 @@ class PlayerMenuButton extends StatelessWidget {
             context: context,
             includeHeader: includeAlbumAndArtists,
             options: [
+              if (connect.isSignedIn)
+                ListTile(
+                  leading: const Icon(Icons.speaker_group_rounded),
+                  title: Text('Output Devices'.i18n),
+                  subtitle: Text(
+                    connect.activeDevice != null
+                        ? 'Playing on ${connect.activeDevice!.name}'
+                        : 'Saturn Connect',
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    showConnectDevicesSheet(context);
+                  },
+                ),
               m.playbackSpeed(context),
               m.sleepTimer(context),
               m.wakelock(context),
@@ -3271,11 +3926,25 @@ class _RepeatButtonState extends State<RepeatButton> {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: repeatIcon,
-      onPressed: () async {
-        await GetIt.I<AudioPlayerHandler>().changeRepeat();
-        setState(() {});
+    final handler = GetIt.I<AudioPlayerHandler>();
+    return ListenableBuilder(
+      listenable: ClubService.instance,
+      builder: (context, _) {
+        final locked = ClubService.instance.isClubListener;
+        return StreamBuilder<AudioServiceRepeatMode>(
+          stream: handler.playbackState.map((s) => s.repeatMode).distinct(),
+          initialData: handler.playbackState.value.repeatMode,
+          builder: (context, snapshot) {
+            return IconButton(
+              icon: repeatIcon,
+              onPressed: locked
+                  ? null
+                  : () async {
+                      await handler.changeRepeat();
+                    },
+            );
+          },
+        );
       },
     );
   }
@@ -3653,14 +4322,8 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
           });
         }
       },
-      child: GestureDetector(
-        onVerticalDragUpdate: (DragUpdateDetails details) {
-          if (details.delta.dy > 16) {
-            Navigator.of(context).pop();
-          }
-        },
-        child: Center(
-          child: AspectRatio(
+      child: Center(
+        child: AspectRatio(
             aspectRatio: 1.0,
             child: PageView.builder(
               controller: _pageController,
@@ -3696,7 +4359,6 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -3733,19 +4395,36 @@ class PlayerScreenTopRow extends StatelessWidget {
           },
         ),
         Expanded(
-          child: SizedBox(
-            width: textWidth ?? ScreenUtil().setWidth(800),
-            child: Text(
-              (short ?? false)
-                  ? (GetIt.I<AudioPlayerHandler>().queueSource?.text ?? '')
-                  : 'Playing from:'.i18n +
-                        ' ' +
-                        (GetIt.I<AudioPlayerHandler>().queueSource?.text ?? ''),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: textSize ?? ScreenUtil().setSp(16)),
-            ),
+          child: Builder(
+            builder: (context) {
+              final handler = GetIt.I<AudioPlayerHandler>();
+              final qs = handler.queueSource;
+              final clickable = _canOpenQueueSource(qs);
+              final text = SizedBox(
+                width: textWidth ?? ScreenUtil().setWidth(800),
+                child: Text(
+                  (short ?? false)
+                      ? (qs?.text ?? '')
+                      : 'Playing from:'.i18n + ' ' + (qs?.text ?? ''),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.start,
+                  style: TextStyle(fontSize: textSize ?? ScreenUtil().setSp(16)),
+                ),
+              );
+              if (!clickable) return text;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openQueueSource(context, handler),
+                child: text,
+              );
+            },
+          ),
+        ),
+        ConnectDevicesButton(
+          iconSize: ((iconSize ?? ScreenUtil().setSp(52)) * 0.85).clamp(
+            20.0,
+            28.0,
           ),
         ),
         Builder(
@@ -3827,7 +4506,7 @@ class _SeekBarState extends State<SeekBar> {
       }
       return p;
     }
-    double p = audioHandler.player.position.inMilliseconds.toDouble();
+    double p = audioHandler.syncedPosition.inMilliseconds.toDouble();
     if (p > duration) return duration;
     return p;
   }
@@ -3904,34 +4583,43 @@ class _SeekBarState extends State<SeekBar> {
             ),
             SizedBox(
               height: 32.0,
-              child: Slider(
-                focusNode: _sliderFocusNode,
-                value: position,
-                max: duration,
-                onChangeStart: isRadio
-                    ? null
-                    : (double d) {
-                        setState(() {
-                          _seeking = true;
-                          _pos = d;
-                        });
-                      },
-                onChanged: isRadio
-                    ? null
-                    : (double d) {
-                        setState(() {
-                          _pos = d;
-                        });
-                      },
-                onChangeEnd: isRadio
-                    ? null
-                    : (double d) {
-                        setState(() {
-                          _pos = d;
-                          _seeking = false;
-                        });
-                        audioHandler.seek(Duration(milliseconds: d.round()));
-                      },
+              child: ListenableBuilder(
+                listenable: ClubService.instance,
+                builder: (context, _) {
+                  final seekDisabled =
+                      isRadio || ClubService.instance.isClubListener;
+                  return Slider(
+                    focusNode: _sliderFocusNode,
+                    value: position,
+                    max: duration,
+                    onChangeStart: seekDisabled
+                        ? null
+                        : (double d) {
+                            setState(() {
+                              _seeking = true;
+                              _pos = d;
+                            });
+                          },
+                    onChanged: seekDisabled
+                        ? null
+                        : (double d) {
+                            setState(() {
+                              _pos = d;
+                            });
+                          },
+                    onChangeEnd: seekDisabled
+                        ? null
+                        : (double d) {
+                            setState(() {
+                              _pos = d;
+                              _seeking = false;
+                            });
+                            audioHandler.seek(
+                              Duration(milliseconds: d.round()),
+                            );
+                          },
+                  );
+                },
               ),
             ),
           ],
@@ -4008,9 +4696,7 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
   void _scrollToCurrentItem() {
     final queueState = audioHandler.queueState;
     final currentIndex = queueState.queueIndex ?? 0;
-    final displayIndex = queueState.shuffleMode == AudioServiceShuffleMode.all
-        ? queueState.indices.indexOf(currentIndex)
-        : currentIndex;
+    final displayIndex = queueState.displayIndexOf(currentIndex);
     final targetIndex = displayIndex < 0 ? currentIndex : displayIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
@@ -4059,12 +4745,8 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
     }
   }
 
-  int _queueIndexAt(int displayIndex, QueueState queueState) {
-    if (queueState.shuffleMode != AudioServiceShuffleMode.all) {
-      return displayIndex;
-    }
-    return queueState.indices[displayIndex];
-  }
+  int _queueIndexAt(int displayIndex, QueueState queueState) =>
+      queueState.queueIndexAt(displayIndex);
 
   @override
   Widget build(BuildContext context) {
@@ -4084,7 +4766,8 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
       }
       final queueIndex = _queueIndexAt(index, queueState);
       final mediaItem = queueState.queue[queueIndex];
-      final track = Track.fromMediaItem(mediaItem);
+      final track = _sharedQueueTrackCache[mediaItem] ??=
+          Track.fromMediaItem(mediaItem);
       return TrackTile(
         track,
         showPlatformBadge: showPlatformBadges,
@@ -4096,7 +4779,7 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
         trailing: IconButton(
           icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
           onPressed: () async {
-            await audioHandler.removeQueueItem(mediaItem);
+            await audioHandler.removeQueueItemAt(queueIndex);
           },
         ),
       );
@@ -4119,78 +4802,100 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
 
           _QueuePositionIndicator(queueState: queueState),
 
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
-            child: IconButton(
-              icon: Icon(
-                Icons.shuffle,
-                semanticLabel: 'Shuffle'.i18n,
-                color: shuffleModeEnabled
-                    ? Theme.of(context).primaryColor
-                    : null,
-              ),
-              onPressed: audioHandler.isPreparingQueueForShuffle
-                  ? null
-                  : () async {
-                      final request = audioHandler.toggleShuffle();
-                      if (mounted) setState(() {});
-                      await request;
-                      if (mounted) setState(() {});
-                    },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
-            child: IconButton(
-              icon: Icon(Icons.close, semanticLabel: 'Clear all'.i18n),
-              onPressed: () async {
-                final navigator = Navigator.of(context);
-                await audioHandler.clearQueue();
-                if (navigator.mounted) {
-                  navigator.pop(); // Close queue screen.
-                  if (navigator.canPop()) {
-                    navigator.pop(); // Close player screen.
-                  }
-                }
-              },
-            ),
+          ListenableBuilder(
+            listenable: ClubService.instance,
+            builder: (context, _) {
+              final locked = ClubService.instance.isClubListener;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
+                    child: IconButton(
+                      icon: Icon(
+                        Icons.shuffle,
+                        semanticLabel: 'Shuffle'.i18n,
+                        color: (!locked && shuffleModeEnabled)
+                            ? Theme.of(context).primaryColor
+                            : null,
+                      ),
+                      onPressed:
+                          (locked || audioHandler.isPreparingQueueForShuffle)
+                          ? null
+                          : () async {
+                              final request = audioHandler.toggleShuffle();
+                              if (mounted) setState(() {});
+                              await request;
+                              if (mounted) setState(() {});
+                            },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
+                    child: IconButton(
+                      icon: Icon(Icons.close, semanticLabel: 'Clear all'.i18n),
+                      onPressed: (locked || ClubService.instance.isConnected)
+                          ? null
+                          : () async {
+                              final navigator = Navigator.of(context);
+                              await audioHandler.clearQueue();
+                              if (navigator.mounted) {
+                                navigator.pop(); // Close queue screen.
+                                if (navigator.canPop()) {
+                                  navigator.pop(); // Close player screen.
+                                }
+                              }
+                            },
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
-      body: ListTileTheme(
-        data: ListTileTheme.of(
-          context,
-        ).copyWith(minVerticalPadding: 0, visualDensity: VisualDensity.compact),
-        child: SilkyScroll.fromConfig(
-          config: silkyScrollConfig,
-          controller: _scrollController,
-          builder: (context, controller, physics, _) => shuffleModeEnabled
-              ? ListView.builder(
-                  controller: controller,
-                  physics: physics,
-                  padding: EdgeInsets.zero,
-                  itemExtent: _queueItemExtent,
-                  itemCount: itemCount,
-                  itemBuilder: buildQueueRow,
-                )
-              : ReorderableListView.builder(
-                  scrollController: controller,
-                  physics: physics,
-                  padding: EdgeInsets.zero,
-                  itemExtent: _queueItemExtent,
-                  itemCount: itemCount,
-                  onReorderItem: (int oldIndex, int newIndex) async {
-                    if (oldIndex >= loadedItemCount || loadedItemCount == 0) {
-                      return;
-                    }
-                    if (newIndex > oldIndex) newIndex -= 1;
-                    newIndex = newIndex.clamp(0, loadedItemCount - 1);
-                    if (oldIndex == newIndex) return;
-                    await audioHandler.moveQueueItem(oldIndex, newIndex);
-                  },
-                  itemBuilder: buildQueueRow,
-                ),
-        ),
+      body: ListenableBuilder(
+        listenable: ClubService.instance,
+        builder: (context, _) {
+          final disableReorder =
+              shuffleModeEnabled || ClubService.instance.isClubListener;
+          return ListTileTheme(
+            data: ListTileTheme.of(context).copyWith(
+              minVerticalPadding: 0,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: SilkyScroll.fromConfig(
+              config: silkyScrollConfig,
+              controller: _scrollController,
+              builder: (context, controller, physics, _) => disableReorder
+                  ? ListView.builder(
+                      controller: controller,
+                      physics: physics,
+                      padding: EdgeInsets.zero,
+                      itemExtent: _queueItemExtent,
+                      itemCount: itemCount,
+                      itemBuilder: buildQueueRow,
+                    )
+                  : ReorderableListView.builder(
+                      scrollController: controller,
+                      physics: physics,
+                      padding: EdgeInsets.zero,
+                      itemExtent: _queueItemExtent,
+                      itemCount: itemCount,
+                      onReorderItem: (int oldIndex, int newIndex) async {
+                        if (oldIndex >= loadedItemCount ||
+                            loadedItemCount == 0) {
+                          return;
+                        }
+                        newIndex = newIndex.clamp(0, loadedItemCount - 1);
+                        if (oldIndex == newIndex) return;
+                        await audioHandler.moveQueueItem(oldIndex, newIndex);
+                      },
+                      itemBuilder: buildQueueRow,
+                    ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -4247,7 +4952,8 @@ class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
           itemCount: itemCount,
           itemBuilder: (context, index) {
             final mediaItem = queueState.queue[index];
-            final track = Track.fromMediaItem(mediaItem);
+            final track = _sharedQueueTrackCache[mediaItem] ??=
+                Track.fromMediaItem(mediaItem);
             return TrackTile(
               track,
               showPlatformBadge: showPlatformBadges,
@@ -4255,11 +4961,11 @@ class _QueueScreenNoDRGState extends State<QueueScreenNoDRG> {
                 await audioHandler.skipToQueueItem(index);
                 if (context.mounted) Navigator.of(context).pop();
               },
-              key: Key(mediaItem.id),
+              key: Key('${mediaItem.id}:$index'),
               trailing: IconButton(
                 icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
                 onPressed: () async {
-                  await audioHandler.removeQueueItem(mediaItem);
+                  await audioHandler.removeQueueItemAt(index);
                 },
               ),
             );

@@ -1,19 +1,18 @@
-import '../../utils/app_config.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_it/get_it.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
+import '../../translations.i18n.dart';
 import '../../ui/mosaic_image.dart';
 import '../../ui/tiles.dart';
 import '../../ui/menu.dart';
 import 'neurokaraoke_api.dart';
-import 'dart:convert';
-import 'dart:io';
-import 'package:path/path.dart' as p;
+import 'dart:math' as math;
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 import '../../ui/app_theme.dart';
@@ -39,8 +38,55 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
   Playlist? _recent;
   List<Track> _suggestions = [];
   List<Track> _trending = [];
+  Playlist? _suggestionsPlaylist;
+  Playlist? _trendingPlaylist;
   CoverDistributionStats? _stats;
   List<GenreData> _genres = [];
+
+  void _rebuildDerivedPlaylists() {
+    if (_suggestions.isNotEmpty) {
+      final (urls, captions) = _mosaicForTracks(_suggestions);
+      _suggestionsPlaylist = Playlist(
+        id: 'made-for-you',
+        title: 'Your mix',
+        description:
+            'Personalized song recommendations based on your listening history',
+        tracks: _suggestions,
+        trackCount: neuroYourMixTotal,
+        image:
+            _suggestions.first.albumArt ??
+            ImageDetails(
+              fullUrl: 'https://www.neurokaraoke.com/img/nosource.png',
+            ),
+        mosaicImages: urls,
+        mosaicImageCaptions: captions,
+        platformId: 'neurokaraoke',
+      );
+    } else {
+      _suggestionsPlaylist = null;
+    }
+
+    if (_trending.isNotEmpty) {
+      final (urls, captions) = _mosaicForTracks(_trending);
+      _trendingPlaylist = Playlist(
+        id: 'trending',
+        title: 'Trending This Week',
+        description: 'The most played songs over the past 7 days',
+        tracks: _trending,
+        trackCount: _trending.length,
+        image:
+            _trending.first.albumArt ??
+            ImageDetails(
+              fullUrl: 'https://www.neurokaraoke.com/img/nosource.png',
+            ),
+        mosaicImages: urls,
+        mosaicImageCaptions: captions,
+        platformId: 'neurokaraoke',
+      );
+    } else {
+      _trendingPlaylist = null;
+    }
+  }
 
   (List<String>, List<String?>) _mosaicForTracks(List<Track> tracks) {
     final urls = <String>[];
@@ -67,18 +113,10 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
     _loadData();
   }
 
-  Future<String> _getCachePath() async {
-    Directory d = await getFlavorSupportDirectory();
-    return p.join(d.path, 'nk_explore_cache.json');
-  }
-
   Future<void> _loadCache() async {
     try {
-      final path = await _getCachePath();
-      final file = File(path);
-      if (await file.exists()) {
-        final jsonStr = await file.readAsString();
-        final data = jsonDecode(jsonStr);
+      final data = await PageCache.readJson('home_neurokaraoke');
+      if (data != null) {
         if (mounted) {
           setState(() {
             if (data['recent'] != null) {
@@ -102,6 +140,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                   .map((e) => GenreData.fromJson(e))
                   .toList();
             }
+            _rebuildDerivedPlaylists();
             _loading = false;
           });
         }
@@ -115,7 +154,6 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
 
   Future<void> _saveCache() async {
     try {
-      final path = await _getCachePath();
       final data = {
         'recent': _recent?.toJson(),
         'suggestions': _suggestions.map((e) => e.toJson()).toList(),
@@ -123,7 +161,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
         'stats': _stats?.toJson(),
         'genres': _genres.map((e) => e.toJson()).toList(),
       };
-      await File(path).writeAsString(jsonEncode(data));
+      await PageCache.writeJson('home_neurokaraoke', data);
     } catch (e) {
       if (kDebugMode) {
         appLogger.fine('Failed to save cache', e);
@@ -161,6 +199,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
 
     if (mounted) {
       setState(() {
+        _rebuildDerivedPlaylists();
         _loading = false;
       });
       _saveCache();
@@ -173,100 +212,79 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
       return const Center(child: CircularProgressIndicator());
     }
 
-    final pageChildren = <Widget>[
-      NeuroRadioStationCard(radio: widget.radio),
-
+    final sectionBuilders = <WidgetBuilder>[
+      (_) => RepaintBoundary(child: NeuroRadioStationCard(radio: widget.radio)),
       if (_recent != null)
-        _buildFeaturedList(
-          context,
-          'Recent Setlist',
-          _recent!,
-          _recent!.tracks ?? [],
-        ),
-
-      if (_suggestions.isNotEmpty)
-        _buildFeaturedList(
-          context,
-          'Made for You',
-          Playlist(
-            id: 'made-for-you',
-            title: 'Your mix',
-            description:
-                'Personalized song recommendations based on your listening history',
-            tracks: _suggestions,
-            trackCount: neuroYourMixTotal,
-            image:
-                _suggestions.first.albumArt ??
-                ImageDetails(
-                  fullUrl: 'https://www.neurokaraoke.com/img/nosource.png',
-                ),
-            mosaicImages: _mosaicForTracks(_suggestions).$1,
-            mosaicImageCaptions: _mosaicForTracks(_suggestions).$2,
-            platformId: 'neurokaraoke',
+        (ctx) => RepaintBoundary(
+          child: _buildFeaturedList(
+            ctx,
+            'Recent Setlist',
+            _recent!,
+            _recent!.tracks ?? const [],
           ),
-          _suggestions,
         ),
-
-      if (_trending.isNotEmpty)
-        _buildFeaturedList(
-          context,
-          'Trending This Week',
-          Playlist(
-            id: 'trending',
-            title: 'Trending This Week',
-            description: 'The most played songs over the past 7 days',
-            tracks: _trending,
-            trackCount: _trending.length,
-            image:
-                _trending.first.albumArt ??
-                ImageDetails(
-                  fullUrl: 'https://www.neurokaraoke.com/img/nosource.png',
-                ),
-            mosaicImages: _mosaicForTracks(_trending).$1,
-            mosaicImageCaptions: _mosaicForTracks(_trending).$2,
-            platformId: 'neurokaraoke',
+      if (_suggestionsPlaylist != null)
+        (ctx) => RepaintBoundary(
+          child: _buildFeaturedList(
+            ctx,
+            'Made for You',
+            _suggestionsPlaylist!,
+            _suggestions,
           ),
-          _trending,
         ),
-
+      if (_trendingPlaylist != null)
+        (ctx) => RepaintBoundary(
+          child: _buildFeaturedList(
+            ctx,
+            'Trending This Week',
+            _trendingPlaylist!,
+            _trending,
+          ),
+        ),
       if (_stats != null || _genres.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              bool isWide = constraints.maxWidth > 800;
-              final statsWidget = _stats != null
-                  ? _buildStatsSection(context, _stats!)
-                  : const SizedBox();
-              final genresWidget = _genres.isNotEmpty
-                  ? _buildGenresSection(context, _genres)
-                  : const SizedBox();
-              if (isWide) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: statsWidget),
-                    const SizedBox(width: 32),
-                    Expanded(child: genresWidget),
-                  ],
-                );
-              } else {
-                return Column(
-                  children: [
-                    statsWidget,
-                    const SizedBox(height: 16),
-                    genresWidget,
-                  ],
-                );
-              }
-            },
+        (ctx) => RepaintBoundary(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 24.0,
+              vertical: 16.0,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                bool isWide = constraints.maxWidth > 800;
+                final statsWidget = _stats != null
+                    ? _buildStatsSection(context, _stats!)
+                    : const SizedBox();
+                final genresWidget = _genres.isNotEmpty
+                    ? _buildGenresSection(context, _genres)
+                    : const SizedBox();
+                if (isWide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: statsWidget),
+                      const SizedBox(width: 32),
+                      Expanded(child: genresWidget),
+                    ],
+                  );
+                } else {
+                  return Column(
+                    children: [
+                      statsWidget,
+                      const SizedBox(height: 16),
+                      genresWidget,
+                    ],
+                  );
+                }
+              },
+            ),
           ),
         ),
     ];
-    return SilkyListView(
+    return SilkyListView.builder(
       silkyConfig: silkyScrollConfig,
       padding: const EdgeInsets.only(bottom: 32),
-      children: pageChildren,
+      itemCount: sectionBuilders.length,
+      itemBuilder: (context, index) => sectionBuilders[index](context),
     );
   }
 
@@ -302,9 +320,9 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                     TextButton.icon(
                       onPressed: () {},
                       icon: const Icon(Icons.download, size: 16),
-                      label: const Text(
-                        'Download Setlist',
-                        style: TextStyle(
+                      label: Text(
+                        'Download Setlist'.i18n,
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
                         ),
@@ -316,9 +334,9 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                     onPressed: () {
                       context.go('/browse?tab=setlists');
                     },
-                    child: const Text(
-                      'Show All Setlists',
-                      style: TextStyle(
+                    child: Text(
+                      'Show All Setlists'.i18n,
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
                       ),
@@ -327,44 +345,41 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                 ] else ...[
                   TextButton(
                     onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (context) => PlaylistDetails(
-                            Playlist(
-                              id: playlist.id,
-                              title: playlist.title,
-                              description: playlist.description,
-                              image: playlist.image,
-                              duration: playlist.duration,
-                              trackCount: playlist.trackCount,
-                              mosaicImages:
-                                  playlist.mosaicImages ??
-                                  tracks
-                                      .take(4)
-                                      .map((t) => t.albumArt?.fullUrl ?? '')
-                                      .where((u) => u.isNotEmpty)
-                                      .toList(),
-                              mosaicImageCaptions: playlist.mosaicImageCaptions,
-                              disableDownload: true,
-                              tracks: null,
-                              platformId: playlist.platformId,
-                            ),
-                          ),
+                      pushPlaylist(
+                        context,
+                        Playlist(
+                          id: playlist.id,
+                          title: playlist.title,
+                          description: playlist.description,
+                          image: playlist.image,
+                          duration: playlist.duration,
+                          trackCount: playlist.trackCount,
+                          mosaicImages:
+                              playlist.mosaicImages ??
+                              tracks
+                                  .take(4)
+                                  .map((t) => t.albumArt?.fullUrl ?? '')
+                                  .where((u) => u.isNotEmpty)
+                                  .toList(),
+                          mosaicImageCaptions: playlist.mosaicImageCaptions,
+                          disableDownload: true,
+                          tracks: null,
+                          platformId: playlist.platformId,
                         ),
                       );
                     },
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
-                      children: const [
+                      children: [
                         Text(
-                          'See All',
-                          style: TextStyle(
+                          'See All'.i18n,
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        SizedBox(width: 4),
-                        Icon(Icons.arrow_forward, size: 16),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_forward, size: 16),
                       ],
                     ),
                   ),
@@ -377,16 +392,11 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
         final heroWidget = GestureDetector(
           onTap: () {
             if (title == 'Recent Setlist') {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => PlaylistDetails(playlist),
-                ),
-              );
+              pushPlaylist(context, playlist);
             } else {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => PlaylistDetails(
-                    Playlist(
+              pushPlaylist(
+                context,
+                Playlist(
                       id: playlist.id,
                       title: playlist.title,
                       description: playlist.description,
@@ -405,8 +415,6 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
                       tracks: null,
                       platformId: playlist.platformId,
                     ),
-                  ),
-                ),
               );
             }
           },
@@ -512,32 +520,29 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
           );
         }
 
-        // The inner SilkyListView owns wheel input while hovered; the package
-        // routes nested silky scroll events to the deepest hovered list and
-        // lets the page handle input outside the list or at its edges.
-        final listWidget = isWide
-            ? SilkyListView.builder(
-                silkyConfig: silkyScrollConfig,
-                shrinkWrap: true,
-                physics: ScrollConfiguration.of(
-                  context,
-                ).getScrollPhysics(context),
-                itemCount: tracks.length,
-                itemBuilder: buildTrackTile,
+        // Avoid shrinkWrap: true in wide mode so the 450px viewport stays
+        // lazy and doesn't lay out / decode every track in the list eagerly.
+        const double trackRowExtent = 64.0;
+        final constrainedListWidget = isWide
+            ? SizedBox(
+                height: math.min(450.0, tracks.length * trackRowExtent),
+                child: SilkyListView.builder(
+                  silkyConfig: silkyScrollConfig,
+                  physics: ScrollConfiguration.of(
+                    context,
+                  ).getScrollPhysics(context),
+                  itemExtent: trackRowExtent,
+                  itemCount: tracks.length,
+                  itemBuilder: buildTrackTile,
+                ),
               )
             : ListView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
+                itemExtent: trackRowExtent,
                 itemCount: tracks.length,
                 itemBuilder: buildTrackTile,
               );
-
-        final constrainedListWidget = isWide
-            ? ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 450),
-                child: listWidget,
-              )
-            : listWidget;
 
         if (isWide) {
           return Padding(
@@ -604,7 +609,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Top Genres',
+            'Top Genres'.i18n,
             style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.bold,
             ),
@@ -677,7 +682,7 @@ class _NeuroKaraokeExplorePageState extends State<NeuroKaraokeExplorePage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Cover Distribution',
+                'Cover Distribution'.i18n,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),

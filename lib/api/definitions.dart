@@ -1,9 +1,9 @@
 import '../utils/app_config.dart';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:logging/logging.dart';
 
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
@@ -30,6 +30,9 @@ class Track {
   bool? offline;
   String? qualityFormat;
   int? qualityBitrate;
+  /// Integrated track loudness in LUFS (e.g. `-8.6` LUFS), derived from
+  /// Deezer `GAIN`, SoundCloud `loudnessNormalization.inputI`, or YTM `loudnessDb`.
+  double? loudnessDb;
   LyricsFull? lyrics;
   bool? favorite;
   bool pinned;
@@ -41,8 +44,90 @@ class Track {
   Track? fallback;
   //Charts
   int? variation;
-  bool? unavailable;
+  bool? _unavailable;
   String? unavailableReason;
+  List<String>? unavailableOnPlatforms;
+  /// Do not play a preview stream, even if stream resolution succeeds.
+  bool skipPlaybackAttempt;
+
+  static const unavailableOnAllPlatforms = '*';
+  static const playbackPlatformIds = <String>[
+    'android',
+    'ios',
+    'linux',
+    'macos',
+    'windows',
+    'web',
+  ];
+
+  /// Optional resolver returning the active playback host platform
+  /// (e.g. from Saturn Connect when remote-controlling another device).
+  static String Function()? activePlaybackPlatformResolver;
+
+  /// Notifies UI widgets whenever the active playback host platform changes
+  /// (e.g. switching Saturn Connect output between Linux, Android, and Web).
+  static final ValueNotifier<String> effectivePlaybackPlatform =
+      ValueNotifier<String>(currentPlaybackPlatformId);
+
+  static void refreshEffectivePlaybackPlatform() {
+    final next = effectivePlaybackPlatformId;
+    if (effectivePlaybackPlatform.value != next) {
+      effectivePlaybackPlatform.value = next;
+    }
+  }
+
+  static String get effectivePlaybackPlatformId {
+    final resolved = activePlaybackPlatformResolver?.call();
+    if (resolved != null && resolved.isNotEmpty && resolved != 'unknown') {
+      return resolved;
+    }
+    return currentPlaybackPlatformId;
+  }
+
+  bool? get unavailable => unavailableOnPlatforms == null
+      ? _unavailable
+      : isUnavailableOn(effectivePlaybackPlatformId);
+
+  set unavailable(bool? value) {
+    final existingPlatforms = unavailableOnPlatforms;
+    if (existingPlatforms == null) {
+      _unavailable = value;
+      return;
+    }
+    final platforms = List<String>.of(existingPlatforms);
+    final currentPlatform = currentPlaybackPlatformId;
+    if (value == true) {
+      if (!platforms.contains(unavailableOnAllPlatforms) &&
+          !platforms.contains(currentPlatform)) {
+        platforms.add(currentPlatform);
+      }
+    } else if (value == false) {
+      if (platforms.remove(unavailableOnAllPlatforms)) {
+        platforms.addAll(
+          playbackPlatformIds.where((platform) => platform != currentPlatform),
+        );
+      }
+      platforms.remove(currentPlatform);
+    }
+    unavailableOnPlatforms = platforms;
+  }
+
+  static String get currentPlaybackPlatformId {
+    if (kIsWeb) return 'web';
+    if (Platform.isAndroid) return 'android';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isLinux) return 'linux';
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isWindows) return 'windows';
+    return 'unknown';
+  }
+
+  bool isUnavailableOn(String platformId) {
+    final platforms = unavailableOnPlatforms;
+    if (platforms == null) return _unavailable == true;
+    return platforms.contains(unavailableOnAllPlatforms) ||
+        platforms.contains(platformId);
+  }
 
   /// The platform this track originated from, e.g. 'deezer', 'soundcloud'.
   @JsonKey(defaultValue: 'deezer')
@@ -52,34 +137,6 @@ class Track {
   List<dynamic>? playbackDetailsFallback;
 
   List<Artist>? navigableArtists;
-
-  /// Returns a list of search queries optimized for finding lyrics,
-  /// from most specific to most broad.
-  List<String> get lyricSearchQueries {
-    final t = metadataTitle;
-    final a = artistString ?? '';
-
-    final cleanTitle = t
-        .replaceAll(RegExp(r'\(.*?\)'), '')
-        .replaceAll(RegExp(r'\[.*?\]'), '')
-        .trim();
-
-    final firstArtist = artists?.isNotEmpty == true
-        ? artists!.first.name
-        : (navigableArtists?.isNotEmpty == true
-                  ? navigableArtists!.first.name
-                  : displayArtistName) ??
-              '';
-
-    final queries = [
-      '$t $a'.trim(),
-      if (cleanTitle != t || firstArtist != a)
-        '$cleanTitle $firstArtist'.trim(),
-      if (cleanTitle.isNotEmpty) cleanTitle,
-    ];
-
-    return queries.where((q) => q.isNotEmpty).toSet().toList();
-  }
 
   Track({
     this.id,
@@ -94,6 +151,7 @@ class Track {
     this.offline,
     this.qualityFormat,
     this.qualityBitrate,
+    this.loudnessDb,
     this.lyrics,
     this.favorite,
     this.pinned = false,
@@ -106,13 +164,17 @@ class Track {
     this.variation,
     this.navigableArtists,
     this.platformId = 'deezer',
-    this.unavailable = false,
+    bool? unavailable = false,
     this.unavailableReason,
-  });
+    this.unavailableOnPlatforms,
+    this.skipPlaybackAttempt = false,
+  }) : _unavailable = unavailable;
 
-  String get unavailableMessage => unavailableReason == 'drm'
-      ? 'Track is unavailable due to DRM'
-      : 'Track is unavailable'.i18n;
+  String get unavailableMessage => switch (unavailableReason) {
+    'drm' => 'Track is unavailable due to DRM',
+    'go_plus' => 'Premium SoundCloud Go+ track; only a preview is available',
+    _ => 'Track is unavailable'.i18n,
+  };
 
   /// Title used for external metadata providers. Neuro Karaoke can append a
   /// stream-source label to playable titles; it is not part of the song name.
@@ -169,10 +231,14 @@ class Track {
     extras: {
       'unavailable': unavailable == true,
       'unavailableReason': unavailableReason,
+      'unavailableOnPlatforms': unavailableOnPlatforms,
+      'skipPlaybackAttempt': skipPlaybackAttempt,
       'playbackDetails': jsonEncode(playbackDetails),
       'thumb': albumArt?.thumb,
       'lyrics': jsonEncode(lyrics?.toJson()),
       'albumId': album?.id,
+      if (album?.releaseDate != null && album!.releaseDate!.trim().isNotEmpty)
+        'releaseDate': album!.releaseDate,
       'trackNumber': trackNumber,
       'discNumber': diskNumber,
       'explicit': explicit,
@@ -191,6 +257,7 @@ class Track {
       'displayArtistName': displayArtistName,
       if (qualityFormat != null) 'qualityFormat': qualityFormat,
       if (qualityBitrate != null) 'qualityBitrate': qualityBitrate,
+      if (loudnessDb != null) 'loudnessDb': loudnessDb,
     },
   );
 
@@ -211,6 +278,10 @@ class Track {
       Artist(name: mi.displaySubtitle ?? mi.artist, platformId: pId),
     ];
     album.id = mi.extras?['albumId'];
+    final releaseDate = mi.extras?['releaseDate'];
+    if (releaseDate is String && releaseDate.trim().isNotEmpty) {
+      album.releaseDate = releaseDate.trim();
+    }
     if (mi.extras?['artists'] != null && mi.extras?['artists'] != 'null') {
       try {
         final decoded = jsonDecode(mi.extras!['artists']);
@@ -283,6 +354,10 @@ class Track {
       qualityBitrate: int.tryParse(
         mi.extras?['qualityBitrate']?.toString() ?? '',
       ),
+      loudnessDb:
+          mi.extras?['loudnessDb'] is num
+              ? (mi.extras!['loudnessDb'] as num).toDouble()
+              : double.tryParse(mi.extras?['loudnessDb']?.toString() ?? ''),
       explicit: explicit,
       navigableArtists: navigableArtists,
       playbackDetails: playbackDetails,
@@ -295,7 +370,24 @@ class Track {
       variation: variation,
       unavailable: mi.extras?['unavailable'] == true,
       unavailableReason: mi.extras?['unavailableReason'] as String?,
+      unavailableOnPlatforms: _stringListFromExtra(
+        mi.extras?['unavailableOnPlatforms'],
+      ),
+      skipPlaybackAttempt: mi.extras?['skipPlaybackAttempt'] == true,
     );
+  }
+
+  static List<String>? _stringListFromExtra(Object? value) {
+    if (value is List) return value.map((item) => item.toString()).toList();
+    if (value is String && value.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is List) {
+          return decoded.map((item) => item.toString()).toList();
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   //JSON
@@ -338,14 +430,33 @@ class Track {
       lyrics: LyricsFull(id: json['LYRICS_ID']?.toString() ?? ''),
       favorite: favorite,
       diskNumber: int.tryParse((json['DISK_NUMBER'] ?? '1').toString()) ?? 1,
+      loudnessDb: () {
+        final raw = json['GAIN'] ?? json['gain'];
+        final gain =
+            raw is num
+                ? raw.toDouble()
+                : double.tryParse(raw?.toString() ?? '');
+        if (gain == null || !gain.isFinite) return null;
+        // Deezer GAIN is ReplayGain track gain relative to -18.0 LUFS.
+        return -18.0 - gain;
+      }(),
       explicit: (json['EXPLICIT_LYRICS'].toString() == '1') ? true : false,
       addedDate: () {
         final val =
             originalJson['DATE_PLAYED'] ??
             originalJson['DATE_ADD'] ??
-            json['DATE_ADD'];
+            json['DATE_ADD'] ??
+            originalJson['TIMESTAMP'] ??
+            json['TIMESTAMP'];
         if (val is int) return val;
-        if (val != null) return int.tryParse(val.toString());
+        if (val is num) return val.toInt();
+        if (val != null) {
+          final text = val.toString().trim();
+          final parsedInt = int.tryParse(text);
+          if (parsedInt != null) return parsedInt;
+          final parsedDate = DateTime.tryParse(text);
+          if (parsedDate != null) return parsedDate.millisecondsSinceEpoch;
+        }
         return null;
       }(),
       contributors: (() {
@@ -383,6 +494,7 @@ class Track {
     'artists': artists?.map<String>((dynamic a) => a.id).join(','),
     'duration': duration?.inSeconds,
     'albumArt': albumArt?.full,
+    'albumArtCaption': albumArt?.caption,
     'trackNumber': trackNumber,
     'qualityFormat': qualityFormat,
     'qualityBitrate': qualityBitrate,
@@ -390,6 +502,8 @@ class Track {
     'lyrics': jsonEncode(lyrics?.toJson()),
     'unavailable': unavailable == true ? 1 : 0,
     'unavailableReason': unavailableReason,
+    'unavailableOnPlatforms': jsonEncode(unavailableOnPlatforms),
+    'skipPlaybackAttempt': skipPlaybackAttempt ? 1 : 0,
     'favorite': (favorite ?? false) ? 1 : 0,
     'diskNumber': diskNumber,
     'explicit': (explicit ?? false) ? 1 : 0,
@@ -403,7 +517,10 @@ class Track {
     title: data['title'],
     album: Album(id: data['album'], title: ''),
     duration: Duration(seconds: data['duration'] ?? 0),
-    albumArt: ImageDetails(fullUrl: data['albumArt']),
+    albumArt: ImageDetails(
+      fullUrl: data['albumArt'],
+      caption: data['albumArtCaption'] as String?,
+    ),
     trackNumber: data['trackNumber'],
     qualityFormat: data['qualityFormat'] as String?,
     qualityBitrate: data['qualityBitrate'] as int?,
@@ -422,6 +539,12 @@ class Track {
     offline: (data['offline'] == 1) ? true : false,
     unavailable: data['unavailable'] == 1 || data['unavailable'] == true,
     unavailableReason: data['unavailableReason'] as String?,
+    unavailableOnPlatforms: _stringListFromExtra(
+      data['unavailableOnPlatforms'] as String?,
+    ),
+    skipPlaybackAttempt:
+        data['skipPlaybackAttempt'] == 1 ||
+        data['skipPlaybackAttempt'] == true,
     lyrics: data['lyrics'] == null || data['lyrics'] == 'null'
         ? null
         : LyricsFull.fromJson(jsonDecode(data['lyrics'])),
@@ -599,6 +722,7 @@ class Album {
     'artists': (artists ?? []).map<String>((dynamic a) => a.id).join(','),
     'tracks': (tracks ?? []).map<String>((dynamic t) => t.id).join(','),
     'art': art?.full ?? '',
+    'artCaption': art?.caption,
     'fans': fans,
     'offline': off ? 1 : 0,
     'library': (library ?? false) ? 1 : 0,
@@ -618,7 +742,10 @@ class Album {
       data['tracks'].split(',').length,
       (i) => Track(id: data['tracks'].split(',')[i]),
     ),
-    art: ImageDetails(fullUrl: data['art']),
+    art: ImageDetails(
+      fullUrl: data['art'],
+      caption: data['artCaption'] as String?,
+    ),
     fans: data['fans'],
     offline: (data['offline'] == 1) ? true : false,
     library: (data['library'] == 1) ? true : false,
@@ -813,6 +940,8 @@ class Playlist {
   List<String>? mosaicImages;
   List<String?>? mosaicImageCaptions;
   bool? disableDownload;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  IconData? coverIcon;
 
   /// The platform this playlist originated from, e.g. 'deezer', 'soundcloud'.
   @JsonKey(defaultValue: 'deezer')
@@ -834,6 +963,7 @@ class Playlist {
     this.mosaicImages,
     this.mosaicImageCaptions,
     this.disableDownload,
+    this.coverIcon,
     this.platformId = 'deezer',
   });
 
@@ -880,6 +1010,7 @@ class Playlist {
     'title': title,
     'tracks': tracks?.map<String>((dynamic t) => t.id).join(','),
     'image': image?.full,
+    'imageCaption': image?.caption,
     'duration': duration?.inSeconds,
     'userId': user?.id,
     'userName': user?.name,
@@ -898,7 +1029,10 @@ class Playlist {
         .where((id) => id.isNotEmpty)
         .map((id) => Track(id: id))
         .toList(),
-    image: ImageDetails(fullUrl: data['image']),
+    image: ImageDetails(
+      fullUrl: data['image'],
+      caption: data['imageCaption'] as String?,
+    ),
     duration: Duration(seconds: data['duration'] ?? 0),
     user: User(id: data['userId'], name: data['userName']),
     fans: data['fans'],
@@ -1800,11 +1934,13 @@ class HomePage {
   }
 
   Future exists() async {
+    if (kIsWeb) return false;
     String path = await _getPath();
     return await File(path).exists();
   }
 
   Future save() async {
+    if (kIsWeb) return;
     String path = await _getPath();
     final jsonString = jsonEncode(toJson());
     // Offload file writing to background isolate
@@ -1812,6 +1948,7 @@ class HomePage {
   }
 
   Future<HomePage> load() async {
+    if (kIsWeb) return HomePage();
     String path = await _getPath();
     // Offload file reading to background isolate
     String fileContent = await compute(_readFileString, path);
@@ -1820,6 +1957,7 @@ class HomePage {
   }
 
   Future wipe() async {
+    if (kIsWeb) return;
     await File(await _getPath()).delete();
   }
 
@@ -2150,12 +2288,29 @@ class HomePageItem {
     String t = json['type'];
     bool mix = json['playMix'] ?? false;
     if (t == 'PLATFORM') {
+      final platformType = json['platformType']?.toString();
+      final rawValue = json['value'];
+      dynamic parsedValue = rawValue;
+      if (rawValue is Map) {
+        final valueMap = Map<String, dynamic>.from(rawValue);
+        switch (platformType?.toLowerCase()) {
+          case 'smarttracklist':
+            parsedValue = SmartTrackList.fromJson(valueMap);
+            break;
+          case 'flow':
+            parsedValue = DeezerFlow.fromJson(valueMap);
+            break;
+          case 'channel':
+            parsedValue = DeezerChannel.fromJson(valueMap);
+            break;
+        }
+      }
       return HomePageItem(
         type: HomePageItemType.PLATFORM,
-        value: json['value'],
+        value: parsedValue,
         playMix: mix,
         platformId: json['platformId']?.toString(),
-        platformType: json['platformType']?.toString(),
+        platformType: platformType,
       );
     }
     switch (t) {

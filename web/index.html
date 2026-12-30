@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="description" content="Saturn Music Player">
+  <meta name="theme-color" content="#141218" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FEF7FF" media="(prefers-color-scheme: light)">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Saturn">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <link rel="icon" type="image/png" href="favicon.png">
+  <title>Saturn</title>
+  <link rel="manifest" href="manifest.json">
+
+  <style>
+    :root {
+      --md-surface: #141218;
+      --md-surface-container: #211f26;
+      --md-surface-container-highest: #36343b;
+      --md-outline-variant: #49454f;
+      --md-primary: #d0bcff;
+      --md-on-surface: #e6e0e9;
+      --md-on-surface-variant: #cac4d0;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --md-surface: #fef7ff;
+        --md-surface-container: #f3edf7;
+        --md-surface-container-highest: #e6e0e9;
+        --md-outline-variant: #cac4d0;
+        --md-primary: #6750a4;
+        --md-on-surface: #1d1b20;
+        --md-on-surface-variant: #49454f;
+      }
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--md-surface);
+      font-family: "Roboto", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--md-on-surface);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #saturn-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      background-color: var(--md-surface);
+      transition: opacity 280ms cubic-bezier(0.2, 0, 0, 1);
+      will-change: opacity;
+    }
+
+    #saturn-splash.saturn-splash-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .m3-icon-container {
+      width: 96px;
+      height: 96px;
+      border-radius: 28px;
+      background-color: var(--md-surface-container);
+      border: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.30);
+      overflow: hidden;
+    }
+
+    .m3-icon-container img {
+      width: 68px;
+      height: 68px;
+      object-fit: contain;
+    }
+
+    .m3-title {
+      margin: 0;
+      font-size: 22px;
+      line-height: 28px;
+      font-weight: 500;
+      letter-spacing: 0;
+      color: var(--md-on-surface);
+    }
+
+    /* Authentic Material 3 indeterminate LinearProgressIndicator */
+    .m3-linear-progress {
+      position: relative;
+      width: 200px;
+      height: 4px;
+      border-radius: 999px;
+      background-color: var(--md-surface-container-highest);
+      overflow: hidden;
+    }
+
+    .m3-linear-progress .m3-bar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      background-color: var(--md-primary);
+      border-radius: 999px;
+      transform-origin: left center;
+      will-change: left, right;
+    }
+
+    .m3-linear-progress .m3-bar-1 {
+      animation: m3-indeterminate-1 2.1s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
+    }
+
+    .m3-linear-progress .m3-bar-2 {
+      animation: m3-indeterminate-2 2.1s cubic-bezier(0.165, 0.84, 0.44, 1) 1.15s infinite;
+    }
+
+    @keyframes m3-indeterminate-1 {
+      0% { left: -35%; right: 100%; }
+      60% { left: 100%; right: -90%; }
+      100% { left: 100%; right: -90%; }
+    }
+
+    @keyframes m3-indeterminate-2 {
+      0% { left: -200%; right: 100%; }
+      60% { left: 107%; right: -8%; }
+      100% { left: 107%; right: -8%; }
+    }
+  </style>
+</head>
+<body>
+  <div id="saturn-splash" role="progressbar" aria-label="Loading Saturn">
+    <div class="m3-icon-container">
+      <img src="icons/Icon-192.png" alt="Saturn">
+    </div>
+    <h1 class="m3-title">Saturn</h1>
+    <div class="m3-linear-progress">
+      <div class="m3-bar m3-bar-1"></div>
+      <div class="m3-bar m3-bar-2"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var dismissed = false;
+      function dismissSplash() {
+        if (dismissed) return;
+        dismissed = true;
+        var el = document.getElementById('saturn-splash');
+        if (!el) return;
+        el.classList.add('saturn-splash-hidden');
+        setTimeout(function () {
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }, 300);
+      }
+
+      window.addEventListener('flutter-first-frame', dismissSplash);
+      window.__saturnDismissSplash = dismissSplash;
+    })();
+  </script>
+
+  <script src="saturn_web_drm.js" defer></script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

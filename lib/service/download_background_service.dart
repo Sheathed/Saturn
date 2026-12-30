@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';

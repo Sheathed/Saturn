@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:get_it/get_it.dart';
@@ -8,6 +9,7 @@ import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/cache.dart';
+import '../router/app_router.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../platform/music_platform.dart';
@@ -15,6 +17,7 @@ import '../platform/platform_manager.dart';
 import '../platform/platform_registry.dart';
 import '../platform/soundcloud/soundcloud_client.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/error.dart';
@@ -22,6 +25,7 @@ import '../ui/search.dart';
 import 'cached_image.dart';
 import 'mosaic_image.dart';
 import 'menu.dart';
+import 'playlist_add_tracks_screen.dart';
 import 'tiles.dart';
 import 'toast.dart';
 import 'mobile_scrollbar.dart';
@@ -158,6 +162,35 @@ class _AlbumDetailsState extends State<AlbumDetails> {
         album.title ?? 'Album'.i18n,
         actions: [
           PlatformBadge(album.platformId, iconOnly: true),
+          if (ClubService.instance.isConnected &&
+              (ClubService.instance.canControlPlayback ||
+                  ClubService.instance.allowSongRequests))
+            IconButton(
+              icon: Icon(
+                ClubService.instance.canControlPlayback
+                    ? Icons.playlist_add_rounded
+                    : Icons.groups_rounded,
+              ),
+              onPressed: () async {
+                final club = ClubService.instance;
+                final tracks = album.tracks ?? const <Track>[];
+                if (tracks.isEmpty) return;
+                final label = 'album "${album.title ?? 'Album'}"';
+                if (club.canControlPlayback) {
+                  final err = await club.queueTracksAsDj(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Queued $label');
+                } else {
+                  final err = club.requestTracks(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Requested $label');
+                }
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.more_vert),
             onPressed: () {
@@ -412,28 +445,10 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                                             },
                                           ),
                                         MakeAlbumOffline(album: album),
-                                        TextButton.icon(
-                                          style: ButtonStyle(
-                                            overlayColor:
-                                                WidgetStateProperty.resolveWith<
-                                                  Color?
-                                                >((Set<WidgetState> states) {
-                                                  if (states.contains(
-                                                    WidgetState.pressed,
-                                                  )) {
-                                                    return Theme.of(context)
-                                                        .primaryColor
-                                                        .withValues(alpha: 0.3);
-                                                  }
-                                                  return null;
-                                                }),
-                                          ),
-                                          icon: const Icon(
-                                            Icons.file_download,
-                                            size: 20.0,
-                                          ),
-                                          label: Text('Download'.i18n),
-                                          onPressed: () async {
+                                        DownloadActionButton(
+                                          tracks: album.tracks,
+                                          size: 20.0,
+                                          onDownload: () async {
                                             if (await downloadManager
                                                     .addOfflineAlbum(
                                                       album,
@@ -584,104 +599,75 @@ class _AlbumDetailsState extends State<AlbumDetails> {
                         ),
                         const FreezerDivider(),
                         //Options (offline, download...)
-                        Row(
-                          mainAxisSize: MainAxisSize.max,
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: <Widget>[
-                            if (PlatformManager
-                                .instance
-                                .active
-                                .capabilities
-                                .supportsAlbums)
-                              TextButton(
-                                style: ButtonStyle(
-                                  overlayColor:
-                                      WidgetStateProperty.resolveWith<Color?>((
-                                        Set<WidgetState> states,
-                                      ) {
-                                        if (states.contains(
-                                          WidgetState.pressed,
-                                        )) {
-                                          return Theme.of(
-                                            context,
-                                          ).primaryColor.withValues(alpha: 0.3);
-                                        }
-                                        return null;
-                                      }),
-                                ),
-                                child: Row(
-                                  children: <Widget>[
-                                    Icon(
-                                      (album.library ?? false)
-                                          ? Icons.favorite
-                                          : Icons.favorite_border,
-                                      size: 32,
-                                    ),
-                                    Container(width: 4),
-                                    Text('Library'.i18n),
-                                  ],
-                                ),
-                                onPressed: () async {
-                                  //Add to library
-                                  if (!(album.library ?? false)) {
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.max,
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: <Widget>[
+                              if (PlatformManager
+                                  .instance
+                                  .active
+                                  .capabilities
+                                  .supportsAlbums)
+                                IconButton(
+                                  tooltip: (album.library ?? false)
+                                      ? 'Remove from library'.i18n
+                                      : 'Add to library'.i18n,
+                                  icon: Icon(
+                                    (album.library ?? false)
+                                        ? Icons.favorite
+                                        : Icons.favorite_border,
+                                    size: 32.0,
+                                    semanticLabel: 'Library'.i18n,
+                                  ),
+                                  onPressed: () async {
+                                    //Add to library
+                                    if (!(album.library ?? false)) {
+                                      await PlatformManager.instance
+                                          .getPlatform(album.platformId)
+                                          .addFavoriteAlbum(album.id ?? '');
+                                      Fluttertoast.showToast(
+                                        msg: 'Added to library'.i18n,
+                                        toastLength: Toast.LENGTH_SHORT,
+                                        gravity: ToastGravity.BOTTOM,
+                                      );
+                                      setState(() => album.library = true);
+                                      return;
+                                    }
+                                    //Remove
                                     await PlatformManager.instance
                                         .getPlatform(album.platformId)
-                                        .addFavoriteAlbum(album.id ?? '');
+                                        .removeFavoriteAlbum(album.id ?? '');
                                     Fluttertoast.showToast(
-                                      msg: 'Added to library'.i18n,
+                                      msg: 'Album removed from library!'.i18n,
                                       toastLength: Toast.LENGTH_SHORT,
                                       gravity: ToastGravity.BOTTOM,
                                     );
-                                    setState(() => album.library = true);
-                                    return;
+                                    setState(() => album.library = false);
+                                  },
+                                ),
+                              MakeAlbumOffline(
+                                album: album,
+                                size: 32.0,
+                                iconOnly: true,
+                              ),
+                              DownloadActionButton(
+                                tracks: album.tracks,
+                                size: 32.0,
+                                iconOnly: true,
+                                onDownload: () async {
+                                  if (await downloadManager.addOfflineAlbum(
+                                        album,
+                                        private: false,
+                                      ) !=
+                                      false) {
+                                    MenuSheet().showDownloadStartedToast();
                                   }
-                                  //Remove
-                                  await PlatformManager.instance
-                                      .getPlatform(album.platformId)
-                                      .removeFavoriteAlbum(album.id ?? '');
-                                  Fluttertoast.showToast(
-                                    msg: 'Album removed from library!'.i18n,
-                                    toastLength: Toast.LENGTH_SHORT,
-                                    gravity: ToastGravity.BOTTOM,
-                                  );
-                                  setState(() => album.library = false);
                                 },
                               ),
-                            MakeAlbumOffline(album: album, size: 32.0),
-                            TextButton(
-                              style: ButtonStyle(
-                                overlayColor:
-                                    WidgetStateProperty.resolveWith<Color?>((
-                                      Set<WidgetState> states,
-                                    ) {
-                                      if (states.contains(
-                                        WidgetState.pressed,
-                                      )) {
-                                        return Theme.of(
-                                          context,
-                                        ).primaryColor.withValues(alpha: 0.3);
-                                      }
-                                      return null;
-                                    }),
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  const Icon(Icons.file_download, size: 32.0),
-                                  Container(width: 4),
-                                  Text('Download'.i18n),
-                                ],
-                              ),
-                              onPressed: () async {
-                                if (await downloadManager.addOfflineAlbum(
-                                      album,
-                                      private: false,
-                                    ) !=
-                                    false) {
-                                  MenuSheet().showDownloadStartedToast();
-                                }
-                              },
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     );
@@ -699,7 +685,13 @@ class _AlbumDetailsState extends State<AlbumDetails> {
 class MakeAlbumOffline extends StatefulWidget {
   final Album? album;
   final double size;
-  const MakeAlbumOffline({super.key, this.album, this.size = 20.0});
+  final bool iconOnly;
+  const MakeAlbumOffline({
+    super.key,
+    this.album,
+    this.size = 20.0,
+    this.iconOnly = false,
+  });
 
   @override
   _MakeAlbumOfflineState createState() => _MakeAlbumOfflineState();
@@ -707,19 +699,152 @@ class MakeAlbumOffline extends StatefulWidget {
 
 class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
   bool _offline = false;
+  bool _downloading = false;
+  double? _progress;
+  bool _busy = false;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
 
   @override
   void initState() {
     super.initState();
-    downloadManager.checkOffline(album: widget.album).then((v) {
-      setState(() {
-        _offline = v;
-      });
+    _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
+      _refreshState();
     });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['type'] == 'progress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
+        _lastProgressRefresh = now;
+      }
+      _refreshDownloading();
+    });
+    _refreshState();
+  }
+
+  @override
+  void didUpdateWidget(covariant MakeAlbumOffline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.album?.id != widget.album?.id ||
+        (oldWidget.album?.tracks?.length ?? 0) !=
+            (widget.album?.tracks?.length ?? 0)) {
+      _refreshState();
+    }
+  }
+
+  Future<void> _refreshState() async {
+    final offline = await downloadManager.checkOffline(album: widget.album);
+    final status = await downloadProgressForTracks(
+      widget.album?.tracks,
+      private: true,
+    );
+    if (!mounted) return;
+    if (offline != _offline ||
+        status.active != _downloading ||
+        status.progress != _progress) {
+      setState(() {
+        _offline = offline;
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  Future<void> _refreshDownloading() async {
+    final status = await downloadProgressForTracks(
+      widget.album?.tracks,
+      private: true,
+    );
+    if (mounted &&
+        (status.active != _downloading || status.progress != _progress)) {
+      setState(() {
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDownloading = _busy || _downloading;
+    final primary = Theme.of(context).colorScheme.primary;
+    final iconWidget = isDownloading
+        ? SizedBox(
+            width: widget.size * 0.78,
+            height: widget.size * 0.78,
+            child: CircularProgressIndicator(
+              value: _busy ? null : _progress,
+              strokeWidth: 2.5,
+              color: primary,
+              backgroundColor: primary.withValues(alpha: 0.2),
+            ),
+          )
+        : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
+
+    final tooltip = isDownloading
+        ? 'Downloading'.i18n
+        : (_offline ? 'Remove offline'.i18n : 'Make offline'.i18n);
+
+    Future<void> handlePress() async {
+      if (_busy) return;
+      if (!_offline) {
+        setState(() {
+          _busy = true;
+          _downloading = true;
+        });
+        try {
+          await PlatformManager.instance
+              .getPlatform(widget.album?.platformId ?? '')
+              .addFavoriteAlbum(widget.album?.id ?? '');
+          await downloadManager.addOfflineAlbum(
+            widget.album ?? Album(),
+            private: true,
+          );
+          MenuSheet().showDownloadStartedToast();
+          if (mounted) {
+            setState(() => _offline = true);
+          }
+        } finally {
+          if (mounted) {
+            setState(() => _busy = false);
+            unawaited(_refreshDownloading());
+          }
+        }
+        return;
+      }
+      await downloadManager.removeOfflineAlbum(
+        widget.album?.id ?? '',
+        platformId: widget.album?.platformId,
+      );
+      Fluttertoast.showToast(
+        msg: 'Removed album from offline!'.i18n,
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
+      if (mounted) {
+        setState(() {
+          _offline = false;
+          _downloading = false;
+        });
+      }
+    }
+
+    if (widget.iconOnly) {
+      return IconButton(
+        tooltip: tooltip,
+        icon: iconWidget,
+        onPressed: handlePress,
+      );
+    }
+
     return TextButton(
       style: ButtonStyle(
         overlayColor: WidgetStateProperty.resolveWith<Color?>((
@@ -731,42 +856,14 @@ class _MakeAlbumOfflineState extends State<MakeAlbumOffline> {
           return null;
         }),
       ),
+      onPressed: handlePress,
       child: Row(
         children: <Widget>[
-          Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size),
+          iconWidget,
           Container(width: 4),
-          Text('Offline'.i18n),
+          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
         ],
       ),
-      onPressed: () async {
-        if (!_offline) {
-          //Add to offline
-          await PlatformManager.instance
-              .getPlatform(widget.album?.platformId ?? '')
-              .addFavoriteAlbum(widget.album?.id ?? '');
-          downloadManager.addOfflineAlbum(
-            widget.album ?? Album(),
-            private: true,
-          );
-          MenuSheet().showDownloadStartedToast();
-          setState(() {
-            _offline = true;
-          });
-          return;
-        }
-        downloadManager.removeOfflineAlbum(
-          widget.album?.id ?? '',
-          platformId: widget.album?.platformId,
-        );
-        Fluttertoast.showToast(
-          msg: 'Removed album from offline!'.i18n,
-          gravity: ToastGravity.BOTTOM,
-          toastLength: Toast.LENGTH_SHORT,
-        );
-        setState(() {
-          _offline = false;
-        });
-      },
     );
   }
 }
@@ -1154,9 +1251,11 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                           ),
                         ],
                         //Actions
-                        Row(
-                          mainAxisSize: MainAxisSize.max,
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.max,
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: <Widget>[
                             if (artistPlatform.capabilities.supportsArtists)
                               TextButton(
@@ -1271,6 +1370,7 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                               ),
                           ],
                         ),
+                        ),
                       ],
                     );
                   },
@@ -1308,14 +1408,8 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                           ArtistHighlightType.ALBUM)
                         AlbumTile(
                           artist.highlight?.data,
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    AlbumDetails(artist.highlight?.data),
-                              ),
-                            );
-                          },
+                          onTap: () =>
+                              pushAlbum(context, artist.highlight!.data),
                         ),
                       Container(height: 8.0),
                     ],
@@ -1432,13 +1526,7 @@ class _ArtistDetailsState extends State<ArtistDetails> {
                       Album a = artist.albums[i];
                       return AlbumTile(
                         a,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => AlbumDetails(a),
-                            ),
-                          );
-                        },
+                        onTap: () => pushAlbum(context, a),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultAlbumMenu(a, context: context);
@@ -1688,7 +1776,7 @@ class _ArtistBiographySectionState extends State<ArtistBiographySection> {
                   ),
                   if (canExpand)
                     Align(
-                      alignment: Alignment.centerRight,
+                      alignment: AlignmentDirectional.centerEnd,
                       child: TextButton.icon(
                         onPressed: () => setState(() => _expanded = !_expanded),
                         icon: Icon(
@@ -1755,9 +1843,7 @@ class _DiscographyScreenState extends State<DiscographyScreen> {
   //Get album tile
   Widget _tile(Album a) => AlbumTile(
     a,
-    onTap: () => Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => AlbumDetails(a))),
+    onTap: () => pushAlbum(context, a),
     onHold: () {
       MenuSheet m = MenuSheet();
       m.defaultAlbumMenu(a, context: context);
@@ -1950,6 +2036,196 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
   late Sorting _sort;
   final ScrollController _scrollController = ScrollController();
 
+  bool _isPlatformFavoritesPlaylist(MusicPlatform platform) {
+    final favId = platform.favoritesPlaylistId;
+    final pid = playlist.id;
+    if (favId == null || favId.isEmpty || pid == null || pid.isEmpty) {
+      return false;
+    }
+    return pid == favId || pid == 'VL$favId';
+  }
+
+  bool get _canEditPlaylist {
+    if (playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false)) {
+      return true;
+    }
+    final platform = PlatformManager.instance.getPlatform(playlist.platformId);
+    if (_isPlatformFavoritesPlaylist(platform)) {
+      return platform.capabilities.supportsLibrarySync;
+    }
+    if (!platform.capabilities.supportsPlaylistEdit) return false;
+    if (playlist.editable != null) {
+      return playlist.editable!;
+    }
+    final currentUserId = platform.currentUserId;
+    return currentUserId != null &&
+        currentUserId.isNotEmpty &&
+        playlist.user?.id == currentUserId;
+  }
+
+  Future<void> _reloadTracksAfterEdit() async {
+    final isLocal =
+        playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false);
+    if (!isLocal && playlist.id != null) {
+      PlatformManager.instance
+          .getPlatform(playlist.platformId)
+          .invalidatePlaylistTracksCache(playlist.id!);
+    }
+    setState(() {
+      _trackLoadVersion++;
+      _loading = false;
+      _fullLoaded = false;
+      playlist.tracks = <Track>[];
+      playlist.trackCount = null;
+      if (isLocal) {
+        playlist.duration = null;
+      }
+      _hasMoreTracks = true;
+      _cachedSortedTracks = null;
+      _lastSourceTracks = null;
+      _error = false;
+    });
+    await _loadTracks();
+    if (!isLocal && playlist.id != null && mounted) {
+      try {
+        final refreshed = await PlatformManager.instance
+            .getPlatform(playlist.platformId)
+            .getPlaylist(playlist.id!, limit: 1);
+        if (!mounted) return;
+        setState(() {
+          if (refreshed.trackCount != null) {
+            playlist.trackCount = refreshed.trackCount;
+          }
+          if (refreshed.duration != null &&
+              refreshed.duration! > Duration.zero) {
+            playlist.duration = refreshed.duration;
+          }
+          if (refreshed.image != null) {
+            playlist.image = refreshed.image;
+          }
+          if (refreshed.mosaicImages?.isNotEmpty == true) {
+            playlist.mosaicImages = refreshed.mosaicImages;
+            playlist.mosaicImageCaptions = refreshed.mosaicImageCaptions;
+          }
+        });
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _openAddTracksScreen() async {
+    bool mutated = false;
+    void handleTrackAdded(Track track) {
+      mutated = true;
+      if (!mounted) return;
+      setState(() {
+        playlist.tracks ??= <Track>[];
+        final alreadyPresent = playlist.tracks!.any(
+          (t) => t.id == track.id && t.platformId == track.platformId,
+        );
+        if (!alreadyPresent) {
+          playlist.tracks!.add(track);
+          playlist.trackCount =
+              (playlist.trackCount ?? (playlist.tracks!.length - 1)) + 1;
+          if (playlist.duration != null) {
+            playlist.duration =
+                playlist.duration! + (track.duration ?? Duration.zero);
+          }
+          _cachedSortedTracks = null;
+        }
+      });
+    }
+
+    void handleTrackRemoved(Track track) {
+      mutated = true;
+      if (!mounted) return;
+      setState(() {
+        final before = playlist.tracks?.length ?? 0;
+        playlist.tracks?.removeWhere(
+          (t) => t.id == track.id && t.platformId == track.platformId,
+        );
+        final removed = before - (playlist.tracks?.length ?? 0);
+        if (removed > 0) {
+          if (playlist.trackCount != null && playlist.trackCount! > 0) {
+            playlist.trackCount = playlist.trackCount! - removed;
+          }
+          if (playlist.duration != null) {
+            final next =
+                playlist.duration! - (track.duration ?? Duration.zero);
+            playlist.duration = next.isNegative ? Duration.zero : next;
+          }
+          _cachedSortedTracks = null;
+        }
+      });
+    }
+
+    final isLocal =
+        playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false);
+    final customScreen = isLocal
+        ? null
+        : PlatformManager.instance
+              .getPlatform(playlist.platformId)
+              .buildPlaylistAddTracksScreen(
+                context,
+                playlist,
+                onTrackAdded: handleTrackAdded,
+                onTrackRemoved: handleTrackRemoved,
+              );
+
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        fullscreenDialog: true,
+        builder: (context) =>
+            customScreen ??
+            PlaylistAddTracksScreen(
+              playlist: playlist,
+              onTrackAdded: handleTrackAdded,
+              onTrackRemoved: handleTrackRemoved,
+            ),
+      ),
+    );
+    if ((mutated || result == true) && mounted) {
+      await _reloadTracksAfterEdit();
+    }
+  }
+
+  Widget _buildAddTracksRow(BuildContext context) {
+    final theme = Theme.of(context);
+    final isLocal =
+        playlist.platformId == 'local' ||
+        (playlist.id?.startsWith('local_') ?? false);
+    final platform = isLocal
+        ? null
+        : PlatformManager.instance.getPlatform(playlist.platformId);
+    final label = platform?.playlistAddTracksLabel(playlist) ?? 'Add tracks'.i18n;
+    final icon = platform?.playlistAddTracksIcon(playlist) ?? Icons.add;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: Container(
+        width: 48,
+        height: 48,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(
+            alpha: 0.55,
+          ),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Icon(
+          icon,
+          size: 26,
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.85),
+        ),
+      ),
+      title: Text(
+        label,
+        style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500),
+      ),
+      onTap: _openAddTracksScreen,
+    );
+  }
+
   //Get sorted playlist
   List<Track>? _cachedSortedTracks;
   Sorting? _lastAppliedSort;
@@ -2014,8 +2290,16 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
           return;
         }
 
+        // Populate metadata for direct-URL loads where only the ID was passed.
+        playlist.title = localPlaylist.title;
+        playlist.description = localPlaylist.description;
+        playlist.trackCount = localPlaylist.trackIds.length;
+        if (playlist.mosaicImages == null || playlist.mosaicImages!.isEmpty) {
+          playlist.mosaicImages = localPlaylist.mosaicImages;
+        }
+
         if (pos >= localPlaylist.trackIds.length) {
-          setState(() => _loading = false);
+          if (mounted) setState(() => _loading = false);
           return;
         }
 
@@ -2025,31 +2309,38 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
           limit: 25,
         );
 
-        int pageDurationSecs = 0;
+        var pageDuration = Duration.zero;
         for (final t in tracks) {
-          if (t.duration != null) {
-            pageDurationSecs += t.duration!.inSeconds;
-          }
+          pageDuration += t.duration ?? Duration.zero;
         }
 
         if (playlist.duration == null) {
-          playlist.duration = Duration(seconds: pageDurationSecs);
+          playlist.duration = pageDuration;
         } else {
-          playlist.duration = Duration(
-            seconds: playlist.duration!.inSeconds + pageDurationSecs,
-          );
+          playlist.duration = playlist.duration! + pageDuration;
         }
 
         if (pos == 0) {
-          playlist.mosaicImages = tracks
+          final resolvedMosaic = tracks
               .take(4)
               .map((t) => t.albumArt?.fullUrl ?? '')
               .where((u) => u.isNotEmpty)
               .toList();
-          localPlaylist.mosaicImages = playlist.mosaicImages;
-          await downloadManager.localPlaylistManager.updatePlaylist(
-            localPlaylist,
-          );
+          playlist.mosaicImages = resolvedMosaic;
+          final existingMosaic = localPlaylist.mosaicImages ?? const <String>[];
+          final mosaicChanged =
+              resolvedMosaic.isNotEmpty &&
+              (resolvedMosaic.length != existingMosaic.length ||
+                  !List.generate(
+                    resolvedMosaic.length,
+                    (i) => resolvedMosaic[i] == existingMosaic[i],
+                  ).every((match) => match));
+          if (mosaicChanged) {
+            localPlaylist.mosaicImages = resolvedMosaic;
+            await downloadManager.localPlaylistManager.updatePlaylist(
+              localPlaylist,
+            );
+          }
         }
       } else {
         final page = await PlatformManager.instance
@@ -2210,6 +2501,29 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
       playlist.tracks = <Track>[];
       _hasMoreTracks = true;
       _loadTracks();
+      // Sorted loads skip the metadata fetch, so total time / covers would be
+      // lost. Fetch them separately and merge only what is missing.
+      if (playlist.id != null &&
+          ((playlist.duration ?? Duration.zero) == Duration.zero ||
+              (playlist.mosaicImages ?? const []).isEmpty)) {
+        PlatformManager.instance
+            .getPlatform(playlist.platformId)
+            .getPlaylist(playlist.id!, limit: 25)
+            .then((Playlist p) {
+              if (!mounted) return;
+              setState(() {
+                if ((playlist.duration ?? Duration.zero) == Duration.zero) {
+                  playlist.duration = p.duration;
+                }
+                if ((playlist.mosaicImages ?? const []).isEmpty) {
+                  playlist.mosaicImages = p.mosaicImages;
+                  playlist.mosaicImageCaptions ??= p.mosaicImageCaptions;
+                }
+                playlist.trackCount ??= p.trackCount;
+              });
+            })
+            .catchError((_) {});
+      }
     }
     // Initial load if no tracks
     if ((playlist.tracks ?? []).isEmpty && !sortedRemotePlaylist) {
@@ -2233,7 +2547,8 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 }
                 p.description ??= playlist.description;
                 p.image ??= playlist.image;
-                p.editable = p.editable == true || playlist.editable == true;
+                p.coverIcon ??= playlist.coverIcon;
+                p.editable ??= playlist.editable;
                 if (_fullLoaded) {
                   p.tracks = playlist.tracks;
                   p.trackCount = playlist.trackCount;
@@ -2286,6 +2601,74 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         playlist.title ?? 'Playlist'.i18n,
         actions: [
           PlatformBadge(playlist.platformId, iconOnly: true),
+          if (ClubService.instance.isConnected &&
+              (ClubService.instance.canControlPlayback ||
+                  ClubService.instance.allowSongRequests))
+            IconButton(
+              icon: Icon(
+                ClubService.instance.canControlPlayback
+                    ? Icons.playlist_add_rounded
+                    : Icons.groups_rounded,
+              ),
+              onPressed: () async {
+                final club = ClubService.instance;
+                var tracks = sortedTracks;
+                final needsFullFetch =
+                    playlist.id != null &&
+                    (tracks.isEmpty ||
+                        _hasMoreTracks ||
+                        (playlist.trackCount != null &&
+                            tracks.length < playlist.trackCount!));
+                if (needsFullFetch) {
+                  try {
+                    final isLocal =
+                        playlist.id!.startsWith('local_') ||
+                        playlist.platformId == 'local';
+                    if (isLocal) {
+                      final cleanId = playlist.id!.startsWith('local_')
+                          ? playlist.id!.substring(6)
+                          : playlist.id!;
+                      final lp = await downloadManager.localPlaylistManager
+                          .getPlaylist(cleanId);
+                      if (lp != null) {
+                        tracks = await downloadManager.loadLocalPlaylistTracks(
+                          lp,
+                          start: 0,
+                          limit: lp.trackCount > 0 ? lp.trackCount : 10000,
+                        );
+                      }
+                    } else {
+                      final platform = PlatformRegistry.instance.get(
+                        playlist.platformId,
+                      );
+                      if (platform != null) {
+                        final full = await platform.getFullPlaylist(
+                          playlist.id!,
+                        );
+                        if (full.tracks != null && full.tracks!.isNotEmpty) {
+                          tracks = full.tracks!;
+                        }
+                      }
+                    }
+                  } catch (_) {}
+                }
+                if (tracks.isEmpty) return;
+                final label = 'playlist "${playlist.title ?? 'Playlist'}"';
+                if (club.canControlPlayback) {
+                  final err = await club.queueTracksAsDj(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Queued $label');
+                } else {
+                  final err = club.requestTracks(
+                    tracks,
+                    collectionTitle: label,
+                  );
+                  Fluttertoast.showToast(msg: err ?? 'Requested $label');
+                }
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.more_vert),
             onPressed: () {
@@ -2301,14 +2684,51 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
         childBuilder: (scrollController, scrollPhysics) => ListView.builder(
           controller: scrollController,
           physics: scrollPhysics,
-          itemCount: 1 + sortedTracks.length + (hasFooter ? 1 : 0),
+          itemCount:
+              (_canEditPlaylist ? 2 : 1) +
+              sortedTracks.length +
+              (hasFooter ? 1 : 0),
           itemBuilder: (context, index) {
-            if (index > 0 && index <= sortedTracks.length) {
-              final trackIndex = index - 1;
+            final showAddTracks = _canEditPlaylist;
+            final leadingItems = showAddTracks ? 2 : 1;
+            if (showAddTracks && index == 1) {
+              return _buildAddTracksRow(context);
+            }
+            if (index >= leadingItems &&
+                index < leadingItems + sortedTracks.length) {
+              final trackIndex = index - leadingItems;
               Track t = sortedTracks[trackIndex];
+              final canRemoveFromPlaylist =
+                  playlist.platformId == 'local' ||
+                  playlist.editable == true ||
+                  (playlist.user?.id != null &&
+                      playlist.user?.id ==
+                          PlatformManager.instance
+                              .getPlatform(playlist.platformId)
+                              .currentUserId);
+              List<Widget> buildCustomMenuOptions(
+                BuildContext menuContext,
+                MenuSheet m,
+              ) => [
+                if (canRemoveFromPlaylist)
+                  m.removeFromPlaylist(
+                    t,
+                    playlist,
+                    menuContext,
+                    onRemove: () {
+                      setState(() {
+                        playlist.tracks?.removeWhere(
+                          (track) => track.id == t.id,
+                        );
+                        playlist.trackCount = (playlist.trackCount ?? 1) - 1;
+                      });
+                    },
+                  ),
+              ];
               return TrackTile(
                 t,
                 showPlatformBadge: playlist.platformId == 'local',
+                popupOptionsBuilder: buildCustomMenuOptions,
                 onTap: () {
                   Playlist p = Playlist(
                     title: playlist.title,
@@ -2328,35 +2748,12 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                   m.defaultTrackMenu(
                     t,
                     context: context,
-                    options: [
-                      (playlist.platformId == 'local' ||
-                              playlist.editable == true ||
-                              (playlist.user?.id != null &&
-                                  playlist.user?.id ==
-                                      PlatformManager.instance
-                                          .getPlatform(playlist.platformId)
-                                          .currentUserId))
-                          ? m.removeFromPlaylist(
-                              t,
-                              playlist,
-                              context,
-                              onRemove: () {
-                                setState(() {
-                                  playlist.tracks?.removeWhere(
-                                    (track) => track.id == t.id,
-                                  );
-                                  playlist.trackCount =
-                                      (playlist.trackCount ?? 1) - 1;
-                                });
-                              },
-                            )
-                          : const SizedBox(width: 0, height: 0),
-                    ],
+                    leadingOptions: buildCustomMenuOptions(context, m),
                   );
                 },
               );
             }
-            if (index > sortedTracks.length) {
+            if (index >= leadingItems + sortedTracks.length) {
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -2396,7 +2793,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          (playlist.mosaicImages?.isNotEmpty == true)
+                          playlist.coverIcon != null
+                              ? PlaylistIconCover(
+                                  icon: playlist.coverIcon!,
+                                  size: imageSize,
+                                  rounded: true,
+                                )
+                              : (playlist.mosaicImages?.isNotEmpty == true)
                               ? MosaicImage(
                                   urls: playlist.mosaicImages!,
                                   captions: playlist.mosaicImageCaptions,
@@ -2598,7 +3001,8 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                                           );
                                         },
                                       ),
-                                    if (((playlist.platformId == 'local' ||
+                                    if (!kIsWeb &&
+                                        ((playlist.platformId == 'local' ||
                                                 (playlist.id?.startsWith(
                                                       'local_',
                                                     ) ??
@@ -2609,28 +3013,10 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                                                     .supportsDownload ==
                                                 true) &&
                                         playlist.disableDownload != true)
-                                      TextButton.icon(
-                                        style: ButtonStyle(
-                                          overlayColor:
-                                              WidgetStateProperty.resolveWith<
-                                                Color?
-                                              >((Set<WidgetState> states) {
-                                                if (states.contains(
-                                                  WidgetState.pressed,
-                                                )) {
-                                                  return Theme.of(context)
-                                                      .primaryColor
-                                                      .withValues(alpha: 0.3);
-                                                }
-                                                return null;
-                                              }),
-                                        ),
-                                        icon: const Icon(
-                                          Icons.file_download,
-                                          size: 20.0,
-                                        ),
-                                        label: Text('Download'.i18n),
-                                        onPressed: () async {
+                                      DownloadActionButton(
+                                        tracks: playlist.tracks,
+                                        size: 20.0,
+                                        onDownload: () async {
                                           if (await downloadManager
                                                   .addOfflinePlaylist(
                                                     playlist,
@@ -2649,6 +3035,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                                 Row(
                                   children: [
                                     PopupMenuButton(
+                                      tooltip: '',
                                       color: Theme.of(
                                         context,
                                       ).scaffoldBackgroundColor,
@@ -2757,7 +3144,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Container(height: 4.0),
-                        (playlist.mosaicImages?.isNotEmpty == true)
+                        playlist.coverIcon != null
+                            ? PlaylistIconCover(
+                                icon: playlist.coverIcon!,
+                                size: imageSize,
+                                rounded: true,
+                              )
+                            : (playlist.mosaicImages?.isNotEmpty == true)
                             ? MosaicImage(
                                 urls: playlist.mosaicImages!,
                                 captions: playlist.mosaicImageCaptions,
@@ -2915,13 +3308,20 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                 return Column(
                   children: [
                     if (!isWideScreen) const FreezerDivider(),
-                    Row(
-                      mainAxisSize: MainAxisSize.max,
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.max,
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: <Widget>[
                         if (!isWideScreen) ...[
-                          MakePlaylistOffline(playlist, size: 32.0),
-                          if ((playlist.platformId == 'local' ||
+                          MakePlaylistOffline(
+                            playlist,
+                            size: 32.0,
+                            iconOnly: true,
+                          ),
+                          if (!kIsWeb &&
+                              (playlist.platformId == 'local' ||
                                   (playlist.id?.startsWith('local_') ??
                                       false) ||
                                   playlist.user?.name !=
@@ -2939,13 +3339,11 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                                             .supportsDownload ==
                                         true) &&
                                 playlist.disableDownload != true)
-                              IconButton(
-                                icon: Icon(
-                                  Icons.file_download,
-                                  size: 32.0,
-                                  semanticLabel: 'Download'.i18n,
-                                ),
-                                onPressed: () async {
+                              DownloadActionButton(
+                                tracks: playlist.tracks,
+                                size: 32.0,
+                                iconOnly: true,
+                                onDownload: () async {
                                   if (await downloadManager.addOfflinePlaylist(
                                         playlist,
                                         private: false,
@@ -2958,6 +3356,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                         ],
                         if (!isWideScreen) ...[
                           PopupMenuButton(
+                            tooltip: '',
                             color: Theme.of(context).scaffoldBackgroundColor,
                             onSelected: (SortType s) async {
                               setState(() => _sort.type = s);
@@ -3021,9 +3420,9 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
                             ),
                             onPressed: () => _reverse(),
                           ),
-                          Container(width: 4.0),
                         ],
                       ],
+                    ),
                     ),
                   ],
                 );
@@ -3042,7 +3441,13 @@ class _PlaylistDetailsState extends State<PlaylistDetails> {
 class MakePlaylistOffline extends StatefulWidget {
   final Playlist playlist;
   final double size;
-  const MakePlaylistOffline(this.playlist, {super.key, this.size = 20.0});
+  final bool iconOnly;
+  const MakePlaylistOffline(
+    this.playlist, {
+    super.key,
+    this.size = 20.0,
+    this.iconOnly = false,
+  });
 
   @override
   _MakePlaylistOfflineState createState() => _MakePlaylistOfflineState();
@@ -3051,7 +3456,12 @@ class MakePlaylistOffline extends StatefulWidget {
 class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
   late Playlist playlist;
   bool _offline = false;
+  bool _downloading = false;
+  double? _progress;
+  bool _busy = false;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
 
   @override
   void initState() {
@@ -3059,24 +3469,71 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       _refreshOfflineState();
     });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['type'] == 'progress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
+        _lastProgressRefresh = now;
+      }
+      _refreshDownloading();
+    });
     _refreshOfflineState();
+  }
+
+  @override
+  void didUpdateWidget(covariant MakePlaylistOffline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlist.id != widget.playlist.id ||
+        (oldWidget.playlist.tracks?.length ?? 0) !=
+            (widget.playlist.tracks?.length ?? 0)) {
+      _refreshOfflineState();
+    }
   }
 
   Future<void> _refreshOfflineState() async {
     final offline = await downloadManager.checkOffline(
       playlist: widget.playlist,
     );
-    if (mounted && offline != _offline) setState(() => _offline = offline);
+    final status = await downloadProgressForTracks(
+      widget.playlist.tracks,
+      private: true,
+    );
+    if (!mounted) return;
+    if (offline != _offline ||
+        status.active != _downloading ||
+        status.progress != _progress) {
+      setState(() {
+        _offline = offline;
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  Future<void> _refreshDownloading() async {
+    final status = await downloadProgressForTracks(
+      widget.playlist.tracks,
+      private: true,
+    );
+    if (mounted &&
+        (status.active != _downloading || status.progress != _progress)) {
+      setState(() {
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
   }
 
   @override
   void dispose() {
     _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) return const SizedBox.shrink();
     final isLocal =
         widget.playlist.platformId == 'local' ||
         (widget.playlist.id?.startsWith('local_') ?? false);
@@ -3090,6 +3547,75 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
     if (!supportsDownload || widget.playlist.disableDownload == true) {
       return const SizedBox.shrink();
     }
+
+    final isDownloading = _busy || _downloading;
+    final primary = Theme.of(context).colorScheme.primary;
+    final iconWidget = isDownloading
+        ? SizedBox(
+            width: widget.size * 0.78,
+            height: widget.size * 0.78,
+            child: CircularProgressIndicator(
+              value: _busy ? null : _progress,
+              strokeWidth: 2.5,
+              color: primary,
+              backgroundColor: primary.withValues(alpha: 0.2),
+            ),
+          )
+        : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size);
+
+    final tooltip = isDownloading
+        ? 'Downloading'.i18n
+        : (_offline ? 'Remove offline'.i18n : 'Make offline'.i18n);
+
+    Future<void> handlePress() async {
+      if (_busy) return;
+      if (!_offline) {
+        setState(() {
+          _busy = true;
+          _downloading = true;
+        });
+        try {
+          await downloadManager.addOfflinePlaylist(
+            widget.playlist,
+            private: true,
+          );
+          MenuSheet().showDownloadStartedToast();
+          if (mounted) {
+            setState(() => _offline = true);
+          }
+        } finally {
+          if (mounted) {
+            setState(() => _busy = false);
+            unawaited(_refreshDownloading());
+          }
+        }
+        return;
+      }
+      await downloadManager.removeOfflinePlaylist(
+        widget.playlist.id!,
+        platformId: widget.playlist.platformId,
+      );
+      Fluttertoast.showToast(
+        msg: 'Playlist removed from offline!'.i18n,
+        gravity: ToastGravity.BOTTOM,
+        toastLength: Toast.LENGTH_SHORT,
+      );
+      if (mounted) {
+        setState(() {
+          _offline = false;
+          _downloading = false;
+        });
+      }
+    }
+
+    if (widget.iconOnly) {
+      return IconButton(
+        tooltip: tooltip,
+        icon: iconWidget,
+        onPressed: handlePress,
+      );
+    }
+
     return TextButton(
       style: ButtonStyle(
         overlayColor: WidgetStateProperty.resolveWith<Color?>((
@@ -3101,39 +3627,14 @@ class _MakePlaylistOfflineState extends State<MakePlaylistOffline> {
           return null;
         }),
       ),
+      onPressed: handlePress,
       child: Row(
         children: <Widget>[
-          Icon(_offline ? Icons.wifi_off : Icons.wifi, size: widget.size),
+          iconWidget,
           Container(width: 4),
-          Text('Offline'.i18n),
+          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
         ],
       ),
-      onPressed: () async {
-        if (!_offline) {
-          //Add to offline
-          await downloadManager.addOfflinePlaylist(
-            widget.playlist,
-            private: true,
-          );
-          MenuSheet().showDownloadStartedToast();
-          setState(() {
-            _offline = true;
-          });
-          return;
-        }
-        await downloadManager.removeOfflinePlaylist(
-          widget.playlist.id!,
-          platformId: widget.playlist.platformId,
-        );
-        Fluttertoast.showToast(
-          msg: 'Playlist removed from offline!'.i18n,
-          gravity: ToastGravity.BOTTOM,
-          toastLength: Toast.LENGTH_SHORT,
-        );
-        setState(() {
-          _offline = false;
-        });
-      },
     );
   }
 }
@@ -3155,6 +3656,9 @@ class _ShowScreenState extends State<ShowScreen> {
   int _loadVersion = 0;
   int _nextEpisodeStart = 0;
   bool _error = false;
+  bool _isFavorited = false;
+  bool _favoriteLoading = true;
+  bool _favoriteError = false;
   List<ShowEpisode> _episodes = [];
   Sorting _sort = Sorting(sourceType: SortSourceTypes.SHOWS);
   String _filter = '';
@@ -3315,11 +3819,32 @@ class _ShowScreenState extends State<ShowScreen> {
     }
 
     _show = widget.show;
+    _loadFavoriteState();
     _scrollController.addListener(_maybeLoadMoreEpisodes);
     if (_sort.type != SortType.DEFAULT || _sort.reverse) {
       _loadAllEpisodes();
     } else {
       _load();
+    }
+  }
+
+  Future<void> _loadFavoriteState() async {
+    try {
+      final favorited = await PlatformManager.instance
+          .getPlatform(_show.platformId)
+          .isFavoriteShow(_show.id ?? '');
+      if (!mounted) return;
+      setState(() {
+        _isFavorited = favorited;
+        _favoriteLoading = false;
+        _favoriteError = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _favoriteLoading = false;
+        _favoriteError = true;
+      });
     }
   }
 
@@ -3336,7 +3861,10 @@ class _ShowScreenState extends State<ShowScreen> {
     final displayedEpisodes = !_loading && !_error ? _sorted : <ShowEpisode>[];
     final showLoadingMoreFooter = !_loading && _loadingMore;
     return Scaffold(
-      appBar: FreezerAppBar(_show.name!),
+      appBar: FreezerAppBar(
+        _show.name!,
+        actions: [PlatformBadge(_show.platformId, iconOnly: true)],
+      ),
       body: MobileScrollbar(
         controller: _scrollController,
         backgroundColor: Theme.of(context).primaryColor,
@@ -3509,153 +4037,151 @@ class _ShowScreenState extends State<ShowScreen> {
               ),
             ),
             const FreezerDivider(),
-            Row(
-              mainAxisSize: MainAxisSize.max,
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: <Widget>[
-                FutureBuilder<bool>(
-                  future: PlatformManager.instance
-                      .getPlatform(_show.platformId)
-                      .isFavoriteShow(_show.id ?? ''), // Asynchronous call
-                  builder: (context, snapshot) {
-                    // Check the state of the future
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return CircularProgressIndicator(
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12.0),
+              child: Row(
+                mainAxisSize: MainAxisSize.max,
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: <Widget>[
+                  if (_favoriteLoading)
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
                         color: Theme.of(context).primaryColor,
-                      );
-                    } else if (snapshot.hasError) {
-                      return const Icon(Icons.error); // Handle errors here
-                    } else {
-                      bool isFavorited =
-                          snapshot.data ?? false; // Default to false if null
-
-                      return TextButton(
-                        style: ButtonStyle(
-                          overlayColor: WidgetStateProperty.resolveWith<Color?>(
-                            (Set<WidgetState> states) {
-                              if (states.contains(WidgetState.pressed)) {
-                                return Theme.of(
-                                  context,
-                                ).primaryColor.withValues(alpha: 0.3);
-                              }
-                              return null;
-                            },
+                      ),
+                    )
+                  else if (_favoriteError)
+                    const Icon(Icons.error)
+                  else
+                    TextButton(
+                      style: ButtonStyle(
+                        overlayColor: WidgetStateProperty.resolveWith<Color?>(
+                          (Set<WidgetState> states) {
+                            if (states.contains(WidgetState.pressed)) {
+                              return Theme.of(
+                                context,
+                              ).primaryColor.withValues(alpha: 0.3);
+                            }
+                            return null;
+                          },
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            _isFavorited
+                                ? Icons.favorite
+                                : Icons.favorite_outline,
+                            size: 32,
+                            semanticLabel: _isFavorited
+                                ? 'Unlove'.i18n
+                                : 'Love'.i18n,
                           ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              isFavorited
-                                  ? Icons.favorite
-                                  : Icons.favorite_outline,
-                              size: 32,
-                              semanticLabel: isFavorited
-                                  ? 'Unlove'.i18n
-                                  : 'Love'.i18n,
-                            ),
-                            Container(width: 4),
-                            Text('Library'.i18n),
-                          ],
-                        ),
-                        onPressed: () async {
-                          // Add to library
-                          if (!isFavorited) {
-                            await PlatformManager.instance
-                                .getPlatform(_show.platformId)
-                                .addFavoriteShow(_show.id!);
-                            setState(() => isFavorited = true);
-                            Fluttertoast.showToast(
-                              msg: 'Added to library'.i18n,
-                              toastLength: Toast.LENGTH_SHORT,
-                              gravity: ToastGravity.BOTTOM,
-                            );
-                          } else {
-                            // Remove
-                            await PlatformManager.instance
-                                .getPlatform(_show.platformId)
-                                .removeFavoriteShow(_show.id!);
-                            setState(() => isFavorited = false);
-                            Fluttertoast.showToast(
-                              msg: 'Show removed from library!'.i18n,
-                              toastLength: Toast.LENGTH_SHORT,
-                              gravity: ToastGravity.BOTTOM,
-                            );
-                          }
-                        },
-                      );
-                    }
-                  },
-                ),
-                PopupMenuButton(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  onSelected: (SortType s) async {
-                    setState(() => _sort.type = s);
-                    if (_hasMore) _loadAllEpisodes();
-                    // Save to cache
-                    int? index = Sorting.index(SortSourceTypes.SHOWS);
-                    if (index == null) {
-                      cache.sorts.add(_sort);
-                    } else {
-                      cache.sorts[index] = _sort;
-                    }
-                    await cache.save();
-                  },
-                  itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-                    PopupMenuItem(
-                      value: SortType.DEFAULT,
-                      child: Text('Default'.i18n, style: popupMenuTextStyle()),
-                    ),
-                    PopupMenuItem(
-                      value: SortType.ALPHABETIC,
-                      child: Text(
-                        'Alphabetic'.i18n,
-                        style: popupMenuTextStyle(),
+                          Container(width: 4),
+                          Text('Library'.i18n),
+                        ],
                       ),
+                      onPressed: () async {
+                        // Add to library
+                        if (!_isFavorited) {
+                          await PlatformManager.instance
+                              .getPlatform(_show.platformId)
+                              .addFavoriteShow(_show.id!);
+                          if (!mounted) return;
+                          setState(() => _isFavorited = true);
+                          Fluttertoast.showToast(
+                            msg: 'Added to library'.i18n,
+                            toastLength: Toast.LENGTH_SHORT,
+                            gravity: ToastGravity.BOTTOM,
+                          );
+                        } else {
+                          // Remove
+                          await PlatformManager.instance
+                              .getPlatform(_show.platformId)
+                              .removeFavoriteShow(_show.id!);
+                          if (!mounted) return;
+                          setState(() => _isFavorited = false);
+                          Fluttertoast.showToast(
+                            msg: 'Show removed from library!'.i18n,
+                            toastLength: Toast.LENGTH_SHORT,
+                            gravity: ToastGravity.BOTTOM,
+                          );
+                        }
+                      },
                     ),
-                  ],
-                  child: Row(
-                    children: [
-                      const Icon(Icons.sort, size: 32.0),
-                      const SizedBox(width: 8),
-                      Text('Sort'.i18n),
-                    ],
-                  ),
-                ),
-                TextButton(
-                  style: ButtonStyle(
-                    overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                      Set<WidgetState> states,
-                    ) {
-                      if (states.contains(WidgetState.pressed)) {
-                        return Theme.of(
-                          context,
-                        ).primaryColor.withValues(alpha: 0.3);
+                  PopupMenuButton(
+                    tooltip: '',
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    onSelected: (SortType s) async {
+                      setState(() => _sort.type = s);
+                      if (_hasMore) _loadAllEpisodes();
+                      // Save to cache
+                      int? index = Sorting.index(SortSourceTypes.SHOWS);
+                      if (index == null) {
+                        cache.sorts.add(_sort);
+                      } else {
+                        cache.sorts[index] = _sort;
                       }
-                      return null;
-                    }),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        _sort.reverse
-                            ? FontAwesome5.sort_alpha_up
-                            : FontAwesome5.sort_alpha_down,
-                        semanticLabel: _sort.reverse
-                            ? 'Sort descending'.i18n
-                            : 'Sort ascending'.i18n,
+                      await cache.save();
+                    },
+                    itemBuilder: (context) => <PopupMenuEntry<SortType>>[
+                      PopupMenuItem(
+                        value: SortType.DEFAULT,
+                        child: Text('Default'.i18n, style: popupMenuTextStyle()),
                       ),
-                      Container(width: 4),
-                      Text(
-                        _sort.reverse
-                            ? 'Sort descending'.i18n
-                            : 'Sort ascending'.i18n,
+                      PopupMenuItem(
+                        value: SortType.ALPHABETIC,
+                        child: Text(
+                          'Alphabetic'.i18n,
+                          style: popupMenuTextStyle(),
+                        ),
                       ),
                     ],
+                    child: Row(
+                      children: [
+                        const Icon(Icons.sort, size: 32.0),
+                        const SizedBox(width: 8),
+                        Text('Sort'.i18n),
+                      ],
+                    ),
                   ),
-                  onPressed: () => _reverse(),
-                ),
-                Container(width: 4.0),
-              ],
+                  TextButton(
+                    style: ButtonStyle(
+                      overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                        Set<WidgetState> states,
+                      ) {
+                        if (states.contains(WidgetState.pressed)) {
+                          return Theme.of(
+                            context,
+                          ).primaryColor.withValues(alpha: 0.3);
+                        }
+                        return null;
+                      }),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          _sort.reverse
+                              ? FontAwesome5.sort_alpha_up
+                              : FontAwesome5.sort_alpha_down,
+                          semanticLabel: _sort.reverse
+                              ? 'Sort descending'.i18n
+                              : 'Sort ascending'.i18n,
+                        ),
+                        Container(width: 4),
+                        Text(
+                          _sort.reverse
+                              ? 'Sort descending'.i18n
+                              : 'Sort ascending'.i18n,
+                        ),
+                      ],
+                    ),
+                    onPressed: () => _reverse(),
+                  ),
+                ],
+              ),
             ),
             const FreezerDivider(),
             // Search

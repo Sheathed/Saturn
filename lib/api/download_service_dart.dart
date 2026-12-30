@@ -1,14 +1,14 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:isolate';
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/download_isolate.dart';
 import '../api/download_log.dart';
-import '../platform/stream_proxy_server.dart';
 import '../platform/youtube_music/youtube_music_javascript.dart';
 import '../settings.dart';
+import '../utils/rpc_service.dart';
 import '../service/download_background_service.dart';
 
 /// Download Service - acts as UI client for the download isolate coordinator
@@ -29,6 +29,9 @@ class DownloadServiceDart {
   Database? _db;
   DownloadLog? _logger;
   DownloadIsolateManager? _isolateManager;
+  StreamSubscription<IsolateResponse>? _isolateSub;
+  Future<void>? _isolateStartFuture;
+  Timer? _idleShutdownTimer;
   YouTubeMusicSignatureSolver? _youtubeMusicSignatureSolver;
 
   // Notifications and background service
@@ -78,30 +81,74 @@ class DownloadServiceDart {
       }
     }
 
-    // Initialize isolate manager
-    _logger!.log('[DownloadService] Initializing isolate manager...');
-    _isolateManager = DownloadIsolateManager();
-    final streamProxyPort = StreamProxyServer.instance.port;
-    if (streamProxyPort == null) {
-      throw StateError('Stream proxy must be started before downloads');
+    // Populate initial downloads list directly from SQLite without spawning
+    // the background download isolate unless there are pending/active jobs.
+    await _loadInitialDownloadsFromDb();
+    final hasPendingWork = _downloads.any((d) {
+      final s = d['state'] as int? ?? 0;
+      return s == DownloadStateDart.NONE.index ||
+          s == DownloadStateDart.DOWNLOADING.index ||
+          s == DownloadStateDart.POST.index;
+    });
+    if (hasPendingWork) {
+      await _ensureIsolateStarted();
+    } else {
+      _logger!.log(
+        '[DownloadService] No pending downloads; deferring isolate spawn to save RAM',
+      );
     }
-    await _isolateManager!.start(
-      _db!.path,
-      settings.toJson(),
-      streamProxyPort: streamProxyPort,
-    );
-    _logger!.log('[DownloadService] Isolate manager started');
-
-    // Listen for isolate responses
-    _isolateManager!.responses.listen(_handleIsolateResponse);
-    _logger!.log('[DownloadService] Listening for isolate responses');
-
-    // Request initial downloads list
-    _isolateManager!.sendMessage(CoordinatorMessage(type: 'getDownloads'));
-    _logger!.log('[DownloadService] Requested initial downloads list');
 
     _initialized = true;
     _logger!.log('[DownloadService] Download service fully initialized');
+  }
+
+  Future<void> _loadInitialDownloadsFromDb() async {
+    if (_db == null) return;
+    try {
+      final rows = await _db!.query('Downloads');
+      _downloads
+        ..clear()
+        ..addAll(rows.map((row) => DownloadTask.fromSQL(row).toMap()));
+      _serviceEvents.add({'type': 'downloadsList', 'downloads': _downloads});
+    } catch (e) {
+      _logger?.log('[DownloadService] Could not pre-read Downloads table: $e');
+    }
+  }
+
+  Future<void> _ensureIsolateStarted() {
+    _idleShutdownTimer?.cancel();
+    _idleShutdownTimer = null;
+    if (_isolateManager != null) return Future.value();
+    return _isolateStartFuture ??= () async {
+      if (_db == null) return;
+      _logger?.log('[DownloadService] Lazily spawning download isolate...');
+      final manager = DownloadIsolateManager();
+      await manager.start(_db!.path, settings.toJson());
+      _isolateManager = manager;
+      _isolateSub?.cancel();
+      _isolateSub = manager.responses.listen(_handleIsolateResponse);
+      manager.sendMessage(CoordinatorMessage(type: 'getDownloads'));
+      _logger?.log('[DownloadService] Download isolate started');
+    }().whenComplete(() {
+      _isolateStartFuture = null;
+    });
+  }
+
+  void _scheduleIdleIsolateShutdown() {
+    _idleShutdownTimer?.cancel();
+    if (_isolateManager == null) return;
+    _idleShutdownTimer = Timer(const Duration(seconds: 15), () async {
+      if (running || queueSize > 0 || activeDownloads > 0) return;
+      final manager = _isolateManager;
+      if (manager == null) return;
+      _logger?.log(
+        '[DownloadService] Download queue idle; stopping isolate to free RAM',
+      );
+      _isolateManager = null;
+      await _isolateSub?.cancel();
+      _isolateSub = null;
+      await manager.stop();
+    });
   }
 
   /// Initialize notifications
@@ -139,6 +186,11 @@ class DownloadServiceDart {
 
       final initialized = await _notificationsPlugin.initialize(
         settings: initSettings,
+        onDidReceiveNotificationResponse: (response) {
+          DiscordRPCService.handleNotificationResponse(response);
+        },
+        onDidReceiveBackgroundNotificationResponse:
+            saturnJoinNotificationBackgroundHandler,
       );
 
       if (initialized == false) {
@@ -219,6 +271,12 @@ class DownloadServiceDart {
             activeDownloads == 0 &&
             _backgroundServiceRunning) {
           _stopBackgroundService();
+        }
+        if (queueSize == 0 && activeDownloads == 0 && !running) {
+          _scheduleIdleIsolateShutdown();
+        } else {
+          _idleShutdownTimer?.cancel();
+          _idleShutdownTimer = null;
         }
 
         _serviceEvents.add({
@@ -384,6 +442,7 @@ class DownloadServiceDart {
       '[DownloadService] start() called - current running state: $running',
     );
     running = true; // Update immediately for UI responsiveness
+    await _ensureIsolateStarted();
     _isolateManager?.sendMessage(CoordinatorMessage(type: 'start'));
     _logger?.log('[DownloadService] start() - Message sent to isolate');
   }
@@ -425,6 +484,7 @@ class DownloadServiceDart {
       );
     }
 
+    await _ensureIsolateStarted();
     _isolateManager?.sendMessage(
       CoordinatorMessage(type: 'addDownloads', data: {'downloads': downloads}),
     );
@@ -435,6 +495,7 @@ class DownloadServiceDart {
 
   /// Remove download
   Future<void> removeDownload(int id) async {
+    await _ensureIsolateStarted();
     _isolateManager?.sendMessage(
       CoordinatorMessage(type: 'removeDownload', data: {'id': id}),
     );
@@ -442,11 +503,13 @@ class DownloadServiceDart {
 
   /// Retry failed downloads
   Future<void> retryDownloads() async {
+    await _ensureIsolateStarted();
     _isolateManager?.sendMessage(CoordinatorMessage(type: 'retryDownloads'));
   }
 
   /// Remove downloads by state
   Future<void> removeDownloads(DownloadStateDart state) async {
+    await _ensureIsolateStarted();
     _isolateManager?.sendMessage(
       CoordinatorMessage(type: 'removeByState', data: {'state': state.index}),
     );
@@ -710,7 +773,12 @@ class DownloadServiceDart {
       await _notificationsPlugin.cancelAll();
     }
 
+    _idleShutdownTimer?.cancel();
+    _idleShutdownTimer = null;
+    await _isolateSub?.cancel();
+    _isolateSub = null;
     await _isolateManager?.stop();
+    _isolateManager = null;
     await _logger?.close();
     await _serviceEvents.close();
   }

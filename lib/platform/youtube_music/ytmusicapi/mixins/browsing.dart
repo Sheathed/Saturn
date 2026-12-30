@@ -117,6 +117,18 @@ class BrowsingMixin {
         asJsonList(shelf['contents']),
       );
     }
+    final subscribeButton = asJsonDict(
+      nav(header, ['subscriptionButton', 'subscribeButtonRenderer'], absent: true),
+    );
+    final rawSubscribers =
+        nav(subscribeButton, ['subscriberCountText', 'runs', 0, 'text'], absent: true) ??
+        nav(subscribeButton, ['subscriberCountText', 'simpleText'], absent: true) ??
+        nav(subscribeButton, ['longSubscriberCountText', 'runs', 0, 'text'], absent: true) ??
+        nav(subscribeButton, ['longSubscriberCountText', 'simpleText'], absent: true) ??
+        nav(subscribeButton, ['shortSubscriberCountText', 'runs', 0, 'text'], absent: true) ??
+        nav(subscribeButton, ['shortSubscriberCountText', 'simpleText'], absent: true);
+    final subscribers = rawSubscribers?.toString().trim();
+
     final translations = await YTMusicApiTranslations.load(client.hl);
     final parser = YTMusicApiParser(
       translate: translate ?? translations.translate,
@@ -126,6 +138,8 @@ class BrowsingMixin {
       'channelId': channelId,
       'thumbnails': nav(header, thumbnails, absent: true),
       'description': description,
+      if (subscribers != null && subscribers.isNotEmpty)
+        'subscribers': subscribers,
       'radioPlaylistId': radioPlaylistId,
       'songs': songs,
       ...parser.parseChannelContents(sections),

@@ -1,9 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:http/http.dart' as http;
 import '../../utils/json_isolate.dart';
 import '../../utils/logging.dart';
+import '../../utils/soundcloud_relay.dart';
 
 class SoundCloudChallengeException implements Exception {
   const SoundCloudChallengeException([
@@ -19,7 +20,7 @@ class SoundCloudChallengeException implements Exception {
 
 class SoundCloudInternalClient {
   SoundCloudInternalClient({http.Client? httpClient})
-    : _http = httpClient ?? http.Client();
+    : _http = httpClient ?? SoundCloudRelay.wrapPackageClient(http.Client());
 
   String? _clientId;
   String? _mobileClientId;
@@ -127,26 +128,37 @@ class SoundCloudInternalClient {
     'User-Agent': followUserAgent,
   };
 
-  Future<String> getClientId() async {
-    if (_clientId != null) return _clientId!;
+  Future<String> getClientId({bool forceRefresh = false}) async {
+    if (!forceRefresh && _clientId != null) return _clientId!;
 
     try {
-      var response = await _http.get(Uri.https('soundcloud.com', ''));
-      if (response.statusCode == 200) {
-        final scripts =
-            RegExp('<script.*?src="(.*?)"').allMatches(response.body);
-        if (scripts.isNotEmpty) {
-          final scriptUrl = scripts.last.group(1);
-          if (scriptUrl != null) {
-            response = await _http.get(Uri.parse(scriptUrl));
-            if (response.statusCode == 200) {
-              final parts = response.body.split(',client_id');
-              if (parts.length >= 2) {
-                _clientId = parts[1].split('"')[1];
+      final home = await _http.get(
+        Uri.https('soundcloud.com', ''),
+        headers: {'User-Agent': followUserAgent},
+      );
+      if (home.statusCode == 200) {
+        final scriptUrls = RegExp(r'<script[^>]+src="([^"]+)"')
+            .allMatches(home.body)
+            .map((m) => m.group(1))
+            .whereType<String>()
+            .where((u) => u.startsWith('http') && u.endsWith('.js'))
+            .toList();
+        final idRegex = RegExp(r'''client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']''');
+        // SoundCloud's web app bundles place client_id near the end of the script list.
+        for (final scriptUrl in scriptUrls.reversed.take(6)) {
+          try {
+            final res = await _http.get(
+              Uri.parse(scriptUrl),
+              headers: {'User-Agent': followUserAgent},
+            );
+            if (res.statusCode == 200) {
+              final match = idRegex.firstMatch(res.body);
+              if (match != null) {
+                _clientId = match.group(1)!;
                 return _clientId!;
               }
             }
-          }
+          } catch (_) {}
         }
       }
     } catch (_) {}
@@ -192,20 +204,27 @@ class SoundCloudInternalClient {
     Map<String, dynamic>? queryParameters,
   }) async {
     final clientId = await getClientId();
-    final params = queryParameters ?? {};
+    final params = Map<String, dynamic>.from(queryParameters ?? const {});
     params['client_id'] = clientId;
 
     // api-v2.soundcloud.com
-    final uri = Uri.https(
+    Uri buildUri(String cid) => Uri.https(
       'api-v2.soundcloud.com',
       path,
-      params.map((k, v) => MapEntry(k, v.toString())),
+      {...params, 'client_id': cid}.map((k, v) => MapEntry(k, v.toString())),
     );
     final requestToken = oauthToken;
-    final response = await _sendWithRetries(
-      () => _http.get(uri, headers: _authHeaders),
+    var response = await _sendWithRetries(
+      () => _http.get(buildUri(clientId), headers: _authHeaders),
       requestToken: requestToken,
     );
+    if (response.statusCode == 401 &&
+        (requestToken == null || requestToken.isEmpty)) {
+      final freshId = await getClientId(forceRefresh: true);
+      if (freshId != clientId) {
+        response = await _http.get(buildUri(freshId), headers: _authHeaders);
+      }
+    }
     return _decode(response);
   }
 
@@ -297,6 +316,16 @@ class SoundCloudInternalClient {
     // Public media resolution worked without account headers before sign in.
     // Some SoundCloud media endpoints reject an unnecessary OAuth header.
     var response = await _sendWithRetries(() => _http.get(requestUri));
+    if (response.statusCode == 401 &&
+        (oauthToken == null || oauthToken!.isEmpty)) {
+      final freshId = await getClientId(forceRefresh: true);
+      if (freshId != clientId) {
+        final refreshedUri = uri.replace(
+          queryParameters: {...uri.queryParameters, 'client_id': freshId},
+        );
+        response = await _http.get(refreshedUri);
+      }
+    }
     if ((response.statusCode == 401 ||
             response.statusCode == 403 ||
             response.statusCode == 404) &&

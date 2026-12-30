@@ -4,7 +4,8 @@ import '../../api/definitions.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/tiles.dart';
 import '../../platform/platform_manager.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
+import '../../translations.i18n.dart';
 import '../../ui/menu.dart';
 import 'neurokaraoke_api.dart';
 
@@ -40,21 +41,21 @@ class _NeuroKaraokeBrowsePageState extends State<NeuroKaraokeBrowsePage> {
         Padding(
           padding: const EdgeInsets.all(8.0),
           child: SegmentedButton<BrowseTab>(
-            segments: const [
+            segments: [
               ButtonSegment<BrowseTab>(
                 value: BrowseTab.playlists,
-                label: Text('Playlists'),
-                icon: Icon(Icons.queue_music),
+                label: Text('Playlists'.i18n),
+                icon: const Icon(Icons.queue_music),
               ),
               ButtonSegment<BrowseTab>(
                 value: BrowseTab.setlists,
-                label: Text('Setlists'),
-                icon: Icon(Icons.format_list_bulleted),
+                label: Text('Setlists'.i18n),
+                icon: const Icon(Icons.format_list_bulleted),
               ),
               ButtonSegment<BrowseTab>(
                 value: BrowseTab.artists,
-                label: Text('Artists'),
-                icon: Icon(Icons.person),
+                label: Text('Artists'.i18n),
+                icon: const Icon(Icons.person),
               ),
             ],
             selected: {_selectedTab},
@@ -70,6 +71,7 @@ class _NeuroKaraokeBrowsePageState extends State<NeuroKaraokeBrowsePage> {
               ? const NeuroKaraokeArtistsGrid()
               : HomePageScreen(
                   key: ValueKey(_selectedTab),
+                  cacheKey: 'explore_neurokaraoke_${_selectedTab.name}',
                   loadPage: () => PlatformManager.instance.active.getChannel(
                     'public_playlists?startIndex=0&isSetlist=${_selectedTab == BrowseTab.setlists}',
                   ),
@@ -165,11 +167,7 @@ class _NeuroKaraokeArtistsGridState extends State<NeuroKaraokeArtistsGrid> {
         final artist = _artists[index];
         return MediaCardTile(
           item: artist,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => ArtistDetails(artist)),
-            );
-          },
+          onTap: () => pushArtist(context, artist),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultArtistMenu(artist, context: context);

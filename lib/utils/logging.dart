@@ -2,7 +2,7 @@ import 'app_config.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:developer';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
@@ -20,12 +20,14 @@ void _ensureLoggingConfigured() {
   if (_loggingConfigured) return;
   _loggingConfigured = true;
   hierarchicalLoggingEnabled = true;
-  Logger.root.level = Level.ALL;
+  Logger.root.level = kDebugMode ? Level.ALL : Level.INFO;
 
   Logger.root.onRecord.listen((record) {
     final logMessage = _formatLogMessage(record);
-    // ignore: avoid_print
-    print(logMessage.trimRight());
+    if (kDebugMode) {
+      // ignore: avoid_print
+      print(logMessage.trimRight());
+    }
     _globalLogQueueManager?.enqueue(logMessage);
   });
 }
@@ -46,23 +48,35 @@ class LogQueueManager {
     if (_isWriting) return;
     _isWriting = true;
 
-    while (_logQueue.isNotEmpty) {
-      String logEntry = _logQueue.removeFirst();
-      log(logEntry.trimRight(), name: 'Saturn');
-      try {
-        await logFile.writeAsString(logEntry, mode: FileMode.append);
-      } catch (e) {
-        debugPrint('Error writing to log file: $e');
-        log('Error writing to log file: $e');
+    try {
+      while (_logQueue.isNotEmpty) {
+        // Drain all currently queued log lines in a single file append instead
+        // of opening and closing saturn.log once per log record.
+        final batch = StringBuffer();
+        while (_logQueue.isNotEmpty) {
+          final entry = _logQueue.removeFirst();
+          if (kDebugMode) {
+            log(entry.trimRight(), name: 'Saturn');
+          }
+          batch.write(entry);
+        }
+        try {
+          await logFile.writeAsString(batch.toString(), mode: FileMode.append);
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('Error writing to log file: $e');
+          }
+        }
       }
+    } finally {
+      _isWriting = false;
     }
-
-    _isWriting = false;
   }
 }
 
 Future<void> initializeLogging() async {
   _ensureLoggingConfigured();
+  if (kIsWeb) return;
 
   final String path = p.join(
     (await getFlavorSupportDirectory()).path,

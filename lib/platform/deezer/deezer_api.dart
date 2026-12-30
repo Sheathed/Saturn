@@ -1,7 +1,7 @@
-import 'package:saturn/platform/platform_manager.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
+import 'package:universal_io/io.dart';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
@@ -11,6 +11,59 @@ import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../../utils/json_isolate.dart';
 import '../music_platform.dart';
+import 'deezer_image_urls.dart';
+
+class DeezerFamilyProfile {
+  final String id;
+  final String name;
+  final String? pictureHash;
+  final bool isKid;
+  final bool isAdmin;
+  final bool isLoggableAs;
+  final String caption;
+
+  const DeezerFamilyProfile({
+    required this.id,
+    required this.name,
+    this.pictureHash,
+    this.isKid = false,
+    this.isAdmin = false,
+    this.isLoggableAs = false,
+    this.caption = '',
+  });
+
+  String? get avatarUrl {
+    final hash = pictureHash?.trim();
+    if (hash == null || hash.isEmpty) return null;
+    return deezerImageUrl('user', hash, '250', '250');
+  }
+
+  factory DeezerFamilyProfile.fromGwJson(Map<dynamic, dynamic> json) {
+    final rawId = json['USER_ID']?.toString().trim() ?? '';
+    final rawName = (json['BLOG_NAME']?.toString() ?? '').trim();
+    final rawPicture = (json['USER_PICTURE']?.toString() ?? '').trim();
+    final isKid = json['IS_KID'] == true || json['IS_KID'] == 1;
+    final parentId = json['PARENT_ID'];
+    final extraFamily = json['EXTRA_FAMILY'] is Map
+        ? json['EXTRA_FAMILY'] as Map
+        : const <dynamic, dynamic>{};
+    final isLoggableAs =
+        extraFamily['IS_LOGGABLE_AS'] == true ||
+        extraFamily['IS_LOGGABLE_AS'] == 1;
+    final caption = (extraFamily['CAPTION']?.toString() ?? '').trim();
+    final isAdmin = parentId == null || caption.toLowerCase() == 'admin';
+
+    return DeezerFamilyProfile(
+      id: rawId,
+      name: rawName.isNotEmpty ? rawName : rawId,
+      pictureHash: rawPicture.isEmpty ? null : rawPicture,
+      isKid: isKid,
+      isAdmin: isAdmin,
+      isLoggableAs: isLoggableAs,
+      caption: caption,
+    );
+  }
+}
 
 DeezerAPI deezerAPI = DeezerAPI();
 
@@ -27,6 +80,30 @@ class DeezerAPI {
   Map<String, dynamic>? settingsMap;
 
   Future? _authorizing;
+
+  /// Describes the JSON structure without logging account data or secrets.
+  Object? _jsonShape(Object? value, {int depth = 0}) {
+    if (value is Map) {
+      if (depth >= 8) return '<map>';
+      return value.map<String, Object?>((key, nestedValue) {
+        return MapEntry(
+          key.toString(),
+          _jsonShape(nestedValue, depth: depth + 1),
+        );
+      });
+    }
+    if (value is List) {
+      return {
+        'type': 'List',
+        'length': value.length,
+        if (value.isNotEmpty)
+          'firstItem': _jsonShape(value.first, depth: depth + 1),
+      };
+    }
+    if (value is String) return {'type': 'String', 'length': value.length};
+    if (value == null) return 'null';
+    return value.runtimeType.toString();
+  }
 
   // Helper to get settings value, fallback to global settings if settingsMap not provided
   String get _deezerLanguage =>
@@ -61,6 +138,7 @@ class DeezerAPI {
     String? gatewayInput,
     bool useGet = false,
     bool useWebHeaders = false,
+    bool csrfRetried = false,
   }) async {
     //Generate URL
     Uri uri = Uri.https('www.deezer.com', '/ajax/gw-light.php', {
@@ -94,28 +172,63 @@ class DeezerAPI {
             body: jsonEncode(params),
           );
     dynamic body = await decodeJsonAsync(res.body);
-    //Grab SID
-    if (method == 'deezer.getUserData' && res.headers['set-cookie'] != null) {
-      for (String cookieHeader in res.headers['set-cookie']!.split(';')) {
-        if (cookieHeader.startsWith('sid=')) {
-          sid = cookieHeader.split('=')[1];
+    if (body is! Map) {
+      Logger.root.warning(
+        'Deezer GW request $method returned an unexpected response '
+        '(status=${res.statusCode}, type=${body.runtimeType})',
+      );
+      return {
+        'error': {'INVALID_RESPONSE': 'Unexpected Deezer response'},
+        'results': <String, dynamic>{},
+        'payload': null,
+      };
+    }
+    final response = Map<String, dynamic>.from(body);
+    if (method == 'deezer.getUserData') {
+      Logger.root.info(
+        'Deezer getUserData response shape (values redacted): '
+        '${_jsonShape(response)}',
+      );
+    }
+    // Grab session cookies (SID on getUserData / loginMulti, new ARL on loginMulti)
+    final setCookieHeader = res.headers['set-cookie'];
+    if (setCookieHeader != null &&
+        (method == 'deezer.getUserData' || method == 'user.loginMulti')) {
+      final parsedSid = extractCookieFromSetCookieHeader(
+        setCookieHeader,
+        'sid',
+      );
+      if (parsedSid != null) {
+        sid = parsedSid;
+      }
+      if (method == 'user.loginMulti') {
+        final parsedArl = extractCookieFromSetCookieHeader(
+          setCookieHeader,
+          'arl',
+        );
+        if (parsedArl != null) {
+          arl = parsedArl;
         }
       }
     }
     // In case of error "Invalid CSRF token" retrieve new one and retry the same call
     // Except for "deezer.getUserData" method, which would cause infinite loop
-    if (body['error'].isNotEmpty &&
-        body['error'].containsKey('VALID_TOKEN_REQUIRED') &&
-        (method != 'deezer.getUserData' && await rawAuthorize())) {
+    final errors = response['error'];
+    if (!csrfRetried &&
+        method != 'deezer.getUserData' &&
+        errors is Map &&
+        errors.containsKey('VALID_TOKEN_REQUIRED') &&
+        await rawAuthorize()) {
       return callGwApi(
         method,
         params: params,
         gatewayInput: gatewayInput,
         useGet: useGet,
         useWebHeaders: useWebHeaders,
+        csrfRetried: true,
       );
     }
-    return body;
+    return response;
   }
 
   Future<Map<dynamic, dynamic>> callPublicApi(String path) async {
@@ -135,9 +248,14 @@ class DeezerAPI {
     http.Response res = await http.post(uri, headers: headers);
     dynamic body = await decodeJsonAsync(res.body);
     //Grab jwt token
-    if (body['jwt']?.isNotEmpty == true) {
-      return body['jwt'];
+    if (res.statusCode == 200 && body is Map) {
+      final jwt = body['jwt'];
+      if (jwt is String && jwt.isNotEmpty) return jwt;
     }
+    Logger.root.warning(
+      'Deezer JWT request returned an unexpected response '
+      '(status=${res.statusCode}, type=${body.runtimeType})',
+    );
     return '';
   }
 
@@ -196,6 +314,297 @@ class DeezerAPI {
     }
   }
 
+  /// Extracts a cookie value by name from a combined `Set-Cookie` header string.
+  static String? extractCookieFromSetCookieHeader(
+    String? setCookieHeader,
+    String cookieName,
+  ) {
+    if (setCookieHeader == null || setCookieHeader.isEmpty) return null;
+    final pattern = RegExp(
+      '(?:^|,\\s*)${RegExp.escape(cookieName)}=([^;,\\s]+)',
+    );
+    String? matchedValue;
+    for (final match in pattern.allMatches(setCookieHeader)) {
+      final candidate = match.group(1)?.trim();
+      if (candidate != null &&
+          candidate.isNotEmpty &&
+          candidate.toLowerCase() != 'deleted') {
+        matchedValue = candidate;
+      }
+    }
+    return matchedValue;
+  }
+
+  /// Parses `deezer.getChildAccounts` results into [DeezerFamilyProfile] items.
+  static List<DeezerFamilyProfile> parseFamilyProfiles(
+    dynamic results, {
+    bool onlySwitchable = true,
+  }) {
+    if (results is! List) return const [];
+    final profiles = <DeezerFamilyProfile>[];
+    final seenIds = <String>{};
+    for (final entry in results) {
+      if (entry is! Map) continue;
+      final profile = DeezerFamilyProfile.fromGwJson(entry);
+      if (profile.id.isEmpty || !seenIds.add(profile.id)) continue;
+      if (onlySwitchable && !profile.isLoggableAs) continue;
+      profiles.add(profile);
+    }
+    return profiles;
+  }
+
+  /// Fetches Deezer Family profiles associated with the current account.
+  ///
+  /// When [onlySwitchable] is true (default), independent linked family
+  /// accounts (`IS_LOGGABLE_AS == false`) are excluded.
+  Future<List<DeezerFamilyProfile>> getFamilyProfiles({
+    bool onlySwitchable = true,
+  }) async {
+    if (arl == null || arl!.isEmpty) return const [];
+    if (token == null && !await authorize()) return const [];
+    try {
+      final data = await callGwApi(
+        'deezer.getChildAccounts',
+        params: const {},
+      );
+      return parseFamilyProfiles(
+        data['results'],
+        onlySwitchable: onlySwitchable,
+      );
+    } catch (e, st) {
+      Logger.root.warning('Failed to fetch Deezer family profiles', e, st);
+      return const [];
+    }
+  }
+
+  /// Switches the active Deezer Family profile via `user.loginMulti`.
+  ///
+  /// Returns the updated ARL on success, or `null` on failure.
+  Future<String?> switchFamilyProfile(String accountId) async {
+    final targetId = accountId.trim();
+    if (targetId.isEmpty || arl == null || arl!.isEmpty) return null;
+    if (token == null && !await authorize()) return null;
+    if (userId == targetId) return arl;
+
+    final previousArl = arl;
+    final previousSid = sid;
+    try {
+      final data = await callGwApi(
+        'user.loginMulti',
+        params: {'account_id': targetId},
+      );
+      final error = data['error'];
+      final hasError =
+          (error is List && error.isNotEmpty) ||
+          (error is Map && error.isNotEmpty);
+      if (hasError) {
+        Logger.root.warning('Deezer user.loginMulti returned error: $error');
+        arl = previousArl;
+        sid = previousSid;
+        return null;
+      }
+
+      // Refresh user data & CSRF token for the newly selected profile.
+      token = null;
+      final authorized = await rawAuthorize();
+      if (!authorized || (userId != null && userId != targetId)) {
+        Logger.root.warning(
+          'Deezer profile switch authorization mismatch '
+          '(expected=$targetId, actual=$userId, authorized=$authorized)',
+        );
+        arl = previousArl;
+        sid = previousSid;
+        token = null;
+        await rawAuthorize();
+        return null;
+      }
+      return arl;
+    } catch (e, st) {
+      Logger.root.warning('Failed to switch Deezer family profile', e, st);
+      arl = previousArl;
+      sid = previousSid;
+      return null;
+    }
+  }
+
+  static const String _playlistAssistantQuery = r'''
+query PlaylistAssistantRecommendedTracks($playlistId: String!) {
+  playlist(playlistId: $playlistId) {
+    id
+    playlistAssistant {
+      sources {
+        id
+        title
+        tracks {
+          id
+          title
+          duration
+          isExplicit
+          album {
+            id
+            displayTitle
+            cover {
+              id
+              small: urls(pictureRequest: {width: 264, height: 264})
+              large: urls(pictureRequest: {width: 500, height: 500})
+            }
+          }
+          contributors {
+            edges {
+              node {
+                ... on Artist {
+                  id
+                  name
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+''';
+
+  static Track? _parsePipeAssistantTrack(Map<dynamic, dynamic> json) {
+    final id = json['id']?.toString().trim() ?? '';
+    if (id.isEmpty) return null;
+    final title = (json['title']?.toString() ?? '').trim();
+    final durationSecs = int.tryParse(json['duration']?.toString() ?? '') ?? 0;
+
+    ImageDetails? art;
+    Album? album;
+    final albumJson = json['album'];
+    if (albumJson is Map) {
+      final coverJson = albumJson['cover'];
+      if (coverJson is Map) {
+        final coverId = coverJson['id']?.toString();
+        final largeUrls = coverJson['large'];
+        final smallUrls = coverJson['small'];
+        final largeUrl = largeUrls is List && largeUrls.isNotEmpty
+            ? largeUrls.first?.toString()
+            : null;
+        final thumbUrl = smallUrls is List && smallUrls.isNotEmpty
+            ? smallUrls.first?.toString()
+            : largeUrl;
+        if ((largeUrl != null && largeUrl.isNotEmpty) ||
+            (coverId != null && coverId.isNotEmpty)) {
+          art = ImageDetails(
+            type: 'cover',
+            imageHash: coverId,
+            fullUrl: largeUrl,
+            thumbUrl: thumbUrl,
+          );
+        }
+      }
+      album = Album(
+        id: albumJson['id']?.toString(),
+        title: albumJson['displayTitle']?.toString(),
+        art: art,
+        platformId: 'deezer',
+      );
+    }
+
+    final artists = <Artist>[];
+    final contributors = json['contributors'];
+    final edges = contributors is Map ? contributors['edges'] : null;
+    if (edges is List) {
+      for (final edge in edges) {
+        if (edge is! Map) continue;
+        final node = edge['node'];
+        if (node is! Map) continue;
+        final artistId = node['id']?.toString();
+        final artistName = node['name']?.toString();
+        if (artistName != null && artistName.isNotEmpty) {
+          artists.add(
+            Artist(id: artistId, name: artistName, platformId: 'deezer'),
+          );
+        }
+      }
+    }
+
+    return Track(
+      id: id,
+      title: title,
+      album: album,
+      artists: artists,
+      duration: Duration(seconds: durationSecs),
+      albumArt: art,
+      explicit: json['isExplicit'] == true,
+      platformId: 'deezer',
+    );
+  }
+
+  /// Fetches Deezer Playlist Assistant suggested track sources for [playlistId].
+  Future<List<PlaylistSuggestionSource>> getPlaylistAssistantSources(
+    String playlistId,
+  ) async {
+    final normalizedId = playlistId.trim();
+    if (normalizedId.isEmpty || arl == null || arl!.isEmpty) return const [];
+    try {
+      final response = await callPipeApi(
+        params: {
+          'operationName': 'PlaylistAssistantRecommendedTracks',
+          'variables': {'playlistId': normalizedId},
+          'query': _playlistAssistantQuery,
+        },
+      );
+      if (response['errors'] is List && (response['errors'] as List).isNotEmpty) {
+        Logger.root.warning(
+          'Deezer PlaylistAssistantRecommendedTracks returned errors: '
+          '${response['errors']}',
+        );
+      }
+      final data = response['data'];
+      final playlist = data is Map ? data['playlist'] : null;
+      final assistant = playlist is Map ? playlist['playlistAssistant'] : null;
+      final rawSources = assistant is Map ? assistant['sources'] : null;
+      if (rawSources is! List) return const [];
+
+      final sources = <PlaylistSuggestionSource>[];
+      for (final rawSource in rawSources) {
+        if (rawSource is! Map) continue;
+        final id = rawSource['id']?.toString() ?? '';
+        final title = (rawSource['title']?.toString() ?? '').trim();
+        final rawTracks = rawSource['tracks'];
+        if (id.isEmpty || title.isEmpty || rawTracks is! List) continue;
+        final tracks = <Track>[];
+        for (final rawTrack in rawTracks) {
+          if (rawTrack is! Map) continue;
+          final track = _parsePipeAssistantTrack(rawTrack);
+          if (track != null) tracks.add(track);
+        }
+        if (tracks.isEmpty) continue;
+        sources.add(
+          PlaylistSuggestionSource(
+            id: id,
+            title: title,
+            tracks: tracks,
+            onRefresh: id.startsWith('suggested')
+                ? () async {
+                    final refreshed = await getPlaylistAssistantSources(
+                      normalizedId,
+                    );
+                    for (final s in refreshed) {
+                      if (s.id == id) return s.tracks;
+                    }
+                    return tracks;
+                  }
+                : null,
+          ),
+        );
+      }
+      return sources;
+    } catch (e, st) {
+      Logger.root.warning(
+        'Failed to load Deezer playlist assistant suggestions',
+        e,
+        st,
+      );
+      return const [];
+    }
+  }
+
   //URL/Link parser
   Future<DeezerLinkResponse?> parseLink(String url) async {
     Uri uri = Uri.parse(url);
@@ -249,9 +658,13 @@ class DeezerAPI {
         'sng_ids': [id],
       },
     );
-    final rawTrack = data['results']['data'][0] as Map;
-    final track = Track.fromPrivateJson(rawTrack);
-    return track;
+    final results = data['results'];
+    final tracks = results is Map ? results['data'] : null;
+    if (tracks is! List || tracks.isEmpty || tracks.first is! Map) {
+      throw StateError('Deezer returned no track data for $id');
+    }
+    final rawTrack = tracks.first as Map;
+    return Track.fromPrivateJson(rawTrack);
   }
 
   Future<Map<String, dynamic>?> downloadAlbumContributors(
@@ -259,11 +672,7 @@ class DeezerAPI {
     String trackId,
   ) async {
     const method = 'deezer.pageAlbum';
-    final params = {
-      'alb_id': albumId,
-      'header': true,
-      'lang': _deezerLanguage,
-    };
+    final params = {'alb_id': albumId, 'header': true, 'lang': _deezerLanguage};
     final response = await callGwApi(method, params: params);
     final results = response['results'];
     final album = results is Map ? results['DATA'] : null;
@@ -278,9 +687,7 @@ class DeezerAPI {
         }
       }
     }
-    final albumContributors = album is Map
-        ? album['ALB_CONTRIBUTORS']
-        : null;
+    final albumContributors = album is Map ? album['ALB_CONTRIBUTORS'] : null;
     final trackContributors = matchingSong?['SNG_CONTRIBUTORS'];
     return {
       'albumContributors': albumContributors,
@@ -632,7 +1039,8 @@ query TrackFull($trackId: String!) {
                 ),
           library: node['isFavorite'] as bool?,
           editable:
-              node['isPrivate'] == true || node['isCollaborative'] == true,
+              (owner != null && owner['id']?.toString() == userId) ||
+              node['isCollaborative'] == true,
           platformId: 'deezer',
         );
         playlists.add(playlist);
@@ -724,7 +1132,18 @@ query TrackFull($trackId: String!) {
         'start': start,
       },
     );
-    return data['results']['SONGS']['data']
+    final results = data['results'];
+    final songs = results is Map ? results['SONGS'] : null;
+    final tracks = songs is Map ? songs['data'] : null;
+    if (tracks is! List) {
+      Logger.root.warning(
+        'Deezer playlist page returned no track list for playlist $id '
+        '(offset=$start)',
+      );
+      return [];
+    }
+    return tracks
+        .whereType<Map>()
         .map<Track>((json) => Track.fromPrivateJson(json))
         .toList();
   }
@@ -741,13 +1160,19 @@ query TrackFull($trackId: String!) {
         'start': 0,
       },
     );
+    final rawData = data['results']['DATA'];
     final p = Playlist.fromPrivateJson(
-      data['results']['DATA'],
+      rawData,
       songsJson: data['results']['SONGS'],
     );
-    if (p.user?.id == userId) {
-      p.editable = true;
-    }
+    final isCollaborative = rawData is Map && rawData['STATUS'] == 2;
+    final isFavorites =
+        favoritesPlaylistId != null &&
+        favoritesPlaylistId!.isNotEmpty &&
+        p.id == favoritesPlaylistId;
+    p.editable =
+        !isFavorites &&
+        ((p.user?.id != null && p.user?.id == userId) || isCollaborative);
     return p;
   }
 
@@ -822,6 +1247,189 @@ query TrackFull($trackId: String!) {
     );
   }
 
+  /// Fetches uploaded personal MP3 tracks (`personal_song.getList`).
+  Future<({List<Track> tracks, int total})> getPersonalSongs({
+    int start = 0,
+    int nb = 40,
+  }) async {
+    if (arl == null || arl!.isEmpty) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    if (token == null && !await authorize()) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final data = await callGwApi(
+      'personal_song.getList',
+      params: {'nb': nb, 'start': start},
+    );
+    final results = data['results'];
+    if (results is! Map) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final rawData = results['data'];
+    final tracks = <Track>[];
+    if (rawData is List) {
+      for (final item in rawData) {
+        if (item is! Map) continue;
+        tracks.add(Track.fromPrivateJson(item));
+      }
+    }
+    final total =
+        int.tryParse(results['total']?.toString() ?? '') ?? tracks.length;
+    return (tracks: tracks, total: total);
+  }
+
+  /// Fetches the user's most-played tracks (`charts.getUserSongs`).
+  Future<({List<Track> tracks, int total})> getUserTopSongs({
+    int start = 0,
+    int nb = 40,
+  }) async {
+    if (arl == null || arl!.isEmpty) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    if ((token == null || userId == null || userId!.isEmpty) &&
+        !await authorize()) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final uid = int.tryParse(userId ?? '') ?? userId;
+    final data = await callGwApi(
+      'charts.getUserSongs',
+      params: {'nb': nb, 'start': start, 'USER_ID': uid},
+    );
+    final results = data['results'];
+    if (results is! Map) {
+      return (tracks: const <Track>[], total: 0);
+    }
+    final rawData = results['data'];
+    final tracks = <Track>[];
+    if (rawData is List) {
+      for (final item in rawData) {
+        if (item is! Map) continue;
+        tracks.add(Track.fromPrivateJson(item));
+      }
+    }
+    final total =
+        int.tryParse(results['total']?.toString() ?? '') ?? tracks.length;
+    return (tracks: tracks, total: total);
+  }
+
+  /// Deletes an uploaded personal MP3 track (`personal_song.delete`).
+  Future<void> deletePersonalSong(String trackId) async {
+    if (token == null && !await authorize()) return;
+    await callGwApi(
+      'personal_song.delete',
+      params: {'sng_id': trackId},
+    );
+  }
+
+  /// Uploads an MP3 file to Deezer "My MP3s" (`https://upload.deezer.com/`).
+  Future<({bool success, String? uploadId, String? error})> uploadPersonalMp3({
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    if (arl == null || arl!.isEmpty) {
+      return (success: false, uploadId: null, error: 'Not signed in to Deezer');
+    }
+    if (sid == null || sid!.isEmpty || token == null) {
+      final authorized = await rawAuthorize();
+      if (!authorized || sid == null || sid!.isEmpty) {
+        return (
+          success: false,
+          uploadId: null,
+          error: 'Could not establish Deezer upload session',
+        );
+      }
+    }
+
+    final safeFilename = filename.trim().isEmpty ? 'upload.mp3' : filename.trim();
+    final sanitizedHeaderFilename = safeFilename.replaceAll(
+      RegExp(r'[\r\n"]'),
+      '_',
+    );
+    final uri = Uri.https('upload.deezer.com', '/', {
+      'sid': sid!,
+      'id': '0',
+      'resize': '1',
+      'directory': 'user',
+      'type': 'audio',
+      'referer': 'FR',
+      'file': safeFilename,
+    });
+
+    final boundary =
+        '----SaturnDeezerMp3Boundary${DateTime.now().microsecondsSinceEpoch}${Random().nextInt(999999)}';
+    final bodyBuilder = BytesBuilder(copy: false)
+      ..add(
+        utf8.encode(
+          '--$boundary\r\n'
+          'Content-Disposition: form-data; name="file"; filename="$sanitizedHeaderFilename"\r\n'
+          'Content-Type: audio/mpeg\r\n\r\n',
+        ),
+      )
+      ..add(bytes)
+      ..add(utf8.encode('\r\n--$boundary--\r\n'));
+
+    final requestHeaders = <String, String>{
+      ...headers,
+      'User-Agent':
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Content-Type': 'multipart/form-data; boundary=$boundary',
+      'Origin': 'https://www.deezer.com',
+      'Referer': 'https://www.deezer.com/',
+      'Accept': '*/*',
+    };
+
+    try {
+      final res = await http.post(
+        uri,
+        headers: requestHeaders,
+        body: bodyBuilder.takeBytes(),
+      );
+      dynamic parsed;
+      try {
+        parsed = await decodeJsonAsync(res.body);
+      } catch (_) {
+        parsed = null;
+      }
+
+      if (res.statusCode == 200 && parsed is Map) {
+        final error = parsed['error'];
+        final hasError =
+            (error is List && error.isNotEmpty) ||
+            (error is Map && error.isNotEmpty) ||
+            (error is String && error.isNotEmpty);
+        final results = parsed['results'];
+        if (!hasError && results != null && results != false) {
+          return (
+            success: true,
+            uploadId: results.toString(),
+            error: null,
+          );
+        }
+        String errorMessage = 'Upload rejected by Deezer';
+        if (error is Map && error['message'] != null) {
+          errorMessage = error['message'].toString();
+        } else if (hasError) {
+          errorMessage = error.toString();
+        }
+        return (
+          success: false,
+          uploadId: null,
+          error: errorMessage,
+        );
+      }
+      return (
+        success: false,
+        uploadId: null,
+        error: 'Upload failed (HTTP ${res.statusCode})',
+      );
+    } catch (e, st) {
+      Logger.root.warning('Deezer MP3 upload failed for $safeFilename', e, st);
+      return (success: false, uploadId: null, error: e.toString());
+    }
+  }
+
   //Get users playlists
   Future<List<Playlist>> getPlaylists() async {
     final data = await callGwApi(
@@ -838,7 +1446,14 @@ query TrackFull($trackId: String!) {
 
     return rawPlaylists.whereType<Map>().map<Playlist>((json) {
       final p = Playlist.fromPrivateJson(json, library: true);
-      p.editable = true;
+      final isCollaborative = json['STATUS'] == 2;
+      final isFavorites =
+          favoritesPlaylistId != null &&
+          favoritesPlaylistId!.isNotEmpty &&
+          p.id == favoritesPlaylistId;
+      p.editable =
+          !isFavorites &&
+          ((p.user?.id != null && p.user?.id == userId) || isCollaborative);
       return p;
     }).toList();
   }
@@ -863,7 +1478,12 @@ query TrackFull($trackId: String!) {
     final songsData = data['results']?['FAVORITES']?['SONGS']?['data'];
 
     if (songsData is List) {
-      return songsData.map<String>((song) => song['SNG_ID'] as String).toList();
+      return songsData
+          .whereType<Map>()
+          .map((song) => song['SNG_ID']?.toString())
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toList();
     }
     return null;
   }
@@ -1233,22 +1853,56 @@ query TrackFull($trackId: String!) {
     // CHECK FOR FREE USERS
     // Call API to get user data
     Map usrdata = await callGwApi('deezer.getUserData', params: {});
-    // Extract OFFER_NAME from user data
-    int offerId = usrdata['results'] != null
-        ? usrdata['results']['OFFER_ID']
-        : null;
-    String offerName = usrdata['results'] != null
-        ? usrdata['results']['OFFER_NAME']
-        : null;
+    final results = usrdata['results'] as Map?;
+    final offerId = results?['OFFER_ID'];
+    final offerName = results?['OFFER_NAME']?.toString();
+    final userMap = results?['USER'] as Map?;
+    final userOptions = userMap?['OPTIONS'] as Map?;
+    final recCountry =
+        ((userMap?['SETTING'] as Map?)?['global']
+                as Map?)?['recommendation_country']
+            ?.toString();
+    const exceptionFavoriteTrackId = '2596435502';
+    var hasExceptionFavoriteTrack = false;
+    if (offerId == 0 && recCountry != 'FM') {
+      try {
+        final favoriteTrackIds = await getFavoriteTrackIds();
+        hasExceptionFavoriteTrack =
+            favoriteTrackIds?.contains(exceptionFavoriteTrackId) ?? false;
+      } catch (error) {
+        Logger.root.warning(
+          'Could not check Deezer favorites for the account exception: $error',
+        );
+      }
+    }
+    final isBlockedFree =
+        offerId == 0 && recCountry != 'FM' && !hasExceptionFavoriteTrack;
 
-    if (offerId == 0 &&
-        usrdata['results']['USER']['SETTING']['global']['recommendation_country'] !=
-            'FM') {
+    Logger.root.info(
+      'Deezer premium check: offerId=$offerId, offerName=$offerName, '
+      'recCountry=$recCountry, '
+      'exceptionFavoriteTrack=$hasExceptionFavoriteTrack, '
+      'webHq=${userOptions?['web_hq']}, '
+      'webLossless=${userOptions?['web_lossless']}, '
+      'mobileHq=${userOptions?['mobile_hq']}, '
+      'mobileLossless=${userOptions?['mobile_lossless']}, '
+      'blockedFree=$isBlockedFree',
+    );
+
+    if (isBlockedFree) {
+      Logger.root.warning(
+        'Deezer account flagged as non-premium (offerId=$offerId, '
+        'offerName=$offerName, recCountry=$recCountry, '
+        'exceptionFavoriteTrack=$hasExceptionFavoriteTrack); logging out.',
+      );
       settings.noPremium = true;
-      settings.tier = offerName;
-      settings.save();
-      logOut();
+      settings.tier = offerName ?? '';
+      await settings.save();
+      await logOut();
       updateTheme();
+      // Logout clears credentials and resets navigation. Do not keep issuing
+      // authenticated homepage requests with the now-cleared Deezer session.
+      return HomePage();
     }
 
     List grid = [
@@ -1377,6 +2031,16 @@ query TrackFull($trackId: String!) {
         'id': actualTrackId,
         'c': actualTrackId,
       };
+    } else if (queuesrc == 'favorites_mixed' ||
+        queuesrc == 'favorites_page' ||
+        queueid == 'favorites_mixed' ||
+        queueid == 'favorites_deezer') {
+      final favId = favoritesPlaylistId?.toString();
+      if (favId != null && favId.isNotEmpty) {
+        ctxt = {'t': 'playlist_page', 'id': favId};
+      } else {
+        ctxt = {'t': 'dynamic_page_album', 'id': ''};
+      }
     } else {
       ctxt = {'t': queuesrc ?? 'dynamic_page_album', 'id': queueid ?? ''};
     }
@@ -1649,7 +2313,16 @@ query TrackFull($trackId: String!) {
       'smart.getSmartRadio',
       params: {'art_id': int.parse(artistId)},
     );
-    return data['results']['data']
+    final results = data['results'];
+    final tracks = results is Map ? results['data'] : null;
+    if (tracks is! List) {
+      Logger.root.warning(
+        'Deezer smart radio returned no track list for artist $artistId',
+      );
+      return [];
+    }
+    return tracks
+        .whereType<Map>()
         .map<Track>((t) => Track.fromPrivateJson(t))
         .toList();
   }
@@ -1773,6 +2446,9 @@ query TrackFull($trackId: String!) {
     int start = 0,
     int limit = 50,
   }) async {
+    if ((token == null || userId == null || userId!.isEmpty) && arl != null) {
+      await authorize();
+    }
     final pageSize = limit.clamp(1, 50);
     Map data = await callGwApi(
       'deezer.pageShow',
@@ -1782,9 +2458,7 @@ query TrackFull($trackId: String!) {
         'nb': pageSize,
         'show_id': showId,
         'start': start,
-        'user_id': int.parse(
-          PlatformManager.instance.active.currentUserId ?? '',
-        ),
+        'user_id': int.tryParse(userId ?? '') ?? 0,
       },
     );
     final rows = data['results']['EPISODES']['data'] as List? ?? [];

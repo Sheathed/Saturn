@@ -10,16 +10,22 @@ import 'package:saturn/platform/platform_capabilities.dart';
 import '../main.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
+import '../ui/connect_devices_sheet.dart';
 import '../ui/login_screen.dart';
 import '../ui/music_link_navigation.dart';
 import '../ui/player_bar.dart';
 import '../ui/elements.dart';
+import '../ui/song_recognition_sheet.dart';
+import '../ui/web_profiles_screen.dart';
+import '../service/audio_capture_service.dart';
+import '../utils/web_backend.dart';
 import '../platform/platform_manager.dart';
 import '../platform/music_platform.dart';
 import '../platform/platform_registry.dart';
 import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
@@ -57,6 +63,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   OverlayEntry? _suggestionsOverlay;
   final LayerLink _layerLink = LayerLink();
   final GlobalKey _searchBarKey = GlobalKey();
+  final GlobalKey _searchHeaderKey = GlobalKey();
   bool _isClickingSuggestion = false;
   static const Key _playerBarKey = ValueKey('player_bar');
   final GlobalKey _pageViewportKey = GlobalKey();
@@ -81,7 +88,6 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     if (location == null || location == _observedLocation) return;
     _observedLocation = location;
     _pageScrollPosition = null;
-    _resetPageScrollUnder();
   }
 
   @override
@@ -89,21 +95,39 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.child.key != widget.child.key) {
       _pageScrollPosition = null;
-      if (_isPageScrolledUnder) {
-        setState(() => _isPageScrolledUnder = false);
-      }
     }
   }
 
+  void _onShellScrolledUnderChanged() {
+    final next = shellScrollUnderObserver.isScrolledUnder.value;
+    if (next != _isPageScrolledUnder && mounted) {
+      setState(() => _isPageScrolledUnder = next);
+    }
+  }
+
+  void _onShellRouteRevisionChanged() {
+    _pageScrollPosition = null;
+  }
+
   void _resetPageScrollUnder() {
+    shellScrollUnderObserver.resetCurrent();
     if (_isPageScrolledUnder && mounted) {
       setState(() => _isPageScrolledUnder = false);
     }
   }
 
   bool _handlePageMetricsNotification(ScrollMetricsNotification notification) {
+    final route = ModalRoute.of(notification.context);
+    if (route != null && !route.isCurrent) return false;
     if (notification.depth == 0) {
       _pageScrollPosition = Scrollable.maybeOf(notification.context)?.position;
+      final direction = notification.metrics.axisDirection;
+      if (direction == AxisDirection.down || direction == AxisDirection.up) {
+        shellScrollUnderObserver.updateRouteScroll(
+          route,
+          notification.metrics.extentBefore > 0,
+        );
+      }
     }
     return false;
   }
@@ -174,15 +198,23 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   }
 
   bool _handlePageScrollNotification(ScrollNotification notification) {
+    final route = notification.context != null
+        ? ModalRoute.of(notification.context!)
+        : null;
+    if (route != null && !route.isCurrent) return false;
     if (notification.depth == 0 && notification.context != null) {
       _pageScrollPosition = Scrollable.maybeOf(notification.context!)?.position;
     }
-    if (notification is! ScrollUpdateNotification) return false;
+    if (notification is! ScrollUpdateNotification &&
+        notification is! ScrollEndNotification) {
+      return false;
+    }
     final direction = notification.metrics.axisDirection;
     if (direction != AxisDirection.down && direction != AxisDirection.up) {
       return false;
     }
     final isScrolled = notification.metrics.extentBefore > 0;
+    shellScrollUnderObserver.updateRouteScroll(route, isScrolled);
     if (isScrolled != _isPageScrolledUnder && mounted) {
       setState(() => _isPageScrolledUnder = isScrolled);
     }
@@ -247,11 +279,18 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       isVisible: (_) => true,
     ),
     _SidebarItem(
+      icon: const Icon(Icons.groups_outlined),
+      selectedIcon: const Icon(Icons.groups_rounded),
+      label: 'Clubs'.i18n,
+      route: AppRoutes.club,
+      isVisible: (_) => ClubService.instance.showClubsNav,
+    ),
+    _SidebarItem(
       icon: const Icon(Icons.download_outlined),
       selectedIcon: const Icon(Icons.download),
       label: 'Downloads'.i18n,
       route: AppRoutes.downloads,
-      isVisible: (_) => true,
+      isVisible: (_) => !kIsWeb,
     ),
     _SidebarItem(
       icon: const UpdateAwareSettingsIcon(),
@@ -265,27 +304,47 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   List<_SidebarItem> get _visibleItems {
     if (!PlatformManager.instance.isInitialized) return [];
     final capabilities = PlatformManager.instance.active.capabilities;
-    return _sidebarItems.where((item) => item.isVisible(capabilities)).toList();
+    final useAllPlatforms =
+        PlatformManager.instance.isAllPlatformsSelected &&
+        _knownLoggedInPlatforms.length > 1;
+    return _sidebarItems.where((item) {
+      if (useAllPlatforms && _routeSupportsAllPlatforms(item.route)) {
+        return _knownLoggedInPlatforms.any(
+          (p) => item.isVisible(p.capabilities),
+        );
+      }
+      return item.isVisible(capabilities);
+    }).toList();
   }
 
   Future<List<MusicPlatform>>? _loggedInPlatformsFuture;
   List<MusicPlatform> _knownLoggedInPlatforms = const [];
+  int _knownAuthenticationRevision = 0;
 
   @override
   void initState() {
     super.initState();
+    _isPageScrolledUnder = shellScrollUnderObserver.isScrolledUnder.value;
+    shellScrollUnderObserver.isScrolledUnder.addListener(
+      _onShellScrolledUnderChanged,
+    );
+    shellScrollUnderObserver.routeRevision.addListener(
+      _onShellRouteRevisionChanged,
+    );
     _screenFocusNode.requestFocus();
     _loggedInPlatformsFuture = PlatformRegistry.instance.loggedInPlatforms;
+    _knownAuthenticationRevision =
+        PlatformManager.instance.authenticationRevision;
     PlatformManager.instance.addListener(_onPlatformChanged);
+    ClubService.instance.addListener(_onClubServiceChanged);
+    ClubService.instance.ensureConnectServerProbed();
 
     // Listen to search focus changes
     _searchFocusNode.addListener(() {
       if (!_searchFocusNode.hasFocus && !_isClickingSuggestion) {
         _hideSuggestions();
       } else if (_searchFocusNode.hasFocus && _searchController.text.isEmpty) {
-        if ((cache.searchHistory?.length ?? 0) > 0) {
-          _showSuggestionsOverlay();
-        }
+        _showSuggestionsOverlay();
       }
     });
   }
@@ -293,6 +352,12 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
   @override
   void dispose() {
     _hideSuggestions();
+    shellScrollUnderObserver.isScrolledUnder.removeListener(
+      _onShellScrolledUnderChanged,
+    );
+    shellScrollUnderObserver.routeRevision.removeListener(
+      _onShellRouteRevisionChanged,
+    );
     _observedRouter?.routeInformationProvider.removeListener(
       _handleRouteChanged,
     );
@@ -301,57 +366,84 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     PlatformManager.instance.removeListener(_onPlatformChanged);
+    ClubService.instance.removeListener(_onClubServiceChanged);
     super.dispose();
+  }
+
+  void _onClubServiceChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onPlatformChanged() async {
     // A normal active-platform switch does not change the logged-in list.
     // Refresh only when authentication state changed, so the switcher keeps
     // its stable items through the platform-scoped page rebuild.
-    if (PlatformManager.instance.loggedInCount !=
-        _knownLoggedInPlatforms.length) {
+    final authenticationChanged =
+        _knownAuthenticationRevision !=
+        PlatformManager.instance.authenticationRevision;
+    _knownAuthenticationRevision =
+        PlatformManager.instance.authenticationRevision;
+    if (authenticationChanged) {
+      _lastKnownLoggedInPlatforms = null;
+      _knownLoggedInPlatforms = const [];
+    }
+    if (authenticationChanged ||
+        PlatformManager.instance.loggedInCount !=
+            _knownLoggedInPlatforms.length) {
       final refreshedPlatforms = PlatformRegistry.instance.loggedInPlatforms;
       _loggedInPlatformsFuture = refreshedPlatforms;
-      refreshedPlatforms.then((platforms) {
-        if (!mounted ||
-            !identical(_loggedInPlatformsFuture, refreshedPlatforms)) {
-          return;
-        }
-        _knownLoggedInPlatforms = platforms;
-        setState(() {});
-      }).catchError((Object error) {
-        appLogger.warning('Could not refresh logged-in platforms', error);
-      });
+      refreshedPlatforms
+          .then((platforms) {
+            if (!mounted ||
+                !identical(_loggedInPlatformsFuture, refreshedPlatforms)) {
+              return;
+            }
+            _knownLoggedInPlatforms = platforms;
+            setState(() {});
+          })
+          .catchError((Object error) {
+            appLogger.warning('Could not refresh logged-in platforms', error);
+          });
     } else {
       final activePlatform = PlatformManager.instance.active;
       if (!_knownLoggedInPlatforms.any(
         (platform) => platform.platformId == activePlatform.platformId,
       )) {
-        activePlatform.isLoggedIn().then((isLoggedIn) {
-          if (!mounted || !isLoggedIn) return;
-          if (_knownLoggedInPlatforms.any(
-            (platform) => platform.platformId == activePlatform.platformId,
-          )) {
-            return;
-          }
-          setState(() {
-            _knownLoggedInPlatforms = [
-              ..._knownLoggedInPlatforms,
-              activePlatform,
-            ];
-          });
-        }).catchError((Object error) {
-          appLogger.warning('Could not check active platform login', error);
-        });
+        activePlatform
+            .isLoggedIn()
+            .then((isLoggedIn) {
+              if (!mounted || !isLoggedIn) return;
+              if (_knownLoggedInPlatforms.any(
+                (platform) => platform.platformId == activePlatform.platformId,
+              )) {
+                return;
+              }
+              setState(() {
+                _knownLoggedInPlatforms = [
+                  ..._knownLoggedInPlatforms,
+                  activePlatform,
+                ];
+              });
+            })
+            .catchError((Object error) {
+              appLogger.warning('Could not check active platform login', error);
+            });
       }
     }
     if (mounted) setState(() {});
-    if (PlatformManager.instance.active.capabilities.supportsLibrarySync) {
-      cache.activeLibraryTracks =
-          (await PlatformManager.instance.active.getFavoriteTrackIds()) ?? [];
-      cache.activeLibraryPlaylists =
-          (await PlatformManager.instance.active.getFavoritePlaylistIds()) ??
-          [];
+    if (PlatformManager.instance.loggedInCount > 0 &&
+        PlatformManager.instance.active.capabilities.supportsLibrarySync) {
+      final platform = PlatformManager.instance.active;
+      final revision = _knownAuthenticationRevision;
+      final tracks = (await platform.getFavoriteTrackIds()) ?? <String>[];
+      final playlists = (await platform.getFavoritePlaylistIds()) ?? <String>[];
+      if (!mounted ||
+          revision != PlatformManager.instance.authenticationRevision ||
+          platform.platformId != PlatformManager.instance.activePlatformId) {
+        return;
+      }
+      cache.activeLibraryTracks = tracks;
+      cache.activeLibraryPlaylists = playlists;
       await cache.save();
     }
   }
@@ -395,14 +487,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     final location = GoRouterState.of(context).uri.path;
     final items = _visibleItems;
 
-    int newIndex = items.indexWhere((item) => location.startsWith(item.route));
-    if (newIndex == -1) {
-      if (location.startsWith(AppRoutes.search)) {
-        newIndex = 9;
-      } else if (location.startsWith(AppRoutes.library)) {
-        newIndex = 10;
-      }
-    }
+    final newIndex = items.indexWhere((item) => location.startsWith(item.route));
 
     if (newIndex != -1 && _selectedIndex != newIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -482,10 +567,15 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         if (loggedInList.isEmpty) {
           return PlatformLoginScreen(
             callback: () {
-              // After login, navigate to home
-              if (context.mounted) {
-                context.go(AppRoutes.home);
-              }
+              // Navigation to the same route does not invalidate FutureBuilder's
+              // cached unauthenticated result. Refresh it explicitly on Continue.
+              if (!mounted) return;
+              setState(() {
+                _lastKnownLoggedInPlatforms = null;
+                _loggedInPlatformsFuture =
+                    PlatformRegistry.instance.loggedInPlatforms;
+              });
+              context.go(AppRoutes.home);
             },
           );
         }
@@ -504,14 +594,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
               return PopScope(
                 canPop: false,
-                onPopInvokedWithResult: (bool didPop, Object? result) async {
-                  // Check if we can pop the current route
-                  if (context.canPop()) {
-                    context.pop();
-                    return;
-                  }
-
-                  return;
+                onPopInvokedWithResult: (bool didPop, Object? result) {
+                  // GoRouterDelegate.popRoute() already pops active child
+                  // routes and full-screen routes (such as PlayerScreen)
+                  // before reaching the root ShellRoute. Keeping canPop: false
+                  // here only prevents accidental app exit from top-level tabs
+                  // without double-popping underlying pages.
+                  if (didPop) return;
                 },
                 child: KeyboardListener(
                   focusNode: FocusNode(),
@@ -567,7 +656,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
 
   Future<void> _loadSearchSuggestions(String query) async {
     if (query.isEmpty) {
-      if ((cache.searchHistory?.length ?? 0) > 0) {
+      if (_searchFocusNode.hasFocus) {
         _showSuggestionsOverlay();
       } else {
         _hideSuggestions();
@@ -613,18 +702,28 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _hideSuggestions();
 
     _suggestionsOverlay = OverlayEntry(
-      builder: (overlayContext) => CompositedTransformFollower(
-        link: _layerLink,
-        showWhenUnlinked: false,
-        offset: const Offset(0, 56),
-        child: LayoutBuilder(
-          builder: (layoutContext, constraints) {
-            // Get the actual width from the search bar's RenderBox dynamically
-            final RenderBox? renderBox =
-                _searchBarKey.currentContext?.findRenderObject() as RenderBox?;
-            final width = renderBox?.size.width ?? 400;
+      builder: (overlayContext) => LayoutBuilder(
+        builder: (layoutContext, constraints) {
+          final RenderBox? searchBox =
+              _searchBarKey.currentContext?.findRenderObject() as RenderBox?;
+          final RenderBox? headerBox =
+              _searchHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+          final searchWidth = searchBox?.size.width ?? 400.0;
+          final expandToBody =
+              searchWidth < 520.0 && headerBox != null && searchBox != null;
+          final double width = expandToBody
+              ? headerBox.size.width
+              : searchWidth;
+          final double offsetX = expandToBody
+              ? headerBox.localToGlobal(Offset.zero).dx -
+                    searchBox.localToGlobal(Offset.zero).dx
+              : 0.0;
 
-            return Align(
+          return CompositedTransformFollower(
+            link: _layerLink,
+            showWhenUnlinked: false,
+            offset: Offset(offsetX, 56),
+            child: Align(
               alignment: Alignment.topLeft,
               child: TapRegion(
                 onTapInside: (_) {
@@ -651,150 +750,298 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                   ),
                   child: Container(
                     width: width,
-                    constraints: const BoxConstraints(maxHeight: 300),
+                    constraints: const BoxConstraints(maxHeight: 380),
                     child: Builder(
                       builder: (context) {
-                        if (_searchController.text.isEmpty &&
-                            (cache.searchHistory?.isNotEmpty ?? false)) {
-                          final history = cache.searchHistory!;
+                        if (_searchController.text.isEmpty) {
+                          final active = PlatformManager.instance.active;
+                          final quickItems = active.searchQuickAccessItems;
+                          final history = cache.searchHistory ?? const [];
                           final count = history.length > 10
                               ? 10
                               : history.length;
-                          return SilkyListView.builder(
-                            silkyConfig: silkyScrollConfig,
-                            padding: EdgeInsets.zero,
-                            shrinkWrap: true,
-                            itemCount: count,
-                            itemBuilder: (listContext, index) {
-                              final actualIndex = history.length - 1 - index;
-                              dynamic data = history[actualIndex].data;
 
-                              IconData icon;
-                              String title;
-                              String? subtitle;
-
-                              switch (history[actualIndex].type) {
-                                case SearchHistoryItemType.TRACK:
-                                  icon = Icons.audiotrack;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = data.artistString;
-                                  break;
-                                case SearchHistoryItemType.ALBUM:
-                                  icon = Icons.album;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = data.artistString;
-                                  break;
-                                case SearchHistoryItemType.ARTIST:
-                                  icon = Icons.person;
-                                  title = data.name ?? 'Unknown';
-                                  subtitle = 'Artist';
-                                  break;
-                                case SearchHistoryItemType.PLAYLIST:
-                                  icon = Icons.playlist_play;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = 'Playlist';
-                                  break;
-                                case SearchHistoryItemType.RADIO:
-                                  icon = Icons.radio;
-                                  title = data.title ?? 'Unknown';
-                                  subtitle = 'Live Radio';
-                                  break;
-                              }
-
-                              return ListTile(
-                                dense: true,
-                                leading: Icon(
-                                  icon,
-                                  size: 20,
-                                  color: Theme.of(context).hintColor,
-                                ),
-                                title: Text(
-                                  title,
-                                  style: const TextStyle(fontSize: 14),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: subtitle != null
-                                    ? Text(
-                                        subtitle,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Theme.of(context).hintColor,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      )
-                                    : null,
-                                trailing: IconButton(
-                                  icon: Icon(
-                                    Icons.close,
-                                    size: 16,
-                                    color: Theme.of(context).hintColor,
-                                  ),
-                                  onPressed: () {
-                                    cache.searchHistory?.removeAt(actualIndex);
-                                    cache.save();
-                                    // Trigger a rebuild of the overlay by recreating it
-                                    _showSuggestionsOverlay();
-                                  },
-                                ),
+                          final chips = <Widget>[
+                            ...quickItems.map(
+                              (item) => _buildQuickAccessChip(
+                                accentColor: item.color,
+                                icon: item.icon,
+                                label: item.title,
                                 onTap: () {
-                                  switch (history[actualIndex].type) {
-                                    case SearchHistoryItemType.TRACK:
-                                      List<Track> queue = history
-                                          .where(
-                                            (h) =>
-                                                h.type ==
-                                                SearchHistoryItemType.TRACK,
-                                          )
-                                          .map<Track>((t) => t.data)
-                                          .toList();
-                                      GetIt.I<AudioPlayerHandler>()
-                                          .playFromTrackList(
-                                            queue,
-                                            data.id,
-                                            QueueSource(
-                                              text: 'Search history'.i18n,
-                                              source: 'searchhistory',
-                                              id: 'searchhistory',
-                                            ),
-                                          );
-                                      break;
-                                    case SearchHistoryItemType.ALBUM:
-                                      context.push(
-                                        '/album/${data.id}',
-                                        extra: data,
-                                      );
-                                      break;
-                                    case SearchHistoryItemType.ARTIST:
-                                      context.push(
-                                        '/artist/${data.id}',
-                                        extra: data,
-                                      );
-                                      break;
-                                    case SearchHistoryItemType.PLAYLIST:
-                                      context.push(
-                                        '/playlist/${data.id}',
-                                        extra: data,
-                                      );
-                                      break;
-                                    case SearchHistoryItemType.RADIO:
-                                      GetIt.I<AudioPlayerHandler>().playRadio(
-                                        id: data.id!,
-                                        title: data.title ?? '',
-                                        description: data.description,
-                                        artUrl:
-                                            data.image?.full ??
-                                            data.image?.thumb,
-                                      );
-                                      break;
-                                  }
                                   _hideSuggestions();
                                   _searchFocusNode.unfocus();
                                   _isClickingSuggestion = false;
+                                  item.onTap(this.context);
                                 },
-                              );
-                            },
+                              ),
+                            ),
+                            _buildQuickAccessChip(
+                              accentColor: const Color(0xff2c4ea7),
+                              icon: Image.asset(
+                                'assets/browse_icon.png',
+                                width: 15.0,
+                              ),
+                              label: 'Browse'.i18n,
+                              onTap: () {
+                                _hideSuggestions();
+                                _searchFocusNode.unfocus();
+                                _isClickingSuggestion = false;
+                                Navigator.of(this.context).push(
+                                  MaterialPageRoute(
+                                    builder: (ctx) => Scaffold(
+                                      appBar: FreezerAppBar('Browse'.i18n),
+                                      body: PlatformManager.instance.active
+                                          .getExploreWidget(ctx),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ];
+
+                          final clearButton = count > 0
+                              ? TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8.0,
+                                      vertical: 6.0,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    cache.searchHistory = [];
+                                    cache.save();
+                                    _showSuggestionsOverlay();
+                                  },
+                                  child: Text(
+                                    'Clear search history'.i18n,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                )
+                              : null;
+
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12.0,
+                                  10.0,
+                                  12.0,
+                                  8.0,
+                                ),
+                                child: width >= 520
+                                    ? Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          Expanded(
+                                            child: Wrap(
+                                              spacing: 8.0,
+                                              runSpacing: 8.0,
+                                              children: chips,
+                                            ),
+                                          ),
+                                          if (clearButton != null) ...[
+                                            const SizedBox(width: 8.0),
+                                            clearButton,
+                                          ],
+                                        ],
+                                      )
+                                    : Wrap(
+                                        spacing: 8.0,
+                                        runSpacing: 8.0,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          ...chips,
+                                          ?clearButton,
+                                        ],
+                                      ),
+                              ),
+                              if (count > 0)
+                                Flexible(
+                                  child: SilkyListView.builder(
+                                    silkyConfig: silkyScrollConfig,
+                                    padding: EdgeInsets.zero,
+                                    shrinkWrap: true,
+                                    itemCount: count,
+                                    itemBuilder: (listContext, index) {
+                                      final actualIndex =
+                                          history.length - 1 - index;
+                                      dynamic data = history[actualIndex].data;
+
+                                      IconData icon;
+                                      String title;
+                                      String? subtitle;
+                                      String? itemPlatformId;
+
+                                      switch (history[actualIndex].type) {
+                                        case SearchHistoryItemType.TRACK:
+                                          icon = Icons.audiotrack;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = data.artistString;
+                                          if (data is Track) {
+                                            itemPlatformId = data.platformId;
+                                          }
+                                          break;
+                                        case SearchHistoryItemType.ALBUM:
+                                          icon = Icons.album;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = data.artistString;
+                                          if (data is Album) {
+                                            itemPlatformId = data.platformId;
+                                          }
+                                          break;
+                                        case SearchHistoryItemType.ARTIST:
+                                          icon = Icons.person;
+                                          title = data.name ?? 'Unknown';
+                                          subtitle = 'Artist';
+                                          if (data is Artist) {
+                                            itemPlatformId = data.platformId;
+                                          }
+                                          break;
+                                        case SearchHistoryItemType.PLAYLIST:
+                                          icon = Icons.playlist_play;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = 'Playlist';
+                                          if (data is Playlist) {
+                                            itemPlatformId = data.platformId;
+                                          }
+                                          break;
+                                        case SearchHistoryItemType.RADIO:
+                                          icon = Icons.radio;
+                                          title = data.title ?? 'Unknown';
+                                          subtitle = 'Live Radio';
+                                          if (data is LiveRadio) {
+                                            itemPlatformId = data.platformId;
+                                          }
+                                          break;
+                                      }
+
+                                      final platformObj = itemPlatformId != null
+                                          ? PlatformRegistry.instance.get(
+                                              itemPlatformId,
+                                            )
+                                          : null;
+
+                                      return ListTile(
+                                        dense: true,
+                                        leading: Icon(
+                                          icon,
+                                          size: 20,
+                                          color: Theme.of(context).hintColor,
+                                        ),
+                                        title: Text(
+                                          title,
+                                          style: const TextStyle(fontSize: 14),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: subtitle != null
+                                            ? Text(
+                                                subtitle,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: Theme.of(
+                                                    context,
+                                                  ).hintColor,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              )
+                                            : null,
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (platformObj != null) ...[
+                                              Opacity(
+                                                opacity: 0.75,
+                                                child: platformObj
+                                                    .buildPlatformIcon(
+                                                      size: 15,
+                                                    ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                            ],
+                                            IconButton(
+                                              icon: Icon(
+                                                Icons.close,
+                                                size: 16,
+                                                color: Theme.of(
+                                                  context,
+                                                ).hintColor,
+                                              ),
+                                              onPressed: () {
+                                                cache.searchHistory?.removeAt(
+                                                  actualIndex,
+                                                );
+                                                cache.save();
+                                                // Trigger a rebuild of the overlay by recreating it
+                                                _showSuggestionsOverlay();
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                        onTap: () {
+                                          switch (history[actualIndex].type) {
+                                            case SearchHistoryItemType.TRACK:
+                                              List<Track> queue = history
+                                                  .where(
+                                                    (h) =>
+                                                        h.type ==
+                                                        SearchHistoryItemType
+                                                            .TRACK,
+                                                  )
+                                                  .map<Track>((t) => t.data)
+                                                  .toList();
+                                              GetIt.I<AudioPlayerHandler>()
+                                                  .playFromTrackList(
+                                                    queue,
+                                                    data.id,
+                                                    QueueSource(
+                                                      text: 'Search history'
+                                                          .i18n,
+                                                      source: 'searchhistory',
+                                                      id: 'searchhistory',
+                                                    ),
+                                                  );
+                                              break;
+                                            case SearchHistoryItemType.ALBUM:
+                                              pushAlbum(this.context, data);
+                                              break;
+                                            case SearchHistoryItemType.ARTIST:
+                                              pushArtist(this.context, data);
+                                              break;
+                                            case SearchHistoryItemType.PLAYLIST:
+                                              pushPlaylist(this.context, data);
+                                              break;
+                                            case SearchHistoryItemType.RADIO:
+                                              GetIt.I<AudioPlayerHandler>()
+                                                  .playRadio(
+                                                    id: data.id!,
+                                                    title: data.title ?? '',
+                                                    description:
+                                                        data.description,
+                                                    artUrl:
+                                                        data.image?.full ??
+                                                        data.image?.thumb,
+                                                  );
+                                              break;
+                                          }
+                                          _hideSuggestions();
+                                          _searchFocusNode.unfocus();
+                                          _isClickingSuggestion = false;
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ),
+                            ],
                           );
                         } else {
                           return SilkyListView.builder(
@@ -830,9 +1077,9 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
 
@@ -844,8 +1091,63 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
     _suggestionsOverlay = null;
   }
 
+  Widget _buildQuickAccessChip({
+    required Color accentColor,
+    required Widget icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(8.0),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11.0, vertical: 6.5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconTheme(
+                data: IconThemeData(
+                  color: colorScheme.onSurfaceVariant,
+                  size: 15.0,
+                ),
+                child: icon,
+              ),
+              const SizedBox(width: 7.0),
+              Text(
+                label,
+                style: TextStyle(
+                  color: colorScheme.onSurface,
+                  fontSize: 13.0,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _canRecognizeSongs() {
+    if (!AudioCaptureService.isSupported ||
+        !PlatformManager.instance.isInitialized) {
+      return false;
+    }
+    if (PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformRegistry.instance.allPlatforms.any(
+        (p) => p.capabilities.supportsSongRecognition,
+      );
+    }
+    return PlatformManager.instance.active.capabilities.supportsSongRecognition;
+  }
+
   Widget _buildSearchBar(BuildContext context) {
     return Container(
+      key: _searchHeaderKey,
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
       decoration: BoxDecoration(
         color: Theme.of(context).scaffoldBackgroundColor,
@@ -913,10 +1215,89 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               ),
             ),
           ),
+          if (_canRecognizeSongs()) ...[
+            const SizedBox(width: 8.0),
+            IconButton(
+              icon: const Icon(Icons.graphic_eq_rounded),
+              onPressed: () {
+                _hideSuggestions();
+                _searchFocusNode.unfocus();
+                final preferred =
+                    PlatformManager.instance.isAllPlatformsSelected
+                    ? null
+                    : PlatformManager.instance.active;
+                showSongRecognitionSheet(context, platform: preferred);
+              },
+            ),
+          ],
+          if (kIsWeb &&
+              WebBackend.profilesEnabled &&
+              WebBackend.activeProfile != null) ...[
+            const SizedBox(width: 8.0),
+            _buildWebProfileButton(context, WebBackend.activeProfile!),
+          ],
         ],
       ),
     );
   }
+
+  Widget _buildWebProfileButton(BuildContext context, WebProfile profile) {
+    final bg = parseProfileColor(profile.avatarColor);
+    final fg = bg.computeLuminance() > 0.5
+        ? const Color(0xFF1C1B1F)
+        : Colors.white;
+    final initial = profile.name.trim().isNotEmpty
+        ? profile.name.trim().substring(0, 1).toUpperCase()
+        : '?';
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () async {
+        _hideSuggestions();
+        _searchFocusNode.unfocus();
+        await showWebProfilesManagerDialog(context);
+        if (mounted) setState(() {});
+      },
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: profile.avatarUrl != null && profile.avatarUrl!.isNotEmpty
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(
+                  profile.avatarUrl!,
+                  width: 34,
+                  height: 34,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Text(
+                    initial,
+                    style: TextStyle(
+                      color: fg,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+              )
+            : Text(
+                initial,
+                style: TextStyle(
+                  color: fg,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
+      ),
+    );
+  }
+
+  bool _routeSupportsAllPlatforms(String path) =>
+      path == '/library' ||
+      (path.startsWith('/library/') && path != '/library/history');
 
   Widget _buildPlatformSwitcher() {
     final platforms = List<MusicPlatform>.from(_knownLoggedInPlatforms);
@@ -929,6 +1310,13 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       platforms.add(PlatformManager.instance.active);
     }
 
+    final currentPath = GoRouterState.of(context).uri.path;
+    final supportsAll = _routeSupportsAllPlatforms(currentPath);
+    final selectedValue =
+        supportsAll && PlatformManager.instance.isAllPlatformsSelected
+            ? PlatformManager.allPlatformsId
+            : activeId;
+
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
@@ -937,10 +1325,25 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: activeId,
+          value: selectedValue,
           icon: const Icon(Icons.arrow_drop_down, size: 20),
           isDense: true,
           items: [
+            if (supportsAll)
+              DropdownMenuItem<String>(
+                value: PlatformManager.allPlatformsId,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.layers_rounded, size: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      'All Platforms'.i18n,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ],
+                ),
+              ),
             ...platforms.map((platform) {
               return DropdownMenuItem<String>(
                 value: platform.platformId,
@@ -957,14 +1360,14 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                 ),
               );
             }),
-            const DropdownMenuItem<String>(
+            DropdownMenuItem<String>(
               value: 'manage_accounts',
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.add_circle_outline, size: 16),
-                  SizedBox(width: 8),
-                  Text('Add Account...', style: TextStyle(fontSize: 14)),
+                  const Icon(Icons.add_circle_outline, size: 16),
+                  const SizedBox(width: 8),
+                  Text('Add Account...'.i18n, style: const TextStyle(fontSize: 14)),
                 ],
               ),
             ),
@@ -979,8 +1382,12 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               );
               return;
             }
-            if (newId != null && newId != activeId) {
-              await selectPlatform(newId);
+            if (newId == PlatformManager.allPlatformsId) {
+              await selectAllPlatforms();
+              return;
+            }
+            if (newId != null && newId != selectedValue) {
+              await selectPlatform(newId, clearAllPlatforms: supportsAll);
             }
           },
         ),
@@ -1052,10 +1459,14 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onHorizontalDragUpdate: (details) {
+                              final isRtl =
+                                  Directionality.of(context) ==
+                                  TextDirection.rtl;
+                              final dx =
+                                  isRtl ? -details.delta.dx : details.delta.dx;
                               setState(() {
                                 settings.sidebarExpandedWidth =
-                                    (settings.sidebarExpandedWidth +
-                                            details.delta.dx)
+                                    (settings.sidebarExpandedWidth + dx)
                                         .clamp(
                                           _minimumExpandedSidebarWidth,
                                           _maximumExpandedSidebarWidth,
@@ -1089,6 +1500,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                     children: [
                       // Search bar at the top of content area
                       _buildSearchBar(context),
+                      const ConnectReplacedBanner(),
                       Expanded(
                         child: Focus(
                           focusNode: _screenFocusNode,
@@ -1203,7 +1615,9 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
                                                   >(
                                                     onNotification:
                                                         _handlePageScrollNotification,
-                                                    child: widget.child,
+                                                    child: RepaintBoundary(
+                                                      child: widget.child,
+                                                    ),
                                                   ),
                                             ),
                                       ),
@@ -1241,19 +1655,22 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
               ],
             ),
           ),
-          const PlayerBar(key: _playerBarKey),
+          const RepaintBoundary(child: PlayerBar(key: _playerBarKey)),
         ],
       ),
     );
   }
 
   Widget _buildNavigationBarLayout(BuildContext context) {
-    // Map selected index to navigation bar index
+    // Map current route / selected index to mobile navigation bar index.
     // NavigationBar only has 3 items: Home (0), Browse/Search (1), Library (2+)
-    int navBarIndex = 0;
-    if (_selectedIndex == 9) {
+    final location = GoRouterState.of(context).uri.path;
+    final int navBarIndex;
+    if (location.startsWith(AppRoutes.search)) {
       navBarIndex = 1;
-    } else if (_selectedIndex == 0) {
+    } else if (location.startsWith(AppRoutes.library)) {
+      navBarIndex = 2;
+    } else if (location.startsWith(AppRoutes.home) || _selectedIndex == 0) {
       navBarIndex = 0;
     } else if (_selectedIndex == 1) {
       navBarIndex = 1; // Map browse to search/explore tab
@@ -1267,7 +1684,7 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const PlayerBar(key: _playerBarKey),
+            const RepaintBoundary(child: PlayerBar(key: _playerBarKey)),
             NavigationBar(
               height: 65,
               backgroundColor: Theme.of(context).bottomAppBarTheme.color,
@@ -1298,7 +1715,12 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
         focusNode: _screenFocusNode,
         skipTraversal: true,
         canRequestFocus: false,
-        child: widget.child,
+        child: Column(
+          children: [
+            const ConnectReplacedBanner(includeTopSafeArea: true),
+            Expanded(child: RepaintBoundary(child: widget.child)),
+          ],
+        ),
       ),
     );
   }

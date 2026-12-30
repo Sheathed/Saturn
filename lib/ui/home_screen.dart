@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,17 +11,19 @@ import 'package:saturn/ui/smooth_scroll_config.dart';
 import '../platform/platform_manager.dart';
 import '../platform/platform_registry.dart';
 import '../api/definitions.dart';
+import '../router/app_router.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/elements.dart';
 import '../ui/error.dart';
 import '../ui/menu.dart';
-import 'details_screens.dart';
 import 'tiles.dart';
 import 'cached_image.dart';
+import 'new_year_sync_dialog.dart';
 import '../utils/logging.dart';
 import '../utils/app_config.dart';
+import '../utils/page_cache.dart';
 
 void _openHomeSection(BuildContext context, String path, String? title) {
   Navigator.of(context).push(
@@ -42,7 +45,12 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const HomeAppBar(),
-      body: PlatformManager.instance.active.getHomeWidget(context),
+      body: Column(
+        children: [
+          const NewYearCountdownBanner(),
+          Expanded(child: PlatformManager.instance.active.getHomeWidget(context)),
+        ],
+      ),
     );
   }
 }
@@ -58,12 +66,13 @@ class HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
     return FreezerAppBar(
       'Home'.i18n,
       actions: <Widget>[
-        IconButton(
-          icon: Icon(Icons.file_download, semanticLabel: 'Download'.i18n),
-          onPressed: () {
-            context.push('/downloads');
-          },
-        ),
+        if (!kIsWeb)
+          IconButton(
+            icon: Icon(Icons.file_download, semanticLabel: 'Download'.i18n),
+            onPressed: () {
+              context.push('/downloads');
+            },
+          ),
         IconButton(
           icon: const UpdateAwareSettingsIcon(),
           onPressed: () {
@@ -111,7 +120,13 @@ class FreezerTitle extends StatelessWidget {
 class HomePageScreen extends StatefulWidget {
   final HomePage? homePage;
   final Future<HomePage> Function()? loadPage;
-  const HomePageScreen({this.homePage, this.loadPage, super.key});
+  final String? cacheKey;
+  const HomePageScreen({
+    this.homePage,
+    this.loadPage,
+    this.cacheKey,
+    super.key,
+  });
 
   @override
   _HomePageScreenState createState() => _HomePageScreenState();
@@ -125,6 +140,26 @@ class _HomePageScreenState extends State<HomePageScreen> {
   void _loadChannel() async {
     if (widget.loadPage == null) return;
 
+    final cacheKey = widget.cacheKey;
+    if (cacheKey != null) {
+      try {
+        final cached = await PageCache.readJson(cacheKey);
+        if (cached != null && mounted && !_cancel) {
+          final cachedPage = HomePage.fromJson(cached);
+          if (cachedPage.sections.isNotEmpty) {
+            setState(() {
+              _homePage = cachedPage;
+              _error = false;
+            });
+          }
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          appLogger.fine('Home channel cache load failed', e);
+        }
+      }
+    }
+
     HomePage? hp;
     //Fetch page from api
     try {
@@ -135,21 +170,36 @@ class _HomePageScreenState extends State<HomePageScreen> {
         appLogger.fine('Home content loading failed', e);
       }
     }
-    if (!mounted) return;
+    if (!mounted || _cancel) return;
     if (hp == null) {
-      //On error
-      setState(() => _error = true);
+      // Only show error screen if we don't already have cached content.
+      if (_homePage == null) {
+        setState(() => _error = true);
+      }
       return;
     }
-    setState(() => _homePage = hp);
+    setState(() {
+      _homePage = hp;
+      _error = false;
+    });
     if (hp.hasMore) _scheduleViewportFillCheck();
+    if (cacheKey != null && hp.sections.isNotEmpty) {
+      unawaited(PageCache.writeJson(cacheKey, hp.toJson()));
+    }
   }
 
   void _loadHomePage() async {
-    //Load local
+    final cacheKey =
+        widget.cacheKey ?? 'home_${PlatformManager.instance.activePlatformId}';
+    // Load cached per-platform home response first
     try {
-      HomePage hp = await HomePage().load();
-      setState(() => _homePage = hp);
+      final cached = await PageCache.readJson(cacheKey);
+      if (cached != null && mounted && !_cancel) {
+        final hp = HomePage.fromJson(cached);
+        if (hp.sections.isNotEmpty) {
+          setState(() => _homePage = hp);
+        }
+      }
     } catch (e) {
       if (kDebugMode) {
         appLogger.fine('Home content loading failed', e);
@@ -166,8 +216,8 @@ class _HomePageScreenState extends State<HomePageScreen> {
       if (!mounted) return;
       setState(() => _homePage = hp);
       if (hp.hasMore) _scheduleViewportFillCheck();
-      //Save to cache
-      await _homePage?.save();
+      //Save to per-platform cache
+      unawaited(PageCache.writeJson(cacheKey, hp.toJson()));
     } catch (e) {
       if (kDebugMode) {
         appLogger.fine('Home content loading failed', e);
@@ -276,6 +326,19 @@ class _HomePageScreenState extends State<HomePageScreen> {
       );
     }
     if (_error) return const ErrorScreen();
+    // Single-section GRID pages (e.g. NeuroKaraoke Browse Playlists/Setlists
+    // and channel "View All" pages) can paginate to hundreds of cards; render
+    // them with a lazy SliverGrid instead of an eager Wrap.
+    if (_homePage!.sections.length == 1 &&
+        !_homePage!.hasMore &&
+        _homePage!.sections.first.layout == HomePageSectionLayout.GRID) {
+      final section = _homePage!.sections.first;
+      final platformSection = PlatformManager.instance.active
+          .buildPlatformHomeSection(context, section);
+      if (platformSection == null) {
+        return _LazyGridHomeSectionPage(section: section);
+      }
+    }
     final totalCount =
         _homePage!.sections.length + (_homePage!.hasMore ? 1 : 0);
     return NotificationListener<ScrollMetricsNotification>(
@@ -311,19 +374,19 @@ class _HomePageScreenState extends State<HomePageScreen> {
           switch (section.layout) {
             case HomePageSectionLayout.QUICK_ACCESS:
             case HomePageSectionLayout.ROW:
-              return HomepageRowSection(section);
+              return RepaintBoundary(child: HomepageRowSection(section));
             case HomePageSectionLayout.GRID:
-              return HomePageGridSection(section);
+              return RepaintBoundary(child: HomePageGridSection(section));
             case HomePageSectionLayout.GRID_ROW:
               final hasOnlyTracks = section.items.every(
                 (i) => i?.type == HomePageItemType.TRACK,
               );
               if (!hasOnlyTracks) {
-                return HomepageRowSection(section);
+                return RepaintBoundary(child: HomepageRowSection(section));
               }
-              return HomepageGridRowSection(section);
+              return RepaintBoundary(child: HomepageGridRowSection(section));
             default:
-              return HomepageRowSection(section);
+              return RepaintBoundary(child: HomepageRowSection(section));
           }
         },
       ),
@@ -333,7 +396,8 @@ class _HomePageScreenState extends State<HomePageScreen> {
 
 class HomepageRowSection extends StatefulWidget {
   final HomePageSection section;
-  const HomepageRowSection(this.section, {super.key});
+  final Widget? trailingAction;
+  const HomepageRowSection(this.section, {super.key, this.trailingAction});
 
   @override
   State<HomepageRowSection> createState() => _HomepageRowSectionState();
@@ -366,9 +430,7 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
 
   @override
   void dispose() {
-    if (widget.section.layout == HomePageSectionLayout.QUICK_ACCESS) {
-      _quickAccessListenable?.removeListener(_onPinRevisionChanged);
-    }
+    _quickAccessListenable?.removeListener(_onPinRevisionChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -438,7 +500,7 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                     ),
                   Text(
                     widget.section.title ?? '',
-                    textAlign: TextAlign.left,
+                    textAlign: TextAlign.start,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -463,7 +525,9 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                 ],
               ),
             ),
-            if (widget.section.hasMore == true &&
+            if (widget.trailingAction != null)
+              widget.trailingAction!
+            else if (widget.section.hasMore == true &&
                 widget.section.pagePath != null)
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
@@ -517,7 +581,7 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                 vertical: 8.0,
               ),
               child: Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.add_circle_outline),
                   label: Text('Customise quick access'.i18n),
@@ -549,6 +613,199 @@ class _HomepageRowSectionState extends State<HomepageRowSection> {
                 ),
               ),
             ),
+    );
+  }
+}
+
+class _LazyGridHomeSectionPage extends StatefulWidget {
+  final HomePageSection section;
+
+  const _LazyGridHomeSectionPage({required this.section});
+
+  @override
+  State<_LazyGridHomeSectionPage> createState() =>
+      _LazyGridHomeSectionPageState();
+}
+
+class _LazyGridHomeSectionPageState extends State<_LazyGridHomeSectionPage> {
+  final ScrollController _scrollController = ScrollController();
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_loading ||
+        widget.section.hasMore != true ||
+        widget.section.pagePath == null ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 500) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (widget.section.pagePath == null || _loading) return;
+    setState(() => _loading = true);
+    try {
+      final newPage = await PlatformManager.instance.active.getChannel(
+        widget.section.pagePath!,
+      );
+      if (newPage.sections.isNotEmpty) {
+        final newSection = newPage.sections.first;
+        widget.section.items.addAll(newSection.items);
+        widget.section.hasMore = newSection.hasMore;
+        widget.section.pagePath = newSection.pagePath;
+      } else {
+        widget.section.hasMore = false;
+      }
+    } catch (e) {
+      if (kDebugMode) appLogger.fine('Home section pagination failed', e);
+      widget.section.hasMore = false;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final section = widget.section;
+    final hasHeader =
+        (section.title != null && section.title!.isNotEmpty) ||
+        (section.subtitle != null && section.subtitle!.isNotEmpty) ||
+        (section.image != null && section.image!.isNotEmpty);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const double horizontalPadding = 20.0; // 10.0 on each side
+        final double availableWidth = math.max(
+          200.0,
+          constraints.maxWidth - horizontalPadding,
+        );
+        const double spacing = 12.0;
+
+        int columns;
+        if (availableWidth < 600) {
+          columns = 2;
+        } else if (availableWidth < 840) {
+          columns = 3;
+        } else if (availableWidth < 1100) {
+          columns = 4;
+        } else {
+          columns = (availableWidth / 200).floor().clamp(4, 8);
+        }
+
+        final double itemWidth =
+            ((availableWidth - ((columns - 1) * spacing)) / columns)
+                .floorToDouble();
+        // Cards are square cover art + ~44px title/subtitle/padding below.
+        final double mainAxisExtent = itemWidth + 46.0;
+
+        return SilkyCustomScrollView(
+          silkyConfig: silkyScrollConfig,
+          controller: _scrollController,
+          slivers: [
+            if (hasHeader)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  child: Row(
+                    children: [
+                      if (section.image != null && section.image!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12.0),
+                          child: ClipOval(
+                            child: CachedImage(
+                              url: section.image!,
+                              width: 48,
+                              height: 48,
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (section.title != null &&
+                                section.title!.isNotEmpty)
+                              Text(
+                                section.title!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 20.0,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            if (section.subtitle != null &&
+                                section.subtitle!.isNotEmpty)
+                              Text(
+                                section.subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14.0,
+                                  color: Theme.of(
+                                    context,
+                                  ).textTheme.bodySmall?.color,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10.0,
+                vertical: 6.0,
+              ),
+              sliver: SliverGrid(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => HomePageItemWidget(
+                    section.items[index] ?? HomePageItem(),
+                    width: itemWidth,
+                  ),
+                  childCount: section.items.length,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  mainAxisExtent: mainAxisExtent,
+                ),
+              ),
+            ),
+            if (section.hasMore == true)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(20.0),
+                  child: Center(
+                    child: _loading
+                        ? const CircularProgressIndicator()
+                        : const SizedBox(height: 36, width: 36),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -629,7 +886,7 @@ class _HomePageGridSectionState extends State<HomePageGridSection> {
                     ),
                   Text(
                     widget.section.title ?? '',
-                    textAlign: TextAlign.left,
+                    textAlign: TextAlign.start,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -813,11 +1070,7 @@ class HomePageItemWidget extends StatelessWidget {
         return AlbumCard(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => AlbumDetails(item.value)),
-            );
-          },
+          onTap: () => pushAlbum(context, item.value),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultAlbumMenu(item.value, context: context);
@@ -827,13 +1080,7 @@ class HomePageItemWidget extends StatelessWidget {
         return ArtistTile(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => ArtistDetails(item.value),
-              ),
-            );
-          },
+          onTap: () => pushArtist(context, item.value),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultArtistMenu(item.value, context: context);
@@ -843,13 +1090,7 @@ class HomePageItemWidget extends StatelessWidget {
         return PlaylistCardTile(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => PlaylistDetails(item.value),
-              ),
-            );
-          },
+          onTap: () => pushPlaylist(context, item.value),
           onHold: () {
             MenuSheet m = MenuSheet();
             m.defaultPlaylistMenu(item.value, context: context);
@@ -859,11 +1100,7 @@ class HomePageItemWidget extends StatelessWidget {
         return ShowCard(
           item.value,
           width: width,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => ShowScreen(item.value)),
-            );
-          },
+          onTap: () => pushShow(context, item.value),
           onHold: () {
             MenuSheet().defaultShowMenu(item.value, context: context);
           },
@@ -1030,7 +1267,7 @@ class _HomepageGridRowSectionState extends State<HomepageGridRowSection> {
                           ),
                         Text(
                           widget.section.title ?? '',
-                          textAlign: TextAlign.left,
+                          textAlign: TextAlign.start,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -12,19 +14,20 @@ import '../../translations.i18n.dart';
 
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
+import '../../ui/cached_image.dart';
 import '../../ui/elements.dart';
 import '../../ui/error.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
 import '../../ui/tiles.dart';
+import '../../utils/page_cache.dart';
 import '../platform_registry.dart';
 import 'parsers/item_parsers.dart';
 import 'youtube_music_api.dart';
 import 'youtube_music_platform.dart';
 import 'youtube_music_speed_dial.dart';
 import 'youtube_music_tiles.dart';
-
 
 bool _playHomeShelfTracks(List items, String title) {
   final tracks = <Track>[];
@@ -90,9 +93,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
 
   String? _continuationToken;
   List<YouTubeMusicSpeedDialItem> _speedDialItems = [];
+  Object? _speedDialSourceSection;
   Map<String, YouTubeMusicSpeedDialItem> _listenAgainItemsById = {};
-  String? _listenAgainBrowseId;
-  String? _listenAgainParams;
 
   bool get _isDesktop =>
       defaultTargetPlatform == TargetPlatform.windows ||
@@ -185,27 +187,50 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
   Future<void> _load({String? chipParams}) async {
     if (!mounted) return;
     final generation = ++_loadGeneration;
-    _listenAgainBrowseId = null;
-    _listenAgainParams = null;
+    _speedDialSourceSection = null;
     setState(() {
       _loading = true;
       _error = null;
     });
 
-    try {
-      String cleanBrowseId = widget.browseId;
-      String? cleanParams = widget.params;
-      if (cleanBrowseId.contains('?')) {
-        final uri = Uri.tryParse(cleanBrowseId);
-        if (uri != null) {
-          if (uri.path.isNotEmpty) cleanBrowseId = uri.path;
-          cleanParams ??= uri.queryParameters['params'];
-        }
+    String cleanBrowseId = widget.browseId;
+    String? cleanParams = widget.params;
+    if (cleanBrowseId.contains('?')) {
+      final uri = Uri.tryParse(cleanBrowseId);
+      if (uri != null) {
+        if (uri.path.isNotEmpty) cleanBrowseId = uri.path;
+        cleanParams ??= uri.queryParameters['params'];
       }
-      if (cleanBrowseId.startsWith('/')) {
-        cleanBrowseId = cleanBrowseId.substring(1);
-      }
+    }
+    if (cleanBrowseId.startsWith('/')) {
+      cleanBrowseId = cleanBrowseId.substring(1);
+    }
 
+    final cacheKey =
+        (chipParams == null &&
+            cleanParams == null &&
+            (cleanBrowseId == 'FEmusic_home' ||
+                cleanBrowseId == 'FEmusic_explore'))
+        ? 'ytm_browse_$cleanBrowseId'
+        : null;
+
+    var showedCached = false;
+    if (cacheKey != null) {
+      final cached = await PageCache.readJson(cacheKey);
+      if (cached != null && mounted && generation == _loadGeneration) {
+        try {
+          await _applyBrowseResponse(
+            cached,
+            generation: generation,
+            chipParams: chipParams,
+            fromCache: true,
+          );
+          showedCached = _sections.isNotEmpty;
+        } catch (_) {}
+      }
+    }
+
+    try {
       final body = <String, dynamic>{
         'browseId': cleanBrowseId,
         if (chipParams != null || cleanParams != null)
@@ -215,7 +240,36 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       final res = await _api.client.post('browse', body: body);
       if (!mounted || generation != _loadGeneration) return;
 
-      final contentsMap = res['contents'] as Map<dynamic, dynamic>?;
+      await _applyBrowseResponse(
+        res,
+        generation: generation,
+        chipParams: chipParams,
+      );
+      if (cacheKey != null) {
+        unawaited(PageCache.writeJson(cacheKey, Map<String, dynamic>.from(res)));
+      }
+    } catch (e, stackTrace) {
+      if (kDebugMode) {
+        debugPrintSynchronously(
+          '[YouTube Music Speed dial] Browse parsing failed: $e\n$stackTrace',
+        );
+      }
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          if (!showedCached) _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _applyBrowseResponse(
+    Map<dynamic, dynamic> res, {
+    required int generation,
+    String? chipParams,
+    bool fromCache = false,
+  }) async {
+    final contentsMap = res['contents'] as Map<dynamic, dynamic>?;
       final singleColumn =
           contentsMap?['singleColumnBrowseResultsRenderer']
               as Map<dynamic, dynamic>?;
@@ -272,10 +326,26 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       await _indexListenAgainActions(contents, tokenRenderers);
       if (!mounted || generation != _loadGeneration) return;
 
-      Map<dynamic, dynamic>? listenAgainSection;
-      for (final section in contents) {
+      bool isModernSpeedDial(dynamic section) {
+        if (section is! Map) return false;
+        final speedDial = section['musicGridCarouselShelfViewModel'];
+        if (speedDial is! Map) return false;
+        final headline =
+            speedDial['header']?['sectionHeaderViewModel']?['headline']?['content'];
+        final speedDialItems = speedDial['contents'] as List? ?? [];
+        return headline?.toString().toLowerCase() == 'speed dial' ||
+            speedDialItems.any(
+              (item) =>
+                  item is Map &&
+                  item['lockupViewModel']?['contentType'] ==
+                      'LOCKUP_CONTENT_TYPE_SPEED_DIAL',
+            );
+      }
+
+      bool isLegacyListenAgain(dynamic section) {
+        if (section is! Map) return false;
         final carousel = section['musicCarouselShelfRenderer'];
-        if (carousel == null) continue;
+        if (carousel is! Map) return false;
         final sectionTitle = YouTubeMusicParsers.parseRuns(
           carousel['header']?['musicCarouselShelfBasicHeaderRenderer']?['title'],
         );
@@ -298,37 +368,61 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
               c['musicMultiRowListItemRenderer'];
           return renderer is Map && tokenRenderers.contains(renderer);
         });
-
-        if (hasListenAgainTitle || hasListenAgainItems) {
-          listenAgainSection = section as Map<dynamic, dynamic>;
-          break;
-        }
+        return hasListenAgainTitle || hasListenAgainItems;
       }
+
+      final speedDialSections = HashSet<Object>.identity();
+      for (final section in contents) {
+        if (isModernSpeedDial(section)) speedDialSections.add(section);
+        if (isLegacyListenAgain(section)) speedDialSections.add(section);
+      }
+      final Map<dynamic, dynamic>? listenAgainSection =
+          contents
+              .where(isModernSpeedDial)
+              .cast<Map<dynamic, dynamic>?>()
+              .firstOrNull ??
+          contents
+              .where(isLegacyListenAgain)
+              .cast<Map<dynamic, dynamic>?>()
+              .firstOrNull;
+      _speedDialSourceSection =
+          widget.browseId == 'FEmusic_home' && _selectedChipIndex == null
+          ? listenAgainSection
+          : null;
       final listenAgainRawItems =
+          listenAgainSection?['musicGridCarouselShelfViewModel']?['contents']
+              as List? ??
           listenAgainSection?['musicCarouselShelfRenderer']?['contents']
               as List? ??
           [];
-      if (!_isDesktop &&
-          widget.browseId == 'FEmusic_home' &&
-          _selectedChipIndex == null) {
-        if (listenAgainSection != null) {
-          final headerRenderer =
-              listenAgainSection['musicCarouselShelfRenderer']?['header']
-                  ?['musicCarouselShelfBasicHeaderRenderer'];
-          final moreBtn =
-              headerRenderer?['moreContentButton']?['buttonRenderer'];
-          // Only expose the mobile "more" affordance when Innertube
-          // actually returned that button. The title can have its own link
-          // even when the section has no more-content endpoint.
-          final nav = moreBtn?['navigationEndpoint'];
-          if (moreBtn != null && nav is Map && nav['browseEndpoint'] is Map) {
-            final browseEndpoint = nav['browseEndpoint'] as Map;
-            _listenAgainBrowseId = browseEndpoint['browseId'] as String?;
-            _listenAgainParams = browseEndpoint['params'] as String?;
+      if (widget.browseId == 'FEmusic_home' && _selectedChipIndex == null) {
+        if (kDebugMode) {
+          if (listenAgainSection != null) {
+            final rawSpeedDial =
+                listenAgainSection['musicGridCarouselShelfViewModel'] ??
+                listenAgainSection['musicCarouselShelfRenderer'];
+            debugPrintSynchronously(
+              '[YouTube Music Speed dial] Raw renderer:\n${const JsonEncoder.withIndent('  ').convert(rawSpeedDial)}',
+            );
+          } else {
+            debugPrintSynchronously(
+              '[YouTube Music Speed dial] No Speed dial renderer found. Raw browse contents:\n${const JsonEncoder.withIndent('  ').convert(contentsMap ?? res['contents'])}',
+            );
           }
-          displaySections.remove(listenAgainSection);
+        }
+        if (listenAgainSection != null) {
+          displaySections.removeWhere(
+            (section) =>
+                speedDialSections.contains(section) &&
+                (!_isDesktop || !identical(section, listenAgainSection)),
+          );
         }
         _buildSpeedDialFromContents(keepListening: listenAgainRawItems);
+        if (kDebugMode) {
+          debugPrintSynchronously(
+            '[YouTube Music Speed dial] Parsed ${_speedDialItems.length} of ${listenAgainRawItems.length} entries: ${_speedDialItems.map((item) => '${item.type.name}:${item.id}:${item.title}').join(' | ')}',
+          );
+        }
       } else {
         _speedDialItems = [];
       }
@@ -339,18 +433,10 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           _sections = displaySections;
           _loading = false;
         });
-        if (_continuationToken != null) {
+        if (!fromCache && _continuationToken != null) {
           _scheduleViewportFillCheck();
         }
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _loading = false;
-        });
-      }
-    }
   }
 
   /// Walks the raw response looking for Listen-again renderers. A cheap menu
@@ -372,7 +458,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           if (child is Map &&
               (key == 'musicTwoRowItemRenderer' ||
                   key == 'musicResponsiveListItemRenderer' ||
-                  key == 'musicMultiRowListItemRenderer')) {
+                  key == 'musicMultiRowListItemRenderer' ||
+                  key == 'lockupViewModel')) {
             if (++processed % 6 == 0) {
               await Future<void>.delayed(Duration.zero);
               if (!mounted) return;
@@ -531,10 +618,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
     }
 
     if (widget.title != null) {
-      return Scaffold(
-        appBar: FreezerAppBar(widget.title!),
-        body: content,
-      );
+      return Scaffold(appBar: FreezerAppBar(widget.title!), body: content);
     }
 
     return content;
@@ -575,39 +659,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           items: _speedDialItems,
           onRefreshNeeded: _refreshSpeedDial,
           onSendFeedback: _api.sendFeedbackToken,
-          browseId: _listenAgainBrowseId,
-          params: _listenAgainParams,
-          onSeeMore: _listenAgainBrowseId != null
-              ? () {
-                  final browseId = _listenAgainBrowseId!;
-                  if (browseId.startsWith('VL') || browseId.startsWith('PL')) {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => PlaylistDetails(
-                          Playlist(
-                            id: browseId,
-                            title: 'Listen again'.i18n,
-                            platformId: 'youtube_music',
-                          ),
-                        ),
-                      ),
-                    );
-                  } else {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => YouTubeMusicBrowseWidget(
-                          browseId: browseId,
-                          params: _listenAgainParams,
-                          title: 'Listen again'.i18n,
-                          api: _api,
-                        ),
-                      ),
-                    );
-                  }
-                }
-              : null,
+          browseId: 'FEmusic_history',
         );
       }
       currentIndex--;
@@ -649,7 +701,9 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           final isSelected = _selectedChipIndex == i;
 
           return Padding(
-            key: ValueKey('chip_pad_${i}_${title}_${primaryColorId}_$isSelected'),
+            key: ValueKey(
+              'chip_pad_${i}_${title}_${primaryColorId}_$isSelected',
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0),
             child: FilterChip(
               key: ValueKey('chip_${i}_${title}_${primaryColorId}_$isSelected'),
@@ -693,7 +747,38 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
   }
 
   Widget _buildSectionUncached(Map section) {
-    if (section['musicCarouselShelfRenderer'] != null) {
+    if (section['musicGridCarouselShelfViewModel'] != null) {
+      final parsed = YouTubeMusicParsers.parseBrowseSection(section);
+      if (parsed == null || parsed.items.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      return HomepageRowSection(
+        parsed,
+        trailingAction: identical(section, _speedDialSourceSection)
+            ? OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => YouTubeMusicBrowseWidget(
+                        browseId: 'FEmusic_history',
+                        title: 'History'.i18n,
+                        api: _api,
+                      ),
+                    ),
+                  );
+                },
+                child: Text('History'.i18n),
+              )
+            : null,
+      );
+    } else if (section['musicCarouselShelfRenderer'] != null) {
       return _buildCarouselShelf(section['musicCarouselShelfRenderer']);
     } else if (section['gridRenderer'] != null) {
       return _buildGridRenderer(section['gridRenderer']);
@@ -756,14 +841,16 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
           !_responsiveItemHasPodcastShow(it['musicResponsiveListItemRenderer']),
     );
 
-    final isMultiRow = !isSongList && items.any(
-      (it) =>
-          it['musicMultiRowListItemRenderer'] != null ||
-          (it['musicResponsiveListItemRenderer'] != null &&
-              _responsiveItemHasPodcastShow(
-                it['musicResponsiveListItemRenderer'],
-              )),
-    );
+    final isMultiRow =
+        !isSongList &&
+        items.any(
+          (it) =>
+              it['musicMultiRowListItemRenderer'] != null ||
+              (it['musicResponsiveListItemRenderer'] != null &&
+                  _responsiveItemHasPodcastShow(
+                    it['musicResponsiveListItemRenderer'],
+                  )),
+        );
 
     final isNavButtons = items.any(
       (it) => it['musicNavigationButtonRenderer'] != null,
@@ -805,10 +892,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       return YouTubeMusicArtistChart(
         title: title,
         artists: artists,
-        onArtistTap: (artist) => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => ArtistDetails(artist)),
-        ),
+        onArtistTap: (artist) => pushArtist(context, artist),
       );
     }
 
@@ -836,6 +920,7 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                     padding: const EdgeInsets.only(right: 12.0),
                     child: ClipOval(
                       child: CachedNetworkImage(
+                        cacheManager: saturnImageCacheManager,
                         imageUrl: headerImageUrl,
                         width: 48,
                         height: 48,
@@ -897,7 +982,8 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                         ),
                         onPressed: () {
-                          final isMixPath = path.startsWith('play:') ||
+                          final isMixPath =
+                              path.startsWith('play:') ||
                               path.startsWith('mix:') ||
                               path.startsWith('VLRD') ||
                               path.startsWith('RD');
@@ -921,8 +1007,11 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                               title,
                               platformId: 'youtube_music',
                             );
-                          } else if (path.startsWith('VLRD') || path.startsWith('RD')) {
-                            final cleanId = path.startsWith('VL') ? path.substring(2) : path;
+                          } else if (path.startsWith('VLRD') ||
+                              path.startsWith('RD')) {
+                            final cleanId = path.startsWith('VL')
+                                ? path.substring(2)
+                                : path;
                             GetIt.I<AudioPlayerHandler>().playMix(
                               cleanId,
                               title,
@@ -934,17 +1023,14 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                               Playlist(id: id, platformId: 'youtube_music'),
                               '',
                             );
-                          } else if (path.startsWith('VL') || path.startsWith('PL')) {
-                            Navigator.push(
+                          } else if (path.startsWith('VL') ||
+                              path.startsWith('PL')) {
+                            pushPlaylist(
                               context,
-                              MaterialPageRoute(
-                                builder: (_) => PlaylistDetails(
-                                  Playlist(
-                                    id: path,
-                                    title: title,
-                                    platformId: 'youtube_music',
-                                  ),
-                                ),
+                              Playlist(
+                                id: path,
+                                title: title,
+                                platformId: 'youtube_music',
                               ),
                             );
                           } else {
@@ -1262,17 +1348,14 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                 showIcon: showIcons,
                 onTap: () {
                   if (browseId != null) {
-                    if (browseId.startsWith('VL') || browseId.startsWith('PL')) {
-                      Navigator.push(
+                    if (browseId.startsWith('VL') ||
+                        browseId.startsWith('PL')) {
+                      pushPlaylist(
                         context,
-                        MaterialPageRoute(
-                          builder: (_) => PlaylistDetails(
-                            Playlist(
-                              id: browseId,
-                              title: title,
-                              platformId: 'youtube_music',
-                            ),
-                          ),
+                        Playlist(
+                          id: browseId,
+                          title: title,
+                          platformId: 'youtube_music',
                         ),
                       );
                     } else {
@@ -1411,17 +1494,14 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
                       showIcon: showIcons,
                       onTap: () {
                         if (browseId != null) {
-                          if (browseId.startsWith('VL') || browseId.startsWith('PL')) {
-                            Navigator.push(
+                          if (browseId.startsWith('VL') ||
+                              browseId.startsWith('PL')) {
+                            pushPlaylist(
                               context,
-                              MaterialPageRoute(
-                                builder: (_) => PlaylistDetails(
-                                  Playlist(
-                                    id: browseId,
-                                    title: btnTitle,
-                                    platformId: 'youtube_music',
-                                  ),
-                                ),
+                              Playlist(
+                                id: browseId,
+                                title: btnTitle,
+                                platformId: 'youtube_music',
                               ),
                             );
                           } else {
@@ -1449,7 +1529,9 @@ class _YouTubeMusicBrowseWidgetState extends State<YouTubeMusicBrowseWidget> {
       );
     }
 
-    final parsed = YouTubeMusicParsers.parseBrowseSection({'gridRenderer': grid});
+    final parsed = YouTubeMusicParsers.parseBrowseSection({
+      'gridRenderer': grid,
+    });
     if (parsed != null) {
       return HomePageGridSection(parsed);
     }
@@ -1631,9 +1713,9 @@ class YouTubeMusicArtistChart extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
               child: Text(
                 title,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
               ),
             ),
             YTMHorizontalScrollWrapper(

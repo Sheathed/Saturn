@@ -1,20 +1,29 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:universal_io/io.dart';
 import 'dart:typed_data';
 
 import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../stream_provider.dart';
 import 'soundcloud_api.dart';
+import '../../utils/clear_hls_download.dart';
+import '../../utils/soundcloud_relay.dart';
+import '../../utils/logging.dart';
 
 class SoundCloudStreamProvider extends StreamProvider {
-  SoundCloudStreamProvider(this.api, {bool? supportsWidevine, bool? preferHls})
-    : supportsWidevine = supportsWidevine ?? Platform.isAndroid,
-      preferHls = preferHls ?? (Platform.isAndroid || Platform.isIOS);
+  SoundCloudStreamProvider(
+    this.api, {
+    bool? supportsWidevine,
+    bool? preferHls,
+    this.ensureAuthenticated,
+  }) : supportsWidevine = supportsWidevine ?? (Platform.isAndroid || kIsWeb),
+       preferHls = preferHls ?? (Platform.isAndroid || Platform.isIOS);
 
   final SoundCloudApi api;
   final bool supportsWidevine;
   final bool preferHls;
+  final Future<void> Function()? ensureAuthenticated;
   final Map<String, Uri> _hlsResources = {};
   final Map<Uri, ({Uint8List bytes, ContentType? contentType})>
   _prefetchedHlsSegments = {};
@@ -77,23 +86,17 @@ class SoundCloudStreamProvider extends StreamProvider {
 
   static bool isDrmOnly(Track track) {
     final transcodings = savedTranscodings(track);
-    if (SoundCloudApi.isDrmOnlyTranscodingList(transcodings)) return true;
-    final policy = track.playbackDetails != null &&
-            track.playbackDetails!.length > 3
-        ? track.playbackDetails![3]?.toString().toUpperCase()
-        : null;
-    return policy == 'MONETIZE' &&
-        !transcodings.any((stream) {
-          final protocol = (stream['format'] as Map?)?['protocol']
-              ?.toString()
-              .toLowerCase();
-          return SoundCloudApi.isFullClearTranscoding(stream) &&
-              protocol == 'progressive';
-        });
+    return SoundCloudApi.isDrmOnlyTranscodingList(transcodings);
   }
 
   static bool isSubscriberPreviewOnly(Track track) =>
       track.playbackDetails?.contains('subscriber_preview') ?? false;
+
+  static bool isPremiumTrack(Track track) =>
+      track.playbackDetails?.contains('subscriber_mid_tier') ?? false;
+
+  static bool isGoPlusTrack(Track track) =>
+      track.playbackDetails?.contains('subscriber_high_tier') ?? false;
 
   static bool hasWidevine(Track track) => savedTranscodings(
     track,
@@ -254,9 +257,37 @@ class SoundCloudStreamProvider extends StreamProvider {
   }
 
   @override
+  Future<StreamResponse> getDownloadStream(Track track, AudioQuality quality) async {
+    // Do not reuse mobile playback's HLS preference or its cached response.
+    final stream = await SoundCloudStreamProvider(
+      api,
+      supportsWidevine: false,
+      preferHls: false,
+      ensureAuthenticated: ensureAuthenticated,
+    ).getStream(track, quality);
+    if (stream.format != 'HLS') return stream;
+    final mime = stream.meta['mimeType']?.toString().split(';').first;
+    if (mime != 'audio/mpeg' && mime != 'audio/mp3') {
+      throw UnsupportedError('SoundCloud offline playback requires a clear MP3 stream.');
+    }
+    final segments = await resolveClearHlsSegments(Uri.parse(stream.url));
+    return StreamResponse(
+      url: stream.url,
+      format: 'MP3',
+      bitrate: stream.bitrate,
+      requiresFormatProbe: false,
+      requestHeaders: stream.requestHeaders,
+      meta: {'downloadable': true, 'segmentUrls': segments},
+    );
+  }
+
+  @override
   Future<StreamResponse> getStream(Track track, AudioQuality quality) async {
     if (track.id == null) throw ArgumentError('SoundCloud track ID is missing');
-    if (isSubscriberPreviewOnly(track)) {
+    if (ensureAuthenticated != null) {
+      await ensureAuthenticated!();
+    }
+    if (isSubscriberPreviewOnly(track) || isGoPlusTrack(track)) {
       throw const StreamUnavailableException(
         'A SoundCloud Go+ subscription is required to play the full track',
       );
@@ -357,13 +388,25 @@ class SoundCloudStreamProvider extends StreamProvider {
         if (hasLicenseToken && !supportsWidevine) {
           track
             ..unavailable = true
-            ..unavailableReason = 'drm';
+            ..unavailableReason = 'drm'
+            ..unavailableOnPlatforms = {
+              ...Track.playbackPlatformIds.where(
+                (platform) => platform != 'android' && platform != 'web',
+              ),
+              Track.currentPlaybackPlatformId,
+            }.toList();
           throw const StreamUnavailableException(
             'SoundCloud only provided a DRM-encrypted stream for this track',
           );
         }
         final resolvedUrl = response['url'] as String?;
         if (resolvedUrl == null) continue;
+        final preparedUrl = SoundCloudRelay.prepareUrl(Uri.parse(resolvedUrl));
+        if (SoundCloudRelay.isRelayUri(preparedUrl.uri)) {
+          appLogger.info(
+            '[SoundCloudRelay] Prepared media stream for track ${track.id} through ${preparedUrl.uri.host}',
+          );
+        }
 
         final formatMap = selected['format'] as Map<String, dynamic>? ?? {};
         final mimeType = formatMap['mime_type'] as String? ?? '';
@@ -390,21 +433,29 @@ class SoundCloudStreamProvider extends StreamProvider {
         final bitrate = qualityStr == 'hq' ? 256 : (isMp3 ? 128 : 64);
 
         final stream = StreamResponse(
-          url: resolvedUrl,
+          url: preparedUrl.uri.toString(),
           format: format,
           bitrate: bitrate,
           requiresDecryption: false,
           requiresFormatProbe: false,
+          requestHeaders: preparedUrl.headers,
           expiresAt: DateTime.now().add(const Duration(minutes: 2)),
           meta: {
             'protocol': protocol,
+            'mimeType': mimeType,
             'snipped': isSnipped,
             'downloadable': protocol.toLowerCase() == 'progressive',
-            if (encrypted) 'drmLicenseUrl': Uri.https(
+            if (encrypted) ...{
+              'drmLicenseUrl': Uri.https(
                 'license.media-streaming.soundcloud.cloud',
                 '/playback/widevine',
                 {'license_token': licenseToken},
               ).toString(),
+              'drmLicenseHeaders': const <String, String>{
+                'Origin': 'https://soundcloud.com',
+                'Referer': 'https://soundcloud.com/',
+              },
+            },
           },
         );
         _resolved[cacheKey] = stream;

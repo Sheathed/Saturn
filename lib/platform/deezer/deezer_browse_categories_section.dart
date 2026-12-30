@@ -6,6 +6,7 @@ import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../../api/definitions.dart';
+import '../../ui/cached_image.dart';
 import '../../ui/home_screen.dart';
 import '../platform_manager.dart';
 import 'deezer_image_urls.dart';
@@ -72,6 +73,7 @@ class DeezerBrowseCategoriesSection extends StatelessWidget {
                           children: [
                             if (imageUrl.isNotEmpty)
                               CachedNetworkImage(
+                                cacheManager: saturnImageCacheManager,
                                 imageUrl: imageUrl,
                                 fit: BoxFit.cover,
                                 errorWidget: (_, _, _) => ColoredBox(

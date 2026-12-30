@@ -1,4 +1,4 @@
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 
 // Separate converter since MediaItem.toJson() MediaItem.fromJson() are removed in audio_service v0.18+
 class MediaItemConverter {

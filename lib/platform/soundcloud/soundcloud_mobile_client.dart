@@ -1,11 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
 import '../../utils/json_isolate.dart';
 import '../../utils/logging.dart';
+import '../../utils/soundcloud_relay.dart';
 import 'soundcloud_client.dart';
 import 'soundcloud_mobile_auth.dart';
 import 'soundcloud_mobile_queries.dart';
@@ -17,7 +18,8 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
     http.Client? httpClient,
     http.Client? datadomeHttpClient,
   }) {
-    final transport = httpClient ?? http.Client();
+    final transport =
+        httpClient ?? SoundCloudRelay.wrapPackageClient(http.Client());
     return SoundCloudMobileClient._(
       transport,
       datadomeClient: datadomeHttpClient,
@@ -27,7 +29,8 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
   SoundCloudMobileClient._(
     this._transport, {
     http.Client? datadomeClient,
-  })  : _datadomeTransport = datadomeClient ?? http.Client(),
+  })  : _datadomeTransport = datadomeClient ??
+            SoundCloudRelay.wrapPackageClient(http.Client()),
         super(httpClient: _transport);
 
   final http.Client _transport;
@@ -1577,6 +1580,13 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
     String path, {
     Map<String, dynamic>? queryParameters,
   }) async {
+    // When not signed into SoundCloud (e.g. guest streaming in a Club), fall
+    // back to SoundCloud's public web API (api-v2.soundcloud.com + scraped
+    // client_id) without requiring login or marking the user as a guest.
+    if (oauthToken == null || oauthToken!.isEmpty) {
+      if (path == '/me') return <String, dynamic>{};
+      return super.get(path, queryParameters: queryParameters);
+    }
     final query = queryParameters ?? const <String, dynamic>{};
     if (path == '/me') return (await accountForToken(oauthToken ?? '')) ?? {};
     if (path == '/tracks') {
@@ -1866,6 +1876,7 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
     if (RegExp(r'^/users/\d+/track_likes$').hasMatch(path)) {
       final likes = await _collectionUpdates('tracks');
       final urns = likes['collection'] as List<String>;
+      final snapshot = _collectionSnapshots['tracks'] ?? const {};
       final hasPagination = query.containsKey('offset') || query.containsKey('limit');
       final offset = int.tryParse(query['offset']?.toString() ?? '') ?? 0;
       final limit = int.tryParse(query['limit']?.toString() ?? '') ?? 50;
@@ -1877,10 +1888,20 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
       return <String, dynamic>{
         'collection': (tracks['collection'] as List)
             .whereType<Map>()
-            .map((track) => <String, dynamic>{
-                  ...Map<String, dynamic>.from(track),
-                  'user_favorite': true,
-                })
+            .map((track) {
+              final map = Map<String, dynamic>.from(track);
+              final urn =
+                  map['urn']?.toString() ??
+                  _urn('tracks', map['id']?.toString() ?? '');
+              final likedAt =
+                  snapshot[urn]?['timestamp']?.toString() ??
+                  snapshot[urn]?['b']?.toString();
+              return <String, dynamic>{
+                if (likedAt != null && likedAt.isNotEmpty)
+                  'created_at': likedAt,
+                'track': <String, dynamic>{...map, 'user_favorite': true},
+              };
+            })
             .toList(),
         if (hasPagination && offset + pageUrns.length < urns.length)
           'next_href': Uri.https(_apiHost, path, {
@@ -2067,5 +2088,380 @@ class SoundCloudMobileClient extends SoundCloudInternalClient {
       apiHost: apiHost,
       clientIdOverride: clientIdOverride,
     );
+  }
+
+  /// Fetches Top Fans for a track via SoundCloud's mobile GraphQL endpoint.
+  Future<List<Map<String, dynamic>>> fetchTrackTopFans(String trackId) async {
+    final trackUrn = _urn('tracks', _id(trackId));
+    final response = await _request(
+      'POST',
+      '/graphql',
+      host: 'graph.soundcloud.com',
+      body: {
+        'query': soundCloudTopFansQuery,
+        'variables': {
+          'input': {'trackUrn': trackUrn},
+          'trackUrn': trackUrn,
+        },
+      },
+    );
+    final raw = await decodeJsonAsync(response.body);
+    final topFans = raw is Map && raw['data'] is Map
+        ? (raw['data'] as Map)['topFans']
+        : null;
+    if (topFans is! Map) return const [];
+    final allTimeFans = topFans['allTime'] is Map
+        ? (topFans['allTime'] as Map)['fans']
+        : null;
+    final firstPeriodFans = topFans['firstPeriod'] is Map
+        ? (topFans['firstPeriod'] as Map)['fans']
+        : null;
+    final source =
+        (allTimeFans is List && allTimeFans.isNotEmpty)
+            ? allTimeFans
+            : (firstPeriodFans is List ? firstPeriodFans : const <dynamic>[]);
+    final result = <Map<String, dynamic>>[];
+    for (final entry in source.whereType<Map>()) {
+      final fan = entry['fan'];
+      if (fan is! Map) continue;
+      final urn = fan['urn']?.toString() ?? '';
+      final username = fan['username']?.toString() ?? '';
+      if (username.isEmpty) continue;
+      final avatarTemplate = fan['avatarUrlTemplate']?.toString();
+      result.add({
+        'id': _id(urn),
+        'urn': urn,
+        'username': username,
+        'verified': fan['verified'] == true,
+        'totalPlays': (entry['totalPlays'] as num?)?.toInt() ?? 0,
+        'avatarUrl': formatArtworkUrl(avatarTemplate, fallbackSize: 't200x200'),
+      });
+    }
+    return result;
+  }
+
+  /// Fetches featured albums (`filter: 'ALBUM'`) or playlists (`filter: 'PLAYLIST'`)
+  /// containing a track via GraphQL, then hydrates them via `/playlists/fetch`.
+  Future<List<Map<String, dynamic>>> fetchTrackFeaturedPlaylists(
+    String trackId, {
+    required String filter,
+    int limit = 15,
+  }) async {
+    final trackUrn = _urn('tracks', _id(trackId));
+    final response = await _request(
+      'POST',
+      '/graphql',
+      host: 'graph.soundcloud.com',
+      body: {
+        'query': soundCloudFeaturedPlaylistsQuery,
+        'variables': {
+          'input': {
+            'trackUrn': trackUrn,
+            'filter': filter,
+            'limit': limit,
+          },
+        },
+      },
+    );
+    final raw = await decodeJsonAsync(response.body);
+    final list = raw is Map && raw['data'] is Map
+        ? (raw['data'] as Map)['featuredPlaylists']
+        : null;
+    if (list is! List || list.isEmpty) return const [];
+    final urns = list
+        .whereType<Map>()
+        .map((item) => item['urn']?.toString() ?? '')
+        .where((urn) => urn.isNotEmpty)
+        .take(limit)
+        .toList();
+    if (urns.isEmpty) return const [];
+    final hydrated = await _fetchPlaylists(urns);
+    final collection = hydrated['collection'];
+    if (collection is! List) return const [];
+    return collection
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  }
+
+  /// Fetches a paginated page of threaded track comments (including replies,
+  /// usernames, timestamps, dates, and like/creator reactions).
+  /// Uses SoundCloud's native `CommentsWithReactions` GraphQL query first,
+  /// falling back to threaded REST comments if GraphQL is unavailable.
+  Future<Map<String, dynamic>> fetchTrackCommentsPage(
+    String trackId, {
+    String? cursor,
+    String? creatorUrn,
+    int limit = 20,
+  }) async {
+    final cleanId = _id(trackId);
+    final trackUrn = _urn('tracks', cleanId);
+
+    // 1. Primary: native GraphQL CommentsWithReactions (real nested replies,
+    //    reactions, createdAtTimestamp, and pageInfo.endCursor pagination).
+    if (cursor == null || cursor.startsWith('gql:')) {
+      final gqlCursor =
+          cursor != null && cursor.startsWith('gql:')
+              ? cursor.substring(4)
+              : null;
+      final resolvedCreatorUrn =
+          creatorUrn ??
+          (_trackOwners[cleanId] != null
+              ? _urn('users', _trackOwners[cleanId]!)
+              : null);
+      try {
+        final response = await _request(
+          'POST',
+          '/graphql',
+          host: 'graph.soundcloud.com',
+          body: {
+            'query': soundCloudCommentsWithReactionsQuery,
+            'variables': {
+              'trackUrn': trackUrn,
+              'creatorUrn': ?resolvedCreatorUrn,
+              'options': {
+                'sort': 'NEWEST',
+                'first': limit,
+                'repliesSort': 'DESCENDING',
+                'repliesFirst': 10,
+                'after': gqlCursor,
+                'token': null,
+              },
+            },
+          },
+        );
+        final raw = await decodeJsonAsync(response.body);
+        final trackComments = raw is Map && raw['data'] is Map
+            ? (raw['data'] as Map)['trackComments']
+            : null;
+        if (trackComments is Map && trackComments['comments'] is List) {
+          final rawComments = trackComments['comments'] as List;
+          final comments = <Map<String, dynamic>>[];
+          for (final entry in rawComments.whereType<Map>()) {
+            final parsed = _normalizeComment(entry);
+            if (parsed != null) comments.add(parsed);
+          }
+          final pageInfo = trackComments['pageInfo'];
+          String? nextCursor;
+          if (pageInfo is Map && pageInfo['hasNextPage'] == true) {
+            final endCursor = pageInfo['endCursor']?.toString();
+            if (endCursor != null && endCursor.isNotEmpty) {
+              nextCursor = 'gql:$endCursor';
+            }
+          }
+          return {'comments': comments, 'nextCursor': nextCursor};
+        }
+      } catch (_) {
+        // Fall through to REST fallback below.
+      }
+      if (cursor != null) {
+        return const {'comments': <Map<String, dynamic>>[], 'nextCursor': null};
+      }
+    }
+
+    // 2. Fallback: threaded REST comments endpoint.
+    final restRaw = await _fetchRestCommentsPage(
+      cleanId: cleanId,
+      trackUrn: trackUrn,
+      cursor: cursor,
+      limit: limit,
+    );
+    if (restRaw != null) {
+      return restRaw;
+    }
+    return const {'comments': <Map<String, dynamic>>[], 'nextCursor': null};
+  }
+
+  Future<Map<String, dynamic>?> _fetchRestCommentsPage({
+    required String cleanId,
+    required String trackUrn,
+    String? cursor,
+    required int limit,
+  }) async {
+    dynamic raw;
+    if (cursor != null && cursor.isNotEmpty) {
+      try {
+        final uri = Uri.tryParse(cursor);
+        if (uri != null && uri.host == _apiHost) {
+          raw = await _json(
+            'GET',
+            uri.path,
+            query: uri.queryParameters.isEmpty ? null : uri.queryParameters,
+          );
+        } else if (cursor.startsWith('/')) {
+          final parsed = Uri.parse('https://$_apiHost$cursor');
+          raw = await _json(
+            'GET',
+            parsed.path,
+            query: parsed.queryParameters.isEmpty
+                ? null
+                : parsed.queryParameters,
+          );
+        } else {
+          raw = await super.getNext(cursor);
+        }
+      } catch (_) {
+        return null;
+      }
+    } else {
+      // Try api-mobile first, then api-v2.
+      try {
+        raw = await _json(
+          'GET',
+          '/tracks/$trackUrn/comments',
+          query: {
+            'threaded': '1',
+            'filter_replies': '0',
+            'limit': '$limit',
+          },
+        );
+      } catch (_) {
+        raw = null;
+      }
+      if (raw is! Map || raw['collection'] is! List) {
+        try {
+          raw = await super.get(
+            '/tracks/$cleanId/comments',
+            queryParameters: {
+              'threaded': '1',
+              'filter_replies': '0',
+              'limit': '$limit',
+            },
+          );
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+
+    if (raw is! Map || raw['collection'] is! List) return null;
+    final collection = raw['collection'] as List;
+    final comments = <Map<String, dynamic>>[];
+    for (final entry in collection.whereType<Map>()) {
+      final parsed = _normalizeComment(entry);
+      if (parsed != null) comments.add(parsed);
+    }
+
+    String? nextHref = raw['next_href']?.toString();
+    if ((nextHref == null || nextHref.isEmpty) && raw['_links'] is Map) {
+      final nextLink = (raw['_links'] as Map)['next'];
+      if (nextLink is Map) {
+        nextHref = nextLink['href']?.toString();
+      }
+    }
+    if (nextHref != null && nextHref.trim().isEmpty) nextHref = null;
+
+    return {'comments': comments, 'nextCursor': nextHref};
+  }
+
+  Map<String, dynamic>? _normalizeComment(Map entry) {
+    final body = entry['body']?.toString().trim() ?? '';
+    if (body.isEmpty) return null;
+
+    final urn = entry['urn']?.toString() ?? '';
+    final id = entry['id']?.toString() ?? (urn.isNotEmpty ? _id(urn) : '');
+
+    String? parentId;
+    final rawParent =
+        entry['parent_id'] ??
+        entry['parentId'] ??
+        entry['parent_urn'] ??
+        entry['parentUrn'] ??
+        (entry['self'] is Map ? (entry['self'] as Map)['parent_id'] : null);
+    if (rawParent != null) {
+      final cleaned = _id(rawParent.toString()).trim();
+      if (cleaned.isNotEmpty && cleaned != '0' && cleaned != id) {
+        parentId = cleaned;
+      }
+    }
+
+    final embedded = entry['_embedded'];
+    final rawUser =
+        (embedded is Map && embedded['user'] is Map)
+            ? embedded['user'] as Map
+            : (entry['user'] is Map ? entry['user'] as Map : const {});
+    final userUrn = rawUser['urn']?.toString() ?? '';
+    final userId =
+        rawUser['id']?.toString() ??
+        (userUrn.isNotEmpty ? _id(userUrn) : null);
+    final username = rawUser['username']?.toString().trim();
+    final avatarTemplate =
+        (rawUser['userAvatarUrlTemplate'] ?? rawUser['avatar_url_template'])
+            ?.toString();
+    final rawAvatarUrl = rawUser['avatar_url']?.toString().trim();
+    final avatarUrl =
+        (avatarTemplate != null && avatarTemplate.isNotEmpty)
+            ? formatArtworkUrl(avatarTemplate, fallbackSize: 't200x200')
+            : (rawAvatarUrl != null && rawAvatarUrl.isNotEmpty
+                ? rawAvatarUrl
+                : null);
+
+    final trackTimeMs =
+        (entry['trackTime'] as num?)?.toInt() ??
+        (entry['timestamp'] as num?)?.toInt();
+    final createdAt = (entry['createdAt'] ?? entry['created_at'])?.toString();
+    final createdAtMs = (entry['createdAtTimestamp'] as num?)?.toInt();
+
+    int likeCount = 0;
+    bool creatorLiked = false;
+    final reactions = entry['reactions'];
+    if (reactions is Map) {
+      creatorLiked = reactions['creatorReaction'] != null;
+      final counts = reactions['reactionCounts'];
+      if (counts is List) {
+        for (final rc in counts.whereType<Map>()) {
+          final c = (rc['count'] as num?)?.toInt() ?? 0;
+          if (c > 0) likeCount += c;
+        }
+      }
+    }
+
+    final rawReplies = entry['replies'];
+    final replies = <Map<String, dynamic>>[];
+    int repliesTotal = 0;
+    if (rawReplies is Map) {
+      repliesTotal = (rawReplies['total'] as num?)?.toInt() ?? 0;
+      final nested = rawReplies['comments'];
+      if (nested is List) {
+        for (final r in nested.whereType<Map>()) {
+          final parsedReply = _normalizeComment(r);
+          if (parsedReply != null) replies.add(parsedReply);
+        }
+      }
+    } else if (rawReplies is List) {
+      for (final r in rawReplies.whereType<Map>()) {
+        final parsedReply = _normalizeComment(r);
+        if (parsedReply != null) replies.add(parsedReply);
+      }
+      repliesTotal = replies.length;
+    }
+
+    return {
+      'id': id,
+      'urn': urn,
+      'parentId': parentId,
+      'body': body,
+      'trackTimeMs': trackTimeMs,
+      'createdAt': createdAt,
+      'createdAtMs': createdAtMs,
+      'userId': userId != null && userId.isNotEmpty ? userId : null,
+      'username': username != null && username.isNotEmpty ? username : null,
+      'verified': rawUser['verified'] == true,
+      'avatarUrl': avatarUrl,
+      if (likeCount > 0) 'likeCount': likeCount,
+      if (creatorLiked) 'creatorLiked': true,
+      if (replies.isNotEmpty) 'replies': replies,
+      if (repliesTotal > 0) 'repliesTotal': repliesTotal,
+    };
+  }
+
+  /// Fetches timestamped waveform comments for a track.
+  Future<List<Map<String, dynamic>>> fetchTrackComments(
+    String trackId, {
+    int limit = 50,
+  }) async {
+    final page = await fetchTrackCommentsPage(trackId, limit: limit);
+    return (page['comments'] as List?)?.cast<Map<String, dynamic>>() ??
+        const [];
   }
 }

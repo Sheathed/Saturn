@@ -16,4 +16,5 @@ const neurokaraokeCapabilities = PlatformCapabilities(
   supportsListenLogging: true,
   supportsTrackPage: true,
   supportsRadio: true,
+  supportsGuestStreaming: true,
 );

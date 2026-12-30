@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 
 import '../../../api/definitions.dart';
 import '../../../service/audio_service.dart';
+import '../../../translations.i18n.dart';
 import '../../../ui/app_theme.dart';
 import '../../../ui/cached_image.dart';
 import 'neuro_radio_history_dialog.dart';
@@ -313,7 +314,7 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                                       Icons.history_rounded,
                                       size: 18,
                                     ),
-                                    tooltip: 'Station History',
+                                    tooltip: 'Station History'.i18n,
                                     style: actionIconButtonStyle,
                                     onPressed: () =>
                                         NeuroRadioHistoryDialog.show(
@@ -327,7 +328,7 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                                       Icons.queue_music_rounded,
                                       size: 18,
                                     ),
-                                    tooltip: 'Request a Song',
+                                    tooltip: 'Request a Song'.i18n,
                                     style: actionIconButtonStyle,
                                     onPressed: () =>
                                         NeuroRadioRequestDialog.show(
@@ -341,7 +342,7 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                                       Icons.history_rounded,
                                       size: 16,
                                     ),
-                                    label: const Text('History'),
+                                    label: Text('History'.i18n),
                                     style: actionButtonStyle,
                                     onPressed: () =>
                                         NeuroRadioHistoryDialog.show(
@@ -355,7 +356,7 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                                       Icons.queue_music_rounded,
                                       size: 16,
                                     ),
-                                    label: const Text('Request'),
+                                    label: Text('Request'.i18n),
                                     style: actionButtonStyle,
                                     onPressed: () =>
                                         NeuroRadioRequestDialog.show(
@@ -500,7 +501,7 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'Up Next',
+                            'Up Next'.i18n,
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: FontWeight.bold,
                               color: legibleAccent,
@@ -555,15 +556,11 @@ class _NeuroRadioStationCardState extends State<NeuroRadioStationCard> {
                                     height: 40,
                                     color: colorScheme.surfaceContainerHighest,
                                     child: nextArt.isNotEmpty
-                                        ? Image.network(
-                                            nextArt,
+                                        ? CachedImage(
+                                            url: nextArt,
+                                            width: 40,
+                                            height: 40,
                                             fit: BoxFit.cover,
-                                            errorBuilder: (c, e, s) =>
-                                                const Icon(
-                                                  Icons.music_note_rounded,
-                                                  size: 20,
-                                                  color: Colors.white54,
-                                                ),
                                           )
                                         : const Icon(
                                             Icons.music_note_rounded,

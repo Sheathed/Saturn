@@ -1,20 +1,20 @@
 import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:disk_space_2/disk_space_2.dart' as disk_space_2;
 import 'package:universal_disk_space/universal_disk_space.dart';
 import 'package:filesize/filesize.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../ui/cached_image.dart';
 import '../ui/toast.dart';
 import '../platform/music_platform.dart';
 import '../platform/platform_manager.dart';
@@ -26,8 +26,8 @@ import '../router/app_router.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/file_utils.dart';
-import '../api/download_service_dart.dart';
-import '../api/download_isolate.dart';
+import '../api/download_native_bridge_io.dart'
+    if (dart.library.js_interop) '../api/download_native_bridge_web.dart';
 import '../api/download_log.dart';
 import '../utils/logging.dart';
 import '../utils/format_utils.dart';
@@ -85,16 +85,17 @@ class DownloadManager {
     final batch = database.batch();
     batch.execute('''CREATE TABLE IF NOT EXISTS $tracks (
       id TEXT PRIMARY KEY, title TEXT, album TEXT, artists TEXT DEFAULT '',
-      duration INTEGER DEFAULT 0, albumArt TEXT, trackNumber INTEGER,
+      duration INTEGER DEFAULT 0, albumArt TEXT, albumArtCaption TEXT, trackNumber INTEGER,
       offline INTEGER DEFAULT 0, lyrics TEXT, unavailable INTEGER DEFAULT 0,
-      unavailableReason TEXT,
+      unavailableReason TEXT, unavailableOnPlatforms TEXT,
+      skipPlaybackAttempt INTEGER DEFAULT 0,
       favorite INTEGER DEFAULT 0,
       library INTEGER DEFAULT 0, diskNumber INTEGER, explicit INTEGER DEFAULT 0,
       contributors TEXT, fallback TEXT, qualityFormat TEXT,
       qualityBitrate INTEGER, platformId TEXT NOT NULL)''');
     batch.execute('''CREATE TABLE IF NOT EXISTS $albums (
       id TEXT PRIMARY KEY, title TEXT, artists TEXT DEFAULT '', tracks TEXT DEFAULT '',
-      art TEXT, fans INTEGER, offline INTEGER DEFAULT 0, library INTEGER DEFAULT 0,
+      art TEXT, artCaption TEXT, fans INTEGER, offline INTEGER DEFAULT 0, library INTEGER DEFAULT 0,
       type INTEGER DEFAULT -1, releaseDate TEXT, platformId TEXT NOT NULL)''');
     batch.execute(
       '''CREATE TABLE IF NOT EXISTS $artists (
@@ -104,7 +105,7 @@ class DownloadManager {
     );
     batch.execute('''CREATE TABLE IF NOT EXISTS $playlists (
       id TEXT PRIMARY KEY, title TEXT, tracks TEXT DEFAULT '', image TEXT,
-      duration INTEGER DEFAULT 0, userId TEXT, userName TEXT, fans INTEGER,
+      imageCaption TEXT, duration INTEGER DEFAULT 0, userId TEXT, userName TEXT, fans INTEGER,
       library INTEGER DEFAULT 0, description TEXT, offline INTEGER DEFAULT 0,
       platformId TEXT NOT NULL, mosaicImages TEXT)''');
     batch.insert('OfflinePlatforms', {
@@ -112,8 +113,17 @@ class DownloadManager {
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
     await batch.commit();
 
-    // Older databases created this table without `offline`, even though the
-    // playlist insert and offline-state refresh both use that field.
+    // Older databases may lack newer columns; add them lazily.
+    final trackColumns = await database.rawQuery('PRAGMA table_info($tracks)');
+    if (!trackColumns.any((column) => column['name'] == 'albumArtCaption')) {
+      await database.execute(
+        'ALTER TABLE $tracks ADD COLUMN albumArtCaption TEXT',
+      );
+    }
+    final albumColumns = await database.rawQuery('PRAGMA table_info($albums)');
+    if (!albumColumns.any((column) => column['name'] == 'artCaption')) {
+      await database.execute('ALTER TABLE $albums ADD COLUMN artCaption TEXT');
+    }
     final playlistColumns = await database.rawQuery(
       'PRAGMA table_info($playlists)',
     );
@@ -125,6 +135,11 @@ class DownloadManager {
     if (!playlistColumns.any((column) => column['name'] == 'mosaicImages')) {
       await database.execute(
         'ALTER TABLE $playlists ADD COLUMN mosaicImages TEXT',
+      );
+    }
+    if (!playlistColumns.any((column) => column['name'] == 'imageCaption')) {
+      await database.execute(
+        'ALTER TABLE $playlists ADD COLUMN imageCaption TEXT',
       );
     }
   }
@@ -386,6 +401,12 @@ class DownloadManager {
   }
 
   Future _doInit() async {
+    if (kIsWeb) {
+      localPlaylistManager = LocalPlaylistManager();
+      await localPlaylistManager.initWeb();
+      _localPlaylistManagerInitialized = true;
+      return;
+    }
     // Initialize download log early
     _downloadLog = DownloadLog();
     await _downloadLog!.open();
@@ -398,8 +419,7 @@ class DownloadManager {
       _downloadLog!.log(
         '[DownloadManager] Initializing FFI database for desktop',
       );
-      sqfliteFfiInit();
-      databaseFactory = databaseFactoryFfi;
+      initDesktopSqfliteFfi();
     }
 
     String dbPath = p.join(await getFlavorDatabaseDirectory(), 'offline2.db');
@@ -570,6 +590,16 @@ class DownloadManager {
       if (!columnNames.contains('unavailableReason')) {
         await database.execute(
           'ALTER TABLE "$table" ADD COLUMN unavailableReason TEXT',
+        );
+      }
+      if (!columnNames.contains('unavailableOnPlatforms')) {
+        await database.execute(
+          'ALTER TABLE "$table" ADD COLUMN unavailableOnPlatforms TEXT',
+        );
+      }
+      if (!columnNames.contains('skipPlaybackAttempt')) {
+        await database.execute(
+          'ALTER TABLE "$table" ADD COLUMN skipPlaybackAttempt INTEGER DEFAULT 0',
         );
       }
       if (!columnNames.contains('qualityFormat')) {
@@ -886,6 +916,8 @@ class DownloadManager {
       {
         'unavailable': track.unavailable == true ? 1 : 0,
         'unavailableReason': track.unavailableReason,
+        'unavailableOnPlatforms': jsonEncode(track.unavailableOnPlatforms),
+        'skipPlaybackAttempt': track.skipPlaybackAttempt ? 1 : 0,
       },
       where: 'id == ?',
       whereArgs: [track.id],
@@ -928,29 +960,34 @@ class DownloadManager {
     await showModalBottomSheet(
       context: context,
       builder: (context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(0, 12, 0, 2),
-              child: Text(
-                'Quality'.i18n,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 20.0,
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(0, 12, 0, 2),
+                  child: Text(
+                    'Quality'.i18n,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 20.0,
+                    ),
+                  ),
                 ),
-              ),
+                ...options.map(
+                  (option) => ListTile(
+                    title: Text(option.label),
+                    onTap: () {
+                      quality = option.quality;
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                ),
+              ],
             ),
-            ...options.map(
-              (option) => ListTile(
-                title: Text(option.label),
-                onTap: () {
-                  quality = option.quality;
-                  Navigator.of(context).pop();
-                },
-              ),
-            ),
-          ],
+          ),
         );
       },
     );
@@ -1145,8 +1182,8 @@ class DownloadManager {
       await b.commit();
 
       //Cache art
-      DefaultCacheManager().getSingleFile(track.albumArt?.thumb ?? '');
-      DefaultCacheManager().getSingleFile(track.albumArt?.full ?? '');
+      saturnImageCacheManager.getSingleFile(track.albumArt?.thumb ?? '');
+      saturnImageCacheManager.getSingleFile(track.albumArt?.full ?? '');
     }
 
     //Get path
@@ -1235,8 +1272,8 @@ class DownloadManager {
     //Add to DB
     if (private) {
       //Cache art
-      DefaultCacheManager().getSingleFile(album.art?.thumb ?? '');
-      DefaultCacheManager().getSingleFile(album.art?.full ?? '');
+      saturnImageCacheManager.getSingleFile(album.art?.thumb ?? '');
+      saturnImageCacheManager.getSingleFile(album.art?.full ?? '');
 
       Batch b = db!.batch();
       b.insert(
@@ -1317,19 +1354,21 @@ class DownloadManager {
     );
 
     // Fallback to offline tracks if network fetch was missing or offline
-    for (final idStr in trackIds) {
-      final ref = LocalPlaylistTrackReference.parse(idStr);
-      if (!trackMap.containsKey(ref.storageKey)) {
-        try {
-          final offlineTrack = await getOfflineTrack(
-            ref.trackId,
-            platformId: ref.platformId,
-          );
-          if (offlineTrack != null) {
-            offlineTrack.platformId = ref.platformId;
-            trackMap[ref.storageKey] = offlineTrack;
-          }
-        } catch (_) {}
+    if (!kIsWeb && db != null) {
+      for (final idStr in trackIds) {
+        final ref = LocalPlaylistTrackReference.parse(idStr);
+        if (!trackMap.containsKey(ref.storageKey)) {
+          try {
+            final offlineTrack = await getOfflineTrack(
+              ref.trackId,
+              platformId: ref.platformId,
+            );
+            if (offlineTrack != null) {
+              offlineTrack.platformId = ref.platformId;
+              trackMap[ref.storageKey] = offlineTrack;
+            }
+          } catch (_) {}
+        }
       }
     }
 
@@ -1347,14 +1386,37 @@ class DownloadManager {
     final localPlaylist = await localPlaylistManager.getPlaylist(cleanId);
     if (localPlaylist == null) return null;
     final tracks = await loadLocalPlaylistTracks(localPlaylist);
+    var mosaic = localPlaylist.mosaicImages;
+    if (mosaic == null || mosaic.isEmpty) {
+      mosaic = tracks
+          .take(4)
+          .map((t) => t.albumArt?.fullUrl ?? '')
+          .where((u) => u.isNotEmpty)
+          .toList();
+      if (mosaic.isNotEmpty) {
+        // Persist the cover links so they only need resolving once.
+        localPlaylist.mosaicImages = mosaic;
+        try {
+          await localPlaylistManager.updatePlaylist(
+            localPlaylist,
+            notifyConnect: false,
+          );
+        } catch (_) {}
+      }
+    }
+    var totalDuration = Duration.zero;
+    for (final t in tracks) {
+      totalDuration += t.duration ?? Duration.zero;
+    }
     return Playlist(
       id: 'local_${localPlaylist.id}',
+      duration: totalDuration,
       title: localPlaylist.title,
       description: localPlaylist.description,
       tracks: tracks,
       trackCount: localPlaylist.trackIds.length,
       platformId: 'local',
-      mosaicImages: localPlaylist.mosaicImages,
+      mosaicImages: mosaic,
     );
   }
 
@@ -1371,6 +1433,32 @@ class DownloadManager {
         '[DownloadManager] Cannot add playlist download because the download database/service is not initialized',
       );
       return false;
+    }
+
+    if (playlist.id == 'favorites_mixed') {
+      final grouped = <String, List<Track>>{};
+      for (final t in playlist.tracks ?? const <Track>[]) {
+        grouped.putIfAbsent(t.platformId, () => <Track>[]).add(t);
+      }
+      final platforms = await _downloadableFavoritePlatforms();
+      if (platforms.isEmpty) return false;
+      var anyQueued = false;
+      for (final p in platforms) {
+        final pTracks = grouped[p.platformId];
+        final res = await addOfflinePlaylist(
+          Playlist(
+            id: 'favorites_${p.platformId}',
+            title: playlist.title,
+            tracks: pTracks,
+            trackCount: pTracks?.length,
+            platformId: p.platformId,
+          ),
+          private: private,
+          quality: quality,
+        );
+        if (res != false) anyQueued = true;
+      }
+      return anyQueued;
     }
 
     final isLocal =
@@ -1426,8 +1514,8 @@ class DownloadManager {
             Batch b = db!.batch();
             b = await _addTrackToDB(b, t, false, downloaded: false);
             await b.commit();
-            DefaultCacheManager().getSingleFile(t.albumArt?.thumb ?? '');
-            DefaultCacheManager().getSingleFile(t.albumArt?.full ?? '');
+            saturnImageCacheManager.getSingleFile(t.albumArt?.thumb ?? '');
+            saturnImageCacheManager.getSingleFile(t.albumArt?.full ?? '');
           }
         }
 
@@ -1533,8 +1621,8 @@ class DownloadManager {
         t.platformId = playlist.platformId;
         b = await _addTrackToDB(b, t, false);
         //Cache art
-        DefaultCacheManager().getSingleFile(t.albumArt?.thumb ?? '');
-        DefaultCacheManager().getSingleFile(t.albumArt?.full ?? '');
+        saturnImageCacheManager.getSingleFile(t.albumArt?.thumb ?? '');
+        saturnImageCacheManager.getSingleFile(t.albumArt?.full ?? '');
       }
       await b.commit();
     }
@@ -1646,14 +1734,32 @@ class DownloadManager {
     return track;
   }
 
+  final Set<String> _verifiedOfflineTrackKeys = <String>{};
+
   /// Recreates the offline-library row when playback finds a downloaded file
   /// whose metadata row was lost (for example after an interrupted upgrade).
   Future<void> recoverOfflineTrackMetadata(Track track) async {
     final id = track.id;
     if (id == null || id.isEmpty) return;
+    final key = '${track.platformId}:$id';
+    if (_verifiedOfflineTrackKeys.contains(key)) return;
     if (_initFuture != null) await _initFuture;
     final database = db;
     if (database == null) return;
+
+    // Fast-path: if the track is already marked offline in SQLite, avoid
+    // rewriting the DB and rebuilding every offline container on queue loads.
+    final existing = await database.query(
+      _offlineTable(track.platformId, 'Tracks'),
+      columns: ['id'],
+      where: 'id = ? AND offline = 1',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      _verifiedOfflineTrackKeys.add(key);
+      return;
+    }
 
     final batch = database.batch();
     await _addTrackToDB(batch, track, false, downloaded: true);
@@ -1664,13 +1770,14 @@ class DownloadManager {
       where: 'id = ?',
       whereArgs: [id],
     );
-    _offlineTrackCache.remove('${track.platformId}:$id');
+    _verifiedOfflineTrackKeys.add(key);
+    _offlineTrackCache.remove(key);
     if (_localPlaylistManagerInitialized) {
       await _refreshOfflineContainers(track.platformId);
     }
     _offlineLibraryChanged.add(null);
     _downloadLog?.log(
-      '[DownloadManager] Recovered offline track metadata for ${track.platformId}:$id',
+      '[DownloadManager] Recovered offline track metadata for $key',
     );
   }
 
@@ -1941,9 +2048,10 @@ class DownloadManager {
 
       //Remove file
       try {
-        await File(p.join(offlinePath!, t.platformId, t.id)).delete();
+        final file = File(p.join(offlinePath!, t.platformId, t.id));
+        if (await file.exists()) await file.delete();
       } catch (e) {
-        Logger.root.severe('Error deleting offline track: ${t.id}', e);
+        Logger.root.warning('Could not delete offline track ${t.id}: $e');
       }
       _offlineTracksRemoved.add(t);
     }
@@ -1973,7 +2081,30 @@ class DownloadManager {
     await removeOfflineTracks(album.tracks!);
   }
 
+  Future<List<MusicPlatform>> _downloadableFavoritePlatforms() async {
+    final result = <MusicPlatform>[];
+    for (final p in PlatformRegistry.instance.allPlatforms) {
+      if (!p.capabilities.supportsDownload ||
+          !p.capabilities.supportsLibrarySync) {
+        continue;
+      }
+      if (await p.isLoggedIn()) {
+        result.add(p);
+      }
+    }
+    return result;
+  }
+
   Future removeOfflinePlaylist(String id, {String? platformId}) async {
+    if (id == 'favorites_mixed') {
+      for (final p in PlatformRegistry.instance.allPlatforms) {
+        await removeOfflinePlaylist(
+          'favorites_${p.platformId}',
+          platformId: p.platformId,
+        );
+      }
+      return;
+    }
     final isLocal = platformId == 'local' || id.startsWith('local_');
     if (isLocal) {
       final localId = id.startsWith('local_') ? id.substring(6) : id;
@@ -2069,6 +2200,14 @@ class DownloadManager {
     }
   }
 
+  /// Synchronous cache lookup for [checkOffline] on a single track.
+  /// Returns `null` if not yet cached in memory.
+  bool? checkOfflineTrackSync(Track track) {
+    final id = track.id;
+    if (id == null || db == null) return false;
+    return _offlineTrackCache['${track.platformId}:$id'];
+  }
+
   //Check if album, track or playlist is offline
   Future<bool> checkOffline({
     Album? album,
@@ -2126,9 +2265,24 @@ class DownloadManager {
         platformId: album.platformId,
       ).then((offlineAlbum) => offlineAlbum != null);
     } else if (playlist != null) {
+      if (playlist.id == 'favorites_mixed') {
+        final platforms = await _downloadableFavoritePlatforms();
+        if (platforms.isEmpty) return false;
+        for (final p in platforms) {
+          final isOff = await checkOffline(
+            playlist: Playlist(
+              id: 'favorites_${p.platformId}',
+              platformId: p.platformId,
+            ),
+          );
+          if (!isOff) return false;
+        }
+        return true;
+      }
       //Playlist
       if (playlist.platformId == 'local' ||
           (playlist.id?.startsWith('local_') ?? false)) {
+        if (kIsWeb) return false;
         final localId = playlist.id!.startsWith('local_')
             ? playlist.id!.substring(6)
             : playlist.id!;

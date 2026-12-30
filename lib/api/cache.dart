@@ -1,14 +1,17 @@
 import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
+import '../utils/background_run.dart';
+import '../utils/web_backend.dart';
 import 'package:json_annotation/json_annotation.dart';
 import 'package:path/path.dart' as p;
 
 import '../api/definitions.dart';
 import '../platform/platform_manager.dart';
+import '../service/saturn_connect_service.dart';
 
 part 'cache.g.dart';
 
@@ -104,12 +107,26 @@ class Cache {
     trackFavoriteRevision.value++;
   }
 
-  //Wrapper to test if track is favorite against cache
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final Map<String, Set<String>> _favoriteTrackSetCache = {};
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final Map<String, int> _favoriteTrackSetLength = {};
+
+  //Wrapper to test if track is favorite against cache in O(1)
   bool checkTrackFavorite(Track t) {
     final tracks = platformLibraryTracks[t.platformId];
     // Once a platform's library is cached, that list is authoritative. This
     // lets an optimistic favorite change override stale Track.favorite data.
-    if (tracks != null) return tracks.contains(t.id);
+    if (tracks != null) {
+      final pid = t.platformId;
+      var set = _favoriteTrackSetCache[pid];
+      if (set == null || _favoriteTrackSetLength[pid] != tracks.length) {
+        set = tracks.toSet();
+        _favoriteTrackSetCache[pid] = set;
+        _favoriteTrackSetLength[pid] = tracks.length;
+      }
+      return set.contains(t.id);
+    }
     return t.favorite ?? false;
   }
 
@@ -127,6 +144,8 @@ class Cache {
     } else {
       tracks.removeWhere((trackId) => trackId == id);
     }
+    _favoriteTrackSetCache.remove(track.platformId);
+    _favoriteTrackSetLength.remove(track.platformId);
     if (wasFavorite != favorite) notifyTrackFavoritesChanged();
   }
 
@@ -181,6 +200,119 @@ class Cache {
     }
 
     await save();
+    SaturnConnectService.instance.notifyLocalSearchHistoryChanged();
+  }
+
+  /// Compact, credential-free search history payload for Saturn Connect.
+  List<Map<String, dynamic>> exportSearchHistoryForSync({bool full = true}) {
+    final serialized = _searchHistoryToJson(searchHistory);
+    final selected = full || serialized.isEmpty
+        ? serialized
+        : serialized.skip(serialized.length - 1);
+    final entries = <Map<String, dynamic>>[];
+    for (final raw in selected) {
+      final typeIndex = raw['type'];
+      if (typeIndex is! int ||
+          typeIndex < 0 ||
+          typeIndex >= SearchHistoryItemType.values.length ||
+          raw['data'] is! Map) {
+        continue;
+      }
+      final type = SearchHistoryItemType.values[typeIndex];
+      final data = Map<String, dynamic>.from(raw['data'] as Map);
+      final id = data['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final platformId = data['platformId']?.toString() ?? 'deezer';
+      entries.add({
+        'type': type.name.toLowerCase(),
+        'platformId': platformId,
+        'itemId': id,
+        'data': _sanitizeSearchHistoryData(data),
+      });
+    }
+    return entries;
+  }
+
+  /// Merge remote entries into local history, preserving the server's order
+  /// for shared entries and keeping local-only entries.
+  Future<void> mergeSearchHistoryFromSync(List<dynamic> entries) async {
+    searchHistory ??= [];
+    final remote = entries.whereType<Map>().toList()
+      ..sort(
+        (a, b) =>
+            ((a['updatedAtMs'] as num?)?.toInt() ?? 0).compareTo(
+              (b['updatedAtMs'] as num?)?.toInt() ?? 0,
+            ),
+      );
+    var changed = false;
+    for (final raw in remote) {
+      final typeName = raw['type']?.toString().toUpperCase();
+      final typeIndex = SearchHistoryItemType.values.indexWhere(
+        (type) => type.name == typeName,
+      );
+      final rawData = raw['data'];
+      if (typeIndex < 0 || rawData is! Map) continue;
+      final data = Map<String, dynamic>.from(rawData);
+      final itemId = raw['itemId']?.toString();
+      if (itemId == null || itemId.isEmpty) continue;
+      data['id'] = itemId;
+      data['platformId'] = raw['platformId']?.toString() ?? 'deezer';
+      try {
+        final item = _searchHistoryItemFromJson({
+          'type': typeIndex,
+          'data': data,
+        });
+        final key = _searchHistorySyncKey(item);
+        searchHistory!.removeWhere((existing) => _searchHistorySyncKey(existing) == key);
+        searchHistory!.add(item);
+        changed = true;
+      } catch (_) {
+        // Ignore entries written by unsupported or malformed clients.
+      }
+    }
+    if (!changed) return;
+    if (searchHistory!.length > 50) {
+      searchHistory!.removeRange(0, searchHistory!.length - 50);
+    }
+    await save();
+  }
+
+  static String _searchHistorySyncKey(SearchHistoryItem item) {
+    final data = item.data;
+    String? platformId;
+    String? id;
+    try {
+      platformId = data.platformId?.toString();
+      id = data.id?.toString();
+    } catch (_) {}
+    return '${item.type.name}:${platformId ?? 'deezer'}:${id ?? ''}';
+  }
+
+  static Map<String, dynamic> _sanitizeSearchHistoryData(
+    Map<String, dynamic> data,
+  ) => _sanitizeSearchHistoryValue(data) as Map<String, dynamic>;
+
+  static Object? _sanitizeSearchHistoryValue(Object? value) {
+    if (value is List) {
+      return value.map(_sanitizeSearchHistoryValue).toList();
+    }
+    if (value is Map) {
+      return Map<String, dynamic>.fromEntries(
+        value.entries.where((entry) {
+          final key = entry.key.toString();
+          return !RegExp(
+            r'(token|secret|password|playbackdetails|credential|authorization|license|cookie|transcodings|lyrics|fallback|contributors|toptracks|similarartists|playlists|albums|tracks|highlight)',
+            caseSensitive: false,
+          ).hasMatch(key);
+        }).map(
+          (entry) => MapEntry(
+            entry.key.toString(),
+            _sanitizeSearchHistoryValue(entry.value),
+          ),
+        ),
+      );
+    }
+    return value;
   }
 
   //Save, load
@@ -189,6 +321,10 @@ class Cache {
   }
 
   static Future wipe() async {
+    if (kIsWeb) {
+      await WebBackend.deleteState('metacache');
+      return;
+    }
     String cacheFilePath = await Cache.getPath();
     if (await File(cacheFilePath).exists()) {
       await File(cacheFilePath).delete();
@@ -196,6 +332,19 @@ class Cache {
   }
 
   static Future<Cache> load() async {
+    if (kIsWeb) {
+      final raw = WebBackend.readState('metacache');
+      if (raw == null || raw.isEmpty) {
+        final c = Cache();
+        await c.save();
+        return c;
+      }
+      try {
+        return Cache.fromJson(jsonDecode(raw));
+      } catch (_) {
+        return Cache();
+      }
+    }
     File file = File(await Cache.getPath());
     //Doesn't exist, create new
     if (!(await file.exists())) {
@@ -208,7 +357,44 @@ class Cache {
     if (fileContent.isNotEmpty) {
       cacheJson = jsonDecode(fileContent);
     }
-    return Cache.fromJson(cacheJson);
+    final loaded = Cache.fromJson(cacheJson);
+    if (loaded.history.isNotEmpty) {
+      loaded.history = loaded.history.map(trimHistoryTrack).toList();
+    }
+    return loaded;
+  }
+
+  /// Strips heavy/duplicate sub-objects (`lyrics`, `fallback`, `navigableArtists`)
+  /// from history entries so `metacache.json` and Dart heap stay lean.
+  static Track trimHistoryTrack(Track t) {
+    return Track(
+      id: t.id,
+      platformId: t.platformId,
+      title: t.title,
+      album: t.album == null
+          ? null
+          : Album(
+              id: t.album!.id,
+              platformId: t.album!.platformId,
+              title: t.album!.title,
+              art: t.album!.art,
+            ),
+      artists: t.artists
+          ?.map(
+            (a) => Artist(
+              id: a.id,
+              platformId: a.platformId,
+              name: a.name,
+            ),
+          )
+          .toList(growable: false),
+      duration: t.duration,
+      albumArt: t.albumArt,
+      trackNumber: t.trackNumber,
+      diskNumber: t.diskNumber,
+      explicit: t.explicit,
+      favorite: t.favorite,
+    );
   }
 
   bool _saving = false;
@@ -225,6 +411,16 @@ class Cache {
     });
   }
 
+  static Future<void> _writeCacheInBackground(
+    String path,
+    Map<String, dynamic> snapshot,
+  ) => runInBackground(() {
+    final encoded = jsonEncode(snapshot, toEncodable: Cache._encodeJsonModel);
+    final tmp = File('$path.tmp');
+    tmp.writeAsStringSync(encoded);
+    tmp.renameSync(path);
+  });
+
   /// Persists the cache. Concurrent calls are coalesced into one follow-up
   /// write so writes never overlap, and the file is replaced atomically.
   Future save() async {
@@ -235,13 +431,22 @@ class Cache {
       while (_saveAgain) {
         _saveAgain = false;
         try {
-          final path = await Cache.getPath();
-          final tmp = File('$path.tmp');
-          await tmp.writeAsString(
-            jsonEncode(toJson(), toEncodable: _encodeJsonModel),
-            flush: true,
-          );
-          await tmp.rename(path);
+          if (history.length > 500) {
+            history.removeRange(0, history.length - 500);
+          }
+          if (history.isNotEmpty) {
+            history = history.map(trimHistoryTrack).toList();
+          }
+          if (kIsWeb) {
+            final encoded = jsonEncode(toJson(), toEncodable: _encodeJsonModel);
+            await WebBackend.writeState('metacache', encoded);
+          } else {
+            final path = await Cache.getPath();
+            final snapshot = toJson();
+            await _writeCacheInBackground(path, snapshot);
+          }
+          SaturnConnectService.instance.notifyLocalHistoryChanged();
+          SaturnConnectService.instance.notifyLocalSettingsChanged();
         } catch (e, stack) {
           // A failed save must not wedge future saves.
           // ignore: avoid_print

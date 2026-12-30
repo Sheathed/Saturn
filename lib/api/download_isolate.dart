@@ -1,6 +1,8 @@
 import '../utils/app_config.dart';
+import '../utils/soundcloud_relay.dart';
 import 'dart:async';
-import 'dart:io';
+import '../utils/clear_hls_download.dart';
+import 'package:universal_io/io.dart';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart';
@@ -14,7 +16,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../platform/download_metadata.dart';
 import '../platform/download_platform_factory.dart';
 import '../platform/music_platform.dart';
-import '../platform/stream_proxy_server.dart';
 import '../lyrics/lyrics_registry.dart';
 import '../settings.dart';
 import '../utils/app_http_proxy.dart';
@@ -170,16 +171,14 @@ class DownloadIsolateManager {
 
   Future<void> start(
     String dbPath,
-    Map<String, dynamic> settings, {
-    required int streamProxyPort,
-  }) async {
+    Map<String, dynamic> settings,
+  ) async {
     if (_isolate != null) return;
     _isolate = await Isolate.spawn(_coordinatorEntryPoint, {
       'sendPort': _receivePort.sendPort,
       'dbPath': dbPath,
       'rootIsolateToken': RootIsolateToken.instance!,
       'settings': settings,
-      'streamProxyPort': streamProxyPort,
     });
     _receivePort.listen((message) {
       if (_isolateSendPort == null && message is SendPort) {
@@ -229,7 +228,6 @@ class DownloadIsolateManager {
       dbPath: arguments['dbPath'] as String,
       rootIsolateToken: arguments['rootIsolateToken'] as RootIsolateToken,
       settings: arguments['settings'] as Map<String, dynamic>,
-      streamProxyPort: arguments['streamProxyPort'] as int,
     );
     await coordinator.init();
 
@@ -250,7 +248,6 @@ class _DownloadCoordinator {
   final SendPort mainSendPort;
   final String dbPath;
   final RootIsolateToken rootIsolateToken;
-  final int streamProxyPort;
   Map<String, dynamic> settings;
 
   Database? _db;
@@ -269,12 +266,10 @@ class _DownloadCoordinator {
     required this.dbPath,
     required this.rootIsolateToken,
     required this.settings,
-    required this.streamProxyPort,
   });
 
   Future<void> init() async {
     BackgroundIsolateBinaryMessenger.ensureInitialized(rootIsolateToken);
-    StreamProxyServer.instance.configureRemotePort(streamProxyPort);
     _configureHttpProxy();
     _javascriptBridge = _RootIsolateJavaScriptBridge(mainSendPort);
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -299,6 +294,9 @@ class _DownloadCoordinator {
   }
 
   void _configureHttpProxy() {
+    SoundCloudRelay.configure(enabled: settings['privateSoundCloudRelayEnabled'] == true,
+      endpoint: settings['privateSoundCloudRelayUrl'] as String?,
+      token: settings['privateSoundCloudRelayToken'] as String?);
     AppHttpProxy.configure(
       settings['proxyAddress'] as String?,
       username: settings['proxyUsername'] as String?,
@@ -968,15 +966,11 @@ class _DownloadWorker {
 
     try {
       final quality = _qualityFromIndex(download.quality);
-      _log('Registering track with shared stream proxy');
-      await StreamProxyServer.instance.registerTrackWithProxy(
-        metadata.track.toMediaItem(),
-      );
       if (cancelToken.isCancelled) return;
-      _log('Resolving download stream');
+      _log('Resolving direct download stream');
       final stream = await platform
           .getStreamProvider()
-          .getStream(metadata.track, quality)
+          .getDownloadStream(metadata.track, quality)
           .timeout(
             const Duration(seconds: 45),
             onTimeout: () => throw TimeoutException(
@@ -1059,11 +1053,17 @@ class _DownloadWorker {
       );
       await tempFile.parent.create(recursive: true);
       _log('Requesting audio bytes');
-      final downloaded = await _download(
-        stream.url,
-        tempFile,
-        requestHeaders: stream.requestHeaders,
-      );
+      final segmentUrls = (stream.meta['segmentUrls'] as List?)?.cast<String>();
+      final downloaded = segmentUrls == null
+          ? await _download(stream.url, tempFile, requestHeaders: stream.requestHeaders)
+          : await downloadClearHlsSegments(
+              segmentUrls, tempFile,
+              requestHeaders: stream.requestHeaders,
+              isCancelled: () => cancelToken.isCancelled,
+              onProgress: (bytes) => _updateProgress(bytes, 0),
+              addCancelListener: cancelToken.onCancel,
+              removeCancelListener: cancelToken.removeListener,
+            );
       if (cancelToken.isCancelled) return;
       if (downloaded == null) {
         await _updateState(DownloadStateDart.ERROR);
@@ -1084,8 +1084,19 @@ class _DownloadWorker {
       if (cancelToken.isCancelled) return;
       await outputFile.parent.create(recursive: true);
       if (await outputFile.exists()) await outputFile.delete();
-      await tempFile.copy(outputFile.path);
-      await tempFile.delete();
+      if (stream.requiresDecryption) {
+        _log('Decrypting downloaded audio file');
+        await platform.getStreamProvider().decryptFile(
+          metadata.track.id!,
+          tempFile.path,
+          outputFile.path,
+          stream.meta,
+        );
+        if (await tempFile.exists()) await tempFile.delete();
+      } else {
+        await tempFile.copy(outputFile.path);
+        await tempFile.delete();
+      }
 
       if (!download.private) {
         _log('Audio file saved; applying optional tags and artwork');
@@ -1170,10 +1181,8 @@ class _DownloadWorker {
         if (provider.platformId == nativePlatform.platformId) {
           lyrics = await _getNativeLyrics(provider, metadata);
         } else {
-          final queries = <String>{
-            provider.getLyricsSearchQuery(track),
-            ...track.lyricSearchQueries,
-          }..removeWhere((query) => query.trim().isEmpty);
+          final query = nativePlatform.getLyricsSearchQuery(track).trim();
+          final queries = query.isEmpty ? const <String>[] : <String>[query];
           for (final query in queries) {
             final results = await provider.search(query);
             final result = results.tracks?.firstOrNull;
@@ -1428,14 +1437,10 @@ class _DownloadWorker {
     if (platform.platformId == metadata.track.platformId) {
       return _getNativeLyrics(platform, metadata);
     }
-    final lookupTrack = searchPlatform == null
-        ? track
-        : _lyricsLookupTrack(searchPlatform, track);
-    final queries = <String>{
-      searchPlatform?.getLyricsSearchQuery(track) ??
-          platform.getLyricsSearchQuery(track),
-      ...lookupTrack.lyricSearchQueries,
-    }..removeWhere((query) => query.trim().isEmpty);
+    final query = (searchPlatform ?? platform)
+        .getLyricsSearchQuery(track)
+        .trim();
+    final queries = query.isEmpty ? const <String>[] : <String>[query];
     for (final query in queries) {
       final results = await platform
           .search(query)
@@ -1736,6 +1741,24 @@ class _DownloadWorker {
         CommonTags.lyrics,
         formatDownloadUnsyncedLyrics(lyrics, translationMode: translationMode),
       );
+      if (enabled.contains('replayGain')) {
+        final reportedLoudness = metadata.track.loudnessDb;
+        if (reportedLoudness != null && reportedLoudness.isFinite) {
+          // Saturn stores absolute LUFS when available. YouTube Music's value
+          // is an offset from -14 LUFS, matching the normalizer's convention.
+          final trackLufs = reportedLoudness <= -5.0
+              ? reportedLoudness
+              : -14.0 + reportedLoudness;
+          final gainDb = -18.0 - trackLufs;
+          final signedGain = gainDb >= 0
+              ? '+${gainDb.toStringAsFixed(2)}'
+              : gainDb.toStringAsFixed(2);
+          tags.add(MetadataTag.text('REPLAYGAIN_TRACK_GAIN', '$signedGain dB'));
+          tags.add(
+            MetadataTag.text('REPLAYGAIN_REFERENCE_LOUDNESS', '89.0 dB'),
+          );
+        }
+      }
 
       if (enabled.contains('contributors')) {
         final contributors = metadata.contributors;

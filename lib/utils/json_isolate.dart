@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:isolate';
+
+import 'background_run.dart';
 
 /// Bodies at or above this size are decoded off the UI isolate.
 const int _isolateDecodeThreshold = 32 * 1024;
@@ -11,5 +12,5 @@ Future<dynamic> decodeJsonAsync(String source) {
   if (source.length < _isolateDecodeThreshold) {
     return Future.value(jsonDecode(source));
   }
-  return Isolate.run(() => jsonDecode(source));
+  return runInBackground(() => jsonDecode(source));
 }

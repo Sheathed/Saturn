@@ -1,4 +1,3 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +17,12 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
   double get _buttonExtent => widget.size + 16 > 48 ? widget.size + 16 : 48;
 
   late AnimationController _controller;
+  late final Stream<PlaybackState> _playbackStateStream =
+      GetIt.I<AudioPlayerHandler>().playbackState.distinct(
+        (prev, next) =>
+            prev.playing == next.playing &&
+            prev.processingState == next.processingState,
+      );
   late Animation<double> _animation;
 
   @override
@@ -43,11 +48,8 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
   Widget build(BuildContext context) {
     final audioHandler = GetIt.I<AudioPlayerHandler>();
     return StreamBuilder(
-      stream: audioHandler.playbackState.distinct(
-        (prev, next) =>
-            prev.playing == next.playing &&
-            prev.processingState == next.processingState,
-      ),
+      stream: _playbackStateStream,
+      initialData: audioHandler.playbackState.value,
       builder: (context, snapshot) {
         final playbackState = audioHandler.playbackState.value;
         final playing = playbackState.playing;
@@ -61,7 +63,9 @@ class _PlayPauseButtonState extends State<PlayPauseButton>
             (playing ||
                 processingState == AudioProcessingState.ready ||
                 processingState == AudioProcessingState.idle)) {
-          if (playing) {
+          if (!TickerMode.valuesOf(context).enabled) {
+            _controller.value = playing ? 1.0 : 0.0;
+          } else if (playing) {
             _controller.forward();
           } else {
             _controller.reverse();

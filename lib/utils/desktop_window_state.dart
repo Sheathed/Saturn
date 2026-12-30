@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -23,6 +23,7 @@ class DesktopWindowState {
   bool _maximized = false;
   bool _minimized = false;
   bool _occluded = false;
+  bool _unfocused = false;
   bool _lifecycleHidden = false;
   bool _restoring = false;
   bool _initialized = false;
@@ -32,17 +33,30 @@ class DesktopWindowState {
   Window? _window;
   ListenerId? _listenerId;
   final ValueNotifier<bool> _renderingActive = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> _animationsActive = ValueNotifier<bool>(true);
 
   /// Emits `false` while the window is minimized, occluded, or backgrounded so
-  /// animations and periodic UI timers can pause without interrupting audio.
+  /// periodic UI timers (progress bar, lyrics) pause without interrupting audio.
+  /// Remains `true` while visible side-by-side (unfocused).
   ValueListenable<bool> get renderingActive => _renderingActive;
 
   bool get isRenderingActive => _renderingActive.value;
 
+  /// Emits `false` whenever the window is unfocused, minimized, occluded, or
+  /// backgrounded so continuous 60fps animations (animated covers, visualizer)
+  /// pause automatically when not focused.
+  ValueListenable<bool> get animationsActive => _animationsActive;
+
+  bool get isAnimationsActive => _animationsActive.value;
+
   void _updateRenderingActive() {
-    final active = !_minimized && !_occluded && !_lifecycleHidden;
-    if (_renderingActive.value != active) {
-      _renderingActive.value = active;
+    final visible = !_minimized && !_occluded && !_lifecycleHidden;
+    final animated = visible && !_unfocused;
+    if (_renderingActive.value != visible) {
+      _renderingActive.value = visible;
+    }
+    if (_animationsActive.value != animated) {
+      _animationsActive.value = animated;
     }
   }
 
@@ -56,9 +70,11 @@ class DesktopWindowState {
         _lifecycleHidden = false;
         _minimized = false;
         _occluded = false;
+        _unfocused = false;
       case AppLifecycleState.inactive:
-        // Keep rendering while unfocused but still visible side-by-side.
+        // Pause 60fps animations when unfocused, but keep visible progress updates live.
         _lifecycleHidden = false;
+        _unfocused = true;
     }
     _updateRenderingActive();
   }
@@ -66,6 +82,7 @@ class DesktopWindowState {
   void markVisible() {
     _minimized = false;
     _occluded = false;
+    _unfocused = false;
     _lifecycleHidden = false;
     _updateRenderingActive();
   }
@@ -74,10 +91,12 @@ class DesktopWindowState {
   void setRenderingStateForTesting({
     bool? minimized,
     bool? occluded,
+    bool? unfocused,
     bool? lifecycleHidden,
   }) {
     if (minimized != null) _minimized = minimized;
     if (occluded != null) _occluded = occluded;
+    if (unfocused != null) _unfocused = unfocused;
     if (lifecycleHidden != null) _lifecycleHidden = lifecycleHidden;
     _updateRenderingActive();
   }
@@ -161,6 +180,10 @@ class DesktopWindowState {
       case WindowFocusedEvent():
         _minimized = false;
         _occluded = false;
+        _unfocused = false;
+        _updateRenderingActive();
+      case WindowBlurredEvent():
+        _unfocused = true;
         _updateRenderingActive();
       case WindowOcclusionChangedEvent(:final occlusionState):
         _occluded = occlusionState == WindowOcclusionState.occluded;

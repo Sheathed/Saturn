@@ -174,6 +174,8 @@ class NeuroKaraokeAPI {
         });
   }
 
+  void reloadAuthToken() => _loadAuthToken();
+
   void _loadAuthToken() {
     try {
       final config = settings.platformConfigs['neurokaraoke'];

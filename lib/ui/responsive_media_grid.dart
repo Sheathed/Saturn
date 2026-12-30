@@ -4,9 +4,9 @@ import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/definitions.dart';
+import '../router/app_router.dart';
 import '../service/audio_service.dart';
 import 'cached_image.dart';
-import 'details_screens.dart';
 import 'menu.dart';
 import 'toast.dart';
 
@@ -182,25 +182,13 @@ class MediaCardTile extends StatelessWidget {
 
   void _defaultTap(BuildContext context) {
     if (item is Album) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => AlbumDetails(item as Album)),
-      );
+      pushAlbum(context, item as Album);
     } else if (item is Playlist) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => PlaylistDetails(item as Playlist)),
-      );
+      pushPlaylist(context, item as Playlist);
     } else if (item is Artist) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => ArtistDetails(item as Artist)),
-      );
+      pushArtist(context, item as Artist);
     } else if (item is Show) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => ShowScreen(item as Show)),
-      );
+      pushShow(context, item as Show);
     } else if (item is LiveRadio) {
       final radio = item as LiveRadio;
       if (radio.isMix && radio.id != null) {

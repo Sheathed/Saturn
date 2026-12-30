@@ -18,6 +18,8 @@ const youtubeMusicCapabilities = PlatformCapabilities(
   supportsListenLogging: true,
   supportsHistory: true,
   supportsDislike: true,
+  supportsSongRecognition: true,
+  supportsGuestStreaming: true,
   audienceLabel: 'subscribers',
   preservesLibraryOrder: true,
 );

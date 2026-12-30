@@ -6,13 +6,11 @@ list(APPEND FLUTTER_PLUGIN_LIST
   app_links_linux
   disk_space_2
   dynamic_color
-  media_kit_libs_linux
   url_launcher_linux
   webview_all_linux
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
-  flutter_discord_rpc
   jni
 )
 

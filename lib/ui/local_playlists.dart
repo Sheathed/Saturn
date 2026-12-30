@@ -7,8 +7,8 @@ import 'package:file_picker/file_picker.dart';
 
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../router/app_router.dart';
 import '../translations.i18n.dart';
-import 'details_screens.dart';
 import 'menu.dart';
 
 class LocalPlaylistsSection extends StatefulWidget {
@@ -123,16 +123,21 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
       Logger.root.info('Opening file picker for import');
 
       // Use file dialog to select JSON file
-      final result = await _pickJsonFile();
-      if (result == null) {
+      final picked = await _pickJsonFile();
+      if (picked == null) {
         Logger.root.info('Import cancelled by user');
         return;
       }
 
-      Logger.root.info('Importing playlist from: $result');
+      Logger.root.info('Importing playlist from: ${picked.path ?? picked.name}');
 
-      final imported = await downloadManager.localPlaylistManager
-          .importPlaylist(result);
+      final imported = picked.path != null
+          ? await downloadManager.localPlaylistManager.importPlaylist(
+              picked.path!,
+            )
+          : downloadManager.localPlaylistManager.importPlaylistFromBytes(
+              await picked.xFile.readAsBytes(),
+            );
 
       // Create new playlist with imported data
       await downloadManager.localPlaylistManager.createPlaylist(
@@ -151,9 +156,16 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
             title: Text('Imported'.i18n),
             content: Text('Playlist "${imported.title}" imported successfully'),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text('OK'.i18n),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('OK'.i18n),
+                  ),
+                ],
               ),
             ],
           ),
@@ -168,9 +180,16 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
             title: Text('Error'.i18n),
             content: Text('Failed to import playlist: $e'),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text('OK'.i18n),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('OK'.i18n),
+                  ),
+                ],
               ),
             ],
           ),
@@ -179,17 +198,13 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
     }
   }
 
-  Future<String?> _pickJsonFile() async {
+  Future<PlatformFile?> _pickJsonFile() async {
     try {
-      final result = await FilePicker.pickFile(
+      return await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['json'],
         dialogTitle: 'Import Playlist'.i18n,
       );
-      if (result != null && result.path != null) {
-        return result.path;
-      }
-      return null;
     } catch (e) {
       Logger.root.severe('Error picking file: $e');
       return null;
@@ -211,7 +226,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        extraTextHeight: 70,
+        extraTextHeight: 44,
         itemBuilder: (context, index) => LayoutBuilder(
           builder: (context, constraints) => PlaylistActionCard(
             title: index == 0
@@ -231,7 +246,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
         children: [
           const SizedBox(height: 8),
           Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
@@ -279,7 +294,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
               horizontal: 16.0,
             ),
             child: Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: Text(
                 'Local Playlists'.i18n,
                 style: const TextStyle(
@@ -296,7 +311,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              extraTextHeight: 70,
+              extraTextHeight: 44,
               itemBuilder: (context, index) {
               if (index < 2) {
                 final actionIndex = index;
@@ -328,11 +343,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
                   width: constraints.maxWidth,
                   subtitleOverride:
                       '${playlist.trackIds.length} ${'Tracks'.i18n}',
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => PlaylistDetails(item),
-                    ),
-                  ),
+                  onTap: () => pushPlaylist(context, item),
                   onHold: () => _showPlaylistMenu(context, playlist),
                 ),
               );
@@ -364,11 +375,7 @@ class _LocalPlaylistsSectionState extends State<LocalPlaylistsSection> {
           return PlaylistTile(
             p,
             subtitleOverride: '${playlist.trackIds.length} ${'Tracks'.i18n}',
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => PlaylistDetails(p)),
-              );
-            },
+            onTap: () => pushPlaylist(context, p),
             onHold: () {
               _showPlaylistMenu(context, playlist);
             },
@@ -479,21 +486,28 @@ class CreateLocalPlaylistDialogState extends State<CreateLocalPlaylistDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text('Cancel'.i18n),
-        ),
-        TextButton(
-          onPressed: () {
-            widget.onSave(
-              titleController.text,
-              descriptionController.text.isEmpty
-                  ? null
-                  : descriptionController.text,
-            );
-            Navigator.pop(context);
-          },
-          child: Text('Save'.i18n),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('Cancel'.i18n),
+            ),
+            TextButton(
+              onPressed: () {
+                widget.onSave(
+                  titleController.text,
+                  descriptionController.text.isEmpty
+                      ? null
+                      : descriptionController.text,
+                );
+                Navigator.pop(context);
+              },
+              child: Text('Save'.i18n),
+            ),
+          ],
         ),
       ],
     );

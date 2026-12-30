@@ -1,11 +1,18 @@
 import 'dart:async';
-import 'dart:io';
+import 'ui/web_profiles_screen.dart';
+import 'utils/startup_diagnostics.dart';
+import 'package:universal_io/io.dart';
 import 'dart:ui';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    as sdk_localizations;
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get_it/get_it.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -20,7 +27,6 @@ import 'package:windows_taskbar/windows_taskbar.dart';
 import 'api/cache.dart';
 import 'api/download.dart';
 import 'platform/deezer/deezer_platform.dart';
-import 'platform/stream_proxy_server.dart';
 import 'platform/platform_manager.dart';
 import 'platform/music_platform.dart';
 import 'platform/platform_registry.dart';
@@ -30,22 +36,25 @@ import 'platform/youtube_music/youtube_music_platform.dart';
 
 import 'router/app_router.dart';
 import 'service/audio_service.dart';
+import 'service/saturn_connect_service.dart';
 import 'service/service_locator.dart';
 import 'settings.dart';
 import 'translations.i18n.dart';
-import 'ui/restartable.dart';
 import 'ui/music_link_navigation.dart';
 import 'ui/toast.dart';
 import 'utils/app_config.dart';
 import 'utils/directory_migration.dart';
 import 'utils/desktop_window_state.dart';
 import 'utils/logging.dart';
+import 'utils/page_cache.dart';
 import 'utils/app_http_proxy.dart';
+import 'utils/soundcloud_relay.dart';
 import 'utils/app_webview_proxy.dart';
 import 'utils/update_service.dart';
+import 'utils/web_backend.dart';
 
 bool get _supportsDesktopSpacebar =>
-    !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+    kIsWeb || Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
 bool _textEntryHasFocus() {
   final context = FocusManager.instance.primaryFocus?.context;
@@ -66,8 +75,42 @@ late Function updateTheme;
 late Future<void> Function() logOut;
 bool _mobileOrientationConfigured = false;
 
-void main() async {
+void main(List<String> args) async {
+  if (kIsWeb) {
+    await http.runWithClient(
+      () => _runSaturnMain(args),
+      WebBackend.createHttpClient,
+    );
+  } else {
+    await _runSaturnMain(args);
+  }
+}
+
+Future<void> _runSaturnMain(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  usePathUrlStrategy();
+  GoRouter.optionURLReflectsImperativeAPIs = true;
+
+  if (kIsWeb) {
+    await WebBackend.init();
+    if (WebBackend.profilesEnabled && !WebBackend.isAuthenticated) {
+      runApp(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData.dark(useMaterial3: true).copyWith(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFFD0BCFF),
+              brightness: Brightness.dark,
+            ),
+          ),
+          home: const WebProfilesScreen(
+            onAuthenticated: WebBackend.reloadApp,
+          ),
+        ),
+      );
+      return;
+    }
+  }
 
   // Set up global error handling
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -83,7 +126,14 @@ void main() async {
     return true;
   };
 
-  await _configureMobileOrientation();
+  // Only configure orientation before runApp when a FlutterView/Activity is
+  // actually attached. During headless Android Media Resumption or Android Auto
+  // boots, PlatformChannel has no PlatformMessageHandler and silently drops
+  // SystemChrome calls without ever invoking MethodChannel.Result, which would
+  // permanently deadlock main() before setupServiceLocator() or runApp() runs.
+  if (PlatformDispatcher.instance.views.isNotEmpty) {
+    await _configureMobileOrientation();
+  }
 
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return Directionality(
@@ -120,16 +170,18 @@ void main() async {
     );
   };
 
-  // Initialize single instance service
-  final singleInstanceService = await SingleInstanceService.getInstance();
-  await singleInstanceService.initialize();
+  // Initialize single instance service (desktop native only)
+  if (!kIsWeb) {
+    final singleInstanceService = await SingleInstanceService.getInstance();
+    await singleInstanceService.initialize(args);
 
-  // Only continue if this is the first instance
-  // Note: For Windows, this is handled in initialize()
-  if (!Platform.isWindows) {
-    final isFirstInstance = await singleInstanceService.isFirstInstance();
-    if (!isFirstInstance) {
-      exit(0);
+    // Only continue if this is the first instance
+    // Note: For Windows, this is handled in initialize()
+    if (!Platform.isWindows) {
+      final isFirstInstance = await singleInstanceService.isFirstInstance();
+      if (!isFirstInstance) {
+        exit(0);
+      }
     }
   }
 
@@ -140,53 +192,88 @@ void main() async {
   if (Platform.isAndroid) await setupServiceLocator();
 
   await prepareRun();
+  unawaited(PageCache.purgeLegacy());
+  if (kIsWeb) await setupServiceLocator();
+  // Bound Flutter's decoded image cache (default is 100 MB / 1000 images) so
+  // browsing large playlists doesn't bloat native RAM/VRAM.
+  final imageCache = PaintingBinding.instance.imageCache;
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    imageCache.maximumSize = 120;
+    imageCache.maximumSizeBytes = 28 << 20; // 28 MB
+  } else {
+    imageCache.maximumSize = 200;
+    imageCache.maximumSizeBytes = 48 << 20; // 48 MB
+  }
+
   await _configureDesktopWindow();
 
-  runApp(const Restartable(child: SaturnApp()));
+  runApp(const SaturnApp());
 
   // Permission UI belongs to an attached app window. A cold Android media
   // resumption starts this same Dart entry point without an Activity, and must
   // not wait for a permission dialog before it can prepare playback.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (PlatformDispatcher.instance.views.isNotEmpty) {
+    if (!kIsWeb && PlatformDispatcher.instance.views.isNotEmpty) {
       unawaited(() async {
         if (!_mobileOrientationConfigured) {
-          await _configureMobileOrientation();
+          // Only configure orientation before runApp when a FlutterView/Activity is
+  // actually attached. During headless Android Media Resumption or Android Auto
+  // boots, PlatformChannel has no PlatformMessageHandler and silently drops
+  // SystemChrome calls without ever invoking MethodChannel.Result, which would
+  // permanently deadlock main() before setupServiceLocator() or runApp() runs.
+  if (PlatformDispatcher.instance.views.isNotEmpty) {
+    await _configureMobileOrientation();
+  }
         }
         await _requestNotificationPermission();
+        // The app is already open at this point. Give startup work (including
+        // platform sign-in checks and queue restoration) first use of a slow
+        // connection before fetching GitHub release metadata.
+        await Future<void>.delayed(const Duration(seconds: 5));
         await UpdateService.instance.checkForUpdates(notifyIfAvailable: true);
       }());
     }
   });
 
   // Restoring the saved playlist creates every audio source and can perform
-  // platform/filesystem work. Let Flutter paint the app before doing that so a
-  // broken restored queue cannot hold the user on a blank launch screen.
+  // platform/filesystem work. Let Flutter paint the app before doing that when
+  // a FlutterView is attached; during headless Android Media Resumption or
+  // Android Auto boots (no FlutterView), addPostFrameCallback never fires, so
+  // restore the queue immediately so playback can start in the background.
   if (Platform.isAndroid) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(() async {
-        final handler = GetIt.I<AudioPlayerHandler>();
-        await handler.waitForPlayerInitialization();
-        await handler.loadQueueFromFile();
-      }());
-    });
+    Future<void> restoreQueue() async {
+      final handler = GetIt.I<AudioPlayerHandler>();
+      await handler.waitForPlayerInitialization();
+      await handler.loadQueueFromFile();
+    }
+
+    if (PlatformDispatcher.instance.views.isEmpty) {
+      unawaited(restoreQueue());
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(restoreQueue());
+      });
+    }
   }
 }
 
 Future<void> _configureMobileOrientation() async {
   if (!Platform.isAndroid && !Platform.isIOS) return;
+  if (PlatformDispatcher.instance.views.isEmpty) return;
 
   bool? isPhone;
   if (Platform.isAndroid) {
     try {
       isPhone = await const MethodChannel(
         's.s.saturn/form_factor',
-      ).invokeMethod<bool>('isPhone');
+      ).invokeMethod<bool>('isPhone').timeout(const Duration(seconds: 2));
     } on MissingPluginException {
       // AudioServiceActivity / background media resumption can start the Dart
       // entrypoint before MainActivity.configureFlutterEngine registers this
       // channel. Do not abort main(); fall back or retry once an Activity is
       // attached.
+    } on TimeoutException {
+      Logger.root.info('Form factor channel timed out');
     } on PlatformException catch (error) {
       Logger.root.info('Form factor channel unavailable: ${error.code}');
     }
@@ -206,10 +293,14 @@ Future<void> _configureMobileOrientation() async {
       isPhone
           ? const [DeviceOrientation.portraitUp]
           : DeviceOrientation.values,
-    );
+    ).timeout(const Duration(seconds: 2));
     _mobileOrientationConfigured = true;
   } on MissingPluginException {
     // Background media-resumption engine without an Activity.
+  } on TimeoutException {
+    // PlatformChannel drops SystemChrome calls without replying when no
+    // Activity PlatformMessageHandler is attached yet.
+    Logger.root.info('Orientation configuration timed out (no attached Activity)');
   } on PlatformException catch (error) {
     Logger.root.info('Could not set preferred orientations: ${error.code}');
   }
@@ -278,31 +369,47 @@ Future<void> prepareRun() async {
   await initializeLogging();
   Logger.root.info('Starting Saturn App...');
 
-  // Run directory migration before loading settings
-  Logger.root.info('Running directory migration...');
-  final migrationSuccess = await DirectoryMigration.migrate();
-  if (migrationSuccess) {
-    Logger.root.info('Directory migration completed successfully');
-  } else {
-    Logger.root.warning('Directory migration completed with errors');
+  if (!kIsWeb) {
+    // Run directory migration before loading settings
+    Logger.root.info('Running directory migration...');
+    final migrationSuccess = await DirectoryMigration.migrate();
+    if (migrationSuccess) {
+      Logger.root.info('Directory migration completed successfully');
+    } else {
+      Logger.root.warning('Directory migration completed with errors');
+    }
   }
 
   settings = await Settings().loadSettings();
-  AppHttpProxy.configure(
-    settings.proxyAddress,
-    username: settings.proxyUsername,
-    password: settings.proxyPassword,
-  );
-  try {
-    await AppWebViewProxy.configure(
+  if (!kIsWeb) {
+    SoundCloudRelay.configure(enabled: settings.privateSoundCloudRelayEnabled,
+      endpoint: settings.privateSoundCloudRelayUrl, token: settings.privateSoundCloudRelayToken);
+    AppHttpProxy.configure(
       settings.proxyAddress,
       username: settings.proxyUsername,
       password: settings.proxyPassword,
     );
-  } on MissingPluginException {
-    // A background media-resumption engine has no Activity or WebView.
-  } on PlatformException catch (error) {
-    Logger.root.warning('WebView proxy configuration failed: ${error.code}');
+    final hasWebViewProxy =
+        settings.proxyAddress?.trim().isNotEmpty == true ||
+        (settings.privateSoundCloudRelayEnabled &&
+            settings.privateSoundCloudRelayUrl?.trim().isNotEmpty == true);
+    if (hasWebViewProxy) {
+      try {
+        await AppWebViewProxy.configure(
+          settings.proxyAddress,
+          username: settings.proxyUsername,
+          password: settings.proxyPassword,
+        ).timeout(const Duration(seconds: 3));
+      } on MissingPluginException {
+        // A background media-resumption engine has no Activity or WebView.
+      } on TimeoutException {
+        Logger.root.warning('WebView proxy configuration timed out');
+      } on PlatformException catch (error) {
+        Logger.root.warning(
+          'WebView proxy configuration failed: ${error.code}',
+        );
+      }
+    }
   }
   cache = await Cache.load();
 
@@ -318,14 +425,17 @@ Future<void> prepareRun() async {
   await DeezerPlatform.instance.migrateLegacyArlIfNeeded();
 
   // Initialize the active platform from saved settings
-  PlatformManager.instance.initialize(platformId: settings.activePlatformId);
+  PlatformManager.instance.initialize(
+    platformId: settings.activePlatformId,
+    allPlatformsSelected: settings.allPlatformsSelected,
+  );
   Logger.root.info(
     'Active platform: ${PlatformManager.instance.activePlatformId}',
   );
 
-  // Every platform uses the local stream proxy. Binding to port zero keeps
-  // separate app installs/processes from contending for the same loopback port.
-  await StreamProxyServer.instance.start();
+  // StreamProxyServer is started lazily on-demand only when a platform track
+  // actually requires Widevine DRM proxying. Normal playback and downloads
+  // stream directly from platform CDNs with inline Rust decryption.
 
   if (Platform.isAndroid) AudioPlayerHandler.markAndroidRuntimeReady();
 }
@@ -395,8 +505,21 @@ class _SaturnAppState extends State<SaturnApp> {
     return Locale(parts[0], parts[1]);
   }
 
+  TextDirection _effectiveTextDirection(Locale? locale) {
+    if (settings.flipUi) return TextDirection.rtl;
+    if (settings.autoFlipRtl && locale != null) {
+      const rtlLanguages = {'ar', 'fa', 'he', 'ur'};
+      if (rtlLanguages.contains(locale.languageCode.toLowerCase())) {
+        return TextDirection.rtl;
+      }
+    }
+    return TextDirection.ltr;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final activeLocale = _locale();
+    final activeDirection = _effectiveTextDirection(activeLocale);
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
         settings.dynamicLightScheme = lightDynamic;
@@ -406,7 +529,7 @@ class _SaturnAppState extends State<SaturnApp> {
           // Use the localization delegates bundled with material_ui so its
           // widgets receive the MaterialLocalizations type they look up. The
           // app's translations remain managed by I18n below.
-          locale: _locale(),
+          locale: activeLocale,
           localeResolutionCallback: (requestedLocale, appLocales) {
             final materialLocales = appLocales
                 .where(GlobalMaterialLocalizations.delegate.isSupported)
@@ -437,21 +560,31 @@ class _SaturnAppState extends State<SaturnApp> {
           theme: settings.themeData,
           localizationsDelegates: <LocalizationsDelegate<dynamic>>[
             ...GlobalMaterialLocalizations.delegates,
-            // CountryPickerDialog still uses Flutter's SDK Material widgets.
-            // Register that parallel localization type alongside material_ui's.
-            GlobalMaterialLocalizations.delegate,
+            // Third-party dialogs like CountryPickerDialog use Flutter SDK
+            // Material widgets, which need the SDK's distinct localization
+            // type in addition to material_ui's delegates above.
+            // ignore: deprecated_member_use
+            sdk_localizations.GlobalMaterialLocalizations.delegate,
           ],
           supportedLocales: supportedLocales,
           routerConfig: appRouter,
           debugShowCheckedModeBanner: false,
           builder: (context, child) {
             return ValueListenableBuilder<bool>(
+              // Keep Tickers active whenever the window is visible on screen
+              // (even unfocused on a second monitor) so synced lyrics, snow/
+              // seasonal effects, marquee titles, spinners, and transitions
+              // stay smooth. Minimized/occluded/tray still disables all Tickers
+              // for 0.000 ms/s idle GPU.
               valueListenable: DesktopWindowState.instance.renderingActive,
-              builder: (context, active, innerChild) =>
-                  TickerMode(enabled: active, child: innerChild!),
-              child: I18n(
-                initialLocale: _locale(),
-                child: child ?? const SizedBox.shrink(),
+              builder: (context, visible, innerChild) =>
+                  TickerMode(enabled: visible, child: innerChild!),
+              child: Directionality(
+                textDirection: activeDirection,
+                child: I18n(
+                  initialLocale: activeLocale,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             );
           },
@@ -472,6 +605,7 @@ class AppInitializer extends StatefulWidget {
 }
 
 class _AppInitializerState extends State<AppInitializer> {
+  final _startupDiagnostics = StartupDiagnostics();
   late final AppLifecycleListener _lifeCycleListener;
   static const QuickActions _quickActions = QuickActions();
   Future<void>? _initialization;
@@ -481,6 +615,7 @@ class _AppInitializerState extends State<AppInitializer> {
   @override
   void initState() {
     super.initState();
+    _startupDiagnostics.start();
     _lifeCycleListener = AppLifecycleListener(
       onStateChange: _onLifeCycleChanged,
     );
@@ -514,7 +649,7 @@ class _AppInitializerState extends State<AppInitializer> {
 
   Future<void> _init() async {
     //Set display mode
-    if ((settings.displayMode ?? -1) >= 0) {
+    if (!kIsWeb && (settings.displayMode ?? -1) >= 0) {
       FlutterDisplayMode.supported.then((modes) async {
         if (modes.length - 1 >= settings.displayMode!.toInt()) {
           FlutterDisplayMode.setPreferredMode(
@@ -524,9 +659,9 @@ class _AppInitializerState extends State<AppInitializer> {
       });
     }
 
-    _preloadFavoriteTracksToCache();
-    _initDownloadManager();
-    await _setupServiceLocator();
+    unawaited(StartupDiagnostics.measure('favorites', _preloadFavoriteTracksToCache));
+    unawaited(StartupDiagnostics.measure('downloads', _initDownloadManager));
+    await StartupDiagnostics.measure('audioServices', _setupServiceLocator);
     if (settings.useArtColor) {
       settings.initArtColorListener();
     }
@@ -535,7 +670,9 @@ class _AppInitializerState extends State<AppInitializer> {
     GetIt.I<AudioPlayerHandler>().authorizeLastFM();
 
     //Start with parameters
-    _setupDeepLinks();
+    if (!kIsWeb) {
+      _setupDeepLinks();
+    }
     if (Platform.isAndroid) {
       unawaited(_loadPreloadInfo());
     }
@@ -543,17 +680,19 @@ class _AppInitializerState extends State<AppInitializer> {
       unawaited(_prepareQuickActions());
     }
 
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
       // Initialize tray service
       final trayService = await TrayService.getInstance();
       await trayService.initialize();
+    }
 
+    if (!kIsWeb) {
       final rpc = await DiscordRPCService.getInstance();
       rpc.discordRPCController();
     }
   }
 
-  void _preloadFavoriteTracksToCache() async {
+  Future<void> _preloadFavoriteTracksToCache() async {
     try {
       if (PlatformManager.instance.active.capabilities.supportsLibrarySync) {
         cache.activeLibraryTracks =
@@ -571,7 +710,7 @@ class _AppInitializerState extends State<AppInitializer> {
     }
   }
 
-  void _initDownloadManager() async {
+  Future<void> _initDownloadManager() async {
     await downloadManager.init();
     try {
       if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
@@ -589,15 +728,21 @@ class _AppInitializerState extends State<AppInitializer> {
   Future<void> _setupServiceLocator() async {
     await setupServiceLocator();
     // Wait for the player to be initialized
-    await GetIt.I<AudioPlayerHandler>().waitForPlayerInitialization();
-    if (!GetIt.I<AudioPlayerHandler>().isQueueReady) {
-      // Restoring builds every audio source; let the first frames paint first.
-      // Anything needing the queue earlier calls loadQueueFromFile itself.
+    final handler = GetIt.I<AudioPlayerHandler>();
+    await handler.waitForPlayerInitialization();
+    if (handler.isQueueReady) {
+      SaturnConnectService.instance.initialize();
+    } else {
+      // Restore local playback before Connect can receive a remote snapshot.
+      // Once connected, Connect's queue intentionally takes precedence over
+      // the local one; without a Connect session the local queue must remain
+      // the startup queue as it was before Connect was added.
       unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 600), () {
-          if (!GetIt.I<AudioPlayerHandler>().isQueueReady) {
-            return GetIt.I<AudioPlayerHandler>().loadQueueFromFile();
+        Future<void>.delayed(const Duration(milliseconds: 600), () async {
+          if (!handler.isQueueReady) {
+            await handler.loadQueueFromFile();
           }
+          SaturnConnectService.instance.initialize();
         }),
       );
     }
@@ -790,6 +935,17 @@ class _AppInitializerState extends State<AppInitializer> {
   }
 
   void _setupDeepLinks() async {
+    SingleInstanceService.onExternalUrl = (url) {
+      Logger.root.info('Opening forwarded URL from second instance: $url');
+      openScreenByURL(url);
+    };
+    final pendingLaunchUrl = SingleInstanceService.pendingInitialUrl;
+    if (pendingLaunchUrl != null && pendingLaunchUrl.isNotEmpty) {
+      SingleInstanceService.pendingInitialUrl = null;
+      Logger.root.info('Opening app from launch URL: $pendingLaunchUrl');
+      openScreenByURL(pendingLaunchUrl);
+    }
+
     AppLinks deepLinks = AppLinks();
 
     // Check initial link if app was in cold state (terminated)
@@ -833,6 +989,11 @@ class _AppInitializerState extends State<AppInitializer> {
         if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
           unawaited(GetIt.I<AudioPlayerHandler>().saveQueueToFile());
         }
+        // Release decoded album-art bitmaps from RAM/VRAM while backgrounded.
+        PaintingBinding.instance.imageCache.clear();
+        if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+          PaintingBinding.instance.imageCache.clearLiveImages();
+        }
     }
   }
 
@@ -849,7 +1010,11 @@ class _AppInitializerState extends State<AppInitializer> {
         st,
       );
     }
-    await downloadManager.stop();
+    try {
+      await downloadManager.stop();
+    } catch (error, stackTrace) {
+      Logger.root.warning('Could not stop downloads during logout', error, stackTrace);
+    }
     // Avoid calling setState if this State has been disposed. If we're no
     // longer mounted apply the assignments directly.
     if (mounted) {
@@ -874,7 +1039,8 @@ class _AppInitializerState extends State<AppInitializer> {
     }
     await settings.save();
     await Cache.wipe();
-    Restartable.restart();
+    await PlatformManager.instance.refreshLoggedInStatus(forceNotify: true);
+    resetNavigationToHome();
     if (logoutError != null) {
       throw StateError('One or more platforms could not be logged out.');
     }
@@ -882,6 +1048,7 @@ class _AppInitializerState extends State<AppInitializer> {
 
   @override
   void dispose() {
+    _startupDiagnostics.stop();
     _urlLinkStream?.cancel();
     if (Platform.isAndroid || Platform.isIOS) {
       PlatformManager.instance.removeListener(_onActivePlatformChanged);

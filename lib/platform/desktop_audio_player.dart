@@ -1,12 +1,6 @@
-import 'package:just_audio_media_kit/just_audio_media_kit.dart';
-
-import '../utils/app_config.dart';
-
-void configureDesktopAudioPlayer() {
-  // MPV can prepare the following playlist entry while the current one plays.
-  JustAudioMediaKit.nativeProperties = {
-    'network-timeout': '90',
-    'prefetch-playlist': 'yes',
-  };
-  JustAudioMediaKit.ensureInitialized(title: appTitle);
-}
+/// Desktop audio initialization hook.
+///
+/// Saturn's native Rust `saturn_audio_core` engine handles desktop playback,
+/// DSP, exclusive mode, and `souvlaki` OS media controls directly — no
+/// `just_audio_media_kit` / `libmpv` bootstrap is required.
+void configureDesktopAudioPlayer() {}

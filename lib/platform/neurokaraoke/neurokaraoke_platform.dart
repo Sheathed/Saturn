@@ -1,20 +1,21 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import '../../ui/toast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saturn/platform/platform_settings.dart';
 import 'package:intl/intl.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../../translations.i18n.dart';
 import '../../ui/login_components.dart';
 
 import '../../api/definitions.dart';
 import '../../settings.dart' as app_settings;
 import '../../platform/music_platform.dart';
+import '../../platform/song_recognition.dart';
 import '../../platform/download_metadata.dart';
 import '../../platform/platform_capabilities.dart';
 import '../../platform/stream_provider.dart';
@@ -27,7 +28,7 @@ import 'package:fluttericon/typicons_icons.dart';
 
 import 'neurokaraoke_explore_page.dart';
 import 'radio/neuro_radio_service.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/home_screen.dart';
 import '../../platform/platform_manager.dart';
 import '../../service/audio_service.dart';
@@ -73,6 +74,41 @@ class NeuroKaraokePlatform extends MusicPlatform {
 
   @override
   String get platformName => 'Neuro Karaoke';
+
+  @override
+  Future<String?> getUserAvatarUrl() async {
+    final direct = _api.currentUserAvatarUrl?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final cfg = app_settings.settings.platformConfigs[platformId];
+    if (cfg is Map) {
+      final saved = cfg['avatarUrl']?.toString().trim();
+      if (saved != null && saved.isNotEmpty) return saved;
+    }
+    if (await isLoggedIn()) {
+      await _api.fetchCurrentUser();
+      final refreshed = _api.currentUserAvatarUrl?.trim();
+      if (refreshed != null && refreshed.isNotEmpty) return refreshed;
+    }
+    return null;
+  }
+
+  @override
+  Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
+    // Shazam identifies the original song; search by title first so we match
+    // Neuro/Evil's karaoke cover rather than filtering out by original artist.
+    if (result.title.trim().isNotEmpty) {
+      final byTitle = await search(result.title.trim());
+      final tracks = byTitle.tracks;
+      if (tracks != null && tracks.isNotEmpty) {
+        return SongRecognitionMatcher.findBestMatch(
+          tracks,
+          result,
+          ignoreArtist: true,
+        );
+      }
+    }
+    return null;
+  }
 
   @override
   ScrobbleMetadata scrobbleMetadata(MediaItem item) {
@@ -138,6 +174,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
 
   @override
   Future<bool> isLoggedIn() async {
+    _api.reloadAuthToken();
     if (_api.hasAuthToken && _api.currentUsername == null) {
       await _api.fetchCurrentUser();
     }
@@ -192,6 +229,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
   @override
   Future<void> logout() async {
     await _api.logout();
+    await PageCache.clearPlatform(platformId);
   }
 
   @override
@@ -348,17 +386,9 @@ class NeuroKaraokePlatform extends MusicPlatform {
       return '$originalArtist - $title';
     }
 
-    // Otherwise, append artist if it's not a cover artist or station name
-    final artistStr = track.artistString ?? '';
-    if (artistStr.isNotEmpty &&
-        !artistStr.toLowerCase().contains('station') &&
-        !artistStr.toLowerCase().contains('radio') &&
-        artistStr != 'Neuro' &&
-        artistStr != 'Evil' &&
-        artistStr != 'Duet') {
-      return '$title $artistStr'.trim();
-    }
-
+    // Never append track.artistString on NeuroKaraoke: it holds the cover
+    // performer (Neuro, Neuro v2, Evil, Neuro & Evil, etc.), not the original
+    // song artist.
     return title;
   }
 
@@ -628,9 +658,11 @@ class NeuroKaraokePlatform extends MusicPlatform {
   @override
   Duration radioPositionAdjustment(String stationId) {
     if (stationId != kNeuroRadioStationId) return Duration.zero;
-    // if (Platform.isAndroid) return const Duration(seconds: 5);
-    if (Platform.isLinux || Platform.isWindows) {
-      return const Duration(seconds: 3);
+    if (Platform.isAndroid || Platform.isIOS) {
+      return const Duration(seconds: 8);
+    }
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      return const Duration(seconds: 5);
     }
     return Duration.zero;
   }
@@ -1177,7 +1209,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
   @override
   List<QuickAccessItem> get searchQuickAccessItems => [
     QuickAccessItem(
-      title: 'Setlists',
+      title: 'Setlists'.i18n,
       icon: const Icon(
         Typicons.waves,
         color: Colors.white,
@@ -1187,7 +1219,7 @@ class NeuroKaraokePlatform extends MusicPlatform {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text('All Setlists')),
+              appBar: AppBar(title: Text('All Setlists'.i18n)),
               body: HomePageScreen(
                 loadPage: () => PlatformManager.instance
                     .getPlatform('neurokaraoke')
@@ -1199,32 +1231,27 @@ class NeuroKaraokePlatform extends MusicPlatform {
       },
     ),
     QuickAccessItem(
-      title: 'Charts',
+      title: 'Charts'.i18n,
       icon: const Icon(FontAwesome5.chart_line, color: Colors.white),
       color: const Color(0xffff555d), // Deezer Charts color
-      onTap: (context) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => PlaylistDetails(
-              Playlist(
-                id: 'trending',
-                title: 'Trending This Week',
-                platformId: 'neurokaraoke',
-              ),
-            ),
-          ),
-        );
-      },
+      onTap: (context) => pushPlaylist(
+        context,
+        Playlist(
+          id: 'trending',
+          title: 'Trending This Week'.i18n,
+          platformId: 'neurokaraoke',
+        ),
+      ),
     ),
     QuickAccessItem(
-      title: 'Artists',
+      title: 'Artists'.i18n,
       icon: const Icon(FontAwesome5.user, color: Colors.white),
       color: const Color(0xff7c42bb), // Deezer Shows color
       onTap: (context) {
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text('Artists')),
+              appBar: AppBar(title: Text('Artists'.i18n)),
               body: const NeuroKaraokeArtistsGrid(),
             ),
           ),
@@ -1334,14 +1361,14 @@ class _NeuroKaraokeLoginFormState extends State<_NeuroKaraokeLoginForm> {
         children: [
           LoginTextField(
             controller: _usernameController,
-            labelText: 'Username',
+            labelText: 'Username'.i18n,
             prefixIcon: const Icon(Icons.person_outline),
             enabled: !isBusy,
           ),
           const SizedBox(height: 12),
           LoginTextField(
             controller: _passwordController,
-            labelText: 'Password',
+            labelText: 'Password'.i18n,
             isPassword: true,
             prefixIcon: const Icon(Icons.lock_outline),
             enabled: !isBusy,
@@ -1354,28 +1381,28 @@ class _NeuroKaraokeLoginFormState extends State<_NeuroKaraokeLoginForm> {
             ),
           const SizedBox(height: 16),
           LoginPrimaryButton(
-            label: 'Log In',
+            label: 'Log In'.i18n,
             onPressed: isBusy ? null : _submit,
             isLoading: _isLoading,
           ),
           const LoginDivider(),
           LoginTextField(
             controller: _tokenController,
-            labelText: 'Token',
-            hintText: 'Enter or paste your token...',
+            labelText: 'Token'.i18n,
+            hintText: 'Enter or paste your token...'.i18n,
             prefixIcon: const Icon(Icons.key),
             enabled: !isBusy,
             onSubmitted: (_) => _submitToken(),
           ),
           const SizedBox(height: 16),
           LoginPrimaryButton(
-            label: 'Connect with Token',
+            label: 'Connect with Token'.i18n,
             onPressed: isBusy ? null : _submitToken,
             isLoading: _isTokenLoading,
           ),
           const SizedBox(height: 8),
           LoginSecondaryButton(
-            label: 'Continue as Guest',
+            label: 'Continue as Guest'.i18n,
             onPressed: isBusy ? null : _continueAsGuest,
           ),
         ],

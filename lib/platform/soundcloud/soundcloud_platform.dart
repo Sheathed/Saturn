@@ -1,22 +1,29 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/services.dart';
-import 'package:fluttertoast/fluttertoast.dart';
-import 'package:audio_service/audio_service.dart';
+import '../../ui/toast.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:fluttericon/typicons_icons.dart';
 import 'package:get_it/get_it.dart';
 import 'package:saturn/platform/platform_settings.dart';
+import 'package:silky_scroll/silky_scroll.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../settings.dart' as app_settings;
 import '../../translations.i18n.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
+import '../../ui/cached_image.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
+import '../../ui/smooth_scroll_config.dart';
 import '../../ui/tiles.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../deezer/deezer_widgets.dart';
 import '../download_metadata.dart';
 import '../music_platform.dart';
@@ -40,12 +47,39 @@ class SoundCloudPlatform extends MusicPlatform {
            recoverCookie ?? SoundCloudAuthRecovery.refreshedCookie {
     _api.client.refreshAuthentication = _refreshAuthentication;
     _applyLanguage(_currentLanguage);
+    _loadStoredCredentials();
+  }
+
+  void _loadStoredCredentials() {
+    final cfg = app_settings.settings.platformConfigs['soundcloud'];
+    if (cfg is! Map) return;
+    final token = cfg['oauth_token'] as String?;
+    if (token == null || token.isEmpty) return;
+    if (_api.client is SoundCloudMobileClient &&
+        cfg['auth_type'] != 'mobile' &&
+        cfg['refresh_token'] is! String) {
+      return;
+    }
+    _api.client.oauthToken = token;
+    if (_api.client is SoundCloudMobileClient) {
+      final ddCookie = cfg['datadome_cookie'] as String?;
+      if (ddCookie != null && ddCookie.isNotEmpty) {
+        (_api.client as SoundCloudMobileClient).datadomeCookie = ddCookie;
+      }
+    }
+    final savedUserId = cfg['user_id']?.toString();
+    if (savedUserId != null && savedUserId.isNotEmpty) {
+      _userId = savedUserId;
+      _api.userId = savedUserId;
+      _userName = cfg['user_name']?.toString();
+    }
   }
 
   final SoundCloudApi _api;
   final Future<String?> Function(String expiredToken) _recoverCookie;
   String? _userId;
   String? _userName;
+  String? _userAvatarUrl;
   final Set<String> _loggedListenSessions = {};
   final Expando<bool> _reportedPlaylistContexts = Expando<bool>();
   Future<String?>? _refreshingAuthentication;
@@ -160,6 +194,43 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   String get platformName => 'SoundCloud';
+
+  @override
+  Future<String?> getUserAvatarUrl() async {
+    if (_userAvatarUrl != null && _userAvatarUrl!.isNotEmpty) {
+      return _userAvatarUrl;
+    }
+    final cfg = app_settings.settings.platformConfigs[platformId];
+    if (cfg is Map) {
+      final saved = cfg['avatar_url']?.toString().trim();
+      if (saved != null && saved.isNotEmpty) {
+        _userAvatarUrl = saved;
+        return saved;
+      }
+    }
+    final token = _api.client.oauthToken;
+    if (token == null || token.isEmpty) return null;
+    try {
+      final me = await _api.client.get('/me');
+      if (me is Map) {
+        final raw = me['avatar_url']?.toString().trim();
+        if (raw != null && raw.isNotEmpty) {
+          final upscaled = SoundCloudApi.upscaleArtworkUrl(raw) ?? raw;
+          _userAvatarUrl = upscaled;
+          final existing = app_settings.settings.platformConfigs[platformId];
+          if (existing is Map) {
+            app_settings.settings.platformConfigs[platformId] = {
+              ...Map<String, dynamic>.from(existing),
+              'avatar_url': upscaled,
+            };
+            await app_settings.settings.save();
+          }
+          return upscaled;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
 
   @override
   ScrobbleMetadata scrobbleMetadata(MediaItem item) {
@@ -405,6 +476,7 @@ class SoundCloudPlatform extends MusicPlatform {
     } catch (error) {
       appLogger.warning('Could not clear SoundCloud WebView cookies', error);
     }
+    await PageCache.clearPlatform(platformId);
     await app_settings.settings.save();
   }
 
@@ -437,10 +509,26 @@ class SoundCloudPlatform extends MusicPlatform {
     if (uid == null) {
       return const TrackPageResponse(tracks: [], hasMore: false);
     }
+    // SoundCloud's track_likes is returned newest-first, opposite of Deezer's
+    // oldest-first default. Invert `reverse` on DEFAULT sort so `reverse: true`
+    // shows newest-first consistently across all platforms.
+    final effectiveSort = sort != null && sort.type == SortType.DEFAULT
+        ? Sorting(
+            type: sort.type,
+            reverse: !sort.reverse,
+            id: sort.id,
+            sourceType: sort.sourceType,
+          )
+        : sort;
     final needsSort =
-        sort != null && (sort.reverse || sort.type != SortType.DEFAULT);
+        effectiveSort != null &&
+        (effectiveSort.reverse || effectiveSort.type != SortType.DEFAULT);
     if (needsSort) {
-      return super.getFavoriteTracks(start: start, limit: limit, sort: sort);
+      return super.getFavoriteTracks(
+        start: start,
+        limit: limit,
+        sort: effectiveSort,
+      );
     }
     final page = await _api.getLikedTracks(
       userId: uid,
@@ -473,6 +561,403 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Future<Track> getTrack(String id) => _api.getTrack(id);
+
+  @override
+  Future<TrackPageData?> getTrackPageData(String trackId) async {
+    try {
+      final bundle = await _api.getTrackPageBundle(trackId);
+      final raw = bundle.rawTrack;
+      final track = bundle.track;
+
+      final description = (raw['description'] as String?)?.trim();
+      final bio =
+          (description != null && description.isNotEmpty) ? description : null;
+
+      final chipGroups = <TrackPageChipGroup>[];
+      final genre = (raw['genre'] as String?)?.trim();
+      if (genre != null && genre.isNotEmpty) {
+        chipGroups.add(TrackPageChipGroup(title: 'GENRE'.i18n, chips: [genre]));
+      }
+
+      final tags = _extractSoundCloudTags(raw);
+      if (tags.isNotEmpty) {
+        chipGroups.add(TrackPageChipGroup(title: 'TAGS'.i18n, chips: tags));
+      }
+
+      final numberFmt = NumberFormat.decimalPattern();
+      final details = <String, dynamic>{};
+      final likesCount = _readSoundCloudStat(raw, 'likes_count');
+      final repostsCount = _readSoundCloudStat(raw, 'reposts_count');
+      final commentsCount = _readSoundCloudStat(raw, 'comments_count');
+      final playCount = _readSoundCloudStat(raw, 'playback_count');
+
+      if (likesCount != null && likesCount > 0) {
+        details['Likes'] = numberFmt.format(likesCount);
+      }
+      if (repostsCount != null && repostsCount > 0) {
+        details['Reposts'] = numberFmt.format(repostsCount);
+      }
+      if (commentsCount != null && commentsCount > 0) {
+        details['Comments'] = numberFmt.format(commentsCount);
+      }
+
+      final uploadedDate = _formatSoundCloudDate(
+        raw['published_at'] ?? raw['release_date'] ?? raw['created_at'],
+      );
+      if (uploadedDate != null) {
+        details['Uploaded'] = uploadedDate;
+      }
+
+      final license = _formatSoundCloudLicense(raw['license']?.toString());
+      if (license != null) {
+        details['License'] = license;
+      }
+
+      final pub = raw['publisher_metadata'];
+      if (pub is Map) {
+        void addPublisherDetail(String label, dynamic value) {
+          final text = value?.toString().trim();
+          if (text != null && text.isNotEmpty) {
+            details[label] = text;
+          }
+        }
+
+        final pubArtist = pub['artist']?.toString().trim() ?? '';
+        final primaryArtist = (track.artistString ?? '').trim();
+        if (pubArtist.isNotEmpty &&
+            pubArtist.toLowerCase() != primaryArtist.toLowerCase()) {
+          addPublisherDetail('Artist', pubArtist);
+        }
+        addPublisherDetail('Writer / Composer', pub['writer_composer']);
+        addPublisherDetail('Publisher', pub['publisher']);
+        addPublisherDetail(
+          'Release',
+          pub['release_title'] ?? pub['album_title'],
+        );
+        addPublisherDetail('ISRC', pub['isrc']);
+        addPublisherDetail('P-Line', pub['p_line']);
+        addPublisherDetail('C-Line', pub['c_line']);
+      }
+
+      return TrackPageData(
+        track: track,
+        album: bundle.featuredAlbums.isNotEmpty
+            ? bundle.featuredAlbums.first
+            : null,
+        bio: bio,
+        chipGroups: chipGroups.isNotEmpty ? chipGroups : null,
+        details: details.isNotEmpty ? details : null,
+        similarTracks: bundle.relatedTracks.isNotEmpty
+            ? bundle.relatedTracks
+            : null,
+        custom: {
+          if (playCount != null && playCount > 0) 'playCount': playCount,
+          if (bundle.topFans.isNotEmpty) 'topFans': bundle.topFans,
+          if (bundle.featuredPlaylists.isNotEmpty)
+            'featuredPlaylists': bundle.featuredPlaylists,
+          if (bundle.comments.isNotEmpty) 'comments': bundle.comments,
+          if (commentsCount != null && commentsCount > 0)
+            'commentsTotalCount': commentsCount,
+          if (bundle.commentsNextCursor != null)
+            'commentsNextCursor': bundle.commentsNextCursor,
+        },
+      );
+    } catch (e, st) {
+      appLogger.warning(
+        '[SoundCloud] getTrackPageData failed for $trackId',
+        e,
+        st,
+      );
+      return null;
+    }
+  }
+
+  @override
+  List<TrackPageSection> buildTrackPageSections(
+    BuildContext context,
+    Track track,
+    TrackPageData? data,
+  ) {
+    final custom = data?.custom ?? const <String, dynamic>{};
+
+    final topFans = custom['topFans'];
+    final fans =
+        topFans is List
+            ? topFans.whereType<Map<String, dynamic>>().toList()
+            : const <Map<String, dynamic>>[];
+
+    final featuredPlaylists = custom['featuredPlaylists'];
+    final playlists =
+        featuredPlaylists is List
+            ? featuredPlaylists.whereType<Playlist>().toList()
+            : const <Playlist>[];
+
+    final comments = custom['comments'];
+    final commentList =
+        comments is List
+            ? comments.whereType<Map<String, dynamic>>().toList()
+            : const <Map<String, dynamic>>[];
+    final totalCount = (custom['commentsTotalCount'] as num?)?.toInt();
+    final nextCursor = custom['commentsNextCursor']?.toString();
+
+    return [
+      const TrackPageSection.standard(TrackPageSectionType.featuredAlbum),
+      const TrackPageSection.standard(TrackPageSectionType.bio),
+      const TrackPageSection.standard(TrackPageSectionType.tags),
+      const TrackPageSection.standard(TrackPageSectionType.details),
+      if (fans.isNotEmpty)
+        TrackPageSection(
+          title: 'Top Fans'.i18n,
+          builder: (ctx) => _buildTopFansSection(ctx, fans),
+        ),
+      if (playlists.isNotEmpty)
+        TrackPageSection(
+          title: 'In Playlists'.i18n,
+          builder: (ctx) => _buildFeaturedPlaylistsSection(ctx, playlists),
+        ),
+      const TrackPageSection.standard(TrackPageSectionType.similarTracks),
+      if (commentList.isNotEmpty)
+        TrackPageSection(
+          title: 'Comments'.i18n,
+          builder: (ctx) => _SoundCloudCommentsSection(
+            trackId: track.id ?? '',
+            initialComments: commentList,
+            totalCount: totalCount,
+            initialNextCursor: nextCursor,
+            onLoadMore: (cursor) => _api.getTrackCommentsPage(
+              track.id ?? '',
+              cursor: cursor,
+              limit: 50,
+            ),
+          ),
+        ),
+    ];
+  }
+
+  static int? _readSoundCloudStat(Map<String, dynamic> raw, String key) {
+    final direct = raw[key];
+    if (direct is num) return direct.toInt();
+    final embedded = raw['_embedded'];
+    if (embedded is Map && embedded['stats'] is Map) {
+      final nested = (embedded['stats'] as Map)[key];
+      if (nested is num) return nested.toInt();
+    }
+    return null;
+  }
+
+  static List<String> _extractSoundCloudTags(Map<String, dynamic> raw) {
+    final seen = <String>{};
+    final tags = <String>[];
+    void addTag(String value) {
+      final cleaned = value.trim();
+      if (cleaned.isEmpty) return;
+      final lower = cleaned.toLowerCase();
+      if (seen.add(lower)) tags.add(cleaned);
+    }
+
+    final userTags = raw['user_tags'];
+    if (userTags is List) {
+      for (final item in userTags) {
+        if (item != null) addTag(item.toString());
+      }
+    }
+    final tagList = raw['tag_list']?.toString();
+    if (tagList != null && tagList.trim().isNotEmpty) {
+      for (final match in RegExp(r'"([^"]+)"|(\S+)').allMatches(tagList)) {
+        final token = match.group(1) ?? match.group(2);
+        if (token != null) addTag(token);
+      }
+    }
+    return tags;
+  }
+
+  static String? _formatSoundCloudDate(dynamic rawValue) {
+    final str = rawValue?.toString().trim();
+    if (str == null || str.isEmpty) return null;
+    // SoundCloud mobile returns "2026/01/28 23:26:30 +0000" or ISO-8601.
+    final normalized = str.replaceFirstMapped(
+      RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
+      (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
+    );
+    final dt = DateTime.tryParse(normalized);
+    if (dt == null) return null;
+    return DateFormat.yMMMd().format(dt.toLocal());
+  }
+
+  static String? _formatSoundCloudLicense(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    switch (raw.trim().toLowerCase()) {
+      case 'all-rights-reserved':
+        return 'All Rights Reserved';
+      case 'cc-by':
+        return 'CC BY';
+      case 'cc-by-sa':
+        return 'CC BY-SA';
+      case 'cc-by-nd':
+        return 'CC BY-ND';
+      case 'cc-by-nc':
+        return 'CC BY-NC';
+      case 'cc-by-nc-sa':
+        return 'CC BY-NC-SA';
+      case 'cc-by-nc-nd':
+        return 'CC BY-NC-ND';
+      default:
+        return raw.trim();
+    }
+  }
+
+  Widget _buildTopFansSection(
+    BuildContext context,
+    List<Map<String, dynamic>> fans,
+  ) {
+    final numberFmt = NumberFormat.decimalPattern();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: Text(
+            'Top Fans'.i18n,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20.0),
+          ),
+        ),
+        _SoundCloudHorizontalStrip(
+          height: 140.0,
+          padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 8.0),
+          separatorWidth: 14.0,
+          itemCount: fans.length,
+          itemBuilder: (context, index) {
+              final fan = fans[index];
+              final id = fan['id']?.toString() ?? '';
+              final username = fan['username']?.toString() ?? '';
+              final avatarUrl = fan['avatarUrl']?.toString();
+              final verified = fan['verified'] == true;
+              final plays = (fan['totalPlays'] as num?)?.toInt() ?? 0;
+
+              return InkWell(
+                borderRadius: BorderRadius.circular(12.0),
+                onTap: id.isEmpty
+                    ? null
+                    : () => pushArtist(
+                        context,
+                        Artist(
+                          id: id,
+                          name: username,
+                          picture:
+                              avatarUrl != null && avatarUrl.isNotEmpty
+                                  ? ImageDetails(
+                                      fullUrl: avatarUrl,
+                                      thumbUrl: avatarUrl,
+                                    )
+                                  : null,
+                          platformId: 'soundcloud',
+                        ),
+                      ),
+                child: SizedBox(
+                  width: 92.0,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipOval(
+                        child:
+                            avatarUrl != null && avatarUrl.isNotEmpty
+                                ? CachedImage(
+                                    url: avatarUrl,
+                                    width: 68.0,
+                                    height: 68.0,
+                                  )
+                                : Container(
+                                    width: 68.0,
+                                    height: 68.0,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerHighest,
+                                    child: const Icon(Icons.person, size: 32.0),
+                                  ),
+                      ),
+                      const SizedBox(height: 6.0),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              username,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13.0,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (verified) ...[
+                            const SizedBox(width: 3.0),
+                            Icon(
+                              Icons.verified,
+                              size: 13.0,
+                              color: Theme.of(context).primaryColor,
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (plays > 0)
+                        Text(
+                          '${numberFmt.format(plays)} ' + 'plays'.i18n,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(context).disabledColor,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFeaturedPlaylistsSection(
+    BuildContext context,
+    List<Playlist> playlists,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: Text(
+            'In Playlists'.i18n,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20.0),
+          ),
+        ),
+        _SoundCloudHorizontalStrip(
+          height: 222.0,
+          padding: const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 8.0),
+          separatorWidth: 4.0,
+          itemCount: playlists.length,
+          itemBuilder: (context, index) {
+            final playlist = playlists[index];
+            return PlaylistCardTile(
+              playlist,
+              onTap: () => pushPlaylist(context, playlist),
+              onHold: () => MenuSheet().defaultPlaylistMenu(
+                playlist,
+                context: context,
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
 
   @override
   Future<List<Track>> getTracks(List<String> ids) => _api.getTracks(ids);
@@ -899,7 +1384,7 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Widget getHomeWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getHomePage);
+      HomePageScreen(loadPage: getHomePage, cacheKey: 'home_soundcloud');
 
   @override
   Widget? buildPlatformHomeItem(BuildContext context, HomePageItem item) {
@@ -916,11 +1401,7 @@ class SoundCloudPlatform extends MusicPlatform {
       );
       return SmartTrackListTile(
         stl,
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (context) => PlaylistDetails(playlist)),
-          );
-        },
+        onTap: () => pushPlaylist(context, playlist),
         onHold: () {
           final options = getExtraMenuOptions(context, playlist);
           if (options.isNotEmpty) {
@@ -1010,7 +1491,7 @@ class SoundCloudPlatform extends MusicPlatform {
 
   @override
   Widget getExploreWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getExplorePage);
+      HomePageScreen(loadPage: getExplorePage, cacheKey: 'explore_soundcloud');
 
   @override
   Future<HomePage> getChannel(String target) async {
@@ -1292,11 +1773,7 @@ class SoundCloudPlatform extends MusicPlatform {
           final playlist = item as Playlist;
           return PlaylistTile(
             playlist,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PlaylistDetails(playlist),
-              ),
-            ),
+            onTap: () => pushPlaylist(context, playlist),
           );
         },
       ),
@@ -1326,9 +1803,7 @@ class SoundCloudPlatform extends MusicPlatform {
           final similar = item as Artist;
           return ArtistHorizontalTile(
             similar,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => ArtistDetails(similar)),
-            ),
+            onTap: () => pushArtist(context, similar),
           );
         },
       ),
@@ -1369,7 +1844,12 @@ class SoundCloudPlatform extends MusicPlatform {
       _unsupported('Unfollowing shows');
 
   @override
-  StreamProvider getStreamProvider() => SoundCloudStreamProvider(_api);
+  StreamProvider getStreamProvider() => SoundCloudStreamProvider(
+    _api,
+    ensureAuthenticated: () async {
+      await isLoggedIn();
+    },
+  );
 
   @override
   List<DownloadQualityOption> get availableDownloadQualities => const [
@@ -1554,8 +2034,9 @@ class SoundCloudPlatform extends MusicPlatform {
     ),
     ActionPlatformSetting(
       id: 'soundcloud_copy_access_token',
-      title: 'Copy access token',
-      description: 'Copy userToken/ARL Cookie for use in other apps.',
+      title: 'Copy access token'.i18n,
+      description:
+          'Copy the SoundCloud access token for use on another device.'.i18n,
       icon: Icons.copy,
       currentValueDisplay: '',
       onAction: (context) async {
@@ -1566,7 +2047,9 @@ class SoundCloudPlatform extends MusicPlatform {
             config is! Map ||
             (config['auth_type'] != 'mobile' &&
                 config['refresh_token'] is! String)) {
-          await Fluttertoast.showToast(msg: 'No SoundCloud access token saved');
+          await Fluttertoast.showToast(
+            msg: 'No SoundCloud access token saved'.i18n,
+          );
           return;
         }
         final expiresAt = DateTime.tryParse(
@@ -1581,12 +2064,37 @@ class SoundCloudPlatform extends MusicPlatform {
         }
         if (token == null || token.isEmpty) {
           await Fluttertoast.showToast(
-            msg: 'Could not refresh SoundCloud access token',
+            msg: 'Could not refresh SoundCloud access token'.i18n,
           );
           return;
         }
         await Clipboard.setData(ClipboardData(text: token));
-        await Fluttertoast.showToast(msg: 'SoundCloud access token copied');
+        await Fluttertoast.showToast(
+          msg: 'SoundCloud access token copied'.i18n,
+        );
+      },
+    ),
+    ActionPlatformSetting(
+      id: 'soundcloud_copy_refresh_token',
+      title: 'Copy refresh token'.i18n,
+      description:
+          'Copy the SoundCloud mobile refresh token for use on another device.'
+              .i18n,
+      icon: Icons.copy,
+      currentValueDisplay: '',
+      onAction: (context) async {
+        final config = app_settings.settings.platformConfigs['soundcloud'];
+        final token = config is Map ? config['refresh_token'] as String? : null;
+        if (token == null || token.isEmpty) {
+          await Fluttertoast.showToast(
+            msg: 'No SoundCloud refresh token saved'.i18n,
+          );
+          return;
+        }
+        await Clipboard.setData(ClipboardData(text: token));
+        await Fluttertoast.showToast(
+          msg: 'SoundCloud refresh token copied'.i18n,
+        );
       },
     ),
   ];
@@ -1684,4 +2192,590 @@ class SoundCloudPlatform extends MusicPlatform {
       },
     ),
   ];
+}
+
+class _SoundCloudHorizontalStrip extends StatefulWidget {
+  final double height;
+  final EdgeInsetsGeometry padding;
+  final double separatorWidth;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  const _SoundCloudHorizontalStrip({
+    required this.height,
+    required this.padding,
+    required this.separatorWidth,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  @override
+  State<_SoundCloudHorizontalStrip> createState() =>
+      _SoundCloudHorizontalStripState();
+}
+
+class _SoundCloudHorizontalStripState
+    extends State<_SoundCloudHorizontalStrip> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: const {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.trackpad,
+            PointerDeviceKind.stylus,
+          },
+        ),
+        child: Scrollbar(
+          controller: _controller,
+          interactive: true,
+          child: SilkyListView.separated(
+            silkyConfig: silkyHorizontalScrollConfig,
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            padding: widget.padding,
+            itemCount: widget.itemCount,
+            separatorBuilder: (_, _) => SizedBox(width: widget.separatorWidth),
+            itemBuilder: widget.itemBuilder,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SoundCloudCommentsSection extends StatefulWidget {
+  final String trackId;
+  final List<Map<String, dynamic>> initialComments;
+  final int? totalCount;
+  final String? initialNextCursor;
+  final Future<SoundCloudCommentsPage> Function(String cursor) onLoadMore;
+
+  const _SoundCloudCommentsSection({
+    required this.trackId,
+    required this.initialComments,
+    this.totalCount,
+    this.initialNextCursor,
+    required this.onLoadMore,
+  });
+
+  @override
+  State<_SoundCloudCommentsSection> createState() =>
+      _SoundCloudCommentsSectionState();
+}
+
+class _CommentThread {
+  final Map<String, dynamic> comment;
+  final List<Map<String, dynamic>> replies;
+
+  _CommentThread(this.comment, this.replies);
+}
+
+class _SoundCloudCommentsSectionState
+    extends State<_SoundCloudCommentsSection> {
+  static const int _initialVisibleThreads = 15;
+  static const int _pageVisibleStep = 25;
+
+  late final List<Map<String, dynamic>> _comments;
+  final Set<String> _seenKeys = <String>{};
+  final Set<String> _expandedReplyIds = <String>{};
+  String? _nextCursor;
+  bool _loadingMore = false;
+  int _visibleThreadLimit = _initialVisibleThreads;
+
+  @override
+  void initState() {
+    super.initState();
+    _comments = <Map<String, dynamic>>[];
+    _appendUnique(widget.initialComments);
+    _nextCursor = widget.initialNextCursor;
+  }
+
+  void _appendUnique(List<Map<String, dynamic>> incoming) {
+    for (final c in incoming) {
+      final key =
+          (c['id']?.toString().isNotEmpty == true
+                  ? c['id'].toString()
+                  : c['urn']?.toString()) ??
+              '${c['userId']}:${c['trackTimeMs']}:${c['body']}';
+      if (_seenKeys.add(key)) {
+        _comments.add(c);
+      }
+    }
+  }
+
+  static DateTime? _parseCommentDate(dynamic raw, {int? epochMs}) {
+    if (epochMs != null && epochMs > 0) {
+      return DateTime.fromMillisecondsSinceEpoch(epochMs, isUtc: true);
+    }
+    final str = raw?.toString().trim();
+    if (str == null || str.isEmpty) return null;
+    final normalized = str.replaceFirstMapped(
+      RegExp(r'^(\d{4})/(\d{2})/(\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})$'),
+      (m) => '${m[1]}-${m[2]}-${m[3]}T${m[4]}${m[5]}',
+    );
+    return DateTime.tryParse(normalized);
+  }
+
+  List<_CommentThread> _buildThreads() {
+    final byId = <String, _CommentThread>{};
+    final topLevel = <_CommentThread>[];
+    final pendingReplies = <Map<String, dynamic>>[];
+
+    for (final c in _comments) {
+      final parentId = c['parentId']?.toString();
+      if (parentId != null && parentId.isNotEmpty) {
+        pendingReplies.add(c);
+        continue;
+      }
+
+      // SoundCloud's /comments?threaded=1 endpoint does not emit a parent_id;
+      // instead it orders top-level comments newest-first and immediately
+      // follows each parent with its replies sharing the exact same millisecond
+      // `timestamp` (`trackTimeMs`) in ascending `created_at` order.
+      if (topLevel.isNotEmpty) {
+        final prev = topLevel.last;
+        final prevTime = (prev.comment['trackTimeMs'] as num?)?.toInt();
+        final currTime = (c['trackTimeMs'] as num?)?.toInt();
+        if (prevTime != null &&
+            currTime != null &&
+            prevTime > 0 &&
+            prevTime == currTime) {
+          final prevDate = _parseCommentDate(
+            prev.comment['createdAt'],
+            epochMs: (prev.comment['createdAtMs'] as num?)?.toInt(),
+          );
+          final currDate = _parseCommentDate(
+            c['createdAt'],
+            epochMs: (c['createdAtMs'] as num?)?.toInt(),
+          );
+          if (prevDate == null ||
+              currDate == null ||
+              !currDate.isBefore(prevDate)) {
+            prev.replies.add(c);
+            continue;
+          }
+        }
+      }
+
+      final nested = <Map<String, dynamic>>[];
+      final rawReplies = c['replies'];
+      if (rawReplies is List) {
+        nested.addAll(rawReplies.whereType<Map<String, dynamic>>());
+      }
+      final thread = _CommentThread(c, nested);
+      topLevel.add(thread);
+      final id = c['id']?.toString() ?? '';
+      if (id.isNotEmpty) byId[id] = thread;
+    }
+
+    for (final reply in pendingReplies) {
+      final parentId = reply['parentId']?.toString() ?? '';
+      final parent = byId[parentId];
+      if (parent != null) {
+        parent.replies.add(reply);
+      } else {
+        // Parent wasn't on an earlier page; render as its own entry so it isn't lost.
+        topLevel.add(_CommentThread(reply, <Map<String, dynamic>>[]));
+      }
+    }
+
+    return topLevel;
+  }
+
+  Future<void> _loadMoreIfNeeded() async {
+    final threads = _buildThreads();
+    if (_visibleThreadLimit < threads.length) {
+      setState(() {
+        _visibleThreadLimit = (_visibleThreadLimit + _pageVisibleStep).clamp(
+          0,
+          threads.length,
+        );
+      });
+      return;
+    }
+    if (_loadingMore || _nextCursor == null || _nextCursor!.isEmpty) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.onLoadMore(_nextCursor!);
+      if (!mounted) return;
+      setState(() {
+        _appendUnique(page.comments);
+        _nextCursor =
+            page.nextCursor != null &&
+                    page.nextCursor!.isNotEmpty &&
+                    page.nextCursor != _nextCursor
+                ? page.nextCursor
+                : null;
+        _visibleThreadLimit += _pageVisibleStep;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  static String _formatTimestamp(int ms) {
+    final totalSeconds = (ms / 1000).floor().clamp(0, 86400);
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  static String? _formatCommentDate(dynamic raw, {int? epochMs}) {
+    final dt = _parseCommentDate(raw, epochMs: epochMs)?.toLocal();
+    if (dt == null) return null;
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'Just now'.i18n;
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inDays < 1) return '${diff.inHours}h ago';
+    if (diff.inDays < 30) return '${diff.inDays}d ago';
+    return DateFormat.yMMMd().format(dt);
+  }
+
+  Widget _buildCommentRow(
+    BuildContext context,
+    Map<String, dynamic> comment, {
+    bool isReply = false,
+  }) {
+    final primary = Theme.of(context).primaryColor;
+    final mutedColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.65);
+    final body = comment['body']?.toString() ?? '';
+    final trackTimeMs = (comment['trackTimeMs'] as num?)?.toInt();
+    final avatarUrl = comment['avatarUrl']?.toString();
+    final userId = comment['userId']?.toString();
+    final username = comment['username']?.toString();
+    final verified = comment['verified'] == true;
+    final dateLabel = _formatCommentDate(
+      comment['createdAt'],
+      epochMs: (comment['createdAtMs'] as num?)?.toInt(),
+    );
+    final likeCount = (comment['likeCount'] as num?)?.toInt() ?? 0;
+    final creatorLiked = comment['creatorLiked'] == true;
+    final avatarSize = isReply ? 26.0 : 34.0;
+
+    void openProfile() {
+      if (userId == null || userId.isEmpty) return;
+      pushArtist(
+        context,
+        Artist(
+          id: userId,
+          name: username ?? '',
+          picture: avatarUrl != null && avatarUrl.isNotEmpty
+              ? ImageDetails(fullUrl: avatarUrl, thumbUrl: avatarUrl)
+              : null,
+          platformId: 'soundcloud',
+        ),
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: userId != null && userId.isNotEmpty ? openProfile : null,
+          child: ClipOval(
+            child:
+                avatarUrl != null && avatarUrl.isNotEmpty
+                    ? CachedImage(
+                        url: avatarUrl,
+                        width: avatarSize,
+                        height: avatarSize,
+                      )
+                    : Container(
+                        width: avatarSize,
+                        height: avatarSize,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        child: Icon(
+                          Icons.person,
+                          size: isReply ? 14.0 : 18.0,
+                        ),
+                      ),
+          ),
+        ),
+        const SizedBox(width: 10.0),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6.0,
+                runSpacing: 2.0,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (username != null && username.isNotEmpty)
+                    GestureDetector(
+                      onTap: userId != null && userId.isNotEmpty
+                          ? openProfile
+                          : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            username,
+                            style: TextStyle(
+                              fontSize: isReply ? 12.5 : 13.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (verified) ...[
+                            const SizedBox(width: 3.0),
+                            Icon(Icons.verified, size: 13.0, color: primary),
+                          ],
+                        ],
+                      ),
+                    ),
+                  if (!isReply && trackTimeMs != null && trackTimeMs >= 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6.0,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(4.0),
+                      ),
+                      child: Text(
+                        _formatTimestamp(trackTimeMs),
+                        style: TextStyle(
+                          fontSize: 11.0,
+                          fontWeight: FontWeight.w600,
+                          color: primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  if (dateLabel != null)
+                    Text(
+                      dateLabel,
+                      style: TextStyle(fontSize: 11.5, color: mutedColor),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 3.0),
+              Text(
+                body,
+                style: TextStyle(
+                  fontSize: isReply ? 13.5 : 14.0,
+                  height: 1.35,
+                  color: Theme.of(context).textTheme.bodyMedium?.color,
+                ),
+              ),
+              if (likeCount > 0 || creatorLiked)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4.0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (likeCount > 0) ...[
+                        Icon(
+                          Icons.favorite,
+                          size: 13.0,
+                          color: creatorLiked ? primary : mutedColor,
+                        ),
+                        const SizedBox(width: 4.0),
+                        Text(
+                          NumberFormat.compact().format(likeCount),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: mutedColor,
+                          ),
+                        ),
+                      ],
+                      if (creatorLiked) ...[
+                        if (likeCount > 0) const SizedBox(width: 8.0),
+                        Text(
+                          'Liked by artist'.i18n,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: primary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final threads = _buildThreads();
+    final visibleThreads = threads.take(_visibleThreadLimit).toList();
+    final hasMoreLocal = _visibleThreadLimit < threads.length;
+    final hasMoreRemote = _nextCursor != null && _nextCursor!.isNotEmpty;
+    final hasMore = hasMoreLocal || hasMoreRemote;
+
+    final displayTotal = (widget.totalCount != null &&
+            widget.totalCount! > _comments.length)
+        ? widget.totalCount!
+        : _comments.length;
+    final formattedTotal = NumberFormat.decimalPattern().format(displayTotal);
+    final mutedColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.65);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const FreezerDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: Row(
+            children: [
+              Text(
+                'Comments'.i18n,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 20.0,
+                ),
+              ),
+              const SizedBox(width: 8.0),
+              Text(
+                '($formattedTotal)',
+                style: TextStyle(fontSize: 15.0, color: mutedColor),
+              ),
+            ],
+          ),
+        ),
+        ...visibleThreads.map((thread) {
+          final threadId =
+              thread.comment['id']?.toString() ??
+              thread.comment['urn']?.toString() ??
+              '';
+          final replies = thread.replies;
+          final repliesExpanded =
+              replies.length <= 2 || _expandedReplyIds.contains(threadId);
+          final shownReplies =
+              repliesExpanded ? replies : replies.take(2).toList();
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 6.0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildCommentRow(context, thread.comment),
+                if (replies.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 24.0, top: 6.0),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurface.withValues(alpha: 0.16),
+                            width: 2.0,
+                          ),
+                        ),
+                      ),
+                      padding: const EdgeInsets.only(left: 12.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final reply in shownReplies)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 4.0,
+                              ),
+                              child: _buildCommentRow(
+                                context,
+                                reply,
+                                isReply: true,
+                              ),
+                            ),
+                          if (replies.length > 2)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4.0,
+                                  vertical: 2.0,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  if (_expandedReplyIds.contains(threadId)) {
+                                    _expandedReplyIds.remove(threadId);
+                                  } else {
+                                    _expandedReplyIds.add(threadId);
+                                  }
+                                });
+                              },
+                              child: Text(
+                                repliesExpanded
+                                    ? 'Hide replies'.i18n
+                                    : 'View ${replies.length - 2} more replies',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        }),
+        if (hasMore)
+          VisibilityDetector(
+            key: ValueKey(
+              'sc-comments-loader-${widget.trackId}-${_comments.length}-$_visibleThreadLimit',
+            ),
+            onVisibilityChanged: (info) {
+              if (info.visibleFraction > 0 && !_loadingMore) {
+                _loadMoreIfNeeded();
+              }
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16.0,
+                vertical: 12.0,
+              ),
+              child: Center(
+                child: _loadingMore
+                    ? SizedBox(
+                        width: 22.0,
+                        height: 22.0,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Theme.of(context).primaryColor,
+                        ),
+                      )
+                    : TextButton(
+                        onPressed: _loadMoreIfNeeded,
+                        child: Text('Load more comments'.i18n),
+                      ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

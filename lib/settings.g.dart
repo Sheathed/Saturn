@@ -12,11 +12,43 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
         arl: json['arl'] as String?,
       )
       ..language = json['language'] as String?
+      ..autoFlipRtl = json['autoFlipRtl'] as bool? ?? true
+      ..flipUi = json['flipUi'] as bool? ?? false
       ..ignoreInterruptions = json['ignoreInterruptions'] as bool? ?? false
+      ..pauseOnTaskRemoved = json['pauseOnTaskRemoved'] as bool? ?? false
       ..enableEqualizer = json['enableEqualizer'] as bool? ?? false
+      ..equalizerBands =
+          (json['equalizerBands'] as List<dynamic>?)
+              ?.map((e) => (e as num).toDouble())
+              .toList() ??
+          [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      ..crossfadeSeconds = (json['crossfadeSeconds'] as num?)?.toDouble() ?? 0.0
+      ..enableNormalization = json['enableNormalization'] as bool? ?? true
+      ..normalizationTargetLufs =
+          (json['normalizationTargetLufs'] as num?)?.toDouble() ?? -14.0
+      ..enableExclusiveMode = json['enableExclusiveMode'] as bool? ?? false
+      ..audioOutputDevice = json['audioOutputDevice'] as String?
+      ..songRecognitionDeviceId = json['songRecognitionDeviceId'] as String?
+      ..songRecognitionDeviceIsOutput =
+          json['songRecognitionDeviceIsOutput'] as bool?
+      ..clubDisplayName = json['clubDisplayName'] as String?
+      ..clubAvatarUrl = json['clubAvatarUrl'] as String?
+      ..clubServerUrl = json['clubServerUrl'] as String?
+      ..enableBitPerfectMode = json['enableBitPerfectMode'] as bool? ?? false
+      ..enableVisualizer = json['enableVisualizer'] as bool? ?? true
+      ..visualizerStyle = json['visualizerStyle'] as String? ?? 'bars'
       ..eastereggsDisabled = json['eastereggsDisabled'] as bool? ?? false
+      ..newYearBannerSyncedYear =
+          (json['newYearBannerSyncedYear'] as num?)?.toInt() ?? 0
       ..spacebarPlaybackToggle = json['spacebarPlaybackToggle'] as bool? ?? true
       ..playerVolume = (json['playerVolume'] as num?)?.toDouble() ?? 1.0
+      ..mobileVolumeBoost =
+          (json['mobileVolumeBoost'] as num?)?.toDouble() ?? 0.0
+      ..privateSoundCloudRelayEnabled =
+          json['privateSoundCloudRelayEnabled'] as bool? ?? false
+      ..privateSoundCloudRelayUrl = json['privateSoundCloudRelayUrl'] as String?
+      ..privateSoundCloudRelayToken =
+          json['privateSoundCloudRelayToken'] as String?
       ..wifiQuality =
           $enumDecodeNullable(_$AudioQualityEnumMap, json['wifiQuality']) ??
           AudioQuality.MP3_320
@@ -109,6 +141,11 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..deezerLanguage = json['deezerLanguage'] as String? ?? 'en'
       ..deezerCountry = json['deezerCountry'] as String? ?? 'US'
       ..logListen = json['logListen'] as bool? ?? true
+      ..platformLogListen =
+          (json['platformLogListen'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(k, e as bool),
+          ) ??
+          <String, bool>{}
       ..proxyAddress = json['proxyAddress'] as String?
       ..proxyUsername = json['proxyUsername'] as String?
       ..proxyPassword = json['proxyPassword'] as String?
@@ -119,12 +156,30 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..lastFMScrobbleThresholdPercent =
           (json['lastFMScrobbleThresholdPercent'] as num?)?.toInt() ?? 50
       ..enableDiscordRPC = json['enableDiscordRPC'] as bool? ?? false
+      ..discordRpcDisplayMode =
+          json['discordRpcDisplayMode'] as String? ?? 'details'
+      ..discordRpcCustomTemplate =
+          json['discordRpcCustomTemplate'] as String? ?? '%title% — %artist%'
+      ..discordRpcShowArtistPic =
+          json['discordRpcShowArtistPic'] as bool? ?? false
+      ..discordOAuthAccessToken = json['discordOAuthAccessToken'] as String?
+      ..discordOAuthRefreshToken = json['discordOAuthRefreshToken'] as String?
+      ..discordOAuthExpiresAtMs =
+          (json['discordOAuthExpiresAtMs'] as num?)?.toInt()
+      ..discordOAuthUsername = json['discordOAuthUsername'] as String?
       ..noPremium = json['noPremium'] as bool? ?? false
       ..tier = json['tier'] as String?
       ..activePlatformId = json['activePlatformId'] as String? ?? 'deezer'
+      ..allPlatformsSelected = json['allPlatformsSelected'] as bool? ?? false
+      ..historyTabPlatformId = json['historyTabPlatformId'] as String? ?? ''
       ..platformConfigs = json['platformConfigs'] as Map<String, dynamic>? ?? {}
       ..lyricsChoices =
           (json['lyricsChoices'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(k, e as String),
+          ) ??
+          {}
+      ..lyricsSearchTerms =
+          (json['lyricsSearchTerms'] as Map<String, dynamic>?)?.map(
             (k, e) => MapEntry(k, e as String),
           ) ??
           {}
@@ -137,15 +192,51 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
           (json['lyricsRomanizationVisibility'] as Map<String, dynamic>?)?.map(
             (k, e) => MapEntry(k, e as bool),
           ) ??
-          {};
+          {}
+      ..connectServerUrl = json['connectServerUrl'] as String?
+      ..connectDeviceToken = json['connectDeviceToken'] as String?
+      ..connectDeviceId = json['connectDeviceId'] as String?
+      ..connectDeviceName = json['connectDeviceName'] as String?
+      ..connectUsername = json['connectUsername'] as String?
+      ..connectSyncSettings = json['connectSyncSettings'] as bool? ?? true
+      ..connectSettingsNotSynced =
+          (json['connectSettingsNotSynced'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          ['language']
+      ..connectSyncHistory = json['connectSyncHistory'] as bool? ?? true
+      ..connectSyncPlaylists = json['connectSyncPlaylists'] as bool? ?? true
+      ..connectSyncAccounts = json['connectSyncAccounts'] as bool? ?? false;
 
 Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'language': instance.language,
+  'autoFlipRtl': instance.autoFlipRtl,
+  'flipUi': instance.flipUi,
   'ignoreInterruptions': instance.ignoreInterruptions,
+  'pauseOnTaskRemoved': instance.pauseOnTaskRemoved,
   'enableEqualizer': instance.enableEqualizer,
+  'equalizerBands': instance.equalizerBands,
+  'crossfadeSeconds': instance.crossfadeSeconds,
+  'enableNormalization': instance.enableNormalization,
+  'normalizationTargetLufs': instance.normalizationTargetLufs,
+  'enableExclusiveMode': instance.enableExclusiveMode,
+  'audioOutputDevice': instance.audioOutputDevice,
+  'songRecognitionDeviceId': instance.songRecognitionDeviceId,
+  'songRecognitionDeviceIsOutput': instance.songRecognitionDeviceIsOutput,
+  'clubDisplayName': instance.clubDisplayName,
+  'clubAvatarUrl': instance.clubAvatarUrl,
+  'clubServerUrl': instance.clubServerUrl,
+  'enableBitPerfectMode': instance.enableBitPerfectMode,
+  'enableVisualizer': instance.enableVisualizer,
+  'visualizerStyle': instance.visualizerStyle,
   'eastereggsDisabled': instance.eastereggsDisabled,
+  'newYearBannerSyncedYear': instance.newYearBannerSyncedYear,
   'spacebarPlaybackToggle': instance.spacebarPlaybackToggle,
   'playerVolume': instance.playerVolume,
+  'mobileVolumeBoost': instance.mobileVolumeBoost,
+  'privateSoundCloudRelayEnabled': instance.privateSoundCloudRelayEnabled,
+  'privateSoundCloudRelayUrl': instance.privateSoundCloudRelayUrl,
+  'privateSoundCloudRelayToken': instance.privateSoundCloudRelayToken,
   'wifiQuality': _$AudioQualityEnumMap[instance.wifiQuality]!,
   'mobileQuality': _$AudioQualityEnumMap[instance.mobileQuality]!,
   'offlineQuality': _$AudioQualityEnumMap[instance.offlineQuality]!,
@@ -189,6 +280,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'deezerLanguage': instance.deezerLanguage,
   'deezerCountry': instance.deezerCountry,
   'logListen': instance.logListen,
+  'platformLogListen': instance.platformLogListen,
   'proxyAddress': instance.proxyAddress,
   'proxyUsername': instance.proxyUsername,
   'proxyPassword': instance.proxyPassword,
@@ -198,13 +290,33 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'lastFMAPISecret': instance.lastFMAPISecret,
   'lastFMScrobbleThresholdPercent': instance.lastFMScrobbleThresholdPercent,
   'enableDiscordRPC': instance.enableDiscordRPC,
+  'discordRpcDisplayMode': instance.discordRpcDisplayMode,
+  'discordRpcCustomTemplate': instance.discordRpcCustomTemplate,
+  'discordRpcShowArtistPic': instance.discordRpcShowArtistPic,
+  'discordOAuthAccessToken': instance.discordOAuthAccessToken,
+  'discordOAuthRefreshToken': instance.discordOAuthRefreshToken,
+  'discordOAuthExpiresAtMs': instance.discordOAuthExpiresAtMs,
+  'discordOAuthUsername': instance.discordOAuthUsername,
   'noPremium': instance.noPremium,
   'tier': instance.tier,
   'activePlatformId': instance.activePlatformId,
+  'allPlatformsSelected': instance.allPlatformsSelected,
+  'historyTabPlatformId': instance.historyTabPlatformId,
   'platformConfigs': instance.platformConfigs,
   'lyricsChoices': instance.lyricsChoices,
+  'lyricsSearchTerms': instance.lyricsSearchTerms,
   'lyricsTranslationVisibility': instance.lyricsTranslationVisibility,
   'lyricsRomanizationVisibility': instance.lyricsRomanizationVisibility,
+  'connectServerUrl': instance.connectServerUrl,
+  'connectDeviceToken': instance.connectDeviceToken,
+  'connectDeviceId': instance.connectDeviceId,
+  'connectDeviceName': instance.connectDeviceName,
+  'connectUsername': instance.connectUsername,
+  'connectSyncSettings': instance.connectSyncSettings,
+  'connectSettingsNotSynced': instance.connectSettingsNotSynced,
+  'connectSyncHistory': instance.connectSyncHistory,
+  'connectSyncPlaylists': instance.connectSyncPlaylists,
+  'connectSyncAccounts': instance.connectSyncAccounts,
 };
 
 const _$AudioQualityEnumMap = {

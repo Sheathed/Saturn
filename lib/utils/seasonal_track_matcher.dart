@@ -1,4 +1,4 @@
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 
 enum SeasonalTrackEffect { halloween, christmas }
 

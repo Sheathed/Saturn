@@ -1,9 +1,8 @@
-import '../utils/app_config.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import '../api/download_log.dart';
 import '../api/definitions.dart';
 import '../settings.dart';
@@ -21,9 +20,6 @@ class StreamProxyServer {
   int? _remotePort;
   DownloadLog? _logger;
   Future<void>? _startRequest;
-  Future<void>? _persistRequest;
-  Timer? _persistTimer;
-  File? _stateFile;
   final Map<String, MediaItem> _registeredItems = {};
   final Map<String, ({MusicPlatform platform, StreamProvider provider})>
   _streamProviders = {};
@@ -105,51 +101,12 @@ class StreamProxyServer {
     await _logger!.open();
 
     try {
-      final appDirectory = await getFlavorSupportDirectory();
-      _stateFile = File('${appDirectory.path}/stream_proxy_state.json');
-      final savedState = await _readSavedState();
-
-      // Pick a port dynamically on first launch, then keep it for this app
-      // installation. Android media resumption can retain the prior stream
-      // URI after the process dies, so changing ports on every launch breaks
-      // those saved sessions. App variants have separate support directories.
-      final savedPort = savedState?['port'] as int?;
-      if (savedPort != null && savedPort > 0 && savedPort < 65536) {
-        try {
-          _server = await HttpServer.bind(
-            InternetAddress.loopbackIPv4,
-            savedPort,
-          );
-        } on SocketException {
-          // Another process may have claimed it. Move this installation to a
-          // free port and persist that choice for its next launch.
-          _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        }
-      } else {
-        _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      }
-
-      final savedItems = savedState?['items'];
-      if (savedItems is List) {
-        for (final entry in savedItems) {
-          if (entry is! Map) continue;
-          try {
-            final item = MediaItemConverter.mediaItemFromMap(
-              Map<String, dynamic>.from(entry),
-            );
-            final token = _tokenFor(item);
-            _registeredItems[token] = item;
-          } catch (_) {
-            // Ignore damaged cache entries; the saved queue will re-register
-            // valid items when AudioService restores its playlist.
-          }
-        }
-      }
-
-      _scheduleStatePersist();
+      // Lazy DRM-only loopback proxy: bind an ephemeral localhost port on demand
+      // with zero disk state file or startup I/O.
+      _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       unawaited(_removeStaleAudioCacheFiles());
       _logger!.log(
-        'Stream proxy started on ${_server!.address.address}:${_server!.port}',
+        'Lazy DRM stream proxy started on ${_server!.address.address}:${_server!.port}',
       );
 
       _server!.listen(
@@ -188,8 +145,6 @@ class StreamProxyServer {
   Future<void> stop() async {
     final pendingStart = _startRequest;
     if (pendingStart != null) await pendingStart;
-    _persistTimer?.cancel();
-    if (_server != null) await _persistState();
     if (_server != null) {
       _logger?.log('Stopping stream server');
       await _server?.close(force: true);
@@ -207,7 +162,6 @@ class StreamProxyServer {
     _cachedAudio = null;
     cachedAudio?.retire();
     _logger = null;
-    _stateFile = null;
   }
 
   /// Handle incoming HTTP requests
@@ -297,19 +251,20 @@ class StreamProxyServer {
     await request.response.close();
   }
 
+  static const int _maxRegisteredItems = 200;
+
   /// Register queue metadata so the proxy can resolve a stream without asking
   /// the platform API for metadata again (especially important for NeuroKaraoke).
   String registerTrack(MediaItem item) {
     final token = _tokenFor(item);
     _registeredItems.remove(token);
     _registeredItems[token] = item;
-    while (_registeredItems.length > 8192) {
+    while (_registeredItems.length > _maxRegisteredItems) {
       final oldest = _registeredItems.keys.first;
       _registeredItems.remove(oldest);
       _resolvedStreams.removeWhere((key, _) => key.startsWith('$oldest:'));
       _precacheRequests.removeWhere((key, _) => key.startsWith('$oldest:'));
     }
-    _scheduleStatePersist();
     return token;
   }
 
@@ -318,52 +273,6 @@ class StreamProxyServer {
     return base64Url
         .encode(utf8.encode('$platformId\u0000${item.id}'))
         .replaceAll('=', '');
-  }
-
-  Future<Map<String, dynamic>?> _readSavedState() async {
-    final file = _stateFile;
-    if (file == null || !await file.exists()) return null;
-    try {
-      final decoded = jsonDecode(await file.readAsString());
-      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
-    } catch (error) {
-      _logger?.log('Could not read saved stream proxy state: $error');
-      return null;
-    }
-  }
-
-  void _scheduleStatePersist() {
-    _persistTimer?.cancel();
-    _persistTimer = Timer(const Duration(milliseconds: 250), () {
-      unawaited(_persistState());
-    });
-  }
-
-  Future<void> _persistState() async {
-    final file = _stateFile;
-    final boundPort = port;
-    if (file == null || boundPort == null) return;
-    final previousWrite = _persistRequest;
-    final write = () async {
-      if (previousWrite != null) await previousWrite;
-      final state = {
-        'port': boundPort,
-        'items': _registeredItems.values
-            .map(MediaItemConverter.mediaItemToMap)
-            .toList(growable: false),
-      };
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(state));
-      await temporary.rename(file.path);
-    }();
-    _persistRequest = write;
-    try {
-      await write;
-    } catch (error) {
-      _logger?.log('Could not save stream proxy state: $error');
-    } finally {
-      if (identical(_persistRequest, write)) _persistRequest = null;
-    }
   }
 
   Uri streamUriFor(MediaItem item, int quality) {
@@ -495,51 +404,60 @@ class StreamProxyServer {
     StreamResponse resolved,
   ) async {
     if (!Platform.isAndroid && !Platform.isIOS) return;
-    final platformId = item.extras?['platformId'] as String? ?? '';
-    final platform = PlatformRegistry.instance.get(platformId);
-    if (platform == null) return;
-    final provider = _streamProviderFor(platformId, platform);
-    if (await provider.precacheMedia(
-      Track.fromMediaItem(item),
-      _audioQuality(quality),
-      resolved,
-    )) {
-      return;
-    }
-    final format = resolved.format?.toUpperCase();
-    if (format == 'HLS' ||
-        format == 'M3U8' ||
-        format == 'DASH' ||
-        resolved.meta['drmLicenseUrl'] != null) {
-      return;
-    }
-    final hint = provider.playbackHint(
-      Track.fromMediaItem(item),
-      licenseUriFor(item, quality),
-      resolved: resolved,
-    );
-    final hintedFormat = hint?.format.toUpperCase();
-    if (hint?.drm != null || hintedFormat == 'HLS' || hintedFormat == 'DASH') {
-      return;
-    }
-    final key =
-        '${registerTrack(item)}:$quality:${provider.streamCacheRevision}';
-    if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
-    while (_audioPrefetch != null) {
-      _audioPrefetchClient?.close(force: true);
-      await _audioPrefetch;
-      if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
-    }
-    _audioPrefetchKey = key;
-    final request = _downloadAudioLead(item, quality, key);
-    _audioPrefetch = request;
     try {
-      await request;
-    } finally {
-      if (identical(_audioPrefetch, request)) {
-        _audioPrefetch = null;
-        _audioPrefetchKey = null;
+      final platformId = item.extras?['platformId'] as String? ?? '';
+      final platform = PlatformRegistry.instance.get(platformId);
+      if (platform == null) return;
+      final provider = _streamProviderFor(platformId, platform);
+      if (await provider.precacheMedia(
+        Track.fromMediaItem(item),
+        _audioQuality(quality),
+        resolved,
+      )) {
+        return;
       }
+      final format = resolved.format?.toUpperCase();
+      if (format == 'HLS' ||
+          format == 'M3U8' ||
+          format == 'DASH' ||
+          resolved.meta['drmLicenseUrl'] != null) {
+        return;
+      }
+      // Direct playback does not need the loopback proxy, but next-track audio
+      // warmup does. Start it before creating the stream/license URLs below.
+      await start();
+      final hint = provider.playbackHint(
+        Track.fromMediaItem(item),
+        licenseUriFor(item, quality),
+        resolved: resolved,
+      );
+      final hintedFormat = hint?.format.toUpperCase();
+      if (hint?.drm != null ||
+          hintedFormat == 'HLS' ||
+          hintedFormat == 'DASH') {
+        return;
+      }
+      final key =
+          '${registerTrack(item)}:$quality:${provider.streamCacheRevision}';
+      if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
+      while (_audioPrefetch != null) {
+        _audioPrefetchClient?.close(force: true);
+        await _audioPrefetch;
+        if (_cachedAudio?.key == key || _audioPrefetchKey == key) return;
+      }
+      _audioPrefetchKey = key;
+      final request = _downloadAudioLead(item, quality, key);
+      _audioPrefetch = request;
+      try {
+        await request;
+      } finally {
+        if (identical(_audioPrefetch, request)) {
+          _audioPrefetch = null;
+          _audioPrefetchKey = null;
+        }
+      }
+    } catch (error, stackTrace) {
+      _logger?.log('Could not pre-cache audio ${item.id}: $error\n$stackTrace');
     }
   }
 

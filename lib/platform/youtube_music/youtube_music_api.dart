@@ -493,6 +493,9 @@ class YouTubeMusicApi {
     return Artist(
       id: browseId,
       name: parsed['artist'] as String? ?? 'Unknown Artist',
+      fans: YouTubeMusicParsers.parseCompactCount(
+        parsed['subscribers']?.toString(),
+      ),
       picture: YouTubeMusicParsers.parseImageDetails({
         'thumbnails': parsed['thumbnails'],
       }),
@@ -1436,10 +1439,54 @@ class YouTubeMusicApi {
     YouTubeMusicParsers.parseLibraryAlbum,
   );
 
-  Future<List<Artist>> getUserArtists() => _libraryItems<Artist>(
-    () => ytmusicapi.library.getLibraryArtists(limit: null),
-    YouTubeMusicParsers.parseLibraryArtist,
-  );
+  Future<List<Artist>> getUserArtists() async {
+    final results = await Future.wait<List<Artist>>([
+      _libraryItems<Artist>(
+        () => ytmusicapi.library.getLibraryArtists(limit: null),
+        YouTubeMusicParsers.parseLibraryArtist,
+      ),
+      _libraryItems<Artist>(
+        () => ytmusicapi.library.getLibrarySubscriptions(limit: null),
+        YouTubeMusicParsers.parseLibraryArtist,
+      ).catchError((_) => <Artist>[]),
+    ]);
+    final libraryArtists = results[0];
+    final subscribedArtists = results[1];
+    if (subscribedArtists.isEmpty) return libraryArtists;
+
+    String normalizeId(String? id) {
+      if (id == null) return '';
+      return id.startsWith('MPLA') ? id.substring(4) : id;
+    }
+
+    final fansById = <String, int>{};
+    final fansByName = <String, int>{};
+    for (final sub in subscribedArtists) {
+      final fans = sub.fans;
+      if (fans == null || fans <= 0) continue;
+      final normId = normalizeId(sub.id);
+      if (normId.isNotEmpty) fansById[normId] = fans;
+      final nameKey = (sub.name ?? '').trim().toLowerCase();
+      if (nameKey.isNotEmpty) fansByName[nameKey] = fans;
+    }
+
+    final seenIds = <String>{};
+    final merged = <Artist>[];
+    for (final artist in libraryArtists) {
+      final normId = normalizeId(artist.id);
+      if (normId.isNotEmpty) seenIds.add(normId);
+      final nameKey = (artist.name ?? '').trim().toLowerCase();
+      artist.fans ??= fansById[normId] ?? fansByName[nameKey];
+      merged.add(artist);
+    }
+    for (final sub in subscribedArtists) {
+      final normId = normalizeId(sub.id);
+      if (normId.isNotEmpty && seenIds.add(normId)) {
+        merged.add(sub);
+      }
+    }
+    return merged;
+  }
 
   Future<List<Show>> getUserShows() => _libraryItems<Show>(
     () => ytmusicapi.library.getLibraryPodcasts(limit: null),
@@ -1562,6 +1609,36 @@ class YouTubeMusicApi {
       ],
     );
     _checkEditResponse(response);
+  }
+
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) async {
+    final normalizedId = _playlistId(playlistId);
+    if (normalizedId.isEmpty) return const [];
+    final data = await ytmusicapi.playlists.getPlaylistSuggestions(normalizedId);
+    final tracks = _tracksFromParsedItems(data['tracks']);
+    if (tracks.isEmpty) return const [];
+    String? refreshToken = data['refreshToken'] as String?;
+    return [
+      PlaylistSuggestionSource(
+        id: 'ytm-suggestions',
+        title: 'Suggested tracks',
+        tracks: tracks,
+        onRefresh: () async {
+          final next = await ytmusicapi.playlists.getPlaylistSuggestions(
+            normalizedId,
+            continuationToken: refreshToken,
+          );
+          final nextToken = next['refreshToken'] as String?;
+          if (nextToken != null && nextToken.isNotEmpty) {
+            refreshToken = nextToken;
+          }
+          final refreshedTracks = _tracksFromParsedItems(next['tracks']);
+          return refreshedTracks.isNotEmpty ? refreshedTracks : tracks;
+        },
+      ),
+    ];
   }
 
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {

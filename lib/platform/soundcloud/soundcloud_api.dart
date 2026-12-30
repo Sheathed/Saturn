@@ -1,9 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:universal_io/io.dart';
 
 import '../../api/definitions.dart';
 import '../music_platform.dart';
 import '../../utils/logging.dart';
+import '../../utils/soundcloud_relay.dart';
 import 'soundcloud_client.dart';
 import 'soundcloud_mobile_client.dart';
 import 'soundcloud_web_follow.dart';
@@ -14,6 +16,38 @@ typedef SoundCloudBrowserChallenge =
       String instruction,
       Future<bool> Function() verify,
     );
+
+class SoundCloudCommentsPage {
+  final List<Map<String, dynamic>> comments;
+  final String? nextCursor;
+
+  const SoundCloudCommentsPage({
+    this.comments = const [],
+    this.nextCursor,
+  });
+}
+
+class SoundCloudTrackPageBundle {
+  final Map<String, dynamic> rawTrack;
+  final Track track;
+  final List<Track> relatedTracks;
+  final List<Album> featuredAlbums;
+  final List<Playlist> featuredPlaylists;
+  final List<Map<String, dynamic>> topFans;
+  final List<Map<String, dynamic>> comments;
+  final String? commentsNextCursor;
+
+  const SoundCloudTrackPageBundle({
+    required this.rawTrack,
+    required this.track,
+    this.relatedTracks = const [],
+    this.featuredAlbums = const [],
+    this.featuredPlaylists = const [],
+    this.topFans = const [],
+    this.comments = const [],
+    this.commentsNextCursor,
+  });
+}
 
 class SoundCloudApi {
   SoundCloudApi({
@@ -47,7 +81,11 @@ class SoundCloudApi {
 
   static String? upscaleArtworkUrl(String? url) {
     if (url == null) return null;
-    return url.replaceFirst('-large.', '-t500x500.');
+    // SoundCloud's legacy `large` artwork is only 100px, and some responses
+    // already carry a smaller explicit rendition such as t300x300. Use its
+    // 500px rendition for media surfaces that display artwork larger than UI
+    // thumbnails (system media controls and Discord Rich Presence).
+    return url.replaceFirst(RegExp(r'-(?:large|t\d+x\d+)\.'), '-t500x500.');
   }
 
   ImageDetails? _image(String? url) {
@@ -56,9 +94,17 @@ class SoundCloudApi {
     if (thumb.contains('/labs-') && thumb.contains('-large.')) {
       thumb = thumb.replaceFirst('-large.', '-t500x500.');
     }
+    final thumbUri = Uri.tryParse(thumb);
+    final fullUri = Uri.tryParse(upscaleArtworkUrl(thumb) ?? thumb);
+    final relayedThumb = thumbUri == null
+        ? thumb
+        : SoundCloudRelay.prepareUrl(thumbUri).uri.toString();
+    final relayedFull = fullUri == null
+        ? (upscaleArtworkUrl(thumb) ?? thumb)
+        : SoundCloudRelay.prepareUrl(fullUri).uri.toString();
     return ImageDetails(
-      thumbUrl: thumb,
-      fullUrl: upscaleArtworkUrl(thumb) ?? thumb,
+      thumbUrl: relayedThumb,
+      fullUrl: relayedFull,
     );
   }
 
@@ -106,7 +152,26 @@ class SoundCloudApi {
     return hasEncrypted && !hasFullClear;
   }
 
-  static bool _hasSubscriberTier(Map source, Map? authorization) {
+  static bool _hasSubscriberTier(Map source, Map? authorization) =>
+      _hasSubscriberMidTier(source, authorization) ||
+      _hasSubscriberHighTier(source, authorization);
+
+  static bool _hasSubscriberMidTier(Map source, Map? authorization) {
+    final model =
+        (source['monetizationModel'] ??
+                source['monetization_model'] ??
+                authorization?['monetizationModel'] ??
+                authorization?['monetization_model'])
+        ?.toString()
+        .toUpperCase();
+    return source['subMidTier'] == true ||
+        source['sub_mid_tier'] == true ||
+        authorization?['subMidTier'] == true ||
+        authorization?['sub_mid_tier'] == true ||
+        model == 'SUB_MID_TIER';
+  }
+
+  static bool _hasSubscriberHighTier(Map source, Map? authorization) {
     final model =
         (source['monetizationModel'] ??
                 source['monetization_model'] ??
@@ -114,15 +179,10 @@ class SoundCloudApi {
                 authorization?['monetization_model'])
             ?.toString()
             .toUpperCase();
-    return source['subMidTier'] == true ||
-        source['sub_mid_tier'] == true ||
-        source['subHighTier'] == true ||
+    return source['subHighTier'] == true ||
         source['sub_high_tier'] == true ||
-        authorization?['subMidTier'] == true ||
-        authorization?['sub_mid_tier'] == true ||
         authorization?['subHighTier'] == true ||
         authorization?['sub_high_tier'] == true ||
-        model == 'SUB_MID_TIER' ||
         model == 'SUB_HIGH_TIER';
   }
 
@@ -222,9 +282,20 @@ class SoundCloudApi {
     if (rawId.isNotEmpty) {
       _remember('track', rawId, source['permalink_url'] as String? ?? '');
     }
-    final uploaderArtist = artistFromUser(
-      source['user'] as Map<String, dynamic>? ?? {},
-    );
+    final user = source['user'];
+    final uploaderData = user is Map
+        ? Map<String, dynamic>.from(user)
+        : <String, dynamic>{};
+    if (uploaderData['id'] == null && uploaderData['urn'] == null) {
+      final userUrn = source['user_urn']?.toString();
+      final userId =
+          source['user_id'] ??
+          (userUrn != null && userUrn.contains(':')
+              ? userUrn.split(':').last
+              : null);
+      if (userId != null) uploaderData['id'] = userId;
+    }
+    final uploaderArtist = artistFromUser(uploaderData);
     final publisherMeta =
         (source['publisher_metadata'] ?? source['publisherMetadata']) as Map?;
     final publisherArtist = publisherMeta?['artist']?.toString().trim();
@@ -261,8 +332,8 @@ class SoundCloudApi {
         (source['policy'] ??
                 source['track_authorization_policy'] ??
                 auth?['policy'])
-        ?.toString()
-        .toUpperCase();
+            ?.toString()
+            .toUpperCase();
     final isBlocked =
         source['blocked'] == true ||
         auth?['blocked'] == true ||
@@ -270,16 +341,6 @@ class SoundCloudApi {
         policy == 'BLOCK' ||
         source['access']?.toString().toLowerCase() == 'blocked';
 
-    // Search and feed responses can omit all media data for monetized tracks.
-    // The iSpy response, for example, only provides MONETIZE/AD_SUPPORTED and
-    // resolves to a protected HLS route. Use monetization as a fallback signal
-    // only when SoundCloud provides no clear progressive transcode.
-    final hasEncryptedStream = transcodingList.any(isEncryptedTranscoding);
-    final hasFullClearStream = transcodingList.any(
-      (entry) =>
-          isFullClearTranscoding(entry) &&
-          (!hasEncryptedStream || entry['is_legacy_transcoding'] != true),
-    );
     final monetizationModel =
         (source['monetization_model'] ??
                 source['monetizationModel'] ??
@@ -288,6 +349,10 @@ class SoundCloudApi {
             ?.toString()
             .toUpperCase();
     final hasSubscriberTier = _hasSubscriberTier(source, auth);
+    final access = source['access']?.toString().toLowerCase();
+    final isGoPlusTrack =
+        _hasSubscriberHighTier(source, auth) || access == 'preview';
+    final isPremiumTrack = _hasSubscriberMidTier(source, auth);
     final hasFullLengthTranscoding = transcodingList.any(
       (entry) =>
           entry['snipped'] != true &&
@@ -303,14 +368,9 @@ class SoundCloudApi {
     final fullDuration = num.tryParse(
       (source['full_duration'] ?? source['fullDuration'] ?? '').toString(),
     );
-    final hasShortPreviewDuration =
-        trackDuration != null &&
-        trackDuration > 0 &&
-        trackDuration <= 31000;
     final hasPreviewOnlyDuration =
         auth?['snipped'] == true ||
         source['snipped'] == true ||
-        hasShortPreviewDuration ||
         (snipDuration != null && snipDuration > 0) ||
         (trackDuration != null &&
             fullDuration != null &&
@@ -318,7 +378,6 @@ class SoundCloudApi {
             fullDuration > trackDuration) ||
         (transcodingList.isNotEmpty &&
             transcodingList.every((entry) => entry['snipped'] == true));
-    final access = source['access']?.toString().toLowerCase();
     // SoundCloud marks tracks that are only available as a preview to this
     // account with authorization.snipped. Their preview transcode can still
     // look like a normal, playable stream and report a 30 second duration, so
@@ -328,32 +387,31 @@ class SoundCloudApi {
         auth?['snipped'] == true ||
         source['snipped'] == true ||
         (hasSubscriberTier &&
-            (hasShortPreviewDuration ||
-                (!hasFullLengthTranscoding && hasPreviewOnlyDuration)));
-    final hasClearProgressiveStream = transcodingList.any((entry) {
-      final protocol = (entry['format'] as Map?)?['protocol']
-          ?.toString()
-          .toLowerCase();
-      return isFullClearTranscoding(entry) && protocol == 'progressive';
-    });
-    final monetizedWithoutClearStream =
-        (policy == 'MONETIZE' ||
-            monetizationModel == 'AD_SUPPORTED' ||
-            auth?['monetizable'] == true) &&
-        !hasClearProgressiveStream;
+            !hasFullLengthTranscoding &&
+            hasPreviewOnlyDuration);
+    final isGoPlusUnavailable = isGoPlusTrack || isSubscriberPreviewOnly;
     final isDrmOnly =
         _knownDrmOnlyTrackIds.contains(rawId) ||
-        isDrmOnlyTranscodingList(transcodingList) ||
-        (hasSubscriberTier && !hasFullClearStream) ||
-        monetizedWithoutClearStream;
+        isDrmOnlyTranscodingList(transcodingList);
 
-    final effectiveSupportsDrm = supportsDrm ?? Platform.isAndroid;
-    final isDrmUnavailable =
-        isSubscriberPreviewOnly || (!effectiveSupportsDrm && isDrmOnly);
-    final isUnavailable = isBlocked || isDrmUnavailable;
-    final unavailableReason = isDrmUnavailable
-        ? 'drm'
-        : (isBlocked ? 'blocked' : null);
+    final effectiveSupportsDrm = supportsDrm ?? (Platform.isAndroid || kIsWeb);
+    final isDrmUnavailable = !effectiveSupportsDrm && isDrmOnly;
+    final isUnavailable = isBlocked || isGoPlusUnavailable || isDrmUnavailable;
+    final unavailableOnPlatforms = isBlocked || isGoPlusUnavailable
+        ? [Track.unavailableOnAllPlatforms]
+        : isDrmOnly
+        ? [
+            ...Track.playbackPlatformIds.where(
+              (platform) => platform != 'android' && platform != 'web',
+            ),
+            if (!effectiveSupportsDrm) Track.currentPlaybackPlatformId,
+          ].toSet().toList()
+        : null;
+    final unavailableReason = isBlocked
+        ? 'blocked'
+        : isGoPlusUnavailable
+        ? 'go_plus'
+        : (isDrmOnly ? 'drm' : null);
 
     return Track(
       id: rawId,
@@ -369,11 +427,31 @@ class SoundCloudApi {
       trackNumber: trackNumber,
       diskNumber: 1,
       favorite: source['user_favorite'] == true,
+      loudnessDb: () {
+        final norm =
+            source['loudnessNormalization'] ?? source['loudness_normalization'];
+        if (norm is Map) {
+          final raw = norm['inputI'] ?? norm['input_i'];
+          final lufs =
+              raw is num
+                  ? raw.toDouble()
+                  : double.tryParse(raw?.toString() ?? '');
+          if (lufs != null && lufs.isFinite) return lufs;
+        }
+        return null;
+      }(),
       unavailable: isUnavailable,
       unavailableReason: unavailableReason,
+      unavailableOnPlatforms: unavailableOnPlatforms,
+      skipPlaybackAttempt: isGoPlusUnavailable,
       explicit: false,
       addedDate: DateTime.tryParse(
-        (source['created_at']?.toString() ?? '').replaceAll('/', '-'),
+        (source['created_at']?.toString() ?? '')
+            .replaceAll('/', '-')
+            .replaceFirstMapped(
+              RegExp(r'([+-]\d{2})(\d{2})$'),
+              (m) => '${m[1]}:${m[2]}',
+            ),
       )?.millisecondsSinceEpoch,
       playbackDetails: [
         source['permalink_url'] as String? ?? '',
@@ -387,6 +465,8 @@ class SoundCloudApi {
         source['duration'] == source['full_duration'],
         if (transcodings != null) jsonEncode(transcodings),
         if (isSubscriberPreviewOnly) 'subscriber_preview',
+        if (isPremiumTrack) 'subscriber_mid_tier',
+        if (isGoPlusTrack) 'subscriber_high_tier',
       ],
       platformId: 'soundcloud',
     );
@@ -501,6 +581,29 @@ class SoundCloudApi {
         _image(source['artwork_url'] as String?) ??
         (tracks?.isNotEmpty == true ? tracks!.first.albumArt : null);
 
+    String? formatReleaseDate(dynamic raw) {
+      final str = raw?.toString().trim();
+      if (str == null || str.isEmpty) return null;
+      final normalized = str
+          .replaceAll('/', '-')
+          .replaceFirstMapped(
+            RegExp(r'([+-]\d{2})(\d{2})$'),
+            (m) => '${m[1]}:${m[2]}',
+          );
+      final dt = DateTime.tryParse(normalized);
+      if (dt != null) {
+        final y = dt.year.toString().padLeft(4, '0');
+        final m = dt.month.toString().padLeft(2, '0');
+        final d = dt.day.toString().padLeft(2, '0');
+        return '$y-$m-$d';
+      }
+      final dateOnly = RegExp(r'(\d{4})[-/](\d{2})[-/](\d{2})').firstMatch(str);
+      if (dateOnly != null) {
+        return '${dateOnly.group(1)}-${dateOnly.group(2)}-${dateOnly.group(3)}';
+      }
+      return str;
+    }
+
     final summary = Album(
       id: source['id'].toString(),
       title: source['title'] as String? ?? 'Unknown Album',
@@ -508,7 +611,9 @@ class SoundCloudApi {
       artists: [artist],
       fans: source['likes_count'] as int? ?? 0,
       type: AlbumType.ALBUM,
-      releaseDate: source['created_at'] as String?,
+      releaseDate: formatReleaseDate(
+        source['release_date'] ?? source['display_date'] ?? source['created_at'],
+      ),
       platformId: 'soundcloud',
     );
     if (tracks != null) {
@@ -595,6 +700,145 @@ class SoundCloudApi {
   Future<Track> getTrack(String id) async {
     final resp = await client.get('/tracks/$id');
     return trackFromSoundCloud(resp);
+  }
+
+  Future<SoundCloudCommentsPage> getTrackCommentsPage(
+    String id, {
+    String? cursor,
+    int limit = 50,
+  }) async {
+    final cleanId = id.replaceFirst(
+      RegExp(r'^(?:soundcloud:tracks:|soundcloud_)'),
+      '',
+    );
+    if (client is SoundCloudMobileClient) {
+      final page = await (client as SoundCloudMobileClient)
+          .fetchTrackCommentsPage(cleanId, cursor: cursor, limit: limit);
+      final comments =
+          (page['comments'] as List?)?.whereType<Map<String, dynamic>>().toList() ??
+          const <Map<String, dynamic>>[];
+      return SoundCloudCommentsPage(
+        comments: comments,
+        nextCursor: page['nextCursor']?.toString(),
+      );
+    }
+
+    final raw = cursor != null && cursor.isNotEmpty
+        ? await client.getNext(cursor)
+        : await client.get(
+            '/tracks/$cleanId/comments',
+            queryParameters: {
+              'threaded': '1',
+              'filter_replies': '0',
+              'limit': '$limit',
+            },
+          );
+    if (raw is! Map || raw['collection'] is! List) {
+      return const SoundCloudCommentsPage();
+    }
+    final comments = <Map<String, dynamic>>[];
+    for (final entry in (raw['collection'] as List).whereType<Map>()) {
+      final body = entry['body']?.toString().trim() ?? '';
+      if (body.isEmpty) continue;
+      final user = entry['user'] is Map ? entry['user'] as Map : const {};
+      final parentId = entry['parent_id']?.toString();
+      comments.add({
+        'id': entry['id']?.toString() ?? '',
+        'urn': entry['urn']?.toString() ?? '',
+        'parentId':
+            parentId != null && parentId.isNotEmpty && parentId != '0'
+                ? parentId
+                : null,
+        'body': body,
+        'trackTimeMs': (entry['timestamp'] as num?)?.toInt(),
+        'createdAt': entry['created_at']?.toString(),
+        'userId': user['id']?.toString(),
+        'username': user['username']?.toString(),
+        'verified': user['verified'] == true,
+        'avatarUrl': user['avatar_url']?.toString(),
+      });
+    }
+    final nextHref = raw['next_href']?.toString();
+    return SoundCloudCommentsPage(
+      comments: comments,
+      nextCursor:
+          nextHref != null && nextHref.trim().isNotEmpty ? nextHref : null,
+    );
+  }
+
+  Future<SoundCloudTrackPageBundle> getTrackPageBundle(String id) async {
+    final cleanId = id.replaceFirst(
+      RegExp(r'^(?:soundcloud:tracks:|soundcloud_)'),
+      '',
+    );
+    final mobileClient = client is SoundCloudMobileClient
+        ? client as SoundCloudMobileClient
+        : null;
+
+    final trackFuture = client.get('/tracks/$cleanId');
+    final relatedFuture = getRelatedTracks(cleanId, limit: 15)
+        .catchError((_) => const <Track>[]);
+    final topFansFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackTopFans(cleanId)
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+    final featuredAlbumsFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackFeaturedPlaylists(cleanId, filter: 'ALBUM', limit: 6)
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+    final featuredPlaylistsFuture = mobileClient != null
+        ? mobileClient
+              .fetchTrackFeaturedPlaylists(
+                cleanId,
+                filter: 'PLAYLIST',
+                limit: 15,
+              )
+              .catchError((_) => const <Map<String, dynamic>>[])
+        : Future.value(const <Map<String, dynamic>>[]);
+    final commentsFuture = getTrackCommentsPage(cleanId, limit: 50)
+        .catchError((_) => const SoundCloudCommentsPage());
+
+    final rawResp = await trackFuture;
+    final rawTrack = rawResp is Map
+        ? Map<String, dynamic>.from(rawResp)
+        : <String, dynamic>{};
+    final track = trackFromSoundCloud(rawTrack);
+
+    final results = await Future.wait<dynamic>([
+      relatedFuture,
+      topFansFuture,
+      featuredAlbumsFuture,
+      featuredPlaylistsFuture,
+      commentsFuture,
+    ]);
+
+    final relatedTracks = results[0] as List<Track>;
+    final topFans = results[1] as List<Map<String, dynamic>>;
+    final rawAlbums = results[2] as List<Map<String, dynamic>>;
+    final rawPlaylists = results[3] as List<Map<String, dynamic>>;
+    final commentsPage = results[4] as SoundCloudCommentsPage;
+
+    final featuredAlbums = rawAlbums
+        .map((m) => albumFromSoundCloud(m))
+        .where((a) => (a.title?.isNotEmpty ?? false))
+        .toList();
+    final featuredPlaylists = rawPlaylists
+        .map((m) => playlistFromSoundCloud(m))
+        .where((p) => (p.title?.isNotEmpty ?? false))
+        .toList();
+
+    return SoundCloudTrackPageBundle(
+      rawTrack: rawTrack,
+      track: track,
+      relatedTracks: relatedTracks,
+      featuredAlbums: featuredAlbums,
+      featuredPlaylists: featuredPlaylists,
+      topFans: topFans,
+      comments: commentsPage.comments,
+      commentsNextCursor: commentsPage.nextCursor,
+    );
   }
 
   Future<List<Track>> getTracks(

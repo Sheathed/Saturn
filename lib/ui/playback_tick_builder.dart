@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/widgets.dart';
 
 import '../service/audio_service.dart';
@@ -30,12 +29,16 @@ class _PlaybackTickBuilderState extends State<PlaybackTickBuilder> {
   StreamSubscription<PlaybackState>? _playbackSub;
   StreamSubscription<MediaItem?>? _mediaItemSub;
   Timer? _timer;
+  Duration? _activeInterval;
   PlaybackState? _lastState;
 
   @override
   void initState() {
     super.initState();
     DesktopWindowState.instance.renderingActive.addListener(
+      _onRenderingActiveChanged,
+    );
+    DesktopWindowState.instance.animationsActive.addListener(
       _onRenderingActiveChanged,
     );
     _subscribe(widget.audioHandler);
@@ -68,15 +71,13 @@ class _PlaybackTickBuilderState extends State<PlaybackTickBuilder> {
           prev.processingState != state.processingState ||
           prev.queueIndex != state.queueIndex ||
           (!state.playing && prev.updatePosition != state.updatePosition);
-      if (meaningfulChange &&
-          mounted &&
-          DesktopWindowState.instance.isRenderingActive) {
+      if (meaningfulChange && mounted) {
         setState(() {});
       }
     });
     _mediaItemSub = handler.mediaItem.listen((_) {
       _syncTimer();
-      if (mounted && DesktopWindowState.instance.isRenderingActive) {
+      if (mounted) {
         setState(() {});
       }
     });
@@ -100,13 +101,23 @@ class _PlaybackTickBuilderState extends State<PlaybackTickBuilder> {
       DesktopWindowState.instance.isRenderingActive &&
       widget.audioHandler.playbackState.value.playing;
 
+  Duration get _effectiveInterval =>
+      DesktopWindowState.instance.isAnimationsActive
+          ? widget.interval
+          : const Duration(seconds: 1);
+
   void _syncTimer() {
     if (_shouldTick) {
-      _timer ??= Timer.periodic(widget.interval, (_) {
+      final desired = _effectiveInterval;
+      if (_timer != null && _activeInterval == desired) return;
+      _timer?.cancel();
+      _activeInterval = desired;
+      _timer = Timer.periodic(desired, (_) {
         if (!mounted) return;
         if (!_shouldTick) {
           _timer?.cancel();
           _timer = null;
+          _activeInterval = null;
           return;
         }
         setState(() {});
@@ -114,12 +125,16 @@ class _PlaybackTickBuilderState extends State<PlaybackTickBuilder> {
     } else {
       _timer?.cancel();
       _timer = null;
+      _activeInterval = null;
     }
   }
 
   @override
   void dispose() {
     DesktopWindowState.instance.renderingActive.removeListener(
+      _onRenderingActiveChanged,
+    );
+    DesktopWindowState.instance.animationsActive.removeListener(
       _onRenderingActiveChanged,
     );
     _unsubscribe();

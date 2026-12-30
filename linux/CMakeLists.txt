@@ -89,6 +89,16 @@ set_target_properties(${BINARY_NAME}
 )
 
 
+# Build and bundle Saturn's native Rust audio engine (saturn_audio_core)
+set(SATURN_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/saturn_audio_core")
+set(SATURN_RUST_LIB "${SATURN_RUST_DIR}/target/release/libsaturn_audio_core.so")
+add_custom_target(saturn_audio_core_build ALL
+  COMMAND cargo build --release --manifest-path "${SATURN_RUST_DIR}/Cargo.toml"
+  WORKING_DIRECTORY "${SATURN_RUST_DIR}"
+  COMMENT "Building saturn_audio_core (Rust)"
+)
+add_dependencies(${BINARY_NAME} saturn_audio_core_build)
+
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
@@ -124,6 +134,10 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endforeach(bundled_library)
+
+install(FILES "${SATURN_RUST_LIB}"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
 
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")

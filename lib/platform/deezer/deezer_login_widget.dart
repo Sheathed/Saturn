@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get_it/get_it.dart';
+import '../../ui/toast.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:logging/logging.dart';
 
-import '../../api/definitions.dart';
 import '../../platform/deezer/deezer_api.dart';
+import '../../platform/deezer/deezer_family_profile_ui.dart';
 import '../../platform/deezer/deezer_login.dart';
 import '../../platform/deezer/deezer_platform.dart';
 import '../../settings.dart';
@@ -16,6 +17,7 @@ import '../../translations.i18n.dart';
 import '../../ui/app_webview_screen.dart';
 import '../../ui/login_components.dart';
 import '../../utils/app_webview_proxy.dart';
+import '../../utils/page_cache.dart';
 import '../../utils/logging.dart';
 import '../platform_manager.dart';
 
@@ -46,19 +48,57 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
     super.dispose();
   }
 
+  Future<void> _promptFamilyProfileIfNeeded() async {
+    try {
+      final profiles = await DeezerPlatform.instance
+          .getFamilyProfiles(forceRefresh: true)
+          .timeout(const Duration(seconds: 10), onTimeout: () => const []);
+      if (!mounted || profiles.length < 2) return;
+
+      final selected = await showDeezerFamilyProfilePickerDialog(
+        context,
+        profiles: profiles,
+        currentUserId: deezerAPI.userId,
+      );
+      if (!mounted || selected == null || selected.id == deezerAPI.userId) {
+        return;
+      }
+
+      final switched = await DeezerPlatform.instance.switchFamilyProfile(
+        selected.id,
+      );
+      if (!switched && mounted) {
+        await Fluttertoast.showToast(
+          msg: 'Failed to switch Deezer profile'.i18n,
+        );
+      }
+    } catch (e, st) {
+      appLogger.warning(
+        'Could not check Deezer family profiles after login',
+        e,
+        st,
+      );
+    }
+  }
+
   // Pre-cache homepage and notify parent once Deezer authorization succeeded.
-  Future<void> _completeLogin() async {
+  Future<void> _completeLogin({bool promptFamilyProfile = false}) async {
+    if (promptFamilyProfile) {
+      await _promptFamilyProfileIfNeeded();
+    }
     deezerAPI.arl = DeezerPlatform.instance.arl;
     settings.offlineMode = false;
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       unawaited(GetIt.I<AudioPlayerHandler>().retryPendingListenLogs());
     }
     try {
-      if (!await HomePage().exists()) {
+      if (await PageCache.readJson('home_deezer') == null) {
         final hp = await PlatformManager.instance.active
             .getHomePage()
             .timeout(const Duration(seconds: 15));
-        if (hp.sections.isNotEmpty) await hp.save();
+        if (hp.sections.isNotEmpty) {
+          await PageCache.writeJson('home_deezer', hp.toJson());
+        }
       }
     } catch (e, st) {
       appLogger.warning('Could not pre-cache Deezer home page after login', e, st);
@@ -108,7 +148,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
 
     if (authorized) {
       try {
-        await _completeLogin();
+        await _completeLogin(promptFamilyProfile: true);
       } finally {
         if (mounted) setState(() => _isVerifyingSession = false);
       }
@@ -143,11 +183,18 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
                   .i18n,
             ),
             actions: [
-              TextButton(
-                child: Text('Continue'.i18n),
-                onPressed: () {
-                  if (context.mounted) Navigator.of(context).pop();
-                },
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    child: Text('Continue'.i18n),
+                    onPressed: () {
+                      if (context.mounted) Navigator.of(context).pop();
+                    },
+                  ),
+                ],
               ),
             ],
           ),
@@ -198,7 +245,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
 
     if (authorized) {
       try {
-        await _completeLogin();
+        await _completeLogin(promptFamilyProfile: true);
       } finally {
         if (mounted) {
           setState(() {
@@ -380,14 +427,14 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
             maxLines: 2,
             minLines: 1,
             labelText: 'Token'.i18n,
-            hintText: 'Paste your 192-character ARL token...',
+            hintText: 'Paste your 192-character ARL token...'.i18n,
             prefixIcon: const Icon(Icons.key),
             onSubmitted: (_) => _submitArl(),
           ),
           const SizedBox(height: 10),
           LoginHelpSection(
             title: 'How to get your Deezer ARL token?'.i18n,
-            content: const Column(
+            content: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
@@ -395,8 +442,8 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
                   '2. Press F12 to open Developer Tools.\n'
                   '3. Navigate to Application (Chrome/Edge) or Storage (Firefox) > Cookies > https://www.deezer.com.\n'
                   '4. Find the cookie named "arl" and copy its value (usually 192 characters).\n'
-                  '5. Paste the value into the field above and click "Connect with Token".',
-                  style: TextStyle(fontSize: 12, height: 1.45),
+                  '5. Paste the value into the field above and click "Connect with Token".'.i18n,
+                  style: const TextStyle(fontSize: 12, height: 1.45),
                 ),
               ],
             ),
@@ -407,17 +454,19 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
             onPressed: isBusy ? null : _submitArl,
             isLoading: _isArlLoading,
           ),
-          const SizedBox(height: 8.0),
-          LoginBrowserButton(
-            label: 'Login using browser'.i18n,
-            onPressed: isBusy
-                ? null
-                : () => openAppWebView(
-                    context: context,
-                    serviceName: 'Deezer',
-                    child: LoginBrowser(_update),
-                  ),
-          ),
+          if (!kIsWeb) ...[
+            const SizedBox(height: 8.0),
+            LoginBrowserButton(
+              label: 'Login using browser'.i18n,
+              onPressed: isBusy
+                  ? null
+                  : () => openAppWebView(
+                      context: context,
+                      serviceName: 'Deezer',
+                      child: LoginBrowser(_update),
+                    ),
+            ),
+          ],
         ],
       ),
     );

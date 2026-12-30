@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:typed_data';
 
 /// Pure Dart implementation of QQ Music modified DES and 3DES algorithm.

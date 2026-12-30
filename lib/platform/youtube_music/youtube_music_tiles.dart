@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saturn/ui/toast.dart';
 
 import '../../api/definitions.dart';
+import '../../translations.i18n.dart';
 import '../../ui/cached_image.dart';
 import '../../ui/menu.dart';
 import 'parsers/item_parsers.dart';
@@ -157,8 +158,8 @@ class YTMCardTile extends StatelessWidget {
                               shape: const CircleBorder(),
                               child: IconButton(
                                 tooltip: isPinnedToListenAgain
-                                    ? 'Unpin from Listen again'
-                                    : 'Pin to Listen again',
+                                    ? 'Unpin from Speed dial'.i18n
+                                    : 'Pin to Speed dial'.i18n,
                                 constraints: const BoxConstraints.tightFor(
                                   width: 38,
                                   height: 38,
@@ -282,7 +283,7 @@ class YTMCardTile extends StatelessWidget {
       );
       onRefreshNeeded?.call();
     } catch (error) {
-      Fluttertoast.showToast(msg: 'Could not update Listen again: $error');
+      Fluttertoast.showToast(msg: 'Could not update Speed dial: $error');
     }
   }
 
@@ -325,8 +326,8 @@ class YTMCardTile extends StatelessWidget {
             ),
             title: Text(
               speedDialItem.isPinnedInYouTubeMusic
-                  ? 'Unpin from Listen again'
-                  : 'Pin to Listen again',
+                  ? 'Unpin from Speed dial'.i18n
+                  : 'Pin to Speed dial'.i18n,
             ),
             onTap: () async {
               Navigator.pop(ctx);
@@ -338,7 +339,7 @@ class YTMCardTile extends StatelessWidget {
                 onRefreshNeeded?.call();
               } catch (error) {
                 Fluttertoast.showToast(
-                  msg: 'Could not update Listen again: $error',
+                  msg: 'Could not update Speed dial: $error',
                 );
               }
             },

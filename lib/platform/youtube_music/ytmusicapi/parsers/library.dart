@@ -30,7 +30,11 @@ JsonList parseLibraryArtists(List<dynamic> rows, {bool uploaded = false}) {
     if (uploaded) {
       artist['songs'] = subtitle.split(' ').first;
     } else if (subtitle.isNotEmpty) {
-      artist['subscribers'] = subtitle.split(' ').first;
+      if (subtitle.toLowerCase().contains('song')) {
+        artist['songs'] = subtitle.split(' ').first;
+      } else {
+        artist['subscribers'] = subtitle.split(' ').first;
+      }
     }
     artists.add(artist);
   }

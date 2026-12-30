@@ -381,7 +381,7 @@ class _PrimaryColorPickerDialogState extends State<PrimaryColorPickerDialog> {
         const SizedBox(width: 8),
         IconButton.filledTonal(
           icon: const Icon(Icons.paste, size: 18),
-          tooltip: 'Paste hex code',
+          tooltip: 'Paste hex code'.i18n,
           onPressed: () async {
             final data = await Clipboard.getData(Clipboard.kTextPlain);
             if (data?.text != null) {
@@ -392,7 +392,7 @@ class _PrimaryColorPickerDialogState extends State<PrimaryColorPickerDialog> {
         const SizedBox(width: 4),
         IconButton.filledTonal(
           icon: const Icon(Icons.copy, size: 18),
-          tooltip: 'Copy hex code',
+          tooltip: 'Copy hex code'.i18n,
           onPressed: () {
             Clipboard.setData(
               ClipboardData(text: '#${_formatHex(_currentColor)}'),

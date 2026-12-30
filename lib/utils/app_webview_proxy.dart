@@ -1,10 +1,14 @@
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/services.dart';
+import 'package:logging/logging.dart';
 import 'package:webview_all/webview_all.dart';
 import 'package:webview_all_windows/webview_all_windows.dart';
 
 import 'app_http_proxy.dart';
+import 'soundcloud_relay.dart';
+import 'windows_webview_proxy_relay.dart'
+    if (dart.library.js_interop) 'windows_webview_proxy_relay_web.dart';
 
 /// Applies the app's HTTP proxy to the supported native WebView network stacks.
 class AppWebViewProxy {
@@ -13,16 +17,34 @@ class AppWebViewProxy {
   static bool get handlesAuthChallenges =>
       Platform.isAndroid || Platform.isLinux || Platform.isWindows;
 
+  static bool _windowsEnvConfigured = false;
+
   static Future<void> configure(
     String? address, {
     String? username,
     String? password,
   }) async {
+    final relayAddress = await SoundCloudRelay.webViewProxyAddress(address,username:username,password:password);
+    if (relayAddress != null) {address=relayAddress;username=null;password=null;}
     if (Platform.isWindows) {
-      if (address != null) {
-        await WindowsWebViewController.ensureEnvironment(
-          additionalArguments: '--proxy-server=http://$address',
-        );
+      WindowsWebViewProxyRelay.instance.update(
+        address,
+        username: username,
+        password: password,
+      );
+      if (!_windowsEnvConfigured) {
+        final relayPort = await WindowsWebViewProxyRelay.instance
+            .ensureStarted();
+        if (relayPort > 0) {
+          await WindowsWebViewController.ensureEnvironment(
+            additionalArguments: '--proxy-server=http://127.0.0.1:$relayPort',
+          );
+          _windowsEnvConfigured = true;
+          Logger.root.info(
+            'Windows WebView2 proxy relay active on 127.0.0.1:$relayPort '
+            '(upstream: ${address ?? "direct"})',
+          );
+        }
       }
       return;
     }

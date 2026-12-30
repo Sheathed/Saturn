@@ -22,6 +22,24 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>s.s.saturn</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>saturn</string>
+				<string>discord-882672432144592957</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>discord</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -31,8 +49,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
@@ -71,6 +87,9 @@
 	<string>Saturn needs access to save album artwork to your photo library.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saturn needs access to save album artwork to your photo library.</string>
+	<!-- Microphone for song recognition -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Saturn uses the microphone to listen to and recognize songs playing nearby.</string>
 	<!-- User Notifications for download progress and completion -->
     <key>NSUserNotificationAlertStyle</key>
     <string>Saturn uses notifications to provide you updates on your downloads.</string>

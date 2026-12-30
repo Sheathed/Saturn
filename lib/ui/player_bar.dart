@@ -2,10 +2,9 @@ import 'dart:ui';
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
-import 'package:fluttertoast/fluttertoast.dart';
+import 'toast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
@@ -14,22 +13,26 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../platform/platform_manager.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
+import '../service/saturn_connect_service.dart';
 import '../router/app_router.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
+import 'connect_devices_sheet.dart';
 import 'playback_tick_builder.dart';
 import 'player_screen.dart';
 import 'play_pause_button.dart';
+import '../utils/desktop_window_state.dart';
 import '../utils/seasonal_track_matcher.dart';
 
 export 'play_pause_button.dart';
 
 bool get _isDesktopPlatform =>
-    !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.windows ||
-        defaultTargetPlatform == TargetPlatform.linux);
+    kIsWeb ||
+    defaultTargetPlatform == TargetPlatform.macOS ||
+    defaultTargetPlatform == TargetPlatform.windows ||
+    defaultTargetPlatform == TargetPlatform.linux;
 
 class PlayerBar extends StatefulWidget {
   const PlayerBar({super.key});
@@ -47,6 +50,7 @@ class PlayerBarState extends State<PlayerBar> {
   StreamSubscription? _mediaItemSub;
   String? _lastPaletteSource;
   int _paletteRequestId = 0;
+  double? _dragProgress;
   late final FocusNode _focusNode;
 
   double get _progress {
@@ -61,33 +65,63 @@ class PlayerBarState extends State<PlayerBar> {
     if (audioHandler.isRadio && !audioHandler.hasRadioClock) {
       return 0.0;
     }
-    final pos = audioHandler.isRadio
-        ? audioHandler.syncedPosition
-        : audioHandler.player.position;
+    final pos = audioHandler.syncedPosition;
     return (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0);
   }
 
-  Future<void> _updateBackground() async {
+  Future<void> _updateBackground({bool force = false}) async {
     final item = audioHandler.mediaItem.value;
-    if (item == null) return;
-    if (!settings.colorGradientBackground && !settings.blurPlayerBackground) {
+    if (item == null) {
+      if (force && mounted) setState(() {});
+      return;
+    }
+    if (!settings.themeAdditonalItems ||
+        (!settings.colorGradientBackground && !settings.blurPlayerBackground)) {
+      if (mounted) {
+        setState(() {
+          _blurImage = null;
+          _bgGradient = null;
+          _lastPaletteSource = null;
+        });
+      }
       return;
     }
     final source =
         item.extras?['saturnOriginalArtUri'] ??
         item.artUri?.toString() ??
         item.extras?['thumb'];
-    if (source == null || source.isEmpty || source == _lastPaletteSource) {
+    if (source == null || source.isEmpty) {
+      if (force && mounted) setState(() {});
+      return;
+    }
+    final needsBlur = settings.blurPlayerBackground;
+    final alreadyLoaded =
+        !force &&
+        source == _lastPaletteSource &&
+        (needsBlur ? _blurImage != null : _bgGradient != null);
+    if (alreadyLoaded) {
       return;
     }
     _lastPaletteSource = source;
     final requestId = ++_paletteRequestId;
 
-    // Load image for blur background
-    if (settings.blurPlayerBackground) {
-      setState(() {
-        _blurImage = imageProviderForSource(source);
-      });
+    // Load downscaled image for blur background (avoids decoding 1000px+ art
+    // just to apply a sigma-20 Gaussian blur).
+    if (needsBlur) {
+      if (mounted) {
+        setState(() {
+          _blurImage = ResizeImage(imageProviderForSource(source), width: 128);
+          _bgGradient = null;
+        });
+      }
+      // _bgGradient is only rendered when !settings.blurPlayerBackground, so
+      // skip expensive PaletteGeneratorMaster quantization here.
+      return;
+    }
+
+    if (!force) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!mounted || requestId != _paletteRequestId) return;
     }
 
     // Generate a color palette from the image
@@ -96,6 +130,7 @@ class PlayerBarState extends State<PlayerBar> {
 
     // Set gradient based on the dominant color
     setState(() {
+      _blurImage = null;
       _bgGradient = LinearGradient(
         begin: Alignment.centerLeft,
         end: Alignment.centerRight,
@@ -112,8 +147,8 @@ class PlayerBarState extends State<PlayerBar> {
     if (mounted) setState(() {});
   }
 
-  void updateBackground() {
-    _updateBackground();
+  void updateBackground({bool force = true}) {
+    _updateBackground(force: force);
   }
 
   late final Stream<MediaItem?> _displayItemStream = audioHandler.mediaItem
@@ -130,7 +165,7 @@ class PlayerBarState extends State<PlayerBar> {
           event.extras?['saturnOriginalArtUri'] ??
           event.artUri?.toString() ??
           event.extras?['thumb'];
-      if (source != _lastPaletteSource) updateBackground();
+      if (source != _lastPaletteSource) _updateBackground();
     });
 
     updateColor = _updateBackground;
@@ -143,7 +178,7 @@ class PlayerBarState extends State<PlayerBar> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    updateBackground();
+    _updateBackground();
   }
 
   @override
@@ -163,52 +198,51 @@ class PlayerBarState extends State<PlayerBar> {
   Widget build(BuildContext context) {
     final useDesktopLayout =
         _isDesktopPlatform && MediaQuery.sizeOf(context).width >= 900;
+    final baseBackgroundColor =
+        Theme.of(context).bottomAppBarTheme.color ??
+        Theme.of(context).colorScheme.surface;
 
     return Stack(
       children: [
+        // Base mini-player background so seasonal effects render above it
+        // (even when themeAdditonalItems is off) and ancestor Material ink
+        // splashes never bleed through semi-transparent gradients.
+        Positioned.fill(child: ColoredBox(color: baseBackgroundColor)),
+
         // Blur background image
         if (settings.themeAdditonalItems &&
             settings.blurPlayerBackground &&
             _blurImage != null)
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: SizedBox(
-              height: 100.0,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Container(
-                      color: Theme.of(context).bottomAppBarTheme.color,
-                    ),
-                  ),
-                  if (_blurImage != null)
-                    RepaintBoundary(
-                      child: ClipRect(
-                        child: ImageFiltered(
-                          imageFilter: ImageFilter.blur(
-                            sigmaX: 20,
-                            sigmaY: 20,
-                            tileMode: TileMode.clamp,
-                          ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              image: DecorationImage(
-                                image: _blurImage!,
-                                fit: BoxFit.cover,
-                                colorFilter: ColorFilter.mode(
-                                  Colors.black.withValues(alpha: 0.25),
-                                  BlendMode.dstATop,
-                                ),
-                              ),
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: ClipRect(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(
+                    width: 160,
+                    height: 160,
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: 4.5,
+                        sigmaY: 4.5,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          image: DecorationImage(
+                            image: _blurImage!,
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.low,
+                            colorFilter: ColorFilter.mode(
+                              Colors.black.withValues(alpha: 0.25),
+                              BlendMode.dstATop,
                             ),
-                            child: const SizedBox.expand(),
                           ),
                         ),
                       ),
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -219,7 +253,9 @@ class PlayerBarState extends State<PlayerBar> {
             settings.colorGradientBackground &&
             _bgGradient != null)
           Positioned.fill(
-            child: Container(decoration: BoxDecoration(gradient: _bgGradient)),
+            child: DecoratedBox(
+              decoration: BoxDecoration(gradient: _bgGradient),
+            ),
           ),
 
         StreamBuilder<MediaItem?>(
@@ -235,10 +271,12 @@ class PlayerBarState extends State<PlayerBar> {
                 : null;
             return Positioned.fill(
               child: IgnorePointer(
-                // Keep the animation state mounted while tracks change. If the
-                // effect widget is removed between stream events its ticker
-                // restarts at zero and falling decorations visibly jump.
-                child: _PlayerBarSeasonalDecoration(season: activeSeason),
+                child: ClipRect(
+                  // Keep the animation state mounted while tracks change. If the
+                  // effect widget is removed between stream events its ticker
+                  // restarts at zero and falling decorations visibly jump.
+                  child: _PlayerBarSeasonalDecoration(season: activeSeason),
+                ),
               ),
             );
           },
@@ -288,12 +326,11 @@ class PlayerBarState extends State<PlayerBar> {
                   Container(
                     color: _focusNode.hasFocus
                         ? Colors.black26
-                        : settings.themeAdditonalItems
-                        ? Colors.transparent
-                        : Theme.of(context).bottomAppBarTheme.color,
+                        : Colors.transparent,
                     child: ListTile(
                       dense: true,
                       focusNode: _focusNode,
+                      splashColor: Colors.transparent,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 8.0,
                       ),
@@ -377,7 +414,7 @@ class PlayerBarState extends State<PlayerBar> {
                           backgroundColor: Theme.of(
                             context,
                           ).primaryColor.withValues(alpha: 0.1),
-                          value: _progress,
+                          value: _dragProgress ?? _progress,
                         );
                       },
                     ),
@@ -405,6 +442,9 @@ class PlayerBarState extends State<PlayerBar> {
             children: [
               InkWell(
                 focusNode: _focusNode,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                hoverColor: Colors.transparent,
                 onTap: () {
                   openPlayerScreen();
                   SystemChrome.setSystemUIOverlayStyle(
@@ -418,166 +458,254 @@ class PlayerBarState extends State<PlayerBar> {
                   height: 64,
                   color: _focusNode.hasFocus
                       ? Colors.black26
-                      : settings.themeAdditonalItems
-                      ? Colors.transparent
-                      : Theme.of(context).bottomAppBarTheme.color,
+                      : Colors.transparent,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 4,
-                        child: Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: CachedImage(
-                                width: 48,
-                                height: 48,
-                                url:
-                                    item.extras?['saturnOriginalArtUri'] ??
-                                    item.artUri?.toString() ??
-                                    item.extras?['thumb'] ??
-                                    '',
-                              ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // At compact widths, keep the title group leading and
+                      // tuck all playback controls, metadata, Connect, and
+                      // volume into a single naturally-sized trailing group so
+                      // the title area absorbs width changes cleanly without
+                      // stretching the volume slider.
+                      final compact = constraints.maxWidth < 1200;
+                      final showCompactMetadata = constraints.maxWidth >= 780;
+                      final compactVolumeWidth = constraints.maxWidth < 920
+                          ? (230.0 - (920.0 - constraints.maxWidth) * 0.5)
+                              .clamp(140.0, 230.0)
+                          : 230.0;
+                      final transportButtons = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!transport) PrevNextButton(iconSize, prev: true),
+                          PlayPauseButton(iconSize),
+                          if (!transport) PrevNextButton(iconSize),
+                          _DesktopPlayerFavoriteButton(
+                            key: ValueKey(
+                              '${item.id}:${item.extras?['radioTrackId']}',
                             ),
-                            const SizedBox(width: 10),
+                            item: item,
+                          ),
+                        ],
+                      );
+                      final metadata = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!transport) ...[
+                            PlaybackTickBuilder(
+                              audioHandler: audioHandler,
+                              interval: const Duration(milliseconds: 500),
+                              builder: (context) {
+                                final pos = _formatPosition(
+                                  audioHandler.syncedPosition,
+                                );
+                                final dur = audioHandler.effectiveDuration;
+                                final label = dur != null && dur > Duration.zero
+                                    ? '$pos / ${_formatPosition(dur)}'
+                                    : pos;
+                                return Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: foreground.withValues(alpha: 0.88),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(width: 16),
+                          ],
+                          const QualityInfoWidget(),
+                        ],
+                      );
+                      return Row(
+                        children: [
+                          // Left: artwork + title/artist.
+                          Expanded(
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: CachedImage(
+                                    width: 48,
+                                    height: 48,
+                                    url:
+                                        item.extras?['saturnOriginalArtUri'] ??
+                                        item.artUri?.toString() ??
+                                        item.extras?['thumb'] ??
+                                        '',
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.displayTitle ?? '',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 15),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        item.displaySubtitle ?? '',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: foreground.withValues(
+                                            alpha: 0.82,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                            ),
+                          ),
+                          if (compact)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                transportButtons,
+                                if (showCompactMetadata) ...[
+                                  const SizedBox(width: 12),
+                                  metadata,
+                                ],
+                                const SizedBox(width: 12),
+                                const ConnectDevicesButton(),
+                                const SizedBox(width: 8),
+                                DesktopVolumeControl(
+                                  width: compactVolumeWidth,
+                                ),
+                              ],
+                            )
+                          else ...[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const SizedBox(width: 40),
+                                transportButtons,
+                              ],
+                            ),
                             Expanded(
                               child: Row(
                                 children: [
                                   Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          item.displayTitle ?? '',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 15),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          item.displaySubtitle ?? '',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: foreground.withValues(
-                                              alpha: 0.82,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                    child: Center(
+                                      child: SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: metadata,
+                                      ),
                                     ),
                                   ),
-                                  _DesktopPlayerFavoriteButton(
-                                    key: ValueKey(
-                                      '${item.id}:${item.extras?['radioTrackId']}',
-                                    ),
-                                    item: item,
-                                  ),
+                                  const SizedBox(width: 16),
+                                  const ConnectDevicesButton(),
+                                  const SizedBox(width: 12),
+                                  const DesktopVolumeControl(),
                                 ],
                               ),
                             ),
                           ],
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (!transport)
-                              PrevNextButton(iconSize, prev: true),
-                            PlayPauseButton(iconSize),
-                            if (!transport) PrevNextButton(iconSize),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (!transport) ...[
-                              PlaybackTickBuilder(
-                                audioHandler: audioHandler,
-                                interval: const Duration(milliseconds: 500),
-                                builder: (context) {
-                                  return Text(
-                                    _formatPosition(
-                                      audioHandler.player.position,
-                                    ),
-                                    style: const TextStyle(
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ).copyWith(color: foreground),
-                                  );
-                                },
-                              ),
-                              const SizedBox(width: 12),
-                            ],
-                            const Flexible(child: QualityInfoWidget()),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      const DesktopVolumeControl(),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
               SizedBox(
                 height: 4,
-                child: PlaybackTickBuilder(
-                  audioHandler: audioHandler,
-                  builder: (context) {
-                    final duration = audioHandler.effectiveDuration;
-                    if (transport &&
-                        (!audioHandler.hasRadioClock ||
-                            duration == null ||
-                            duration <= Duration.zero)) {
-                      return const SizedBox.shrink();
-                    }
-                    return LinearProgressIndicator(
-                      minHeight: 4,
-                      color: Theme.of(context).primaryColor,
-                      backgroundColor: Theme.of(
-                        context,
-                      ).primaryColor.withValues(alpha: 0.1),
-                      value: _progress,
+                child: ListenableBuilder(
+                  listenable: ClubService.instance,
+                  builder: (context, _) {
+                    final seekLocked = ClubService.instance.isClubListener;
+                    return PlaybackTickBuilder(
+                      audioHandler: audioHandler,
+                      interval: const Duration(milliseconds: 500),
+                      builder: (context) {
+                        final duration = audioHandler.effectiveDuration;
+                        if (transport &&
+                            (!audioHandler.hasRadioClock ||
+                                duration == null ||
+                                duration <= Duration.zero)) {
+                          return const SizedBox.shrink();
+                        }
+                        final barColor = seekLocked
+                            ? Theme.of(context).disabledColor
+                            : Theme.of(context).primaryColor;
+                        return LinearProgressIndicator(
+                          minHeight: 4,
+                          color: barColor,
+                          backgroundColor: barColor.withValues(alpha: 0.14),
+                          value: seekLocked
+                              ? _progress
+                              : (_dragProgress ?? _progress),
+                        );
+                      },
                     );
                   },
                 ),
               ),
             ],
           ),
-          if (!transport && audioHandler.effectiveDuration != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 8,
-              child: LayoutBuilder(
-                builder: (context, constraints) => GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: (details) => _seekFromProgress(
-                    details.localPosition.dx,
-                    constraints.maxWidth,
-                    audioHandler.effectiveDuration!,
+          ListenableBuilder(
+            listenable: ClubService.instance,
+            builder: (context, _) {
+              if (transport ||
+                  ClubService.instance.isClubListener ||
+                  audioHandler.effectiveDuration == null) {
+                return const SizedBox.shrink();
+              }
+              return Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 8,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (details) => _seekFromProgress(
+                      details.localPosition.dx,
+                      constraints.maxWidth,
+                      audioHandler.effectiveDuration!,
+                    ),
+                    onHorizontalDragStart: (details) => _updateDragProgress(
+                      details.localPosition.dx,
+                      constraints.maxWidth,
+                    ),
+                    onHorizontalDragUpdate: (details) => _updateDragProgress(
+                      details.localPosition.dx,
+                      constraints.maxWidth,
+                    ),
+                    onHorizontalDragEnd: (_) {
+                      final target = _dragProgress;
+                      setState(() => _dragProgress = null);
+                      if (target != null &&
+                          audioHandler.effectiveDuration != null) {
+                        _commitProgressSeek(
+                          target,
+                          audioHandler.effectiveDuration!,
+                        );
+                      }
+                    },
+                    onHorizontalDragCancel: () {
+                      if (_dragProgress != null) {
+                        setState(() => _dragProgress = null);
+                      }
+                    },
+                    child: const SizedBox.expand(),
                   ),
-                  onHorizontalDragUpdate: (details) => _seekFromProgress(
-                    details.localPosition.dx,
-                    constraints.maxWidth,
-                    audioHandler.effectiveDuration!,
-                  ),
-                  child: const SizedBox.expand(),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -589,14 +717,27 @@ class PlayerBarState extends State<PlayerBar> {
     return '$minutes:$seconds';
   }
 
-  void _seekFromProgress(double offset, double width, Duration duration) {
-    if (width <= 0 || duration <= Duration.zero) return;
-    final progress = (offset / width).clamp(0.0, 1.0);
+  void _updateDragProgress(double offset, double width) {
+    if (width <= 0) return;
+    final next = (offset / width).clamp(0.0, 1.0);
+    if (_dragProgress != next) {
+      setState(() => _dragProgress = next);
+    }
+  }
+
+  void _commitProgressSeek(double progress, Duration duration) {
+    if (duration <= Duration.zero) return;
     unawaited(
       audioHandler.seek(
         Duration(milliseconds: (duration.inMilliseconds * progress).round()),
       ),
     );
+  }
+
+  void _seekFromProgress(double offset, double width, Duration duration) {
+    if (width <= 0 || duration <= Duration.zero) return;
+    final progress = (offset / width).clamp(0.0, 1.0);
+    _commitProgressSeek(progress, duration);
   }
 }
 
@@ -667,7 +808,6 @@ class _DesktopPlayerFavoriteButtonState
         final track = _track;
         final isFavorite = track != null && cache.checkTrackFavorite(track);
         return IconButton(
-          tooltip: (isFavorite ? 'Unlove' : 'Love').i18n,
           visualDensity: VisualDensity.compact,
           constraints: const BoxConstraints.tightFor(width: 36, height: 36),
           padding: EdgeInsets.zero,
@@ -702,33 +842,47 @@ class _PlayerBarSeasonalDecorationState
       vsync: this,
       duration: const Duration(seconds: 1),
     );
-    if (widget.season != null) _startEffectClock();
+    DesktopWindowState.instance.renderingActive.addListener(_syncEffectClock);
+    _syncEffectClock();
   }
 
   @override
   void didUpdateWidget(covariant _PlayerBarSeasonalDecoration oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.season == null && widget.season != null) {
-      _startEffectClock();
-    } else if (widget.season == null && oldWidget.season != null) {
-      _stopEffectClock();
+    if (oldWidget.season != widget.season) {
+      if (widget.season == null) {
+        _stopEffectClock(resetClock: true);
+      } else {
+        _syncEffectClock();
+      }
     }
   }
 
-  void _startEffectClock() {
-    _clock.start();
-    if (!_animation.isAnimating) _animation.repeat();
+  void _syncEffectClock() {
+    if (!mounted) return;
+    final shouldRun =
+        widget.season != null && DesktopWindowState.instance.isRenderingActive;
+    if (shouldRun) {
+      _clock.start();
+      if (!_animation.isAnimating) _animation.repeat();
+    } else {
+      _stopEffectClock(resetClock: widget.season == null);
+    }
   }
 
-  void _stopEffectClock() {
+  void _stopEffectClock({required bool resetClock}) {
     _animation.stop();
-    _clock
-      ..stop()
-      ..reset();
+    _clock.stop();
+    if (resetClock) {
+      _clock.reset();
+    }
   }
 
   @override
   void dispose() {
+    DesktopWindowState.instance.renderingActive.removeListener(
+      _syncEffectClock,
+    );
     _animation.dispose();
     super.dispose();
   }
@@ -826,6 +980,16 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
       final phase = (math.sin(timeSeconds * 5.2 + phaseOffset) + 1) / 2;
       final glowStrength = 0.12 + 0.88 * phase * phase;
       final color = colors[i % colors.length];
+      final socket = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(x, y + 1.5), width: 5.5, height: 4.5),
+        const Radius.circular(1.5),
+      );
+      canvas.drawRRect(
+        socket,
+        Paint()
+          ..isAntiAlias = true
+          ..color = const Color(0xFF9A9A78),
+      );
       final bulb = Path()
         ..moveTo(x - 3.2, y + 2)
         ..quadraticBezierTo(x - 4.8, y + 6, x, y + 12)
@@ -837,20 +1001,12 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
           ..isAntiAlias = true
           ..color = color.withValues(alpha: 0.30 + 0.60 * glowStrength),
       );
-      final glow = Rect.fromCircle(
-        center: Offset(x, y + 5),
-        radius: 8 * glowStrength,
-      );
-      canvas.drawRect(
-        glow,
+      canvas.drawCircle(
+        Offset(x, y + 5),
+        8 * glowStrength,
         Paint()
           ..isAntiAlias = true
-          ..shader = RadialGradient(
-            colors: [
-              color.withValues(alpha: 0.30 * glowStrength),
-              color.withValues(alpha: 0),
-            ],
-          ).createShader(glow),
+          ..color = color.withValues(alpha: 0.22 * glowStrength),
       );
     }
   }
@@ -1052,73 +1208,87 @@ class _PlayerBarSeasonalPainter extends CustomPainter {
 }
 
 class DesktopVolumeControl extends StatelessWidget {
-  const DesktopVolumeControl({super.key});
+  final double width;
+
+  const DesktopVolumeControl({super.key, this.width = 230.0});
 
   @override
   Widget build(BuildContext context) {
     final player = GetIt.I<AudioPlayerHandler>().player;
-    return StreamBuilder<double>(
-      stream: player.volumeStream,
-      initialData: player.volume,
-      builder: (context, snapshot) {
-        final volume = (snapshot.data ?? 1.0).clamp(0.0, 1.0);
-        return SizedBox(
-          width: 230,
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: volume == 0 ? 'Unmute' : 'Mute',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 28,
-                  height: 28,
-                ),
-                icon: Icon(
-                  volume == 0 ? Icons.volume_off : Icons.volume_up,
-                  size: 21,
-                ),
-                onPressed: () {
-                  player.setVolume(volume == 0 ? 1 : 0);
-                },
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 2,
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 5,
-                    ),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 10,
-                    ),
+    final connect = SaturnConnectService.instance;
+    return ListenableBuilder(
+      listenable: connect,
+      builder: (context, _) {
+        final isRemote = connect.isControllingRemoteDevice;
+        return StreamBuilder<double>(
+          stream: player.volumeStream,
+          initialData: player.volume,
+          builder: (context, snapshot) {
+            final volume =
+                (isRemote
+                        ? connect.remotePlayback.volume
+                        : (snapshot.data ?? 1.0))
+                    .clamp(0.0, 1.0);
+            void setVol(double v) {
+              if (isRemote) {
+                connect.sendRemoteVolume(v);
+              } else {
+                player.setVolume(v);
+              }
+            }
+
+            return SizedBox(
+              width: width,
+              child: Row(
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 28,
+                          height: 28,
+                        ),
+                        icon: Icon(
+                          volume == 0 ? Icons.volume_off : Icons.volume_up,
+                          size: 21,
+                        ),
+                        onPressed: () => setVol(volume == 0 ? 1 : 0),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            trackHeight: 2,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
+                          ),
+                          child: Slider(value: volume, onChanged: setVol),
+                        ),
+                      ),
+                      if (width >= 140)
+                        SizedBox(
+                          width: 42,
+                          child: Text(
+                            '${(volume * 100).round()}%',
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  child: Slider(
-                    value: volume,
-                    onChanged: (value) {
-                      player.setVolume(value);
-                    },
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 42,
-                child: Text(
-                  '${(volume * 100).round()}%',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
+                );
+              },
+            );
+          },
         );
-      },
-    );
-  }
-}
+      }
+    }
 
 class PrevNextButton extends StatelessWidget {
   final double size;
@@ -1134,37 +1304,40 @@ class PrevNextButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder(
-      stream: GetIt.I<AudioPlayerHandler>().queueStateStream,
-      builder: (context, snapshot) {
-        final queueState = snapshot.data;
-        if (!prev) {
-          final hasNext = queueState?.hasNext ?? false;
-          return IconButton(
-            icon: Icon(Icons.skip_next, semanticLabel: 'Play next'.i18n),
-            iconSize: size,
-            onPressed: hasNext
-                ? () => GetIt.I<AudioPlayerHandler>().skipToNext()
-                : null,
-          );
-        }
-        if (prev) {
-          final hasPrevious = queueState?.hasPrevious ?? false;
-          if (!hasPrevious && hidePrev) {
-            return const SizedBox(height: 0, width: 0);
-          }
-          return IconButton(
-            icon: Icon(
-              Icons.skip_previous,
-              semanticLabel: 'Play previous'.i18n,
-            ),
-            iconSize: size,
-            onPressed: hasPrevious
-                ? () => GetIt.I<AudioPlayerHandler>().skipToPrevious()
-                : null,
-          );
-        }
-        return Container();
+    final handler = GetIt.I<AudioPlayerHandler>();
+    return ListenableBuilder(
+      listenable: ClubService.instance,
+      builder: (context, _) {
+        final locked = ClubService.instance.isClubListener;
+        return StreamBuilder<bool>(
+          stream: handler.queueStateStream
+              .map((q) => prev ? q.hasPrevious : q.hasNext)
+              .distinct(),
+          initialData: prev
+              ? handler.queueState.hasPrevious
+              : handler.queueState.hasNext,
+          builder: (context, snapshot) {
+            final enabled = !locked && (snapshot.data ?? false);
+            if (!prev) {
+              return IconButton(
+                icon: Icon(Icons.skip_next, semanticLabel: 'Play next'.i18n),
+                iconSize: size,
+                onPressed: enabled ? () => handler.skipToNext() : null,
+              );
+            }
+            if (!enabled && hidePrev && !locked) {
+              return const SizedBox(height: 0, width: 0);
+            }
+            return IconButton(
+              icon: Icon(
+                Icons.skip_previous,
+                semanticLabel: 'Play previous'.i18n,
+              ),
+              iconSize: size,
+              onPressed: enabled ? () => handler.skipToPrevious() : null,
+            );
+          },
+        );
       },
     );
   }

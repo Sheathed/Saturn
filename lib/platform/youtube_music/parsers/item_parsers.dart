@@ -627,7 +627,7 @@ class YouTubeMusicParsers {
   }
 
   /// Upscales YouTube thumbnail URL to higher resolution.
-  static String? upscaleThumbnail(String? url) {
+  static String? upscaleThumbnail(String? url, {int targetSize = 1200}) {
     if (url == null || url.isEmpty) {
       return null;
     }
@@ -638,11 +638,15 @@ class YouTubeMusicParsers {
     // dimensions were expressed with `s`.
     final dimensions = RegExp(r'=w\d+-h\d+').firstMatch(url);
     if (dimensions != null) {
-      return url.replaceRange(dimensions.start, dimensions.end, '=w1200-h1200');
+      return url.replaceRange(
+        dimensions.start,
+        dimensions.end,
+        '=w$targetSize-h$targetSize',
+      );
     }
     final size = RegExp(r'=s\d+').firstMatch(url);
     if (size != null) {
-      return url.replaceRange(size.start, size.end, '=s1200');
+      return url.replaceRange(size.start, size.end, '=s$targetSize');
     }
     return url;
   }
@@ -697,11 +701,14 @@ class YouTubeMusicParsers {
       return resolution(a).compareTo(resolution(b));
     });
     final urls = entries.map((entry) => entry['url'] as String).toList();
-    final smallest = urls.first;
     final largest = urls.last;
+    final thumb =
+        resolution(entries.last) >= 544 * 544
+            ? largest
+            : (upscaleThumbnail(largest, targetSize: 544) ?? largest);
     final upscaled = upscaleThumbnail(largest);
 
-    return ImageDetails(thumbUrl: smallest, fullUrl: upscaled ?? largest);
+    return ImageDetails(thumbUrl: thumb, fullUrl: upscaled ?? largest);
   }
 
   /// Parses a [Track] from a `musicResponsiveListItemRenderer`.
@@ -736,6 +743,7 @@ class YouTubeMusicParsers {
         badges.any(
           (badge) =>
               badge['liveBadgeRenderer'] != null ||
+              badge['liveBadge'] != null ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] ==
                   'MUSIC_LIVE_BADGE' ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] == 'LIVE',
@@ -1006,6 +1014,144 @@ class YouTubeMusicParsers {
   static HomePageItem? parseBrowseItem(dynamic rawItem) {
     if (rawItem is! Map) return null;
 
+    final lockupValue = rawItem['lockupViewModel'];
+    if (lockupValue is Map) {
+      final lockup = Map<String, dynamic>.from(lockupValue);
+      final title =
+          lockup['metadata']?['lockupMetadataViewModel']?['title']?['content']
+              as String?;
+      final command =
+          lockup['rendererContext']?['commandContext']?['onTap']?['innertubeCommand'];
+      final browse = command is Map ? command['browseEndpoint'] : null;
+      final watch = command is Map ? command['watchEndpoint'] : null;
+      final browseId = browse is Map ? browse['browseId'] as String? : null;
+      final videoId = watch is Map ? watch['videoId'] as String? : null;
+      final pageType = browse is Map
+          ? (browse['browseEndpointContextSupportedConfigs']?['browseEndpointContextMusicConfig']?['pageType']
+                as String?)
+          : null;
+      final sources =
+          lockup['contentImage']?['thumbnailViewModel']?['image']?['sources'];
+      final image = parseImageDetails({
+        'thumbnails': sources is List
+            ? sources.whereType<Map>().toList()
+            : const <Map>[],
+      });
+      final bestImageUrl = image?.fullUrl ?? image?.thumbUrl;
+      final cardImage = bestImageUrl == null
+          ? null
+          : ImageDetails(fullUrl: bestImageUrl, thumbUrl: bestImageUrl);
+      final menuPinState = parseListenAgainMenuData(lockup).isPinned;
+      bool isPinnedFor(String? itemId) =>
+          listenAgainDataFor(itemId)?.isPinned ?? menuPinState;
+      if (title == null || title.isEmpty) return null;
+      if (browseId != null && browseId.isNotEmpty) {
+        final pinned = isPinnedFor(browseId);
+        if (browseId.startsWith('VLRD') || browseId.startsWith('RD')) {
+          final cleanId = browseId.startsWith('VL')
+              ? browseId.substring(2)
+              : browseId;
+          return HomePageItem(
+            type: HomePageItemType.RADIO,
+            value: LiveRadio(
+              id: cleanId,
+              title: title,
+              customImageUrl: image?.fullUrl,
+              pinned: pinned,
+              platformId: 'youtube_music',
+              isMix: true,
+            ),
+            platformId: 'youtube_music',
+            playMix: true,
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_PLAYLIST' ||
+            browseId.startsWith('VL')) {
+          final playlist = Playlist(
+            id: browseId,
+            title: title,
+            image: cardImage,
+            pinned: pinned,
+            platformId: 'youtube_music',
+          );
+          return HomePageItem(
+            type: HomePageItemType.PLAYLIST,
+            value: playlist,
+            platformId: 'youtube_music',
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_ARTIST' ||
+            browseId.startsWith('UC') ||
+            browseId.startsWith('MPLA')) {
+          return HomePageItem(
+            type: HomePageItemType.ARTIST,
+            value: Artist(
+              id: browseId,
+              name: title,
+              picture: cardImage,
+              pinned: pinned,
+              platformId: 'youtube_music',
+            ),
+            platformId: 'youtube_music',
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE' ||
+            browseId.startsWith('MPSP')) {
+          return HomePageItem(
+            type: HomePageItemType.SHOW,
+            value: Show(
+              id: browseId,
+              name: title,
+              art: cardImage,
+              pinned: pinned,
+              platformId: 'youtube_music',
+            ),
+            platformId: 'youtube_music',
+          );
+        }
+        if (pageType == 'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE' ||
+            browseId.startsWith('MPED')) {
+          return HomePageItem(
+            type: HomePageItemType.EPISODE,
+            value: ShowEpisode(
+              id: browseId,
+              title: title,
+              art: cardImage,
+              pinned: pinned,
+            ),
+            platformId: 'youtube_music',
+          );
+        }
+        final album = Album(
+          id: browseId,
+          title: title,
+          art: cardImage,
+          pinned: pinned,
+          platformId: 'youtube_music',
+        );
+        return HomePageItem(
+          type: HomePageItemType.ALBUM,
+          value: album,
+          platformId: 'youtube_music',
+        );
+      }
+      if (videoId != null && videoId.isNotEmpty) {
+        final pinned = isPinnedFor(videoId);
+        return HomePageItem(
+          type: HomePageItemType.TRACK,
+          value: Track(
+            id: videoId,
+            title: title,
+            albumArt: cardImage,
+            pinned: pinned,
+            platformId: 'youtube_music',
+          ),
+          platformId: 'youtube_music',
+        );
+      }
+      return null;
+    }
+
     if (rawItem['musicTwoRowItemRenderer'] != null) {
       final twoRow = Map<String, dynamic>.from(
         rawItem['musicTwoRowItemRenderer'] as Map,
@@ -1257,6 +1403,23 @@ class YouTubeMusicParsers {
   }
 
   static HomePageSection? parseBrowseSection(Map section) {
+    if (section['musicGridCarouselShelfViewModel'] != null) {
+      final shelf = section['musicGridCarouselShelfViewModel'] as Map;
+      final title =
+          shelf['header']?['sectionHeaderViewModel']?['headline']?['content']
+              as String?;
+      final items = (shelf['contents'] as List? ?? [])
+          .map(parseBrowseItem)
+          .whereType<HomePageItem>()
+          .toList();
+      if (items.isEmpty) return null;
+      return HomePageSection(
+        title: title,
+        items: items,
+        layout: HomePageSectionLayout.GRID_ROW,
+      );
+    }
+
     if (section['musicCarouselShelfRenderer'] != null) {
       final carousel = section['musicCarouselShelfRenderer'] as Map;
       final header =
@@ -1455,6 +1618,7 @@ class YouTubeMusicParsers {
     return Artist(
       id: id,
       name: data['artist'] as String?,
+      fans: parseCompactCount(data['subscribers']?.toString()),
       picture: parseImageDetails({'thumbnails': data['thumbnails']}),
       topSongsPlaylistId:
           data['shuffleId'] as String? ?? data['radioId'] as String?,
@@ -1508,8 +1672,38 @@ class YouTubeMusicParsers {
         _asMap(data['musicTwoRowItemRenderer']) ??
         _asMap(data['musicResponsiveListItemRenderer']) ??
         _asMap(data['musicMultiRowListItemRenderer']) ??
+        _asMap(data['lockupViewModel']) ??
         data;
-    final parsed = ytmusicapi_songs.parseSongMenuData(renderer);
+    final lockupMenuItems =
+        renderer['metadata']?['lockupMetadataViewModel']?['menuButton']?['buttonViewModel']?['onTap']?['innertubeCommand']?['openPopupAction']?['popup']?['menuPopupRenderer']?['items'];
+    final menuRenderer = lockupMenuItems is List
+        ? {
+            'menu': {
+              'menuRenderer': {
+                'items': lockupMenuItems.map((entry) {
+                  final item = _asMap(entry);
+                  if (item == null) return entry;
+                  final toggle = _asMap(item['toggleMenuServiceItemRenderer']);
+                  if (toggle != null) return item;
+                  Map? content;
+                  for (final value in item.values) {
+                    if (value is Map) {
+                      content = value;
+                      break;
+                    }
+                  }
+                  if (content != null &&
+                      (content.containsKey('defaultServiceEndpoint') ||
+                          content.containsKey('serviceEndpoint'))) {
+                    return {'toggleMenuServiceItemRenderer': content};
+                  }
+                  return item;
+                }).toList(),
+              },
+            },
+          }
+        : renderer;
+    final parsed = ytmusicapi_songs.parseSongMenuData(menuRenderer);
     final tokens = _asMap(parsed['listenAgainFeedbackTokens']);
     final libraryTokens = _asMap(parsed['feedbackTokens']);
     var isPinned = parsed['pinnedToListenAgain'] == true;
@@ -1604,6 +1798,7 @@ class YouTubeMusicParsers {
     return Artist(
       id: browseId,
       name: parsed['artist'] as String? ?? 'Unknown Artist',
+      fans: parseCompactCount(parsed['subscribers']?.toString()),
       picture: parseImageDetails({'thumbnails': parsed['thumbnails']}),
       topSongsPlaylistId:
           parsed['shuffleId'] as String? ?? parsed['radioId'] as String?,
@@ -1624,7 +1819,7 @@ class YouTubeMusicParsers {
     return Artist(
       id: browseId,
       name: parsed['title'] as String? ?? 'Unknown Artist',
-      fans: _parseCompactCount(parsed['subscribers']?.toString()),
+      fans: parseCompactCount(parsed['subscribers']?.toString()),
       picture: parseImageDetails({'thumbnails': parsed['thumbnails']}),
       pinned: _pinnedForItem(browseId, renderer),
       variation: _chartVariation(parsed),
@@ -1632,7 +1827,7 @@ class YouTubeMusicParsers {
     );
   }
 
-  static int? _parseCompactCount(String? value) {
+  static int? parseCompactCount(String? value) {
     if (value == null) return null;
     final match = RegExp(
       r'([\d,.]+)\s*([KMB]?)',
@@ -1839,6 +2034,7 @@ class YouTubeMusicParsers {
         badges.any(
           (badge) =>
               badge['liveBadgeRenderer'] != null ||
+              badge['liveBadge'] != null ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] ==
                   'MUSIC_LIVE_BADGE' ||
               badge['musicInlineBadgeRenderer']?['icon']?['iconType'] == 'LIVE',

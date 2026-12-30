@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:universal_io/io.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
@@ -19,6 +20,8 @@ Future<T?> openAppWebView<T>({
   Widget? bottomBar,
   bool barrierDismissible = true,
 }) async {
+  if (kIsWeb) return null;
+
   assert(
     child != null || controller != null,
     'Either child or controller must be provided to openAppWebView',
@@ -74,7 +77,6 @@ class AppWebViewScreen extends StatelessWidget {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          tooltip: 'Back'.i18n,
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(

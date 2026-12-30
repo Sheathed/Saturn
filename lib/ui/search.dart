@@ -5,20 +5,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
 import '../api/cache.dart';
 import 'music_link_navigation.dart';
 import '../platform/platform_manager.dart';
+import '../platform/platform_registry.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../service/audio_capture_service.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
-import '../ui/details_screens.dart';
 import '../ui/elements.dart';
 import '../ui/menu.dart';
 import './error.dart';
+import './song_recognition_sheet.dart';
 import './tiles.dart';
 import '../utils/logging.dart';
 
@@ -159,7 +162,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 children: <Widget>[
                   Expanded(
                     child: Stack(
-                      alignment: const Alignment(1.0, 0.0),
+                      alignment: AlignmentDirectional.centerEnd,
                       children: [
                         KeyboardListener(
                           focusNode: _keyboardListenerFocusNode,
@@ -187,6 +190,13 @@ class _SearchScreenState extends State<SearchScreen> {
                             focusNode: _textFieldFocusNode,
                             decoration: InputDecoration(
                               labelText: 'Search or paste URL'.i18n,
+                              contentPadding:
+                                  const EdgeInsetsDirectional.fromSTEB(
+                                    12.0,
+                                    16.0,
+                                    44.0,
+                                    16.0,
+                                  ),
                               fillColor: Theme.of(
                                 context,
                               ).bottomAppBarTheme.color,
@@ -263,11 +273,17 @@ class _SearchScreenState extends State<SearchScreen> {
 
             //"Browse" Cards
             if (_showCards) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 8.0,
+                  horizontal: 16.0,
+                ),
                 child: Text(
-                  'Quick access',
-                  style: TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
+                  'Quick access'.i18n,
+                  style: const TextStyle(
+                    fontSize: 20.0,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               Builder(
@@ -305,21 +321,23 @@ class _SearchScreenState extends State<SearchScreen> {
                   final rows = <Widget>[];
                   for (int i = 0; i < allCards.length; i += 2) {
                     rows.add(
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          allCards[i],
-                          if (i + 1 < allCards.length)
-                            allCards[i + 1]
-                          else
-                            SizedBox(
-                              width: MediaQuery.of(context).size.width / 2 - 32,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                        child: Row(
+                          children: [
+                            Expanded(child: allCards[i]),
+                            const SizedBox(width: 8.0),
+                            Expanded(
+                              child: i + 1 < allCards.length
+                                  ? allCards[i + 1]
+                                  : const SizedBox.shrink(),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     );
                     if (i + 2 < allCards.length) {
-                      rows.add(Container(height: 4.0));
+                      rows.add(const SizedBox(height: 4.0));
                     }
                   }
 
@@ -371,9 +389,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       return AlbumTile(
                         data,
                         showPlatformBadge: true,
-                        onTap: () {
-                          context.push('/album/${data.id}', extra: data);
-                        },
+                        onTap: () => pushAlbum(context, data),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultAlbumMenu(data, context: context);
@@ -384,9 +400,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       return ArtistHorizontalTile(
                         data,
                         showPlatformBadge: true,
-                        onTap: () {
-                          context.push('/artist/${data.id}', extra: data);
-                        },
+                        onTap: () => pushArtist(context, data),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultArtistMenu(data, context: context);
@@ -397,9 +411,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       return PlaylistTile(
                         data,
                         showPlatformBadge: true,
-                        onTap: () {
-                          context.push('/playlist/${data.id}', extra: data);
-                        },
+                        onTap: () => pushPlaylist(context, data),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultPlaylistMenu(data, context: context);
@@ -433,6 +445,32 @@ class _SearchScreenState extends State<SearchScreen> {
                   cache.searchHistory = [];
                   cache.save();
                   setState(() {});
+                },
+              ),
+
+            // Song recognition (bottom of search page below actions)
+            if (_showCards && AudioCaptureService.isSupported)
+              Builder(
+                builder: (context) {
+                  final isAll = PlatformManager.instance.isAllPlatformsSelected;
+                  final active = PlatformManager.instance.active;
+                  final supported = isAll
+                      ? PlatformRegistry.instance.allPlatforms.any(
+                          (p) => p.capabilities.supportsSongRecognition,
+                        )
+                      : active.capabilities.supportsSongRecognition;
+                  if (!supported) return const SizedBox.shrink();
+                  return ListTile(
+                    leading: const Icon(Icons.graphic_eq_rounded),
+                    title: Text('Recognize song'.i18n),
+                    subtitle: Text(
+                      'Listen and identify music playing nearby'.i18n,
+                    ),
+                    onTap: () => showSongRecognitionSheet(
+                      context,
+                      platform: isAll ? null : active,
+                    ),
+                  );
                 },
               ),
 
@@ -472,31 +510,37 @@ class SearchBrowseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       color: color,
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          width: MediaQuery.of(context).size.width / 2 - 32,
+          width: double.infinity,
           height: 75,
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?icon,
-                if (icon != null) Container(width: 8.0),
-                Text(
-                  text,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 18.0,
-                    fontWeight: FontWeight.bold,
-                    color: (color.computeLuminance() > 0.5)
-                        ? Colors.black
-                        : Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12.0),
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ?icon,
+                  if (icon != null) const SizedBox(width: 8.0),
+                  Flexible(
+                    child: Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18.0,
+                        fontWeight: FontWeight.bold,
+                        color: (color.computeLuminance() > 0.5)
+                            ? Colors.black
+                            : Colors.white,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -610,7 +654,7 @@ class SearchResultsScreen extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
         child: Text(
           title.i18n,
-          textAlign: TextAlign.left,
+          textAlign: TextAlign.start,
           style: const TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
         ),
       ),
@@ -700,7 +744,7 @@ class SearchResultsScreen extends StatelessWidget {
                   a,
                   onTap: () {
                     cache.addToSearchHistory(a);
-                    context.push('/album/${a.id}', extra: a);
+                    pushAlbum(context, a);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -724,7 +768,7 @@ class SearchResultsScreen extends StatelessWidget {
                   a,
                   onTap: () {
                     cache.addToSearchHistory(a);
-                    context.push('/artist/${a.id}', extra: a);
+                    pushArtist(context, a);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -740,7 +784,7 @@ class SearchResultsScreen extends StatelessWidget {
                   p,
                   onTap: () {
                     cache.addToSearchHistory(p);
-                    context.push('/playlist/${p.id}', extra: p);
+                    pushPlaylist(context, p);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -764,7 +808,7 @@ class SearchResultsScreen extends StatelessWidget {
                   p,
                   onTap: () {
                     cache.addToSearchHistory(p);
-                    context.push('/playlist/${p.id}', extra: p);
+                    pushPlaylist(context, p);
                   },
                   onHold: () {
                     MenuSheet m = MenuSheet();
@@ -786,11 +830,7 @@ class SearchResultsScreen extends StatelessWidget {
                 items: results.shows,
                 builder: (s) => ShowTile(
                   s,
-                  onTap: () async {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (context) => ShowScreen(s)),
-                    );
-                  },
+                  onTap: () => pushShow(context, s),
                   onHold: () {
                     MenuSheet().defaultShowMenu(s, context: context);
                   },
@@ -1006,11 +1046,7 @@ class AlbumListScreen extends StatelessWidget {
           Album a = albums[i];
           return AlbumTile(
             a,
-            onTap: () {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (context) => AlbumDetails(a)));
-            },
+            onTap: () => pushAlbum(context, a),
             onHold: () {
               MenuSheet m = MenuSheet();
               m.defaultAlbumMenu(a, context: context);
@@ -1037,9 +1073,7 @@ class SearchResultPlaylists extends StatelessWidget {
           Playlist p = playlists[i];
           return PlaylistTile(
             p,
-            onTap: () {
-              context.push('/playlist/${p.id}', extra: p);
-            },
+            onTap: () => pushPlaylist(context, p),
             onHold: () {
               MenuSheet m = MenuSheet();
               m.defaultPlaylistMenu(p, context: context);
@@ -1066,11 +1100,7 @@ class ShowListScreen extends StatelessWidget {
           Show s = shows[i];
           return ShowTile(
             s,
-            onTap: () {
-              Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (context) => ShowScreen(s)));
-            },
+            onTap: () => pushShow(context, s),
             onHold: () {
               MenuSheet().defaultShowMenu(s, context: context);
             },

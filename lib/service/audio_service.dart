@@ -1,23 +1,20 @@
+import '../utils/startup_diagnostics.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../utils/app_config.dart';
+import '../utils/background_run.dart';
+import '../utils/desktop_window_state.dart';
+import '../utils/web_backend.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:audio_service/audio_service.dart';
-import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
-import 'package:audio_service_mpris/audio_service_mpris.dart';
-import 'package:audio_session/audio_session.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_discord_rpc/flutter_discord_rpc.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -25,6 +22,14 @@ import 'package:rxdart/rxdart.dart';
 import 'package:scrobblenaut/scrobblenaut.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:saturn/utils/rpc_service.dart';
+
+import 'audio_engine/android_drm_engine.dart';
+import 'audio_engine/saturn_audio_engine.dart';
+import 'audio_engine/saturn_playlist_player.dart';
+import 'saturn_audio_models.dart';
+export 'saturn_audio_models.dart';
+import 'club_service.dart';
+import 'saturn_connect_service.dart';
 
 import '../api/cache.dart';
 import '../api/download.dart';
@@ -41,43 +46,13 @@ import '../api/definitions.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
+import '../ui/cached_image.dart';
 import '../utils/mediaitem_converter.dart';
 import '../utils/format_utils.dart';
+import '../utils/soundcloud_relay.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
-  AudioPlayerHandler? handler;
-  if (Platform.isLinux) {
-    AudioServiceMpris.init(
-      dBusName: 'Saturn',
-      identity: 'Saturn',
-      desktopEntry: 's.s.saturn',
-      canGoNext: true,
-      canGoPrevious: true,
-      canPlay: true,
-      canPause: true,
-      canControl: true,
-      onRaiseRequest: () => unawaited(_raiseWindowFromMpris()),
-      onQuitRequest: () => unawaited(_quitFromMpris()),
-    );
-  }
-  handler = await AudioService.init(
-    builder: () => AudioPlayerHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 's.s.saturn.audio',
-      androidNotificationChannelName: 'Saturn',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
-      androidNotificationClickStartsActivity: true,
-      androidNotificationChannelDescription: 'Saturn',
-      androidNotificationIcon: 'drawable/ic_logo',
-      androidResumeOnClick: true,
-      // Keep session artwork small enough for MediaSession clients such as
-      // Wear OS, which receive the artwork bitmap through the session bundle.
-      artDownscaleWidth: 384,
-      artDownscaleHeight: 384,
-    ),
-  );
-  return handler;
+  return AudioPlayerHandler();
 }
 
 Future<void> _raiseWindowFromMpris() async {
@@ -141,8 +116,16 @@ class RadioState {
       );
 }
 
-class AudioPlayerHandler extends BaseAudioHandler
-    with QueueHandler, SeekHandler {
+class AudioPlayerHandler {
+  final BehaviorSubject<PlaybackState> playbackState =
+      BehaviorSubject<PlaybackState>.seeded(PlaybackState());
+  final BehaviorSubject<List<MediaItem>> queue =
+      BehaviorSubject<List<MediaItem>>.seeded(const []);
+  final BehaviorSubject<MediaItem?> mediaItem =
+      BehaviorSubject<MediaItem?>.seeded(null);
+  final BehaviorSubject<String> queueTitle = BehaviorSubject<String>.seeded('');
+  StreamSubscription<OsMediaControlEvent>? _osControlSub;
+
   AudioPlayerHandler() {
     _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
       if (results.any((result) => result != ConnectivityResult.none)) {
@@ -175,7 +158,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       _lastDrmNoticeAt = now;
       Fluttertoast.showToast(
         msg:
-            'SoundCloud only provides a DRM-protected stream for this track. Saturn cannot play it.',
+            'SoundCloud only provides a DRM-protected stream for this track. Saturn cannot play it.'.i18n,
         toastLength: Toast.LENGTH_LONG,
       );
     });
@@ -212,9 +195,71 @@ class AudioPlayerHandler extends BaseAudioHandler
   // Completes when the saved queue has been loaded (or when it's confirmed there is none).
   final Completer<void> _queueReadyCompleter = Completer<void>();
   bool get isQueueReady => _queueReadyCompleter.isCompleted;
-  late AudioPlayer _player;
+  late SaturnPlaylistPlayer _player;
 
-  AudioPlayer get player => _player;
+  SaturnPlaylistPlayer get player => _player;
+
+  double get _mobileEffectiveVolume =>
+      (0.7 + settings.mobileVolumeBoost.clamp(0.0, 1.0) * 0.3).clamp(0.7, 1.0);
+
+  /// Applies crossfade, loudness normalization, 10-band EQ, exclusive mode,
+  /// and bit-perfect settings to Saturn's native Rust / Android audio engine.
+  Future<void> applyAudioEngineSettings() async {
+    if (!_playerInitializedCompleter.isCompleted) return;
+    final eng = _player.engine;
+    final effectiveCrossfade =
+        ClubService.instance.isConnected ? 0.0 : settings.crossfadeSeconds;
+    await eng.setCrossfadeSeconds(effectiveCrossfade);
+    await eng.setNormalization(
+      enabled: settings.enableNormalization,
+      targetLufs: settings.normalizationTargetLufs,
+    );
+    await eng.setEqualizer(
+      enabled: settings.enableEqualizer,
+      bandGainsDb: settings.equalizerBands.length == 10
+          ? settings.equalizerBands
+          : List<double>.filled(10, 0.0),
+    );
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final targetVol = _mobileEffectiveVolume;
+      settings.playerVolume = targetVol;
+      await _player.setVolume(targetVol);
+    }
+    await eng.setBitPerfectMode(settings.enableExclusiveMode);
+    await eng.setOutputDevice(settings.audioOutputDevice);
+    await eng.setExclusiveMode(settings.enableExclusiveMode);
+  }
+
+  /// Enumerate selectable hardware audio output devices (desktop only).
+  Future<List<AudioOutputDevice>> listOutputDevices() async {
+    if (!_playerInitializedCompleter.isCompleted) return const [];
+    return _player.engine.listOutputDevices();
+  }
+
+  /// Whether the active audio sink is currently running in hardware exclusive mode.
+  bool get isExclusiveActive {
+    if (!_playerInitializedCompleter.isCompleted) return false;
+    return _player.engine.isExclusiveActive;
+  }
+
+  final Set<Object> _visibleVisualizers = <Object>{};
+
+  void setVisualizerVisible(Object owner, bool visible) {
+    final changed = visible
+        ? _visibleVisualizers.add(owner)
+        : _visibleVisualizers.remove(owner);
+    if (changed && _playerInitializedCompleter.isCompleted) {
+      _player.engine.setVisualizerActive(_visibleVisualizers.isNotEmpty);
+    }
+  }
+
+  /// Presentation-aligned FFT spectrum bands (`0.0..1.0`).
+  List<double> getVisualizerBands({int bandCount = 32}) {
+    if (!_playerInitializedCompleter.isCompleted) {
+      return List<double>.filled(bandCount.clamp(1, 64), 0.0);
+    }
+    return _player.engine.getVisualizerBands(bandCount: bandCount);
+  }
 
   /// The queue item may not contain a duration even after the player has
   /// loaded the stream. Prefer its metadata when valid, then use the duration
@@ -223,6 +268,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     final itemDuration = mediaItem.value?.duration;
     if (itemDuration != null && itemDuration > Duration.zero) {
       return itemDuration;
+    }
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      final remoteDurMs =
+          (connect.remotePlayback.currentTrack?['durationMs'] as num?)?.toInt();
+      if (remoteDurMs != null && remoteDurMs > 0) {
+        return Duration(milliseconds: remoteDurMs);
+      }
     }
     if (!_playerInitializedCompleter.isCompleted) return null;
     final playerDuration = _player.duration;
@@ -241,6 +294,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   DateTime? _currentTrackStartTime;
   int _currentTrackListenedSeconds = 0;
+  String? _lastThresholdHistoryTrackId;
   int _currentTrackSeekCount = 0;
   int _currentTrackPauseCount = 0;
   String? _currentTrackStreamId;
@@ -251,6 +305,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   void _startListenSession() {
     _currentTrackStartTime = DateTime.now();
     _currentTrackListenedSeconds = 0;
+    _lastThresholdHistoryTrackId = null;
     _currentTrackSeekCount = 0;
     _currentTrackPauseCount = 0;
     String hex(int len) => List.generate(
@@ -351,15 +406,15 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   void _updateRadioPlayoutClock({
     bool? playing,
-    ProcessingState? processingState,
+    AudioProcessingState? processingState,
   }) {
     if (_radioStreamPositionZero == null) return;
     final active = playing ?? _player.playing;
     final state = processingState ?? _player.processingState;
-    if (state == ProcessingState.buffering && active) {
+    if (state == AudioProcessingState.buffering && active) {
       _radioReanchorAfterBuffering = true;
     }
-    if (active && state == ProcessingState.ready) {
+    if (active && state == AudioProcessingState.ready) {
       if (_radioReanchorAfterBuffering) {
         // A resumed live stream should use the station's current live time,
         // rather than wait for the player's stale position to catch up.
@@ -374,9 +429,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  /// Position within the current song. For live radio with a known start this
-  /// follows the stream's playout clock, otherwise from the player.
+  /// Position within the current song. Follows the active remote Saturn Connect
+  /// output device when mirroring, the live radio playout clock for radio, or
+  /// the local player otherwise.
   Duration get syncedPosition {
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      return connect.remoteEstimatedPosition;
+    }
     final start = _radioSongStart;
     if (!isRadio) return _player.position;
     if (start == null) return Duration.zero;
@@ -400,7 +460,8 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   bool _captureRadioStreamClock() {
     if (!isRadio) return false;
-    if (!_player.playing || _player.processingState != ProcessingState.ready) {
+    if (!_player.playing ||
+        _player.processingState != AudioProcessingState.ready) {
       return false;
     }
     if (_radioStreamPositionZero != null) return false;
@@ -464,7 +525,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     currentQueue[currentIndex] = updated;
     _publishMediaItem(updated);
     queue.add(List.unmodifiable(currentQueue));
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!Platform.isIOS) {
       unawaited(_updateDiscordRPC(updated));
     }
   }
@@ -485,7 +546,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
     }
 
-    final sources = List<AudioSource>.of(_player.audioSources);
+    final sources = List<SaturnAudioSource>.of(_player.audioSources);
     final loadedCount = math.min(sources.length, currentQueue.length);
     final indexesToReplace = <int>[];
     for (var index = 0; index < loadedCount; index++) {
@@ -493,7 +554,6 @@ class AudioPlayerHandler extends BaseAudioHandler
       final source = sources[index];
       if (queuedTrack.id == track.id &&
           queuedTrack.platformId == track.platformId &&
-          source is UriAudioSource &&
           source.uri.scheme.toLowerCase() == 'file') {
         indexesToReplace.add(index);
       }
@@ -513,9 +573,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         );
         if (requestId != _playRequestId) return;
         if (replacement == null) continue;
-        if (replacement is UriAudioSource && replacement.tag is MediaItem) {
-          currentQueue[replacementIndex] = replacement.tag as MediaItem;
-        }
+        currentQueue[replacementIndex] = replacement.tag;
         sources[replacementIndex] = replacement;
       }
       await _player.setAudioSources(
@@ -558,6 +616,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         (_radioStationItem != null || _radioStateSubject.value != null)) {
       _stopRadioPolling();
     }
+    if (identical(item, mediaItem.value)) return;
     final generation = ++_publishedMediaGeneration;
     if (item == null) {
       mediaItem.add(null);
@@ -589,11 +648,17 @@ class AudioPlayerHandler extends BaseAudioHandler
         currentQueue[currentIndex] = published;
       }
     }
-    if (settings.cropMediaArtwork && published.artUri != null) {
-      unawaited(_publishItemWithCroppedArtwork(published, generation));
-      return;
-    }
+    // Publish immediately so skip/rewind updates the UI on the very next frame
+    // without waiting for background HTTP artwork download & 512x512 PNG crop.
     mediaItem.add(published);
+    final artworkUri = published.artUri;
+    final relayArtwork = artworkUri != null &&
+        SoundCloudRelay.isRelayUri(artworkUri);
+    if (!kIsWeb &&
+        (settings.cropMediaArtwork || relayArtwork) &&
+        artworkUri != null) {
+      unawaited(_publishItemWithCroppedArtwork(published, generation));
+    }
   }
 
   Future<void> _publishItemWithCroppedArtwork(
@@ -601,17 +666,28 @@ class AudioPlayerHandler extends BaseAudioHandler
     int generation,
   ) async {
     try {
+      // Debounce rapid multi-track queue jumps so we don't decode/crop skipped
+      // intermediate covers on the UI isolate.
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      if (generation != _publishedMediaGeneration) return;
       final sourceUri = item.artUri!;
-      final cacheKey = sourceUri.toString();
+      final cropToSquare = settings.cropMediaArtwork;
+      final cacheKey = '${cropToSquare ? 'crop' : 'raw'}:$sourceUri';
       final cropRequest = _croppedArtworkUris.putIfAbsent(
         cacheKey,
-        () => _createSquareArtwork(sourceUri, item.artHeaders),
+        () => _createSquareArtwork(
+          sourceUri,
+          item.artHeaders ?? SoundCloudRelay.headersForRelayUri(sourceUri),
+          forceLocal: SoundCloudRelay.isRelayUri(sourceUri),
+          cropToSquare: cropToSquare,
+        ),
       );
       final croppedUri = await cropRequest;
       if (_croppedArtworkUris.length > 64) {
         _croppedArtworkUris.remove(_croppedArtworkUris.keys.first);
       }
       if (generation != _publishedMediaGeneration) return;
+      if (croppedUri == sourceUri) return;
       // audio_service publishes this item both to native media controls and
       // to Saturn's own player UI. Keep the source URI in extras so the app
       // can continue showing the original artwork while the platform receives
@@ -626,7 +702,8 @@ class AudioPlayerHandler extends BaseAudioHandler
         ),
       );
     } catch (error, stackTrace) {
-      _croppedArtworkUris.remove(item.artUri!.toString());
+      final keyPrefix = settings.cropMediaArtwork ? 'crop' : 'raw';
+      _croppedArtworkUris.remove('$keyPrefix:${item.artUri}');
       Logger.root.warning(
         'Could not crop artwork for media controls; using the original image.',
         error,
@@ -638,8 +715,21 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   Future<Uri> _createSquareArtwork(
     Uri sourceUri,
-    Map<String, String>? headers,
-  ) async {
+    Map<String, String>? headers, {
+    bool forceLocal = false,
+    bool cropToSquare = true,
+  }) async {
+    if (kIsWeb) return sourceUri;
+    if (!cropToSquare) {
+      if (!forceLocal) return sourceUri;
+      final sourceFile = sourceUri.scheme == 'file'
+          ? File.fromUri(sourceUri)
+          : await saturnImageCacheManager.getSingleFile(
+              sourceUri.toString(),
+              headers: headers,
+            );
+      return sourceFile.uri;
+    }
     final appDirectory = await getTemporaryDirectory();
     final cacheDirectory = Directory(
       p.join(appDirectory.path, 'media_artwork'),
@@ -655,7 +745,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     final sourceFile = sourceUri.scheme == 'file'
         ? File.fromUri(sourceUri)
-        : await DefaultCacheManager().getSingleFile(
+        : await saturnImageCacheManager.getSingleFile(
             sourceUri.toString(),
             headers: headers,
           );
@@ -665,12 +755,15 @@ class AudioPlayerHandler extends BaseAudioHandler
     try {
       final descriptor = await ui.ImageDescriptor.encoded(encodedImage);
       try {
-        // Decode with the shorter edge at 512px while letting the other edge
-        // follow the original aspect ratio. This preserves enough pixels for
-        // the square crop without stretching the source.
+        // Already square (standard album art) — skip GPU readback & PNG encode.
+        if (!forceLocal && (descriptor.width - descriptor.height).abs() <= 2) {
+          return sourceUri;
+        }
+        // Decode with the shorter edge at 256px while letting the other edge
+        // follow the original aspect ratio.
         final codec = await descriptor.instantiateCodec(
-          targetWidth: descriptor.width <= descriptor.height ? 512 : null,
-          targetHeight: descriptor.height < descriptor.width ? 512 : null,
+          targetWidth: descriptor.width <= descriptor.height ? 256 : null,
+          targetHeight: descriptor.height < descriptor.width ? 256 : null,
         );
         try {
           final frame = await codec.getNextFrame();
@@ -690,10 +783,10 @@ class AudioPlayerHandler extends BaseAudioHandler
             canvas.drawImageRect(
               sourceImage,
               sourceRect,
-              ui.Rect.fromLTWH(0, 0, 512, 512),
-              ui.Paint()..filterQuality = ui.FilterQuality.high,
+              ui.Rect.fromLTWH(0, 0, 256, 256),
+              ui.Paint()..filterQuality = ui.FilterQuality.medium,
             );
-            final squareImage = await recorder.endRecording().toImage(512, 512);
+            final squareImage = await recorder.endRecording().toImage(256, 256);
             try {
               final png = await squareImage.toByteData(
                 format: ui.ImageByteFormat.png,
@@ -703,7 +796,6 @@ class AudioPlayerHandler extends BaseAudioHandler
               }
               await output.writeAsBytes(
                 png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
-                flush: true,
               );
             } finally {
               squareImage.dispose();
@@ -737,8 +829,40 @@ class AudioPlayerHandler extends BaseAudioHandler
     String? description,
     String? artUrl,
     String? platformId,
+    bool fromConnect = false,
   }) async {
     final pId = platformId ?? PlatformManager.instance.active.platformId;
+    if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
+      Fluttertoast.showToast(
+        msg: 'Only the host or DJs can change playback in a club'.i18n,
+      );
+      return;
+    }
+    final connect = SaturnConnectService.instance;
+    if (!fromConnect && connect.isControllingRemoteDevice) {
+      final subtitle = 'Live Radio'.i18n;
+      final radioItem = MediaItem(
+        id: 'radio:$id',
+        title: title,
+        artist: subtitle,
+        displayTitle: title,
+        displaySubtitle: subtitle,
+        displayDescription: description,
+        artUri: artUrl != null ? Uri.tryParse(artUrl) : null,
+        extras: {
+          'platformId': pId,
+          'isRadio': true,
+          'radioId': id,
+          'radioTitle': title,
+        },
+      );
+      connect.sendRemotePlayQueue(
+        [radioItem],
+        0,
+        queueSource: QueueSource(id: id, text: title, source: 'radio'),
+      );
+      return;
+    }
     final platform =
         PlatformRegistry.instance.get(pId) ?? PlatformManager.instance.active;
     final url = await platform.getRadioStreamUrl(id);
@@ -897,7 +1021,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       final audibleTime = _radioAudibleTime;
       if (currentState.nowPlaying?.id != track.id &&
           _player.playing &&
-          _player.processingState == ProcessingState.ready &&
+          _player.processingState == AudioProcessingState.ready &&
           audibleTime != null &&
           audibleTime.isBefore(start) &&
           !start.isAfter(DateTime.now().toUtc())) {
@@ -923,6 +1047,16 @@ class AudioPlayerHandler extends BaseAudioHandler
         (trackInfo.artist != null
             ? '${trackInfo.artist} - ${trackInfo.title}'
             : trackInfo.title);
+    final nextExtras = <String, dynamic>{
+      ...?station.extras,
+      'thumb': trackInfo.extras?['thumb'],
+      'albumId': trackInfo.extras?['albumId'],
+      'artists': trackInfo.extras?['artists'],
+      'navigableArtists': trackInfo.extras?['navigableArtists'],
+      'contributors': trackInfo.extras?['contributors'],
+      'caption': trackInfo.extras?['caption'],
+      'radioTrackId': track.id,
+    }..remove('saturnOriginalArtUri');
     final updatedStation = station.copyWith(
       title: title,
       album: trackInfo.album,
@@ -931,16 +1065,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       displaySubtitle: currentState.stationName,
       artUri: trackInfo.artUri ?? station.artUri,
       duration: hasRadioClock && _player.playing ? track.duration : null,
-      extras: {
-        ...?station.extras,
-        'thumb': trackInfo.extras?['thumb'],
-        'albumId': trackInfo.extras?['albumId'],
-        'artists': trackInfo.extras?['artists'],
-        'navigableArtists': trackInfo.extras?['navigableArtists'],
-        'contributors': trackInfo.extras?['contributors'],
-        'caption': trackInfo.extras?['caption'],
-        'radioTrackId': track.id,
-      },
+      extras: nextExtras,
     );
     final previousStation = _radioStationItem;
     if (currentState.nowPlaying?.id == track.id &&
@@ -999,16 +1124,18 @@ class AudioPlayerHandler extends BaseAudioHandler
   bool _rearranging = false;
   bool _recoveringPlayerError = false;
   bool _playbackRequested = false;
+  Timer? _osMetadataDebounce;
   int _publishedMediaGeneration = 0;
   final Map<String, Future<Uri>> _croppedArtworkUris = {};
 
   String? _lastRpcTrackId;
   bool? _lastRpcPlaying;
   int? _lastRpcStartTimeMs;
+  Timer? _rpcUpdateDebounce;
 
   Future<void>? _disposeRequest;
   Future<void> _playCommandTail = Future<void>.value();
-  Future<List<AudioSource>>? _pendingQueueSources;
+  Future<List<SaturnAudioSource>>? _pendingQueueSources;
   int _queueGeneration = 0;
   int _nextTrackPrefetchGeneration = -1;
   final Map<String, ({DateTime? expiresAt, bool failed})>
@@ -1025,12 +1152,11 @@ class AudioPlayerHandler extends BaseAudioHandler
   int _lastSavedPositionMs = 0;
   int _lastSavedQueueIndex = -1;
 
-  AndroidEqualizer equalizer = AndroidEqualizer();
-
   Future<void> _init() async {
     if (Platform.isAndroid) await _androidRuntimeReady.future;
     await _startSession();
     _playerVolumeSub = _player.volumeStream.distinct().listen((volume) {
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) return;
       final normalizedVolume = volume.clamp(0.0, 1.0).toDouble();
       if (settings.playerVolume == normalizedVolume) return;
       settings.playerVolume = normalizedVolume;
@@ -1040,14 +1166,159 @@ class AudioPlayerHandler extends BaseAudioHandler
         _playerVolumeSavePending = false;
         unawaited(settings.save());
       });
+      unawaited(
+        _player.engine.updateOsModes(
+          shuffle:
+              playbackState.value.shuffleMode != AudioServiceShuffleMode.none,
+          repeatMode: playbackState.value.repeatMode,
+          volume: normalizedVolume,
+        ),
+      );
     });
     _playerInitializedCompleter.complete();
+    unawaited(applyAudioEngineSettings());
+
+    // Keep OS media controls (MPRIS Shuffle/LoopStatus/Volume) in sync whenever
+    // repeat or shuffle mode changes from either Saturn UI or MPRIS.
+    playbackState.listen((state) {
+      if (!_playerInitializedCompleter.isCompleted) return;
+      unawaited(
+        _player.engine.updateOsModes(
+          shuffle: state.shuffleMode != AudioServiceShuffleMode.none,
+          repeatMode: state.repeatMode,
+          volume: SaturnConnectService.instance.isControllingRemoteDevice
+              ? SaturnConnectService.instance.remotePlayback.volume
+              : _player.volume,
+        ),
+      );
+    });
+
+    // Wire Android Auto browse / playFromMediaId / search callbacks to Media3
+    if (!kIsWeb && Platform.isAndroid) {
+      AndroidMediaBridge.setBrowseHandlers(
+        onGetChildren: (parentId) => getChildren(parentId),
+        onPlayFromMediaId: (mediaId) => playFromMediaId(mediaId),
+        onSearchMedia: _searchAndroidAutoMedia,
+      );
+      _lastAndroidAutoPlatformId = PlatformManager.instance.isInitialized
+          ? PlatformManager.instance.activePlatformId
+          : null;
+      PlatformManager.instance.removeListener(_onPlatformChangedForAndroidAuto);
+      PlatformManager.instance.addListener(_onPlatformChangedForAndroidAuto);
+    }
+
+    // Subscribe to unified OS media control events (souvlaki on Desktop, Media3 on Android)
+    _osControlSub?.cancel();
+    _osControlSub = _player.osControlEvents.listen((event) {
+      switch (event.action) {
+        case OsMediaControlAction.play:
+          unawaited(play());
+          break;
+        case OsMediaControlAction.pause:
+          unawaited(pause());
+          break;
+        case OsMediaControlAction.togglePlayPause:
+          if (playbackState.value.playing) {
+            unawaited(pause());
+          } else {
+            unawaited(play());
+          }
+          break;
+        case OsMediaControlAction.stop:
+          unawaited(stop());
+          break;
+        case OsMediaControlAction.next:
+          unawaited(skipToNext());
+          break;
+        case OsMediaControlAction.previous:
+          unawaited(skipToPrevious());
+          break;
+        case OsMediaControlAction.seek:
+          if (event.seekPosition != null) {
+            unawaited(seek(event.seekPosition!));
+          }
+          break;
+        case OsMediaControlAction.raiseWindow:
+          unawaited(_raiseWindowFromMpris());
+          break;
+        case OsMediaControlAction.quit:
+          unawaited(_quitFromMpris());
+          break;
+        case OsMediaControlAction.setShuffle:
+          unawaited(
+            setShuffleMode(
+              event.shuffleEnabled == true
+                  ? AudioServiceShuffleMode.all
+                  : AudioServiceShuffleMode.none,
+            ),
+          );
+          break;
+        case OsMediaControlAction.setRepeat:
+          if (event.repeatMode != null) {
+            unawaited(setRepeatMode(event.repeatMode!));
+          }
+          break;
+        case OsMediaControlAction.setVolume:
+          if (event.volume != null) {
+            if (SaturnConnectService.instance.isControllingRemoteDevice) {
+              SaturnConnectService.instance.sendRemoteVolume(event.volume!);
+            } else {
+              unawaited(_player.setVolume(event.volume!));
+            }
+          }
+          break;
+        case OsMediaControlAction.skipToQueueItem:
+          if (event.queueIndex != null) {
+            unawaited(skipToQueueItem(event.queueIndex!));
+          }
+          break;
+        case OsMediaControlAction.duck:
+          unawaited(
+            _player.engine.setVolume(
+              (settings.playerVolume * 0.25).clamp(0.0, 1.0),
+            ),
+          );
+          break;
+        case OsMediaControlAction.unduck:
+          unawaited(
+            _player.engine.setVolume(settings.playerVolume.clamp(0.0, 1.0)),
+          );
+          break;
+      }
+    });
 
     // Keep podcast speed as a preference, and apply it only while an episode
     // is active. Serialize updates so a delayed setSpeed from the previous
     // item cannot override the speed for the newly selected item.
     mediaItem.listen((item) {
       _schedulePlaybackSpeedForCurrentItem();
+      _osMetadataDebounce?.cancel();
+      if (item != null && _playerInitializedCompleter.isCompleted) {
+        // Keep UI metadata immediate. Coalesce notification artwork requests,
+        // native queue hashing and desktop OS calls during a burst of skips.
+        _osMetadataDebounce = Timer(
+          const Duration(milliseconds: 120),
+          () async {
+            unawaited(
+              _player.engine.updateOsMediaMetadata(
+                title: item.title,
+                artist: item.artist,
+                album: item.album,
+                artUrl: item.artUri?.toString(),
+                duration: item.duration,
+              ),
+            );
+            if (currentQueue.isNotEmpty) {
+              unawaited(
+                _player.engine.updateOsQueue(
+                  queue: currentQueue,
+                  currentIndex: currentIndex,
+                ),
+              );
+            }
+          },
+        );
+      }
       if (_radioStateSubject.value != null &&
           (item == null || !isRadioItem(item))) {
         _stopRadioPolling();
@@ -1098,7 +1369,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       _captureRadioStreamClock();
       _updateRadioPlayoutClock(
         playing: event.playing,
-        processingState: event.playbackEvent.processingState,
+        processingState: event.processingState,
       );
       _broadcastState(event);
     }, onError: _playbackError);
@@ -1119,7 +1390,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     // its source. Reapply on ready so loading a normal track cannot restore a
     // podcast's old speed after the earlier reset.
     _player.processingStateStream.listen((state) {
-      if (state == ProcessingState.ready) {
+      if (state == AudioProcessingState.ready) {
         _schedulePlaybackSpeedForCurrentItem();
       }
     });
@@ -1160,10 +1431,10 @@ class AudioPlayerHandler extends BaseAudioHandler
         unawaited(_loadMoreAtQueueEnd());
       }
       // With just_audio's concatenated sources, a seamless track boundary can
-      // change currentIndex without emitting another ProcessingState.ready.
+      // change currentIndex without emitting another AudioProcessingState.ready.
       // Refresh the active stream details here as well so the quality badge
       // is populated for naturally advanced tracks.
-      if (_player.processingState == ProcessingState.ready) {
+      if (_player.processingState == AudioProcessingState.ready) {
         _onSelectedSourceReady(queueIndex);
       }
     });
@@ -1172,7 +1443,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     _player.durationStream.listen((playerDuration) {
       if (isRadioItem(mediaItem.value)) return;
       final playerIndex = _player.currentIndex;
-      final sourceTag = _player.sequenceState.currentSource?.tag;
+      final sourceTag = _player.audioSource?.tag;
       final current = mediaItem.value;
       if (sourceTag is MediaItem) {
         if (current == null || sourceTag.id != current.id) return;
@@ -1195,7 +1466,9 @@ class AudioPlayerHandler extends BaseAudioHandler
             final queuedItem = currentQueue[currentIndex];
             if (queuedItem.id == current.id) {
               currentQueue[currentIndex] = updated;
-              queue.add(List.unmodifiable(currentQueue));
+              // Do not re-emit a brand-new `List.unmodifiable(currentQueue)`
+              // on duration discovery — it forces O(N) queue comparisons and
+              // full `_DesktopQueueTab` rebuilds on every track skip.
               unawaited(_saveQueueToFile());
             }
           }
@@ -1215,20 +1488,14 @@ class AudioPlayerHandler extends BaseAudioHandler
       Logger.root.fine(
         'AudioService: _player processingStateStream emitted: $state (repeatMode=${playbackState.value.repeatMode}, handlingCompletion=$_isHandlingCompletion)',
       );
-      if (state == ProcessingState.ready) {
+      if (state == AudioProcessingState.ready) {
         // A damaged stream may briefly become ready after each retry. Keep
         // its retry budget until a different track is selected.
         _onSelectedSourceReady(currentIndex);
       }
-      if (state == ProcessingState.completed) {
+      if (state == AudioProcessingState.completed) {
         _handlePlayerCompleted();
       }
-    });
-
-    _player.androidAudioSessionIdStream.listen((session) {
-      if (!settings.enableEqualizer && Platform.isAndroid) return;
-
-      equalizer.setEnabled(false);
     });
 
     // Throttle position updates to avoid spamming the main thread
@@ -1240,7 +1507,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       // Safety net: if the completed event was dropped (e.g. it raced the
       // arming of the new source), pick the track end up on the next tick.
-      if (_player.processingState == ProcessingState.completed) {
+      if (_player.processingState == AudioProcessingState.completed) {
         _handlePlayerCompleted();
       }
       if (mediaItem.value == null || !playbackState.value.playing) {
@@ -1273,7 +1540,10 @@ class AudioPlayerHandler extends BaseAudioHandler
       // Last.fm scrobbling separate from that, and submit once the configured
       // percentage of the track has actually been listened to.
       final activeItem = mediaItem.value;
-      if (activeItem != null && _lastFmScrobbleThresholdReached(activeItem)) {
+      if (activeItem != null &&
+          _lastThresholdHistoryTrackId != activeItem.id &&
+          _lastFmScrobbleThresholdReached(activeItem)) {
+        _lastThresholdHistoryTrackId = activeItem.id;
         unawaited(_addToHistory(activeItem));
       }
 
@@ -1316,6 +1586,9 @@ class AudioPlayerHandler extends BaseAudioHandler
         final isPodcast =
             activeItem?.extras?['show'] != null ||
             activeItem?.extras?['showUrl'] != null;
+        // When following a Club as a listener, let the Club's synced speed
+        // govern podcast speed instead of overriding with local preference.
+        if (ClubService.instance.isClubListener) return;
         final targetSpeed = isPodcast ? cache.podcastPlaybackSpeed : 1.0;
         if ((_player.speed - targetSpeed).abs() > 0.001) {
           await _player.setSpeed(targetSpeed);
@@ -1376,8 +1649,222 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
   }
 
-  @override
+  /// Mirrors the active remote Saturn Connect output device's playback state
+  /// directly onto this handler so the player UI stays live-synced without
+  /// playing audio locally.
+  void applyRemoteConnectState({
+    required bool playing,
+    required bool buffering,
+    required Duration position,
+    required double speed,
+    required AudioServiceShuffleMode shuffleMode,
+    required AudioServiceRepeatMode repeatMode,
+    required int queueIndex,
+    MediaItem? currentItem,
+  }) {
+    MediaItem? targetItem;
+    var queueMutated = false;
+    if (currentItem != null && isRadioItem(currentItem)) {
+      final radioItem = currentItem.copyWith(
+        displayTitle: currentItem.displayTitle ?? currentItem.title,
+        displaySubtitle: currentItem.displaySubtitle ?? currentItem.artist,
+        extras: {
+          ...?currentItem.extras,
+          'isRadio': true,
+          if (currentItem.id.startsWith('radio:'))
+            'radioId': currentItem.id.substring('radio:'.length),
+        },
+      );
+      if (currentQueue.length != 1 || currentQueue.first.id != radioItem.id) {
+        currentQueue = [radioItem];
+        currentIndex = 0;
+        queueSource = QueueSource(
+          id: radioItem.extras?['radioId']?.toString() ?? radioItem.id,
+          text: radioItem.artist ?? radioItem.title,
+          source: 'radio',
+        );
+        queueMutated = true;
+        targetItem = radioItem;
+      } else {
+        currentIndex = 0;
+        final existing = currentQueue.first;
+        final changed =
+            existing.title != radioItem.title ||
+            existing.artist != radioItem.artist ||
+            existing.album != radioItem.album ||
+            existing.artUri != radioItem.artUri ||
+            existing.displayTitle != radioItem.displayTitle ||
+            existing.displaySubtitle != radioItem.displaySubtitle ||
+            existing.duration != radioItem.duration ||
+            existing.extras?['qualityFormat'] !=
+                radioItem.extras?['qualityFormat'] ||
+            existing.extras?['qualityBitrate'] !=
+                radioItem.extras?['qualityBitrate'] ||
+            existing.extras?['caption'] != radioItem.extras?['caption'];
+        if (changed) {
+          final mergedExtras = <String, dynamic>{
+            ...?existing.extras,
+            ...?radioItem.extras,
+            'isRadio': true,
+          };
+          final existingCaption = existing.extras?['caption']?.toString();
+          final radioCaption = radioItem.extras?['caption']?.toString();
+          if (existing.title == radioItem.title &&
+              existing.artUri == radioItem.artUri &&
+              (radioCaption == null || radioCaption.isEmpty) &&
+              existingCaption != null &&
+              existingCaption.isNotEmpty) {
+            mergedExtras['caption'] = existingCaption;
+          }
+          if (existing.artUri != radioItem.artUri) {
+            mergedExtras.remove('saturnOriginalArtUri');
+          }
+          final merged = existing.copyWith(
+            title: radioItem.title,
+            artist: radioItem.artist,
+            album: radioItem.album,
+            artUri: radioItem.artUri,
+            duration: radioItem.duration,
+            displayTitle: radioItem.displayTitle,
+            displaySubtitle: radioItem.displaySubtitle,
+            displayDescription: radioItem.displayDescription,
+            extras: mergedExtras,
+          );
+          currentQueue[0] = merged;
+          queueMutated = true;
+          targetItem = merged;
+        } else {
+          targetItem = existing;
+        }
+      }
+    } else if (currentQueue.isNotEmpty &&
+        queueIndex >= 0 &&
+        queueIndex < currentQueue.length) {
+      currentIndex = queueIndex;
+      var qItem = currentQueue[queueIndex];
+      if (currentItem == null || currentItem.id == qItem.id) {
+        if (currentItem != null) {
+          final remoteFormat = currentItem.extras?['qualityFormat'];
+          final remoteBitrate = currentItem.extras?['qualityBitrate'];
+          final remoteCaption = currentItem.extras?['caption'];
+          final remoteDuration = currentItem.duration;
+          final durationUpdated =
+              remoteDuration != null &&
+              remoteDuration > Duration.zero &&
+              remoteDuration != qItem.duration;
+          final qualityUpdated =
+              remoteFormat != qItem.extras?['qualityFormat'] ||
+              remoteBitrate != qItem.extras?['qualityBitrate'];
+          final captionUpdated =
+              remoteCaption != null &&
+              remoteCaption != qItem.extras?['caption'];
+          if (durationUpdated || qualityUpdated || captionUpdated) {
+            final mergedExtras = <String, dynamic>{
+              ...?qItem.extras,
+              ...?currentItem.extras,
+            };
+            if (remoteFormat != null) {
+              mergedExtras['qualityFormat'] = remoteFormat;
+            }
+            if (remoteBitrate != null) {
+              mergedExtras['qualityBitrate'] = remoteBitrate;
+            }
+            final existingCaption = qItem.extras?['caption']?.toString();
+            final remoteCaptionStr = remoteCaption?.toString();
+            if ((remoteCaptionStr == null || remoteCaptionStr.isEmpty) &&
+                existingCaption != null &&
+                existingCaption.isNotEmpty) {
+              mergedExtras['caption'] = existingCaption;
+            }
+            qItem = qItem.copyWith(
+              duration: durationUpdated ? remoteDuration : qItem.duration,
+              extras: mergedExtras,
+            );
+            currentQueue[queueIndex] = qItem;
+            queueMutated = true;
+          }
+        }
+        targetItem = qItem;
+      } else {
+        targetItem = currentItem;
+      }
+    } else if (currentItem != null) {
+      targetItem = currentItem;
+    }
+
+    if (queueMutated) {
+      queue.add(List.unmodifiable(currentQueue));
+    }
+
+    if (targetItem != null) {
+      final prev = mediaItem.value;
+      final prevArt =
+          (prev?.extras?['saturnOriginalArtUri'] as String?) ??
+          prev?.artUri?.toString();
+      final targetArt =
+          (targetItem.extras?['saturnOriginalArtUri'] as String?) ??
+          targetItem.artUri?.toString();
+      final itemChanged =
+          prev?.id != targetItem.id ||
+          prev?.title != targetItem.title ||
+          prev?.artist != targetItem.artist ||
+          prev?.album != targetItem.album ||
+          prevArt != targetArt ||
+          prev?.displayTitle != targetItem.displayTitle ||
+          prev?.displaySubtitle != targetItem.displaySubtitle ||
+          prev?.duration != targetItem.duration ||
+          prev?.extras?['qualityFormat'] !=
+              targetItem.extras?['qualityFormat'] ||
+          prev?.extras?['qualityBitrate'] !=
+              targetItem.extras?['qualityBitrate'] ||
+          prev?.extras?['caption'] != targetItem.extras?['caption'];
+      if (itemChanged) {
+        _publishMediaItem(targetItem);
+      }
+    }
+
+    _shuffleModeEnabled = shuffleMode != AudioServiceShuffleMode.none;
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: playing,
+        processingState: buffering
+            ? AudioProcessingState.buffering
+            : AudioProcessingState.ready,
+        updatePosition: position,
+        bufferedPosition: position,
+        speed: speed,
+        shuffleMode: shuffleMode,
+        repeatMode: repeatMode,
+        queueIndex: currentQueue.isNotEmpty
+            ? queueIndex.clamp(0, currentQueue.length - 1)
+            : queueIndex,
+      ),
+    );
+    // Keep OS media notifications (MPRIS, SMTC, Now Playing, Android Media3,
+    // Web MediaSession) alive and in sync while controlling another output device.
+    if (_playerInitializedCompleter.isCompleted) {
+      unawaited(
+        _player.engine.updateOsPlaybackState(
+          playing: playing,
+          buffering: buffering,
+          position: position,
+          isRemote: true,
+        ),
+      );
+    }
+  }
+
   Future<void> play() async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      await ClubService.instance.resumeAsListener();
+      return;
+    }
+    final connect = SaturnConnectService.instance;
+    if (!ClubService.instance.isInClub && connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(playing: true);
+      connect.sendRemoteCommand({'kind': 'play'});
+      return;
+    }
     Logger.root.info('AudioService: play callback received');
     // A cold Android media-resumption callback can arrive while _init is still
     // waiting for app settings and the proxy. Do not touch the late player
@@ -1408,15 +1895,41 @@ class AudioPlayerHandler extends BaseAudioHandler
       _addToHistory(activeItem);
     }
     final isRadioActive = isRadioItem(activeItem) || isRadio;
-    if (isRadioActive && _radioSubscription == null) {
-      _startRadioPolling();
+    if (isRadioActive) {
+      if (activeItem != null &&
+          (radioState == null || _radioStationItem == null)) {
+        final stationId =
+            (activeItem.extras?['radioId'] as String?) ??
+            (activeItem.id.startsWith('radio:')
+                ? activeItem.id.substring('radio:'.length)
+                : activeItem.id);
+        final pId =
+            (activeItem.extras?['platformId'] as String?) ??
+            PlatformManager.instance.active.platformId;
+        final stationName =
+            (activeItem.extras?['radioTitle'] as String?) ??
+            activeItem.displaySubtitle ??
+            activeItem.artist ??
+            activeItem.title;
+        _radioStationItem = activeItem;
+        _radioStateSubject.add(
+          RadioState(
+            stationId: stationId,
+            stationName: stationName,
+            platformId: pId,
+          ),
+        );
+      }
+      if (_radioSubscription == null) {
+        _startRadioPolling();
+      }
     }
     if (_player.playing) return;
     if (isRadioActive) {
       await _playTrackAtIndex(currentIndex, autoPlay: true);
       return;
     }
-    if (_player.processingState == ProcessingState.completed ||
+    if (_player.processingState == AudioProcessingState.completed ||
         _playerAtTrackEnd()) {
       await _playTrackAtIndex(
         currentIndex,
@@ -1425,14 +1938,80 @@ class AudioPlayerHandler extends BaseAudioHandler
       );
       return;
     }
-    unawaited(_player.play());
+
+    // Verify the local audio engine actually has the currently displayed track
+    // loaded. After mirroring a remote Saturn Connect device (e.g. phone media
+    // resumption) and then stopping it, mediaItem/currentIndex can reflect the
+    // remote track while _player still holds a stale track from before.
+    final expectedItem =
+        activeItem ??
+        (currentIndex >= 0 && currentIndex < currentQueue.length
+            ? currentQueue[currentIndex]
+            : null);
+    final loadedSource = _player.audioSource;
+    final playerDesynced =
+        loadedSource == null ||
+        _player.currentIndex != currentIndex ||
+        (expectedItem != null && loadedSource.tag.id != expectedItem.id);
+    if (playerDesynced) {
+      final rawPos = playbackState.value.updatePosition;
+      final duration = expectedItem?.duration;
+      final targetPos =
+          (rawPos > Duration.zero &&
+              (duration == null ||
+                  duration <= Duration.zero ||
+                  rawPos < duration))
+          ? rawPos
+          : Duration.zero;
+      if (expectedItem != null) {
+        final inQueueAtCurrent =
+            currentIndex >= 0 &&
+            currentIndex < currentQueue.length &&
+            currentQueue[currentIndex].id == expectedItem.id;
+        if (inQueueAtCurrent) {
+          await _playTrackAtIndex(
+            currentIndex,
+            position: targetPos,
+            autoPlay: true,
+          );
+          return;
+        }
+        final foundIdx = currentQueue.indexWhere(
+          (item) => item.id == expectedItem.id,
+        );
+        if (foundIdx != -1) {
+          await _playTrackAtIndex(
+            foundIdx,
+            position: targetPos,
+            autoPlay: true,
+          );
+          return;
+        }
+        await _loadQueueAtIndex([expectedItem], 0, position: targetPos);
+        await _player.play();
+        return;
+      }
+      if (currentIndex >= 0 && currentIndex < currentQueue.length) {
+        await _playTrackAtIndex(
+          currentIndex,
+          position: targetPos,
+          autoPlay: true,
+        );
+        return;
+      }
+    }
+
+    await _player.play();
+    ClubService.instance.notifyLocalPlaybackAction();
   }
 
-  @override
   Future<void> playFromMediaId(
     String mediaId, [
     Map<String, dynamic>? extras,
   ]) async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      return;
+    }
     await _ensureQueueLoaded();
     // Check if the mediaId is for Android Auto
     if (mediaId.startsWith(AndroidAuto.prefix)) {
@@ -1490,13 +2069,11 @@ class AudioPlayerHandler extends BaseAudioHandler
   ///
   /// audio_service exposes prepare and prepareFromMediaId as distinct resume
   /// callbacks. Restore the queue before Android asks the handler to play.
-  @override
   Future<void> prepare() async {
     Logger.root.info('AudioService: prepare() called (media resumption)');
     await _ensureQueueLoaded();
   }
 
-  @override
   Future<void> prepareFromMediaId(
     String mediaId, [
     Map<String, dynamic>? extras,
@@ -1530,7 +2107,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> playMediaItem(MediaItem mediaItem) async {
     final track = Track.fromMediaItem(mediaItem);
     await playFromTrackList(
@@ -1544,14 +2120,158 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
   }
 
+  bool get isPlaybackRequested => _playbackRequested;
+
   Future<void> _ensureQueueLoaded() async {
     await _playerInitializedCompleter.future;
     if (!_queueReadyCompleter.isCompleted) await loadQueueFromFile();
     await _queueReadyCompleter.future;
   }
 
-  @override
+  /// Always pauses the local audio engine without routing to Saturn Connect
+  /// (used when yielding or transferring playback to another device).
+  Future<void> pauseLocalPlayback() async {
+    _playbackRequested = false;
+    if (_player.playing) {
+      await _player.pause();
+    }
+  }
+
+  /// Resumes local audio directly without going through Club listener locks or
+  /// Saturn Connect remote-control forwarding. Used by [ClubService] when
+  /// syncing a listener to the host's live playback state.
+  Future<void> playLocalPlayback() async {
+    await _playerInitializedCompleter.future;
+    _playbackRequested = true;
+    if (_player.playing) return;
+    if (_player.processingState == AudioProcessingState.idle ||
+        _player.processingState == AudioProcessingState.error ||
+        _player.audioSource == null) {
+      if (currentIndex >= 0 && currentIndex < currentQueue.length) {
+        await _playTrackAtIndex(currentIndex, autoPlay: true);
+      }
+      return;
+    }
+    await _player.play();
+    ClubService.instance.notifyLocalPlaybackAction();
+  }
+
+  /// Seeks local audio directly without going through Club listener locks or
+  /// Saturn Connect remote-control forwarding.
+  Future<void> seekLocalPlayback(Duration position) async {
+    await _playerInitializedCompleter.future;
+    if (_player.processingState == AudioProcessingState.idle ||
+        _player.audioSource == null) {
+      return;
+    }
+    await _player.seek(position);
+  }
+
+  /// Mirrors the Club's repeat mode and shuffle indicator onto the local
+  /// player without re-shuffling locally (the Host's exact queue order arrives
+  /// via `club_queue_state`).
+  Future<void> syncClubShuffleAndRepeat({
+    required bool shuffle,
+    required AudioServiceRepeatMode repeatMode,
+  }) async {
+    await _playerInitializedCompleter.future;
+    final desiredShuffle = shuffle
+        ? AudioServiceShuffleMode.all
+        : AudioServiceShuffleMode.none;
+    _shuffleModeEnabled = shuffle;
+    if (playbackState.value.repeatMode != repeatMode ||
+        playbackState.value.shuffleMode != desiredShuffle) {
+      playbackState.add(
+        playbackState.value.copyWith(
+          repeatMode: repeatMode,
+          shuffleMode: desiredShuffle,
+        ),
+      );
+    }
+    final loopMode = switch (repeatMode) {
+      AudioServiceRepeatMode.one => LoopMode.one,
+      AudioServiceRepeatMode.all ||
+      AudioServiceRepeatMode.group => LoopMode.all,
+      AudioServiceRepeatMode.none => LoopMode.off,
+    };
+    await _player.setLoopMode(loopMode);
+  }
+
+  /// Replaces the local queue order to match [tracks] (with [activeIndex]
+  /// pointing at the currently playing track) without interrupting Deck A.
+  /// Used by [ClubService] when the Host/DJ shuffles, reorders, removes, or
+  /// adds tracks in the Club queue.
+  Future<void> replaceQueueKeepingCurrent(
+    List<Track> tracks,
+    int activeIndex, {
+    Map<String, String>? showUrlsById,
+  }) async {
+    if (tracks.isEmpty) return;
+    await _playerInitializedCompleter.future;
+    final clampedIdx = activeIndex.clamp(0, tracks.length - 1);
+
+    final existingItemsById = <String, MediaItem>{};
+    for (final item in currentQueue) {
+      existingItemsById.putIfAbsent(item.id, () => item);
+    }
+    final existingSourcesById = <String, SaturnAudioSource>{};
+    for (final s in _player.audioSources) {
+      existingSourcesById.putIfAbsent(s.tag.id, () => s);
+    }
+
+    final newQueue = <MediaItem>[];
+    final newSources = <SaturnAudioSource>[];
+    for (final t in tracks) {
+      final id = t.id;
+      if (id == null || id.isEmpty) continue;
+      var item = existingItemsById[id] ?? t.toMediaItem();
+      final showUrl = showUrlsById?[id];
+      if (showUrl != null &&
+          showUrl.isNotEmpty &&
+          item.extras?['showUrl'] == null) {
+        item = item.copyWith(
+          extras: {...?item.extras, 'showUrl': showUrl},
+        );
+      }
+      newQueue.add(item);
+      newSources.add(
+        existingSourcesById[id] ??
+            SaturnAudioSource(
+              uri: Uri(scheme: 'saturn-unresolved', path: item.id),
+              tag: item,
+            ),
+      );
+    }
+    if (newQueue.isEmpty) return;
+    final safeIdx = clampedIdx.clamp(0, newQueue.length - 1);
+
+    _rearranging = true;
+    try {
+      currentQueue = newQueue;
+      currentIndex = safeIdx;
+      _updateShuffleIndices();
+      await _player.reorderSourcesKeepingCurrent(
+        newSources,
+        currentIndex: safeIdx,
+      );
+      queue.add(List.unmodifiable(currentQueue));
+      playbackState.add(playbackState.value.copyWith(queueIndex: safeIdx));
+    } finally {
+      _rearranging = false;
+    }
+  }
+
   Future<void> pause() async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      await ClubService.instance.pauseAsListener();
+      return;
+    }
+    final connect = SaturnConnectService.instance;
+    if (!ClubService.instance.isInClub && connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(playing: false);
+      connect.sendRemoteCommand({'kind': 'pause'});
+      return;
+    }
     final isRadioActive = isRadioItem(mediaItem.value) || isRadio;
     _playbackRequested = false;
     _currentTrackPauseCount++;
@@ -1580,11 +2300,15 @@ class AudioPlayerHandler extends BaseAudioHandler
       return;
     }
     await _player.pause();
+    ClubService.instance.notifyLocalPlaybackAction();
     unawaited(_saveQueueToFile());
   }
 
-  @override
   Future<void> stop() async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      await ClubService.instance.pauseAsListener();
+      return;
+    }
     _playbackRequested = false;
     Logger.root.info('stopping player');
     if (_currentTrackListenedSeconds >= 5 && mediaItem.value != null) {
@@ -1596,11 +2320,16 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     await _saveQueueToFile(flush: true);
     await _player.stop();
-    if (!Platform.isAndroid && !Platform.isIOS) {
+    if (!Platform.isIOS) {
       final rpc = await DiscordRPCService.getInstance();
-      rpc.clearRPC();
+      unawaited(rpc.clearRPC());
     }
-    await super.stop();
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: false,
+        processingState: AudioProcessingState.idle,
+      ),
+    );
     Logger.root.info('queue saved');
   }
 
@@ -1613,14 +2342,23 @@ class AudioPlayerHandler extends BaseAudioHandler
     return (position);
   }
 
-  @override
   Future<void> addQueueItem(MediaItem mediaItem) async {
     await addQueueItems([mediaItem]);
   }
 
-  @override
-  Future<void> addQueueItems(List<MediaItem> mediaItems) =>
-      _addQueueItems(mediaItems);
+  Future<void> addQueueItems(List<MediaItem> mediaItems) {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      if (mediaItems.length == 1) {
+        ClubService.instance.handleListenerMediaItemTap(mediaItems.first);
+      } else {
+        Fluttertoast.showToast(
+          msg: 'Only the host or DJs can modify the queue in a club'.i18n,
+        );
+      }
+      return Future.value();
+    }
+    return _addQueueItems(mediaItems);
+  }
 
   Future<void> _addQueueItems(
     List<MediaItem> mediaItems, {
@@ -1672,15 +2410,16 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> insertQueueItem(int index, MediaItem mediaItem) async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      ClubService.instance.handleListenerMediaItemTap(mediaItem);
+      return;
+    }
     if (index == -1) index = currentIndex + 1;
     index = index.clamp(0, currentQueue.length);
     final source = await _getTrackAudioSource(mediaItem);
     if (source == null) return;
-    final updatedItem = source is UriAudioSource && source.tag is MediaItem
-        ? source.tag as MediaItem
-        : mediaItem;
+    final updatedItem = source.tag;
     _rearranging = true;
     try {
       final hadPlayerQueue = _player.audioSource != null;
@@ -1719,8 +2458,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> updateQueue(List<MediaItem> queue) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     _queueGeneration++;
     _pendingQueueSources = null;
     _lastQueueLoadAtLength = -1;
@@ -1751,6 +2490,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> clearQueue() async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
     _queueGeneration++;
     _pendingQueueSources = null;
     _lastQueueLoadAtLength = -1;
@@ -1769,7 +2509,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await removeSavedQueueFile();
   }
 
-  @override
   Future<void> removeQueueItem(MediaItem mediaItem) async {
     final idx = currentQueue.indexOf(mediaItem);
     if (idx != -1) {
@@ -1777,8 +2516,13 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> removeQueueItemAt(int index) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.sendRemoteCommand({'kind': 'queue_remove', 'index': index});
+      return;
+    }
     if (index < 0 || index >= currentQueue.length) return;
     _rearranging = true;
     try {
@@ -1814,6 +2558,16 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> moveQueueItem(int oldIndex, int newIndex) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.sendRemoteCommand({
+        'kind': 'queue_move',
+        'oldIndex': oldIndex,
+        'newIndex': newIndex,
+      });
+      return;
+    }
     if (oldIndex < 0 || oldIndex >= currentQueue.length) return;
     if (newIndex < 0 || newIndex >= currentQueue.length) return;
     _rearranging = true;
@@ -1838,43 +2592,40 @@ class AudioPlayerHandler extends BaseAudioHandler
       if (_player.audioSource != null) {
         await _player.moveAudioSource(oldIndex, newIndex);
       }
+      unawaited(_saveQueueToFile());
+      ClubService.instance.notifyLocalQueueChanged();
     } finally {
       _rearranging = false;
     }
   }
 
-  @override
   Future<void> skipToNext() async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      int? nextIdx;
+      if (currentQueue.isNotEmpty) {
+        if (currentIndex + 1 < currentQueue.length) {
+          nextIdx = currentIndex + 1;
+        } else if (playbackState.value.repeatMode ==
+            AudioServiceRepeatMode.all) {
+          nextIdx = 0;
+        }
+      }
+      connect.optimisticRemotePlayback(currentIndex: nextIdx, positionMs: 0);
+      connect.sendRemoteCommand({'kind': 'next'});
+      return;
+    }
     if (currentQueue.isEmpty) return;
     final nextIndex = currentIndex + 1;
-    if (nextIndex < currentQueue.length &&
-        _playerQueueCanSeekTo(nextIndex) &&
-        _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
-      _playbackRequested = true;
-      await _player.seekToNext();
-      _addToHistory(currentQueue[nextIndex]);
-      unawaited(_saveQueueToFile());
-      return;
-    }
     if (nextIndex < currentQueue.length) {
       await _playTrackAtIndex(nextIndex, autoPlay: true);
-      return;
-    }
-    if (playbackState.value.repeatMode == AudioServiceRepeatMode.all &&
-        _playerQueueCanSeekTo(0) &&
-        _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
-      _playbackRequested = true;
-      await _player.seek(Duration.zero, index: 0);
-      _addToHistory(currentQueue.first);
-      unawaited(_saveQueueToFile());
+      ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
       return;
     }
     if (playbackState.value.repeatMode == AudioServiceRepeatMode.all) {
       await _playTrackAtIndex(0, autoPlay: true);
+      ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
       return;
     }
 
@@ -1887,69 +2638,75 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  @override
   Future<void> skipToPrevious() async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      if (syncedPosition.inSeconds > 5) {
+        connect.optimisticRemotePlayback(positionMs: 0);
+      } else {
+        final prevIdx = currentQueue.isEmpty
+            ? null
+            : (currentIndex > 0 ? currentIndex - 1 : currentQueue.length - 1);
+        connect.optimisticRemotePlayback(currentIndex: prevIdx, positionMs: 0);
+      }
+      connect.sendRemoteCommand({'kind': 'previous'});
+      return;
+    }
     if (currentQueue.isEmpty) return;
     if (_player.position.inSeconds > 5 &&
-        _player.processingState != ProcessingState.idle) {
-      if (_player.processingState == ProcessingState.loading) {
+        _player.processingState != AudioProcessingState.idle) {
+      if (_player.processingState == AudioProcessingState.loading) {
         await _playTrackAtIndex(currentIndex, autoPlay: true);
       } else {
         await _player.seek(Duration.zero);
+        ClubService.instance.notifyLocalSeek(Duration.zero);
       }
       return;
     }
     final previousIndex = currentIndex > 0
         ? currentIndex - 1
-        : playbackState.value.repeatMode == AudioServiceRepeatMode.all
-        ? currentQueue.length - 1
-        : 0;
-    if (_playerQueueCanSeekTo(previousIndex) &&
-        _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
-      _playbackRequested = true;
-      if (currentIndex == 0 && previousIndex == currentQueue.length - 1) {
-        await _player.seek(Duration.zero, index: previousIndex);
-      } else {
-        await _player.seekToPrevious();
-      }
-      _addToHistory(currentQueue[previousIndex]);
-      unawaited(_saveQueueToFile());
-      return;
-    }
+        : currentQueue.length - 1;
     await _playTrackAtIndex(previousIndex, autoPlay: true);
+    ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
   }
 
-  @override
   Future<void> skipToQueueItem(int index) async {
-    if (index < 0 || index >= currentQueue.length) return;
-    if (index == currentIndex &&
-        (_player.processingState == ProcessingState.completed ||
-            _player.processingState == ProcessingState.idle ||
-            _playerAtTrackEnd())) {
-      await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(currentIndex: index, positionMs: 0);
+      connect.sendRemoteCommand({'kind': 'jump_to_index', 'index': index});
       return;
     }
-    if (_playerQueueCanSeekTo(index) &&
-        _requestedIndex < 0 &&
-        _player.processingState != ProcessingState.idle &&
-        _player.processingState != ProcessingState.loading) {
-      _playbackRequested = true;
-      await _player.seek(Duration.zero, index: index);
-      _addToHistory(currentQueue[index]);
-      unawaited(_saveQueueToFile());
+    if (index < 0 || index >= currentQueue.length) return;
+    if (index == currentIndex &&
+        (_player.processingState == AudioProcessingState.completed ||
+            _player.processingState == AudioProcessingState.idle ||
+            _playerAtTrackEnd())) {
+      await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
+      ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
       return;
     }
     await _playTrackAtIndex(index, autoPlay: true);
+    ClubService.instance.notifyLocalPlaybackAction(overridePositionMs: 0);
   }
 
-  @override
   Future<void> seek(Duration position) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (!ClubService.instance.isInClub && connect.isControllingRemoteDevice) {
+      connect.optimisticRemotePlayback(positionMs: position.inMilliseconds);
+      connect.sendRemoteCommand({
+        'kind': 'seek',
+        'positionMs': position.inMilliseconds,
+      });
+      return;
+    }
     _currentTrackSeekCount++;
     // After the queue ended (or a stop) the native player is idle and would
     // silently ignore seek(). Reload the selected track at that position.
-    if (_player.processingState == ProcessingState.idle &&
+    if (_player.processingState == AudioProcessingState.idle &&
         currentQueue.isNotEmpty &&
         currentIndex >= 0 &&
         currentIndex < currentQueue.length &&
@@ -1962,21 +2719,44 @@ class AudioPlayerHandler extends BaseAudioHandler
       return;
     }
     await _player.seek(position);
-    unawaited(_broadcastState(_player.playerEvent));
+    ClubService.instance.notifyLocalSeek(position);
   }
 
-  @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      final modeStr = switch (repeatMode) {
+        AudioServiceRepeatMode.one => 'one',
+        AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => 'all',
+        AudioServiceRepeatMode.none => 'none',
+      };
+      connect.optimisticRemotePlayback(repeatMode: modeStr);
+      connect.sendRemoteCommand({'kind': 'set_repeat', 'mode': modeStr});
+      return;
+    }
     playbackState.add(playbackState.value.copyWith(repeatMode: repeatMode));
-    // The window is only ever a few tracks long, so wrapping at the end of the
-    // queue is handled by skipToNext rather than by the native loop mode.
-    await _player.setLoopMode(
-      repeatMode == AudioServiceRepeatMode.one ? LoopMode.one : LoopMode.off,
-    );
+    // SaturnPlaylistPlayer holds the full queue, so pass LoopMode.all directly
+    // to enable seamless Deck B preloading and equal-power crossfade when
+    // wrapping from the last track back to track 0.
+    final loopMode = switch (repeatMode) {
+      AudioServiceRepeatMode.one => LoopMode.one,
+      AudioServiceRepeatMode.all ||
+      AudioServiceRepeatMode.group => LoopMode.all,
+      AudioServiceRepeatMode.none => LoopMode.off,
+    };
+    await _player.setLoopMode(loopMode);
   }
 
-  @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    if (ClubService.instance.isListenerPlaybackLocked) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice) {
+      final enabled = shuffleMode == AudioServiceShuffleMode.all;
+      connect.optimisticRemotePlayback(shuffle: enabled);
+      connect.sendRemoteCommand({'kind': 'set_shuffle', 'enabled': enabled});
+      return;
+    }
     _shuffleModeEnabled = shuffleMode == AudioServiceShuffleMode.all;
     if (_shuffleModeEnabled &&
         (queueSource?.source == 'playlist_page' ||
@@ -2027,20 +2807,48 @@ class AudioPlayerHandler extends BaseAudioHandler
         _preShuffleQueue = null;
         _queueShuffled = false;
       }
-      queue.add(List.unmodifiable(currentQueue));
-      playbackState.add(playbackState.value.copyWith(queueIndex: currentIndex));
       if (_player.audioSource != null) {
-        await _player.setAudioSources(
-          await _itemsToSources(currentQueue),
-          initialIndex: currentIndex,
-          initialPosition: _player.position,
-        );
-        queue.add(List.unmodifiable(currentQueue));
+        // Reuse already-built SaturnAudioSources in O(N) without re-running
+        // file I/O, DB checks, or interrupting Deck A playback.
+        final existingById = <String, SaturnAudioSource>{
+          for (final s in _player.audioSources) s.tag.id: s,
+        };
+        final missing = <MediaItem>[];
+        for (final item in currentQueue) {
+          if (!existingById.containsKey(item.id)) {
+            missing.add(item);
+          }
+        }
+        if (missing.isNotEmpty) {
+          final built = await _itemsToSources(missing);
+          for (final s in built) {
+            existingById[s.tag.id] = s;
+          }
+        }
+        final reorderedSources = [
+          for (final item in currentQueue) ?existingById[item.id],
+        ];
+        _rearranging = true;
+        try {
+          await _player.reorderSourcesKeepingCurrent(
+            reorderedSources,
+            currentIndex: currentIndex,
+          );
+        } finally {
+          _rearranging = false;
+        }
       }
+      queue.add(List.unmodifiable(currentQueue));
     }
 
     _updateShuffleIndices();
-    playbackState.add(playbackState.value.copyWith(shuffleMode: shuffleMode));
+    playbackState.add(
+      playbackState.value.copyWith(
+        queueIndex: currentIndex,
+        shuffleMode: shuffleMode,
+      ),
+    );
+    unawaited(_saveQueueToFile());
   }
 
   void _updateShuffleIndices() {
@@ -2052,7 +2860,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> saveQueueToFile({bool flush = false}) =>
       _saveQueueToFile(flush: flush);
 
-  @override
   Future<void> onTaskRemoved() async {
     // Android may remove the Activity task while audio is still playing.
     // Keep the started media service and its player alive in that case; the
@@ -2062,7 +2869,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await dispose();
   }
 
-  @override
   Future<void> onNotificationDeleted() async {
     // Android can remove the notification while a failed source is being
     // retried. The handler must stay alive until that recovery completes.
@@ -2070,7 +2876,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     await dispose();
   }
 
-  @override
   Future<List<MediaItem>> getChildren(
     String parentMediaId, [
     Map<String, dynamic>? options,
@@ -2088,7 +2893,6 @@ class AudioPlayerHandler extends BaseAudioHandler
   final Map<String, BehaviorSubject<Map<String, dynamic>>> _childrenSubjects =
       {};
 
-  @override
   ValueStream<Map<String, dynamic>> subscribeToChildren(String parentMediaId) {
     return _childrenSubjects.putIfAbsent(
       parentMediaId,
@@ -2096,31 +2900,40 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
   }
 
+  Future<List<MediaItem>> _searchAndroidAutoMedia(String query) async {
+    try {
+      final platform = PlatformManager.instance.isInitialized
+          ? PlatformManager.instance.active
+          : PlatformRegistry.instance.allPlatforms.first;
+      final results = await platform.search(query);
+      final tracks = results.tracks ?? const <Track>[];
+      return tracks.take(20).map((t) {
+        final item = t.toMediaItem();
+        return item.copyWith(
+          id: '${AndroidAuto.prefix}track_${t.platformId}_${t.id}',
+          playable: true,
+        );
+      }).toList();
+    } catch (e, st) {
+      Logger.root.warning('Android Auto search failed for "$query"', e, st);
+      return const [];
+    }
+  }
+
+  String? _lastAndroidAutoPlatformId;
+
+  void _onPlatformChangedForAndroidAuto() {
+    if (!PlatformManager.instance.isInitialized) return;
+    final current = PlatformManager.instance.activePlatformId;
+    if (current == _lastAndroidAutoPlatformId) return;
+    _lastAndroidAutoPlatformId = current;
+    notifyChildrenChanged('root');
+  }
+
   void notifyChildrenChanged([String parentMediaId = 'root']) {
     _childrenSubjects[parentMediaId]?.add(<String, dynamic>{});
-    try {
-      unawaited(
-        AudioServicePlatform.instance
-            .notifyChildrenChanged(
-              NotifyChildrenChangedRequest(
-                parentMediaId: parentMediaId,
-                options: const <String, dynamic>{},
-              ),
-            )
-            .catchError((Object error, StackTrace stackTrace) {
-              if (error is UnimplementedError) return;
-              Logger.root.warning(
-                'Failed to notify children changed for $parentMediaId',
-                error,
-                stackTrace,
-              );
-            }),
-      );
-    } catch (e) {
-      if (e is UnimplementedError) return;
-      Logger.root.warning(
-        'Failed to notify children changed for $parentMediaId: $e',
-      );
+    if (!kIsWeb && Platform.isAndroid) {
+      unawaited(AndroidMediaBridge.notifyChildrenChanged(parentMediaId));
     }
   }
 
@@ -2129,52 +2942,46 @@ class AudioPlayerHandler extends BaseAudioHandler
   //----------------------------------------------
 
   Future<void> _startSession() async {
-    Logger.root.info('starting audio service...');
-
-    final session = await AudioSession.instance;
-    await session.configure(const AudioSessionConfiguration.music());
-
+    Logger.root.info('starting Saturn unified Rust audio engine...');
     configureDesktopAudioPlayer();
 
-    if (settings.ignoreInterruptions == true) {
-      _player = AudioPlayer(
-        useProxyForRequestHeaders: false,
-        useLazyPreparation: true,
-        handleInterruptions: false,
-        audioPipeline: Platform.isAndroid
-            ? AudioPipeline(androidAudioEffects: [equalizer])
-            : null,
-      );
-      // Handle audio interruptions. (ignore)
-      session.interruptionEventStream.listen((_) {
-        debugPrint('becoming interrupted');
-      });
-      // Handle unplugged headphones. (ignore)
-      session.becomingNoisyEventStream.listen((_) {
-        debugPrint('becoming noisy');
-      });
+    _player = SaturnPlaylistPlayer(
+      sourceResolver: (item) => _resolveDirectAudioSource(item),
+    );
+    await _player.initialize(appTitle: appTitle, appId: 's.s.saturn');
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      // Mobile uses system media volume rather than an in-app slider. Default
+      // to a calmer -6 dB internal gain (0.7 on the quadratic curve = 0.49
+      // linear) and let users optionally boost across the remaining 0.3 range.
+      final targetVol = _mobileEffectiveVolume;
+      if (settings.playerVolume != targetVol) {
+        settings.playerVolume = targetVol;
+        unawaited(settings.save());
+      }
+      await _player.setVolume(targetVol);
     } else {
-      _player = AudioPlayer(
-        useProxyForRequestHeaders: false,
-        useLazyPreparation: true,
-        audioPipeline: Platform.isAndroid
-            ? AudioPipeline(androidAudioEffects: [equalizer])
-            : null,
-      );
+      await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
     }
-
-    await _player.setVolume(settings.playerVolume.clamp(0.0, 1.0).toDouble());
+    await _player.engine.setIgnoreInterruptions(settings.ignoreInterruptions);
     await _loadEmptyPlaylist();
-    Logger.root.info('audio player initialized!');
-    if (Platform.isAndroid) {
-      equalizer.setEnabled(false);
-    }
+    Logger.root.info('Saturn audio engine initialized!');
   }
 
-  bool? _lastMprisRadio;
+  DateTime? _bufferingStartedAt;
+  String? _bufferingItemId;
+  bool? _lastOsBuffering;
+  bool? _lastOsShuffle;
+  AudioServiceRepeatMode? _lastOsRepeatMode;
+  double? _lastOsVolume;
 
   /// Broadcasts the current state to all clients.
-  Future<void> _broadcastState(PlayerEvent event) async {
+  Future<void> _broadcastState(SaturnPlayerEvent event) async {
+    // While mirroring another active Saturn Connect output device, do not let
+    // the paused local player's periodic events overwrite mirrored remote state.
+    if (SaturnConnectService.instance.isControllingRemoteDevice &&
+        !_player.playing) {
+      return;
+    }
     final keepAlive = _recoveringPlayerError && _playbackRequested;
     final playing = _player.playing || keepAlive;
 
@@ -2221,14 +3028,6 @@ class AudioPlayerHandler extends BaseAudioHandler
       ],
     };
 
-    if (Platform.isLinux && _lastMprisRadio != isRadioActive) {
-      _lastMprisRadio = isRadioActive;
-      final mpris = Mpris();
-      mpris.canPause = true;
-      mpris.canGoNext = !isRadioActive;
-      mpris.canGoPrevious = !isRadioActive;
-    }
-
     final nextState = playbackState.value.copyWith(
       controls: controls,
       systemActions: systemActions,
@@ -2237,21 +3036,16 @@ class AudioPlayerHandler extends BaseAudioHandler
           : const [0, 1, 2],
       processingState: _requestedIndex >= 0
           ? AudioProcessingState.loading
-          : keepAlive && _player.processingState == ProcessingState.idle
+          : keepAlive && _player.processingState == AudioProcessingState.idle
           ? AudioProcessingState.buffering
-          : (isRadioActive && _player.processingState == ProcessingState.idle)
+          : (isRadioActive &&
+                _player.processingState == AudioProcessingState.idle)
           ? AudioProcessingState.ready
           : (_player.audioSource == null &&
                 currentQueue.isNotEmpty &&
                 !_player.playing)
           ? AudioProcessingState.ready
-          : const {
-              ProcessingState.idle: AudioProcessingState.idle,
-              ProcessingState.loading: AudioProcessingState.loading,
-              ProcessingState.buffering: AudioProcessingState.buffering,
-              ProcessingState.ready: AudioProcessingState.ready,
-              ProcessingState.completed: AudioProcessingState.completed,
-            }[_player.processingState]!,
+          : _player.processingState,
       playing: playing,
       updatePosition: _requestedIndex >= 0
           ? Duration.zero
@@ -2263,11 +3057,32 @@ class AudioPlayerHandler extends BaseAudioHandler
           : isRadioActive
           ? (hasRadioClock && playing ? radioBufferedPosition : Duration.zero)
           : _player.bufferedPosition,
-      speed: isRadioActive && _player.processingState != ProcessingState.ready
+      speed:
+          isRadioActive && _player.processingState != AudioProcessingState.ready
           ? 0.0
           : _player.speed,
       queueIndex: currentIndex,
     );
+
+    final waitingForAudio =
+        nextState.processingState == AudioProcessingState.buffering;
+    if (waitingForAudio && _bufferingStartedAt == null) {
+      _bufferingStartedAt = DateTime.now();
+      _bufferingItemId = mediaItem.value?.id;
+      Logger('PlaybackDiagnostics').info(
+        'Buffering started: provider=${mediaItem.value?.extras?['platformId']} '
+        'track=$_bufferingItemId format=${_player.audioSource?.format} '
+        'source=${_player.audioSource?.uri.scheme} '
+        'bufferedAheadMs=${(_player.bufferedPosition - _player.position).inMilliseconds}',
+      );
+    } else if (!waitingForAudio && _bufferingStartedAt != null) {
+      Logger('PlaybackDiagnostics').info(
+        'Buffering ended: track=$_bufferingItemId '
+        'durationMs=${DateTime.now().difference(_bufferingStartedAt!).inMilliseconds} '
+        'state=${nextState.processingState.name}',
+      );
+      _bufferingStartedAt = null;
+    }
 
     final prev = playbackState.value;
     final stateUnchanged =
@@ -2279,14 +3094,51 @@ class AudioPlayerHandler extends BaseAudioHandler
         prev.controls.length == nextState.controls.length &&
         prev.systemActions.length == nextState.systemActions.length &&
         (!nextState.playing ||
+            !DesktopWindowState.instance.isRenderingActive ||
             prev.bufferedPosition == nextState.bufferedPosition);
-    if (!stateUnchanged) {
-      playbackState.add(nextState);
+    if (!stateUnchanged) playbackState.add(nextState);
+    final osBuffering =
+        nextState.processingState == AudioProcessingState.loading ||
+        nextState.processingState == AudioProcessingState.buffering;
+    // A selection can publish loading directly before this listener runs.
+    // Compare with the last OS update too so that transition is never swallowed.
+    if (!stateUnchanged || _lastOsBuffering != osBuffering) {
+      if (_playerInitializedCompleter.isCompleted) {
+        _lastOsBuffering = osBuffering;
+        unawaited(
+          _player.engine.updateOsPlaybackState(
+            playing: nextState.playing,
+            buffering: osBuffering,
+            position: nextState.updatePosition,
+            isRemote: SaturnConnectService.instance.isControllingRemoteDevice,
+          ),
+        );
+        final nextShuffle =
+            nextState.shuffleMode != AudioServiceShuffleMode.none;
+        final nextVolume = _player.volume;
+        if (_lastOsShuffle != nextShuffle ||
+            _lastOsRepeatMode != nextState.repeatMode ||
+            _lastOsVolume != nextVolume) {
+          _lastOsShuffle = nextShuffle;
+          _lastOsRepeatMode = nextState.repeatMode;
+          _lastOsVolume = nextVolume;
+          unawaited(
+            _player.engine.updateOsModes(
+              shuffle: nextShuffle,
+              repeatMode: nextState.repeatMode,
+              volume: nextVolume,
+            ),
+          );
+        }
+      }
     }
 
-    if (!Platform.isAndroid && !Platform.isIOS && mediaItem.value != null) {
+    if (!Platform.isIOS && mediaItem.value != null) {
+      final activeItem = mediaItem.value!;
       final positionMs = _player.position.inMilliseconds;
       if (!playing) {
+        _rpcUpdateDebounce?.cancel();
+        _rpcUpdateDebounce = null;
         if (_lastRpcPlaying != false) {
           final rpc = await DiscordRPCService.getInstance();
           rpc.clearRPC();
@@ -2294,19 +3146,44 @@ class AudioPlayerHandler extends BaseAudioHandler
           _lastRpcStartTimeMs = null;
         }
       } else {
+        // Ignore transient ticks during crossfade/gapless deck promotion where
+        // the incoming deck reports position 0 before mediaItem/currentIndex
+        // finishes switching from the old track to the new track.
+        final loadedSourceId = _player.audioSource?.tag.id;
+        if (loadedSourceId != null && loadedSourceId != activeItem.id) {
+          return;
+        }
         final currentStartTimeMs =
             DateTime.now().millisecondsSinceEpoch - positionMs;
-        bool shouldUpdate =
-            _lastRpcTrackId != mediaItem.value!.id ||
+        final trackOrPlayChanged =
+            _lastRpcTrackId != activeItem.id ||
             _lastRpcPlaying != true ||
-            _lastRpcStartTimeMs == null ||
+            _lastRpcStartTimeMs == null;
+        final positionJumped =
+            !trackOrPlayChanged &&
             (_lastRpcStartTimeMs! - currentStartTimeMs).abs() > 3000;
 
-        if (shouldUpdate) {
-          _lastRpcTrackId = mediaItem.value!.id;
-          _lastRpcPlaying = true;
-          _lastRpcStartTimeMs = currentStartTimeMs;
-          unawaited(_updateDiscordRPC(mediaItem.value!));
+        if (trackOrPlayChanged || positionJumped) {
+          // Debounce position-only jumps (350ms) so crossfade deck-promotion
+          // resets never publish the old song at 0:00 right before the new
+          // track's mediaItem arrives. Coalesce track changes briefly (120ms)
+          // to avoid burning Discord's presence rate limit on rapid skips.
+          final delay = positionJumped
+              ? const Duration(milliseconds: 350)
+              : const Duration(milliseconds: 120);
+          _rpcUpdateDebounce?.cancel();
+          _rpcUpdateDebounce = Timer(delay, () {
+            final current = mediaItem.value;
+            if (current == null || !_player.playing) return;
+            final srcId = _player.audioSource?.tag.id;
+            if (srcId != null && srcId != current.id) return;
+            final freshPosMs = _player.position.inMilliseconds;
+            _lastRpcTrackId = current.id;
+            _lastRpcPlaying = true;
+            _lastRpcStartTimeMs =
+                DateTime.now().millisecondsSinceEpoch - freshPosMs;
+            unawaited(_updateDiscordRPC(current));
+          });
         }
       }
     }
@@ -2324,18 +3201,22 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
-  Future<List<AudioSource>> _itemsToSources(List<MediaItem> mediaItems) async {
+  Future<List<SaturnAudioSource>> _itemsToSources(
+    List<MediaItem> mediaItems,
+  ) async {
     // A restored queue can contain hundreds of items. Share these platform
     // lookups instead of sending one storage and connectivity call per item.
-    final storageDirectory = Platform.isAndroid || Platform.isIOS
-        ? getExternalStorageDirectory()
-        : getFlavorSupportDirectory();
+    final storageDirectory = kIsWeb
+        ? Future<Directory?>.value(null)
+        : (Platform.isAndroid || Platform.isIOS
+              ? getExternalStorageDirectory()
+              : getFlavorSupportDirectory());
     Future<int>? cachedQualityCode;
     Future<int> qualityCode() => cachedQualityCode ??= _preferredQualityCode();
     // Resolve in chunks and yield between them. Firing hundreds of file
     // checks at once floods the event loop with completions and drops frames.
     const chunkSize = 24;
-    final resolved = <AudioSource?>[];
+    final resolved = <SaturnAudioSource?>[];
     for (var start = 0; start < mediaItems.length; start += chunkSize) {
       final end = math.min(start + chunkSize, mediaItems.length);
       resolved.addAll(
@@ -2361,36 +3242,210 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     for (var i = 0; i < resolved.length; i++) {
       final source = resolved[i]!;
-      if (source is UriAudioSource && source.tag is MediaItem) {
-        mediaItems[i] = source.tag as MediaItem;
-      }
+      mediaItems[i] = source.tag;
     }
-    return resolved.cast<AudioSource>();
+    return resolved.cast<SaturnAudioSource>();
   }
 
-  Future<AudioSource?> _getTrackAudioSource(
+  /// Resolves a direct CDN [SaturnAudioSource] (with inline Rust Blowfish key
+  /// for Deezer, or direct CDN URL + headers for YTM/SoundCloud/NeuroKaraoke)
+  /// right at play time so audio bytes bypass Dart's local `StreamProxyServer`
+  /// when possible. Uses the registered stream proxy if direct resolution
+  /// fails, and keeps [_getTrackAudioSource] for local and DRM-backed sources.
+  Future<SaturnAudioSource?> _resolveDirectAudioSource(
+    MediaItem mediaItem,
+  ) async {
+    try {
+      // Offline / local / direct show URLs already bypass the proxy
+      final baseSource = await _getTrackAudioSource(mediaItem);
+      if (baseSource == null) return null;
+      if (baseSource.uri.scheme == 'file' ||
+          baseSource.uri.host != '127.0.0.1' ||
+          baseSource.isDrmProtected) {
+        return baseSource;
+      }
+
+      final platformId = mediaItem.extras?['platformId'] as String? ?? 'deezer';
+      final platform = PlatformRegistry.instance.get(platformId);
+      if (platform == null) return baseSource;
+
+      final qualityCode = await _preferredQualityCode();
+      final quality = switch (qualityCode) {
+        1 => AudioQuality.MP3_128,
+        9 => AudioQuality.FLAC,
+        _ => AudioQuality.MP3_320,
+      };
+      final track = Track.fromMediaItem(mediaItem);
+      final provider = platform.getStreamProvider();
+
+      final direct = await provider.resolveDirectStream(track, quality);
+      if (direct != null && direct.url.isNotEmpty) {
+        final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+        extras['qualityFormat'] = direct.format;
+        if (direct.bitrate != null) extras['qualityBitrate'] = direct.bitrate;
+        if (direct.loudnessDb != null && direct.loudnessDb!.isFinite) {
+          extras['loudnessDb'] = direct.loudnessDb;
+        }
+        final updated = mediaItem.copyWith(extras: extras);
+        _syncResolvedQualityMetadata(updated);
+        return PlatformAudioSourceFactory.forUri(
+          Uri.parse(direct.url),
+          updated,
+          headers: direct.headers,
+          blowfishStripeKey: direct.blowfishStripeKey,
+          loudnessDb: direct.loudnessDb,
+        );
+      }
+
+      // YouTube Music, SoundCloud (non-DRM), etc.: resolve direct CDN URL + headers
+      final resp = await provider.getStream(track, quality);
+      final parsedUri = Uri.tryParse(resp.url);
+      if (parsedUri != null &&
+          (parsedUri.scheme == 'https' || parsedUri.scheme == 'http') &&
+          parsedUri.host != '127.0.0.1') {
+        final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+        if (resp.format?.isNotEmpty == true) {
+          extras['qualityFormat'] = resp.format;
+        }
+        if (resp.bitrate != null && resp.bitrate! > 0) {
+          extras['qualityBitrate'] = resp.bitrate;
+        }
+        final lufs = resp.meta['loudnessDb'];
+        if (lufs is num && lufs.isFinite) {
+          extras['loudnessDb'] = lufs.toDouble();
+        }
+        final updated = mediaItem.copyWith(extras: extras);
+        _syncResolvedQualityMetadata(updated);
+        final drmLicenseUrl = resp.meta['drmLicenseUrl'] as String?;
+        final rawDrmHeaders = resp.meta['drmLicenseHeaders'];
+        final drmHeaders = rawDrmHeaders is Map
+            ? rawDrmHeaders.map(
+                (key, value) => MapEntry(key.toString(), value.toString()),
+              )
+            : const <String, String>{};
+        final drmConfig =
+            (drmLicenseUrl != null && drmLicenseUrl.isNotEmpty)
+            ? StreamDrmConfiguration(
+                licenseUrl: drmLicenseUrl,
+                licenseHeaders: drmHeaders,
+              )
+            : null;
+        return SaturnAudioSource(
+          uri: parsedUri,
+          tag: updated,
+          headers: resp.requestHeaders,
+          format: resp.format,
+          drm: drmConfig,
+          loudnessDb: (lufs is num && lufs.isFinite)
+              ? lufs.toDouble()
+              : PlatformAudioSourceFactory.forUri(
+                  parsedUri,
+                  updated,
+                ).loudnessDb,
+        );
+      }
+      // A provider can fail direct CDN resolution (for example a temporary
+      // Deezer license/API error). The placeholder `/lazy/` URL is not a
+      // listening route; bind the stream proxy and return its registered
+      // `/stream/` URL so callers get a real upstream response/error instead
+      // of a connection-refused error from an unbound localhost port.
+      return await _getProxyAudioSource(mediaItem, qualityCode);
+    } catch (e) {
+      final platformId = mediaItem.extras?['platformId']?.toString();
+      if (e is StreamUnavailableException && platformId == 'soundcloud') {
+        final message = e.message.toLowerCase();
+        if (message.contains('go+') || message.contains('drm-encrypted')) {
+          final isGoPlus = message.contains('go+');
+          final unavailableOnPlatforms = isGoPlus
+              ? [Track.unavailableOnAllPlatforms]
+              : Track.playbackPlatformIds
+                    .where(
+                      (platform) => platform != 'android' && platform != 'web',
+                    )
+                    .toList();
+          final unavailableItem = mediaItem.copyWith(
+            extras: {
+              ...?mediaItem.extras,
+              'unavailable':
+                  unavailableOnPlatforms.contains(
+                    Track.unavailableOnAllPlatforms,
+                  ) ||
+                  unavailableOnPlatforms.contains(
+                    Track.currentPlaybackPlatformId,
+                  ),
+              'unavailableOnPlatforms': unavailableOnPlatforms,
+              'unavailableReason': isGoPlus ? 'go_plus' : 'drm',
+              'skipPlaybackAttempt': isGoPlus,
+            },
+          );
+          _syncUnavailableMetadata(unavailableItem);
+          return SaturnAudioSource(
+            uri: Uri(scheme: 'saturn-unavailable', path: unavailableItem.id),
+            tag: unavailableItem,
+          );
+        }
+      }
+      Logger.root.fine('Direct CDN resolution fell back to proxy: $e');
+      if (kIsWeb) return null;
+      try {
+        return await _getProxyAudioSource(mediaItem);
+      } catch (proxyError, stackTrace) {
+        Logger.root.warning(
+          'Could not prepare stream proxy fallback: $proxyError',
+          proxyError,
+          stackTrace,
+        );
+        return _getTrackAudioSource(mediaItem);
+      }
+    }
+  }
+
+  Future<SaturnAudioSource?> _getProxyAudioSource(
+    MediaItem mediaItem, [
+    int? requestedQualityCode,
+  ]) async {
+    if (kIsWeb) return _getTrackAudioSource(mediaItem);
+    await StreamProxyServer.instance.start();
+    final qualityCode = requestedQualityCode ?? await _preferredQualityCode();
+    final streamUri = StreamProxyServer.instance.streamUriFor(
+      mediaItem,
+      qualityCode,
+    );
+    final extras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+    extras['streamUrl'] = streamUri.toString();
+    return PlatformAudioSourceFactory.forUri(
+      streamUri,
+      mediaItem.copyWith(extras: extras),
+    );
+  }
+
+  Future<SaturnAudioSource?> _getTrackAudioSource(
     MediaItem mediaItem, {
     Future<Directory?>? storageDirectory,
     Future<int> Function()? qualityCode,
   }) async {
-    String offlinePath = '';
-    //Check if offline
-    final Directory? directory =
-        await (storageDirectory ??
-            (Platform.isAndroid || Platform.isIOS
-                ? getExternalStorageDirectory()
-                : getFlavorSupportDirectory()));
-    offlinePath = p.join(directory!.path, 'offline/');
-
     final platformId = Track.fromMediaItem(mediaItem).platformId;
-    File f = File(p.join(offlinePath, platformId, mediaItem.id));
-    final legacyFile = File(p.join(offlinePath, mediaItem.id));
-    var offlineExists = await f.exists();
-    if (!offlineExists && await legacyFile.exists()) {
-      f = legacyFile;
-      offlineExists = true;
+    File? f;
+    var offlineExists = false;
+    if (!kIsWeb) {
+      //Check if offline
+      final Directory? directory =
+          await (storageDirectory ??
+              (Platform.isAndroid || Platform.isIOS
+                  ? getExternalStorageDirectory()
+                  : getFlavorSupportDirectory()));
+      if (directory != null) {
+        final offlinePath = p.join(directory.path, 'offline/');
+        f = File(p.join(offlinePath, platformId, mediaItem.id));
+        final legacyFile = File(p.join(offlinePath, mediaItem.id));
+        offlineExists = await f.exists();
+        if (!offlineExists && await legacyFile.exists()) {
+          f = legacyFile;
+          offlineExists = true;
+        }
+      }
     }
-    if (offlineExists) {
+    if (offlineExists && f != null) {
       // Offline stream
       try {
         await downloadManager.recoverOfflineTrackMetadata(
@@ -2471,13 +3526,40 @@ class AudioPlayerHandler extends BaseAudioHandler
         }
       }
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return AudioSource.uri(Uri.file(f.path), tag: updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(
+        Uri.file(f.path),
+        updatedMediaItem,
+      );
     }
 
-    //Live radio stream
-    if (mediaItem.extras?['radioUrl'] != null) {
-      final url = mediaItem.extras!['radioUrl'] as String;
+    //Live radio stream (resolve URL on demand if restored from disk/Connect without radioUrl)
+    if (isRadioItem(mediaItem)) {
+      String? url = mediaItem.extras?['radioUrl'] as String?;
+      if (url == null || url.isEmpty) {
+        final stationId =
+            (mediaItem.extras?['radioId'] as String?) ??
+            (mediaItem.id.startsWith('radio:')
+                ? mediaItem.id.substring('radio:'.length)
+                : mediaItem.id);
+        final pId =
+            (mediaItem.extras?['platformId'] as String?) ??
+            PlatformManager.instance.active.platformId;
+        final platform =
+            PlatformRegistry.instance.get(pId) ??
+            PlatformManager.instance.active;
+        try {
+          url = await platform.getRadioStreamUrl(stationId);
+        } catch (e) {
+          Logger.root.warning(
+            'Failed to resolve radio stream URL for $stationId: $e',
+          );
+        }
+      }
+      if (url == null || url.isEmpty) {
+        return null;
+      }
       final currentExtras = Map<String, dynamic>.from(mediaItem.extras ?? {});
+      currentExtras['radioUrl'] = url;
       if (currentExtras['qualityFormat'] == null) {
         final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
         final urlLower = url.toLowerCase();
@@ -2503,7 +3585,10 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       currentExtras['streamUrl'] = url;
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return AudioSource.uri(Uri.parse(url), tag: updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(
+        Uri.parse(url),
+        updatedMediaItem,
+      );
     }
 
     //Show episode direct link
@@ -2527,7 +3612,10 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       currentExtras['streamUrl'] = url;
       final updatedMediaItem = mediaItem.copyWith(extras: currentExtras);
-      return AudioSource.uri(Uri.parse(url), tag: updatedMediaItem);
+      return PlatformAudioSourceFactory.forUri(
+        Uri.parse(url),
+        updatedMediaItem,
+      );
     }
 
     try {
@@ -2553,10 +3641,34 @@ class AudioPlayerHandler extends BaseAudioHandler
           currentExtras['qualityFormat'] = 'FLAC';
         }
         final updated = mediaItem.copyWith(extras: currentExtras);
-        return AudioSource.uri(directUri, tag: updated);
+        return PlatformAudioSourceFactory.forUri(directUri, updated);
       }
       final selectedQualityCode =
           await (qualityCode?.call() ?? _preferredQualityCode());
+      final track = Track.fromMediaItem(sourceItem);
+      final provider = platform.getStreamProvider();
+      final probeHint = provider.playbackHint(
+        track,
+        Uri.parse('http://127.0.0.1/license'),
+      );
+      if (kIsWeb || probeHint?.drm == null) {
+        // Normal playback resolves direct CDN URLs + inline Rust decryption in
+        // `_resolveDirectAudioSource()` without binding a local HTTP proxy.
+        final lazyUri = Uri.parse(
+          'http://127.0.0.1/lazy/${Uri.encodeComponent(platformId)}/${Uri.encodeComponent(sourceItem.id)}?quality=$selectedQualityCode',
+        );
+        final currentExtras = Map<String, dynamic>.from(
+          sourceItem.extras ?? {},
+        );
+        currentExtras['streamUrl'] = lazyUri.toString();
+        return SaturnAudioSource(
+          uri: lazyUri,
+          tag: mediaItem.copyWith(extras: currentExtras),
+        );
+      }
+      // Widevine DRM fallback: lazily bind the local loopback proxy only when
+      // a DRM-protected track is actually queued.
+      await StreamProxyServer.instance.start();
       final streamUri = StreamProxyServer.instance.streamUriFor(
         sourceItem,
         selectedQualityCode,
@@ -2566,8 +3678,8 @@ class AudioPlayerHandler extends BaseAudioHandler
 
       final updated = mediaItem.copyWith(extras: currentExtras);
       return PlatformAudioSourceFactory.forProvider(
-        provider: platform.getStreamProvider(),
-        track: Track.fromMediaItem(sourceItem),
+        provider: provider,
+        track: track,
         streamUri: streamUri,
         licenseUri: StreamProxyServer.instance.licenseUriFor(
           sourceItem,
@@ -2582,12 +3694,60 @@ class AudioPlayerHandler extends BaseAudioHandler
     return null;
   }
 
+  void _syncResolvedQualityMetadata(MediaItem updated) {
+    if (currentIndex >= 0 &&
+        currentIndex < currentQueue.length &&
+        currentQueue[currentIndex].id == updated.id) {
+      final mergedExtras = Map<String, dynamic>.from(
+        currentQueue[currentIndex].extras ?? {},
+      );
+      if (updated.extras?['qualityFormat'] != null) {
+        mergedExtras['qualityFormat'] = updated.extras!['qualityFormat'];
+      }
+      if (updated.extras?['qualityBitrate'] != null) {
+        mergedExtras['qualityBitrate'] = updated.extras!['qualityBitrate'];
+      }
+      if (updated.extras?['loudnessDb'] != null) {
+        mergedExtras['loudnessDb'] = updated.extras!['loudnessDb'];
+      }
+      final merged = currentQueue[currentIndex].copyWith(extras: mergedExtras);
+      currentQueue[currentIndex] = merged;
+      _publishMediaItem(merged);
+    }
+  }
+
+  void _syncUnavailableMetadata(MediaItem updated) {
+    var queueChanged = false;
+    for (var index = 0; index < currentQueue.length; index++) {
+      if (currentQueue[index].id == updated.id) {
+        currentQueue[index] = updated;
+        queueChanged = true;
+      }
+    }
+    if (queueChanged) queue.add(List.unmodifiable(currentQueue));
+    if (mediaItem.value?.id == updated.id) _publishMediaItem(updated);
+  }
+
   Future<int> _preferredQualityCode() async {
-    var quality = settings.mobileQuality;
-    final connectivity = await Connectivity().checkConnectivity();
-    if (connectivity.contains(ConnectivityResult.wifi) ||
-        connectivity.contains(ConnectivityResult.ethernet)) {
+    if (kIsWeb) {
+      return settings.getQualityInt(settings.wifiQuality);
+    }
+    // Prefer mobile quality only when the connection is positively identified
+    // as mobile. Unknown or unavailable connectivity should not block playback
+    // or silently downgrade desktop/unknown networks.
+    var quality = settings.wifiQuality;
+    try {
+      final connectivity = await Connectivity().checkConnectivity();
+      if (!connectivity.contains(ConnectivityResult.wifi) &&
+          !connectivity.contains(ConnectivityResult.ethernet) &&
+          connectivity.contains(ConnectivityResult.mobile)) {
+        quality = settings.mobileQuality;
+      }
+    } catch (error) {
       quality = settings.wifiQuality;
+      Logger.root.fine(
+        'Could not detect network type; using Wi-Fi playback quality: $error',
+      );
     }
     return settings.getQualityInt(quality);
   }
@@ -2596,7 +3756,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (_requestedIndex >= 0 ||
         index != currentIndex ||
         _player.currentIndex != index ||
-        _player.processingState != ProcessingState.ready) {
+        _player.processingState != AudioProcessingState.ready) {
       return;
     }
     _schedulePlaybackSpeedForCurrentItem();
@@ -2613,6 +3773,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> _updateActiveStreamMetadata(int index) async {
+    if (kIsWeb) return;
     if (index < 0 || index >= currentQueue.length) return;
     final item = currentQueue[index];
     if (item.extras?['showUrl'] != null || item.extras?['radioUrl'] != null) {
@@ -2651,10 +3812,19 @@ class AudioPlayerHandler extends BaseAudioHandler
       if (response.bitrate != null && response.bitrate! > 0) {
         extras['qualityBitrate'] = response.bitrate;
       }
+      final resolvedLoudness = response.meta['loudnessDb'];
+      if (resolvedLoudness is num && resolvedLoudness.isFinite) {
+        final lufs = resolvedLoudness.toDouble();
+        extras['loudnessDb'] = lufs;
+        if (_playerInitializedCompleter.isCompleted) {
+          unawaited(_player.engine.setActiveTrackLoudness(lufs));
+        }
+      }
       if (extras['qualityFormat'] ==
               currentQueue[index].extras?['qualityFormat'] &&
           extras['qualityBitrate'] ==
-              currentQueue[index].extras?['qualityBitrate']) {
+              currentQueue[index].extras?['qualityBitrate'] &&
+          extras['loudnessDb'] == currentQueue[index].extras?['loudnessDb']) {
         return;
       }
       final updated = currentQueue[index].copyWith(extras: extras);
@@ -2772,16 +3942,23 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (currentQueueIndex < 0 || currentQueueIndex >= currentQueue.length) {
       return;
     }
+    final repeatAll =
+        playbackState.value.repeatMode == AudioServiceRepeatMode.all ||
+        playbackState.value.repeatMode == AudioServiceRepeatMode.group;
     var nextIndex = currentQueueIndex + 1;
     if (_shuffleModeEnabled && _shuffleIndices.length == currentQueue.length) {
       final shufflePosition = _shuffleIndices.indexOf(currentQueueIndex);
-      if (shufflePosition < 0 ||
-          shufflePosition + 1 >= _shuffleIndices.length) {
-        return;
+      if (shufflePosition < 0) return;
+      if (shufflePosition + 1 >= _shuffleIndices.length) {
+        if (!repeatAll || _shuffleIndices.isEmpty) return;
+        nextIndex = _shuffleIndices.first;
+      } else {
+        nextIndex = _shuffleIndices[shufflePosition + 1];
       }
-      nextIndex = _shuffleIndices[shufflePosition + 1];
+    } else if (nextIndex >= currentQueue.length) {
+      if (!repeatAll) return;
+      nextIndex = 0;
     }
-    if (nextIndex >= currentQueue.length) return;
     await _precacheQueueItem(
       currentQueue[nextIndex],
       generation,
@@ -2802,6 +3979,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       final sourceUri = Uri.tryParse(
         item.extras?['streamUrl'] as String? ?? '',
       );
+      if (kIsWeb) return;
       if (sourceUri?.scheme == 'https' || sourceUri?.scheme == 'file') return;
       final quality =
           int.tryParse(sourceUri?.queryParameters['quality'] ?? '') ??
@@ -2868,7 +4046,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> _startSourceLoad(
-    List<AudioSource> sources,
+    List<SaturnAudioSource> sources,
     int index,
     int requestId, {
     Duration position = Duration.zero,
@@ -2903,35 +4081,23 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   bool _playerQueueCanSeekTo(int index) {
-    final sources = _player.audioSources;
     if (_player.audioSource == null ||
         index < 0 ||
-        index >= sources.length ||
-        sources.length > currentQueue.length) {
+        index >= _player.sourceCount ||
+        _player.sourceCount > currentQueue.length) {
       return false;
     }
-    final source = sources[index];
-    return source is UriAudioSource &&
-        source.tag is MediaItem &&
-        (source.tag as MediaItem).id == currentQueue[index].id;
+    return _player.sourceAt(index).tag.id == currentQueue[index].id;
   }
 
   bool _playerQueueHasMatchingPrefix() {
-    final sources = _player.audioSources;
-    if (_player.audioSource == null || sources.length > currentQueue.length) {
+    if (_player.audioSource == null ||
+        _player.sourceCount > currentQueue.length) {
       return false;
     }
-    // Queue paging appends MediaItems before it finishes constructing and
-    // appending their AudioSources. The already loaded prefix is still valid
-    // for skips within that prefix and must not cause a playlist replacement.
-    for (var i = 0; i < sources.length; i++) {
-      final source = sources[i];
-      if (source is! UriAudioSource || source.tag is! MediaItem) {
-        return false;
-      }
-      if ((source.tag as MediaItem).id != currentQueue[i].id) {
-        return false;
-      }
+    // Queue paging publishes items before their sources finish appending.
+    for (var i = 0; i < _player.sourceCount; i++) {
+      if (_player.sourceAt(i).tag.id != currentQueue[i].id) return false;
     }
     return true;
   }
@@ -2960,39 +4126,44 @@ class AudioPlayerHandler extends BaseAudioHandler
     _requestedIndex = index;
     _completionArmedIndex = -1;
     currentIndex = index;
-    playbackState.add(
-      playbackState.value.copyWith(
-        queueIndex: index,
-        processingState: AudioProcessingState.loading,
-      ),
-    );
     final item = currentQueue[index];
-    if (isRadioItem(item)) _resetRadioStreamClock();
-    _publishMediaItem(item);
-    // A track jump should not block on a slow previous network load so a newer
-    // selection can immediately replace it.
-    final previousCommand = Future<void>.value();
     var targetPosition = position;
     if (targetPosition == Duration.zero) {
-      final targetItem = currentQueue[index];
       final isEpisode =
-          targetItem.extras?['show'] != null ||
-          targetItem.extras?['showUrl'] != null ||
+          item.extras?['show'] != null ||
+          item.extras?['showUrl'] != null ||
           queueSource?.source?.startsWith('show') == true;
       if (isEpisode) {
-        final rawOffset = targetItem.extras?['offset'];
+        final rawOffset = item.extras?['offset'];
         final offsetSeconds = rawOffset is int
             ? rawOffset
             : (rawOffset is String ? int.tryParse(rawOffset) : null);
-        final isHeard = targetItem.extras?['isHeard'] == true;
+        final isHeard = item.extras?['isHeard'] == true;
         if (!isHeard && offsetSeconds != null && offsetSeconds > 5) {
-          final totalSeconds = targetItem.duration?.inSeconds ?? 0;
+          final totalSeconds = item.duration?.inSeconds ?? 0;
           if (totalSeconds == 0 || offsetSeconds < totalSeconds - 10) {
             targetPosition = Duration(seconds: offsetSeconds);
           }
         }
       }
     }
+    _player.preparePendingTrack(
+      position: targetPosition,
+      duration: item.duration,
+    );
+    playbackState.add(
+      playbackState.value.copyWith(
+        queueIndex: index,
+        processingState: AudioProcessingState.loading,
+        updatePosition: targetPosition,
+        bufferedPosition: Duration.zero,
+      ),
+    );
+    if (isRadioItem(item)) _resetRadioStreamClock();
+    _publishMediaItem(item);
+    // A track jump should not block on a slow previous network load so a newer
+    // selection can immediately replace it.
+    final previousCommand = Future<void>.value();
 
     final command = previousCommand.catchError((_) {}).then((_) async {
       // Media buttons (especially watch controllers) can issue several skips
@@ -3015,7 +4186,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         if (!canSeekLoadedQueue &&
             pendingSources == null &&
             _playerQueueHasMatchingPrefix() &&
-            playerPos >= _player.audioSources.length) {
+            playerPos >= _player.sourceCount) {
           // New MediaItems are published before their sources finish appending.
           // Wait for that append rather than rebuilding the loaded prefix.
           try {
@@ -3046,28 +4217,32 @@ class AudioPlayerHandler extends BaseAudioHandler
           canSeekLoadedQueue = _playerQueueCanSeekTo(playerPos);
         }
         if (canSeekLoadedQueue &&
-            _player.processingState != ProcessingState.idle &&
-            _player.processingState != ProcessingState.loading &&
+            _player.processingState != AudioProcessingState.idle &&
             playerPos >= 0) {
-          await _player.seek(targetPosition, index: playerPos);
+          await _player.seek(
+            targetPosition,
+            index: playerPos,
+            autoPlay: autoPlay,
+          );
           if (requestId != _playRequestId) return;
           _pendingQueueSources = null;
           _requestedIndex = -1;
           _onSelectedSourceReady(index);
+          unawaited(_broadcastState(_player.playerEvent));
         } else if (!canSeekLoadedQueue ||
             pendingSources != null ||
             playerPos < 0 ||
             _player.audioSource == null ||
-            _player.processingState == ProcessingState.loading ||
+            _player.processingState == AudioProcessingState.loading ||
             (canSeekLoadedQueue &&
-                _player.processingState == ProcessingState.idle)) {
+                _player.processingState == AudioProcessingState.idle)) {
           // Reuse existing sources when interrupting a native load. Queue
           // paging appends new sources separately above.
-          final List<AudioSource> sources;
+          final List<SaturnAudioSource> sources;
           if (pendingSources != null) {
             sources = await pendingSources;
           } else if (_playerQueueHasMatchingPrefix()) {
-            sources = List<AudioSource>.of(_player.audioSources);
+            sources = List<SaturnAudioSource>.of(_player.audioSources);
           } else {
             sources = await _itemsToSources(currentQueue);
           }
@@ -3089,10 +4264,15 @@ class AudioPlayerHandler extends BaseAudioHandler
             unawaited(sourceLoad);
           }
         } else {
-          await _player.seek(targetPosition, index: playerPos);
+          await _player.seek(
+            targetPosition,
+            index: playerPos,
+            autoPlay: autoPlay,
+          );
           if (requestId != _playRequestId) return;
           _requestedIndex = -1;
           _onSelectedSourceReady(index);
+          unawaited(_broadcastState(_player.playerEvent));
         }
         if (autoPlay) {
           unawaited(_player.play());
@@ -3117,6 +4297,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     List<MediaItem> newQueue,
     int index, {
     Duration position = Duration.zero,
+    bool deferSourceResolution = false,
   }) async {
     _queueGeneration++;
     _pendingQueueSources = null;
@@ -3142,13 +4323,22 @@ class AudioPlayerHandler extends BaseAudioHandler
     currentIndex = target;
     _rearranging = true;
     try {
-      final sources = await _itemsToSources(currentQueue);
+      final sources = deferSourceResolution
+          ? [
+              for (final item in currentQueue)
+                SaturnAudioSource(
+                  uri: Uri(scheme: 'saturn-unresolved', path: item.id),
+                  tag: item,
+                ),
+            ]
+          : await _itemsToSources(currentQueue);
       queue.add(List.unmodifiable(currentQueue));
       _publishMediaItem(currentQueue[target]);
       await _player.setAudioSources(
         sources,
         initialIndex: target,
         initialPosition: position,
+        preload: false,
       );
       queue.add(List.unmodifiable(currentQueue));
     } catch (_) {
@@ -3161,10 +4351,15 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     if (requestId != _playRequestId) return;
     _requestedIndex = -1;
-    _onSelectedSourceReady(target);
+    if (!deferSourceResolution) _onSelectedSourceReady(target);
     _updateShuffleIndices();
     _publishMediaItem(currentQueue[target]);
-    playbackState.add(playbackState.value.copyWith(queueIndex: target));
+    playbackState.add(
+      playbackState.value.copyWith(
+        queueIndex: target,
+        updatePosition: position,
+      ),
+    );
     // Stream URLs and quality metadata are resolved after the source is ready.
     if (currentQueue.length - target <= 3) unawaited(_loadMoreAtQueueEnd());
   }
@@ -3174,8 +4369,20 @@ class AudioPlayerHandler extends BaseAudioHandler
     List<MediaItem> newQueue,
     int index, {
     int? sourceItemsConsumed,
+    bool fromConnect = false,
+    Duration? position,
   }) async {
     if (newQueue.isEmpty || index < 0 || index >= newQueue.length) return;
+    final connect = SaturnConnectService.instance;
+    if (connect.isControllingRemoteDevice && !fromConnect) {
+      currentQueue = List<MediaItem>.from(newQueue);
+      currentIndex = index;
+      queueSource = newQueueSource;
+      queue.add(List.unmodifiable(currentQueue));
+      _publishMediaItem(currentQueue[index]);
+      connect.sendRemotePlayQueue(newQueue, index, queueSource: newQueueSource);
+      return;
+    }
     if (newQueueSource.source == 'radio') {
       _resetRadioStreamClock();
       _radioSongStart = null;
@@ -3214,13 +4421,13 @@ class AudioPlayerHandler extends BaseAudioHandler
         processingState: AudioProcessingState.loading,
       ),
     );
-    var initialPosition = Duration.zero;
+    var initialPosition = position ?? Duration.zero;
     final targetItem = currentQueue[index];
     final isEpisode =
         targetItem.extras?['show'] != null ||
         targetItem.extras?['showUrl'] != null ||
         newQueueSource.source?.startsWith('show') == true;
-    if (isEpisode) {
+    if (position == null && isEpisode) {
       final rawOffset = targetItem.extras?['offset'];
       final offsetSeconds = rawOffset is int
           ? rawOffset
@@ -3246,10 +4453,21 @@ class AudioPlayerHandler extends BaseAudioHandler
       _updateShuffleIndices();
       // The selected item is already visible. Start the native load and let
       // the user replace it immediately if they skip again.
-      unawaited(
-        _startSourceLoad(sources, index, requestId, position: initialPosition),
+      final sourceLoad = _startSourceLoad(
+        sources,
+        index,
+        requestId,
+        position: initialPosition,
       );
       unawaited(_player.play());
+      // A Connect handoff must confirm the installed position, rather than
+      // publishing the previous player's position while its load is pending.
+      if (fromConnect) {
+        await sourceLoad;
+        if (requestId != _playRequestId) return;
+      } else {
+        unawaited(sourceLoad);
+      }
       if (currentQueue.length - index <= 3) unawaited(_loadMoreAtQueueEnd());
     } catch (error, stack) {
       if (requestId == _playRequestId) {
@@ -3601,7 +4819,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         if (requestId != _playRequestId || !_playbackRequested) return;
         try {
           final retryPosition = _player.position;
-          final retrySources = List<AudioSource>.of(_player.audioSources);
+          final retrySources = List<SaturnAudioSource>.of(_player.audioSources);
           if (isRadioItem(mediaItem.value)) {
             _resetRadioStreamClock();
           } else if (failedIndex >= 0 && failedIndex < currentQueue.length) {
@@ -3636,11 +4854,8 @@ class AudioPlayerHandler extends BaseAudioHandler
             } else {
               retrySources[failedIndex] = refreshedSource;
             }
-            if (refreshedSource is UriAudioSource &&
-                refreshedSource.tag is MediaItem) {
-              currentQueue[failedIndex] = refreshedSource.tag as MediaItem;
-              queue.add(List.unmodifiable(currentQueue));
-            }
+            currentQueue[failedIndex] = refreshedSource.tag;
+            queue.add(List.unmodifiable(currentQueue));
           }
           await _player.setAudioSources(
             retrySources,
@@ -3769,6 +4984,87 @@ class AudioPlayerHandler extends BaseAudioHandler
     return _currentTrackListenedSeconds * 100 >= duration.inSeconds * threshold;
   }
 
+  Future<void> refreshDiscordRPC() async {
+    if (Platform.isIOS) return;
+    _lastRpcTrackId = null;
+    _lastRpcPlaying = null;
+    _lastRpcStartTimeMs = null;
+    final rpc = await DiscordRPCService.getInstance();
+    if (!settings.enableDiscordRPC) {
+      await rpc.clearRPC();
+      return;
+    }
+    // Ensure IPC connection + ACTIVITY_JOIN subscription is active even when
+    // nothing is playing yet (e.g. right after toggling Enable Discord RPC on).
+    rpc.initialize();
+    final item = mediaItem.value;
+    if (item == null || !_player.playing) {
+      await rpc.clearRPC();
+      return;
+    }
+    await _updateDiscordRPC(item);
+  }
+
+  Map<String, String> _rpcExtraValues(MediaItem item, Duration? duration) {
+    final extras = item.extras ?? const <String, dynamic>{};
+    String artists = item.artist ?? '';
+    try {
+      final raw = extras['artists'];
+      if (raw is String && raw.isNotEmpty && raw != 'null') {
+        final names = (jsonDecode(raw) as List)
+            .map((a) => (a as Map)['name']?.toString() ?? '')
+            .where((n) => n.isNotEmpty)
+            .toList();
+        if (names.isNotEmpty) {
+          artists = names.join(settings.artistSeparator);
+        }
+      }
+    } catch (_) {}
+    final date = (extras['releaseDate'] as String?) ?? '';
+    String fmt(Duration? d) => d == null
+        ? ''
+        : '${d.inMinutes}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}';
+    final format = extras['qualityFormat']?.toString() ?? '';
+    final bitrate = extras['qualityBitrate'];
+    return {
+      'artists': artists,
+      'date': date,
+      'year': date.split('-').first,
+      'duration': fmt(duration),
+      'trackNumber': extras['trackNumber']?.toString() ?? '',
+      'discNumber': extras['discNumber']?.toString() ?? '',
+      'quality': [format, if (bitrate != null) '${bitrate}kbps']
+          .where((e) => e.isNotEmpty)
+          .join(' '),
+    };
+  }
+
+  String? _resolveRpcArtistImage(MediaItem item) {
+    if (!settings.discordRpcShowArtistPic) return null;
+    final raw = item.extras?['artists'];
+    if (raw is! String || raw.isEmpty || raw == 'null') return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List || decoded.isEmpty) return null;
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final pic = entry['picture'];
+        if (pic is! Map) continue;
+        final direct =
+            (pic['thumbUrl'] ?? pic['fullUrl'])?.toString().trim() ?? '';
+        if (direct.isNotEmpty && direct != 'null') {
+          final uri = Uri.tryParse(direct);
+          return uri == null
+              ? direct
+              : SoundCloudRelay.publicUri(uri).toString();
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _updateDiscordRPC(MediaItem item) async {
     try {
       final rpc = await DiscordRPCService.getInstance();
@@ -3789,15 +5085,21 @@ class AudioPlayerHandler extends BaseAudioHandler
         return;
       }
 
-      rpc.updateRPC(
-        item.title,
-        item.artist ?? '',
+      final artistImage = _resolveRpcArtistImage(item);
+      final rpcArtUri = Uri.tryParse(
         (item.extras?['saturnOriginalArtUri'] as String?) ??
             item.artUri?.toString() ??
             '',
+      );
+      rpc.updateRPC(
+        item.title,
+        item.artist ?? '',
+        rpcArtUri == null ? '' : SoundCloudRelay.publicUri(rpcArtUri).toString(),
         item.album ?? '',
         platformName: platformName,
         shareUrl: shareUrl,
+        artistImage: artistImage,
+        extraValues: _rpcExtraValues(item, duration),
         timestamps: RPCTimestamps(
           start:
               DateTime.now().millisecondsSinceEpoch -
@@ -3833,16 +5135,53 @@ class AudioPlayerHandler extends BaseAudioHandler
   // written to disk, and writes use a temp file + rename so shutdown cannot
   // leave a partially written playback.json. Only fsync (flush: true) on
   // shutdown so periodic saves never stall disk I/O during playback.
+  Timer? _queueSaveDebounce;
+
   Future<void> _saveQueueToFile({bool flush = false}) {
     if (currentIndex == 0 && queue.value.isEmpty) return Future<void>.value();
     _queueSaveDirty = true;
-    if (flush) _queueSaveFlushRequested = true;
-    final inFlight = _queueSaveFuture;
-    if (inFlight != null) return inFlight;
-    final future = _runQueueSaveLoop();
-    _queueSaveFuture = future;
-    return future;
+    if (flush) {
+      _queueSaveFlushRequested = true;
+      _queueSaveDebounce?.cancel();
+      _queueSaveDebounce = null;
+      final inFlight = _queueSaveFuture;
+      if (inFlight != null) return inFlight;
+      final future = _runQueueSaveLoop();
+      _queueSaveFuture = future;
+      return future;
+    }
+    if (_queueSaveFuture != null) return _queueSaveFuture!;
+    // Debounce routine saves (skip, rewind, 10s ticks) so rapid skipping on a
+    // large shuffled queue never joins/writes multi-MB JSON on every click.
+    _queueSaveDebounce?.cancel();
+    _queueSaveDebounce = Timer(const Duration(milliseconds: 1500), () {
+      _queueSaveDebounce = null;
+      if (_queueSaveFuture == null && _queueSaveDirty) {
+        _queueSaveFuture = _runQueueSaveLoop();
+      }
+    });
+    return Future<void>.value();
   }
+
+  static Future<void> _writeQueueInBackground(
+    String path,
+    String rest,
+    List<String> itemStrings,
+    bool shouldFlush,
+  ) => runInBackground(() {
+    final encoded =
+        '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
+    final tmpFile = File('$path.tmp');
+    tmpFile.writeAsStringSync(encoded, flush: shouldFlush);
+    try {
+      tmpFile.renameSync(path);
+    } catch (_) {
+      File(path).writeAsStringSync(encoded, flush: shouldFlush);
+      if (tmpFile.existsSync()) {
+        tmpFile.deleteSync();
+      }
+    }
+  });
 
   Future<void> _runQueueSaveLoop() async {
     try {
@@ -3850,38 +5189,34 @@ class AudioPlayerHandler extends BaseAudioHandler
         _queueSaveDirty = false;
         final shouldFlush = _queueSaveFlushRequested;
         _queueSaveFlushRequested = false;
-        // Snapshot synchronously so the written state is self-consistent.
-        // MediaItems are immutable, so each item's JSON is encoded once and
-        // reused; this avoids re-encoding (or copying into an isolate) the
-        // whole queue on every skip.
-        final String encoded;
+        // Collect per-item cached JSON strings on the main isolate, then join
+        // and write to disk inside a background isolate so multi-MB shuffled
+        // queues never stall UI frames.
+        final List<String> itemStrings;
+        final String rest;
         try {
-          final itemsJson = currentQueue.map(_encodedQueueItem).join(',');
-          final rest = jsonEncode(<String, dynamic>{
+          itemStrings = [
+            for (final item in currentQueue) _encodedQueueItem(item),
+          ];
+          rest = jsonEncode(<String, dynamic>{
             'index': currentIndex,
             'position': _player.position.inMilliseconds,
             'queueSource': (queueSource ?? QueueSource()).toJson(),
             'sourceOffset': _queueSourceOffset,
             'loopMode': playbackState.value.repeatMode.index,
           });
-          encoded =
-              '${rest.substring(0, rest.length - 1)},"queue":[$itemsJson]}';
         } catch (error, stack) {
           Logger.root.warning('Could not encode queue: $error', error, stack);
           continue;
         }
         try {
-          final path = await _getQueueFilePath();
-          final tmpFile = File('$path.tmp');
-          await tmpFile.writeAsString(encoded, flush: shouldFlush);
-          try {
-            await tmpFile.rename(path);
-          } catch (_) {
-            // Fallback on filesystems where rename over an existing file fails.
-            await File(path).writeAsString(encoded, flush: shouldFlush);
-            if (await tmpFile.exists()) {
-              await tmpFile.delete();
-            }
+          if (kIsWeb) {
+            final encoded =
+                '${rest.substring(0, rest.length - 1)},"queue":[${itemStrings.join(',')}]}';
+            await WebBackend.writeState('playback', encoded);
+          } else {
+            final path = await _getQueueFilePath();
+            await _writeQueueInBackground(path, rest, itemStrings, shouldFlush);
           }
         } catch (error, stack) {
           Logger.root.warning('Could not save queue: $error', error, stack);
@@ -3904,9 +5239,12 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> dispose() => _disposeRequest ??= _disposeInternal();
 
   Future<void> _disposeInternal() async {
+    _osMetadataDebounce?.cancel();
     await _unavailableStreamSub.cancel();
     await _offlineTracksRemovedSub.cancel();
     await _connectivitySub.cancel();
+    await _osControlSub?.cancel();
+    _osControlSub = null;
     await _playerVolumeSub?.cancel();
     _playerVolumeSaveTimer?.cancel();
     if (_playerVolumeSavePending) await settings.save();
@@ -3915,8 +5253,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _shuffleIndicesSubject.close();
     await stop();
     await _player.dispose();
-    await StreamProxyServer.instance.stop();
+    if (!kIsWeb) {
+      await StreamProxyServer.instance.stop();
+    }
   }
+
+  static Future<Map<String, dynamic>> _decodeQueueJsonInBackground(
+    String raw,
+  ) => runInBackground(() => Map<String, dynamic>.from(jsonDecode(raw) as Map));
 
   //Restore queue & playback info from path. Keep one in-flight restore so
   //startup and Android media-resumption callbacks cannot race to replace it.
@@ -3926,11 +5270,20 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> _loadQueueFromFile() async {
     Logger.root.info('looking for saved queue file...');
     try {
-      File f = File(await _getQueueFilePath());
-      if (await f.exists()) {
+      String? content;
+      if (kIsWeb) {
+        content = WebBackend.readState('playback');
+      } else {
+        File f = File(await _getQueueFilePath());
+        if (await f.exists()) {
+          content = await f.readAsString();
+        }
+      }
+      if (content != null && content.isNotEmpty) {
         Logger.root.info('saved queue file found, loading...');
-        final content = await f.readAsString();
-        final Map<String, dynamic> json = jsonDecode(content);
+        final Map<String, dynamic> json = await _decodeQueueJsonInBackground(
+          content,
+        );
         List<MediaItem> savedQueue = (json['queue'] ?? []).map<MediaItem>((mi) {
           var item = MediaItemConverter.mediaItemFromMap(mi);
           final restoredPlatformId =
@@ -3965,7 +5318,15 @@ class AudioPlayerHandler extends BaseAudioHandler
             : AudioServiceRepeatMode.none;
         await setRepeatMode(repeatMode);
         //Restore queue & Broadcast
-        await _loadQueueAtIndex(savedQueue, lastIndex, position: lastPos);
+        await StartupDiagnostics.measure(
+          'queueRestore',
+          () => _loadQueueAtIndex(
+            savedQueue,
+            lastIndex,
+            position: lastPos,
+            deferSourceResolution: true,
+          ),
+        );
         _queueSourceOffset =
             (json['sourceOffset'] as int?) ?? consumedQueueLength;
         if (savedQueue.isNotEmpty &&
@@ -3989,6 +5350,11 @@ class AudioPlayerHandler extends BaseAudioHandler
             // called. Subscribe now so Neuro21 metadata/socket updates resume
             // with the restored session instead of waiting for pause/play.
             _startRadioPolling();
+          } else if (!_playbackRequested &&
+              !SaturnConnectService.instance.isControllingRemoteDevice) {
+            // Warm the active track's stream & PCM buffer in the background so
+            // clicking Play after app open starts immediately without buffering.
+            unawaited(_player.prebufferCurrentPaused());
           }
         }
         // Rebuild sources using current provider/proxy URLs, then persist the
@@ -4155,22 +5521,30 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     final String cleanSeedVideoId = trackId.startsWith('RDAMVM')
         ? trackId.substring(6)
-        : trackId;
-    Track? resolvedSeed = seedTrack;
-    if (resolvedSeed == null) {
-      for (final track in tracks) {
-        if (track.id == trackId || track.id == cleanSeedVideoId) {
-          resolvedSeed = track;
-          break;
-        }
+        : (trackId.startsWith('radio:') ? trackId.substring(6) : trackId);
+    final String radioSeedId = 'radio:$cleanSeedVideoId';
+    Track? matchedFromMix;
+    for (final track in tracks) {
+      if (track.id == radioSeedId ||
+          track.id == trackId ||
+          track.id == cleanSeedVideoId) {
+        matchedFromMix = track;
+        break;
       }
     }
-    resolvedSeed ??= tracks.first;
+    // Speed Dial lockups omit live badges for 24/7 YouTube stations, while
+    // getMix() (watch next) includes the liveBadge and tags them as `radio:`.
+    // Prefer the resolved `radio:` entry so stations enter live radio mode.
+    final Track resolvedSeed =
+        (matchedFromMix?.id?.startsWith('radio:') == true)
+            ? matchedFromMix!
+            : (seedTrack ?? matchedFromMix ?? tracks.first);
 
     final isSeedTrackMatch =
         seedTrack != null ||
         resolvedSeed.id == trackId ||
-        resolvedSeed.id == cleanSeedVideoId;
+        resolvedSeed.id == cleanSeedVideoId ||
+        resolvedSeed.id == radioSeedId;
     final mixQueue = <Track>[resolvedSeed];
     for (var i = 0; i < tracks.length; i++) {
       final t = tracks[i];
@@ -4272,6 +5646,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     int index = 0,
     bool loadMore = false,
   }) async {
+    if (ClubService.instance.isListenerPlaybackLocked) {
+      Fluttertoast.showToast(
+        msg: 'Only the host or DJs can change playback in a club'.i18n,
+      );
+      return;
+    }
     QueueSource showQueueSource = QueueSource(
       id: show.id,
       text: show.name,
@@ -4301,12 +5681,95 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
+  /// Load a track list into the queue at [index] and [position] without
+  /// starting playback (used by Saturn Connect to restore another device's
+  /// queue when connecting or receiving a paused transfer).
+  Future<void> restoreQueueFromTrackList(
+    List<Track> tracks,
+    int index,
+    QueueSource trackQueueSource, {
+    Duration position = Duration.zero,
+    Map<String, String>? showUrlsById,
+  }) async {
+    _stopRadioPolling();
+    final isRadioQueue =
+        (tracks.length == 1 && tracks.first.id?.startsWith('radio:') == true) ||
+        (trackQueueSource.source == 'radio' &&
+            tracks.isNotEmpty &&
+            tracks.first.id?.startsWith('radio:') == true);
+    final List<MediaItem> mediaItems;
+    if (isRadioQueue) {
+      final radioTrack = tracks.first;
+      final base = radioTrack.toMediaItem();
+      final radioId = radioTrack.id!.substring('radio:'.length);
+      mediaItems = [
+        base.copyWith(
+          displayTitle: base.displayTitle ?? base.title,
+          displaySubtitle: base.displaySubtitle ?? base.artist,
+          extras: {
+            ...?base.extras,
+            'isRadio': true,
+            'radioId': radioId,
+            'radioTitle': trackQueueSource.text ?? base.artist ?? base.title,
+          },
+        ),
+      ];
+    } else {
+      mediaItems = tracks
+          .where((track) => !_isExcludedQueueLivestream(track))
+          .map<MediaItem>((track) {
+            final mi = track.toMediaItem();
+            final showUrl = showUrlsById?[mi.id];
+            if (showUrl != null && showUrl.isNotEmpty) {
+              return mi.copyWith(extras: {...?mi.extras, 'showUrl': showUrl});
+            }
+            return mi;
+          })
+          .toList();
+    }
+    if (mediaItems.isEmpty) return;
+    if (!_queueReadyCompleter.isCompleted) {
+      _queueReadyCompleter.complete();
+    }
+    queueSource = trackQueueSource;
+    _queueSourceExhausted = true;
+    _queueSourceOffset = mediaItems.length;
+    await _loadQueueAtIndex(
+      mediaItems,
+      index.clamp(0, mediaItems.length - 1),
+      position: position,
+    );
+    saveQueueToFile();
+  }
+
   //Load tracks as queue, play track id, set queue source
   Future playFromTrackList(
     List<Track> tracks,
     String trackId,
-    QueueSource trackQueueSource,
-  ) async {
+    QueueSource trackQueueSource, {
+    bool fromConnect = false,
+    Duration? initialPosition,
+    int? initialIndex,
+    Map<String, String>? showUrlsById,
+  }) async {
+    if (!fromConnect && ClubService.instance.isListenerPlaybackLocked) {
+      Track? tapped;
+      for (final t in tracks) {
+        if (t.id == trackId) {
+          tapped = t;
+          break;
+        }
+      }
+      tapped ??= tracks.isNotEmpty ? tracks.first : null;
+      if (tapped != null && tapped.id?.startsWith('radio:') != true) {
+        ClubService.instance.handleListenerTrackTap(tapped);
+      } else {
+        Fluttertoast.showToast(
+          msg: 'Only the host or DJs can change playback in a club'.i18n,
+        );
+      }
+      return;
+    }
     Track? liveTrack;
     for (final track in tracks) {
       if (track.id == trackId) {
@@ -4325,6 +5788,7 @@ class AudioPlayerHandler extends BaseAudioHandler
             selectedLiveTrack.albumArt?.full ??
             selectedLiveTrack.albumArt?.thumb,
         platformId: selectedLiveTrack.platformId,
+        fromConnect: fromConnect,
       );
       return;
     }
@@ -4332,7 +5796,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     //Generate media items
     final trackQueue = tracks
         .where((track) => !_isExcludedQueueLivestream(track))
-        .map<MediaItem>((track) => track.toMediaItem())
+        .map<MediaItem>((track) {
+          final mi = track.toMediaItem();
+          final showUrl = showUrlsById?[mi.id];
+          if (showUrl != null && showUrl.isNotEmpty) {
+            return mi.copyWith(extras: {...?mi.extras, 'showUrl': showUrl});
+          }
+          return mi;
+        })
         .toList();
 
     if (trackQueue.isNotEmpty) {
@@ -4368,37 +5839,70 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
     }
 
-    // Check if queue is the same by comparing MediaItem IDs
-    bool isSameQueue =
-        queueSource?.id != null &&
-        trackQueueSource.id == queueSource!.id &&
-        trackQueue.length == currentQueue.length &&
-        trackQueue.asMap().entries.every(
-          (entry) => entry.value.id == currentQueue[entry.key].id,
-        );
-
-    if (isSameQueue) {
-      await _replayOrSkipToQueueItem(
-        trackQueue.indexWhere((m) => m.id == trackId),
-      );
-    } else {
-      //Load and play
-      await _loadQueueAndPlayAtIndex(
-        trackQueueSource,
-        trackQueue,
-        trackQueue.indexWhere((m) => m.id == trackId),
-        sourceItemsConsumed: tracks.length,
-      );
+    // If tapping a song from the same source (or from a playlist/album already
+    // loaded in a synced Club queue), jump to that song inside the existing
+    // queue instead of rebuilding and nuking any manually queued additions.
+    if (!fromConnect && currentQueue.isNotEmpty) {
+      final sameSource =
+          queueSource?.id != null && trackQueueSource.id == queueSource!.id;
+      bool sameClubQueue = false;
+      if (!sameSource &&
+          ClubService.instance.isConnected &&
+          ClubService.instance.canControlPlayback &&
+          queueSource?.source == 'club' &&
+          trackQueue.isNotEmpty) {
+        final currentIds = currentQueue.map((m) => m.id).toSet();
+        final needed = trackQueue.length == 1 ? 1 : 2;
+        var matches = 0;
+        for (final item in trackQueue) {
+          if (currentIds.contains(item.id)) {
+            matches++;
+            if (matches >= needed) {
+              sameClubQueue = true;
+              break;
+            }
+          }
+        }
+      }
+      if (sameSource || sameClubQueue) {
+        final existingIdx = currentQueue.indexWhere((m) => m.id == trackId);
+        if (existingIdx != -1) {
+          await _replayOrSkipToQueueItem(existingIdx);
+          return;
+        }
+      }
     }
+
+    final resolvedIndex =
+        (initialIndex != null &&
+                initialIndex >= 0 &&
+                initialIndex < trackQueue.length &&
+                trackQueue[initialIndex].id == trackId)
+            ? initialIndex
+            : trackQueue.indexWhere((m) => m.id == trackId);
+
+    //Load and play
+    await _loadQueueAndPlayAtIndex(
+      trackQueueSource,
+      trackQueue,
+      resolvedIndex,
+      sourceItemsConsumed: tracks.length,
+      fromConnect: fromConnect,
+      position: initialPosition,
+    );
   }
 
   Future<void> _replayOrSkipToQueueItem(int index) async {
     if (index < 0 || index >= currentQueue.length) return;
+    if (SaturnConnectService.instance.isControllingRemoteDevice) {
+      await skipToQueueItem(index);
+      return;
+    }
     // A completed/idle player may still have the same queue installed, but a
     // normal queue seek does not reliably restart its final item. Reinstall
     // that item at zero so tapping it behaves like a fresh play request.
-    if (_player.processingState == ProcessingState.completed ||
-        _player.processingState == ProcessingState.idle ||
+    if (_player.processingState == AudioProcessingState.completed ||
+        _player.processingState == AudioProcessingState.idle ||
         (index == currentIndex && _playerAtTrackEnd())) {
       await _playTrackAtIndex(index, position: Duration.zero, autoPlay: true);
       return;
@@ -4452,9 +5956,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     Logger.root.info(
       'AudioService: _logListen called for ${item.id}, isPartial: $isPartial, isNext: $isNext',
     );
-    if (!settings.logListen) {
+    final logPlatformId =
+        item.extras?['platformId']?.toString() ??
+        PlatformManager.instance.activePlatformId;
+    if (!settings.isListenLoggingEnabled(logPlatformId)) {
       Logger.root.info(
-        'AudioService: _logListen aborted because settings.logListen is false',
+        'AudioService: _logListen aborted because listen logging is disabled for $logPlatformId (global=${settings.logListen})',
       );
       return;
     }
@@ -4645,13 +6152,14 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     if (!results.any((result) => result != ConnectivityResult.none)) return;
     _flushingPendingListenLogs = true;
+    var flushedAny = false;
     try {
       while (cache.pendingListenLogs.isNotEmpty && !settings.offlineMode) {
         final record = cache.pendingListenLogs.first;
         try {
           await _sendListenLog(record);
           cache.pendingListenLogs.removeAt(0);
-          await cache.save();
+          flushedAny = true;
         } catch (error, stack) {
           Logger.root.warning(
             'Could not submit queued listen log; will retry later: $error',
@@ -4662,6 +6170,9 @@ class AudioPlayerHandler extends BaseAudioHandler
         }
       }
     } finally {
+      if (flushedAny) {
+        await cache.save();
+      }
       _flushingPendingListenLogs = false;
     }
   }
@@ -4750,18 +6261,36 @@ class QueueState {
   List<int> get indices =>
       shuffleIndices ?? List.generate(queue.length, (i) => i);
 
+  int queueIndexAt(int displayIndex) {
+    final shuffled = shuffleIndices;
+    if (shuffled != null &&
+        displayIndex >= 0 &&
+        displayIndex < shuffled.length) {
+      return shuffled[displayIndex];
+    }
+    return displayIndex;
+  }
+
+  int displayIndexOf(int targetQueueIndex) {
+    final shuffled = shuffleIndices;
+    if (shuffled != null) {
+      return shuffled.indexOf(targetQueueIndex);
+    }
+    return targetQueueIndex;
+  }
+
   int get currentOrderIndex {
     final current = queueIndex ?? 0;
     final shuffled = shuffleIndices;
     return shuffled == null ? current : shuffled.indexOf(current);
   }
 
-  bool get hasPrevious =>
-      repeatMode != AudioServiceRepeatMode.none || currentOrderIndex > 0;
+  bool get hasPrevious => queue.isNotEmpty;
 
   bool get hasNext =>
       repeatMode != AudioServiceRepeatMode.none ||
-      (currentOrderIndex >= 0 && currentOrderIndex + 1 < indices.length) ||
+      (currentOrderIndex >= 0 &&
+          currentOrderIndex + 1 < (shuffleIndices?.length ?? queue.length)) ||
       canLoadMore;
 
   @override

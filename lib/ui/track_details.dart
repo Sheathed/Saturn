@@ -1,7 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import 'toast.dart';
 import 'package:get_it/get_it.dart';
-import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:intl/intl.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
@@ -177,7 +179,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                       children: [
                         Text(
                           _track.title ?? '',
-                          textAlign: TextAlign.left,
+                          textAlign: TextAlign.start,
                           overflow: TextOverflow.ellipsis,
                           maxLines: 3,
                           style: const TextStyle(
@@ -192,7 +194,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                               child: ArtistLinksText(
                                 artists: _track.displayArtists,
                                 fallback: _track.artistString,
-                                textAlign: TextAlign.left,
+                                textAlign: TextAlign.start,
                                 maxLines: 2,
                                 style: TextStyle(
                                   fontSize: 18.0,
@@ -206,7 +208,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 6.0),
                           Text(
                             'Cover by'.i18n + ' $coverBy',
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -217,7 +219,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 4.0),
                           Text(
                             'Original by'.i18n + ' $origBy',
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -228,7 +230,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 4.0),
                           Text(
                             'Artwork by'.i18n + ' $artCredit',
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -239,7 +241,7 @@ class _TrackDetailsState extends State<TrackDetails> {
                           const SizedBox(height: 4.0),
                           Text(
                             setlist,
-                            textAlign: TextAlign.left,
+                            textAlign: TextAlign.start,
                             style: TextStyle(
                               fontSize: 14.0,
                               color: Theme.of(context).disabledColor,
@@ -557,11 +559,10 @@ class _TrackDetailsState extends State<TrackDetails> {
         if (capabilities?.supportsDownload == true)
           MakeTrackOffline(track: _track, isWide: true),
         if (capabilities?.supportsDownload == true)
-          TextButton.icon(
-            style: _saturnButtonStyle(context),
-            icon: const Icon(Icons.file_download, size: 20),
-            label: Text('Download'.i18n),
-            onPressed: () async {
+          DownloadActionButton(
+            tracks: [_track],
+            size: 20.0,
+            onDownload: () async {
               if (await downloadManager.addOfflineTrack(
                     _track,
                     private: false,
@@ -595,9 +596,11 @@ class _TrackDetailsState extends State<TrackDetails> {
   ) {
     final isFavorite = cache.checkTrackFavorite(_track);
 
-    return Row(
-      mainAxisSize: MainAxisSize.max,
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
         TextButton(
           style: _saturnButtonStyle(context),
@@ -678,9 +681,10 @@ class _TrackDetailsState extends State<TrackDetails> {
         if (capabilities?.supportsDownload == true)
           MakeTrackOffline(track: _track, isWide: false),
         if (capabilities?.supportsDownload == true)
-          TextButton(
-            style: _saturnButtonStyle(context),
-            onPressed: () async {
+          DownloadActionButton(
+            tracks: [_track],
+            size: 32.0,
+            onDownload: () async {
               if (await downloadManager.addOfflineTrack(
                     _track,
                     private: false,
@@ -689,13 +693,6 @@ class _TrackDetailsState extends State<TrackDetails> {
                 MenuSheet().showDownloadStartedToast();
               }
             },
-            child: Row(
-              children: [
-                const Icon(Icons.file_download, size: 32),
-                Container(width: 4),
-                Text('Download'.i18n),
-              ],
-            ),
           ),
         if (capabilities?.supportsSmartRadio == true)
           TextButton(
@@ -717,87 +714,108 @@ class _TrackDetailsState extends State<TrackDetails> {
             ),
           ),
       ],
+      ),
     );
+  }
+
+  static const List<TrackPageSection> _defaultSections = [
+    TrackPageSection.standard(TrackPageSectionType.featuredAlbum),
+    TrackPageSection.standard(TrackPageSectionType.bio),
+    TrackPageSection.standard(TrackPageSectionType.tags),
+    TrackPageSection.standard(TrackPageSectionType.rating),
+    TrackPageSection.standard(TrackPageSectionType.details),
+    TrackPageSection.standard(TrackPageSectionType.credits),
+    TrackPageSection.standard(TrackPageSectionType.disclaimer),
+    TrackPageSection.standard(TrackPageSectionType.lyrics),
+    TrackPageSection.standard(TrackPageSectionType.similarTracks),
+  ];
+
+  Widget? _buildStandardSection(
+    BuildContext context,
+    TrackPageSectionType type,
+    TrackPageData data,
+  ) {
+    switch (type) {
+      case TrackPageSectionType.featuredAlbum:
+        if (data.album != null && data.album!.title?.isNotEmpty == true) {
+          return _buildFeaturedAlbumSection(context, data.album!);
+        }
+        return null;
+      case TrackPageSectionType.bio:
+        if (data.bio != null && data.bio!.isNotEmpty) {
+          return _buildSongBioSection(context, data.bio!);
+        }
+        return null;
+      case TrackPageSectionType.tags:
+        if (data.chipGroups != null && data.chipGroups!.isNotEmpty) {
+          return _buildTagsSection(context, data.chipGroups!);
+        }
+        return null;
+      case TrackPageSectionType.rating:
+        if (data.rating != null && data.rating!.totalVotes > 0) {
+          return _buildRatingSection(context, data.rating!);
+        }
+        return null;
+      case TrackPageSectionType.details:
+        if (data.details != null && data.details!.isNotEmpty) {
+          return _buildDetailsSection(context, data.details!);
+        }
+        return null;
+      case TrackPageSectionType.credits:
+        if (data.credits != null && data.credits!.isNotEmpty) {
+          return _buildCreditsSection(context, data.credits!);
+        }
+        return null;
+      case TrackPageSectionType.disclaimer:
+        if (data.disclaimer != null && data.disclaimer!.isNotEmpty) {
+          return _buildDisclaimerSection(
+            context,
+            data.disclaimer!,
+            data.disclaimerUpdatedBy,
+            data.disclaimerUpdatedDate,
+          );
+        }
+        return null;
+      case TrackPageSectionType.lyrics:
+        if (data.lyrics != null &&
+            ((data.lyrics!.syncedLyrics?.isNotEmpty ?? false) ||
+                (data.lyrics!.unsyncedLyrics?.isNotEmpty ?? false))) {
+          return _buildLyricsSection(
+            context,
+            data.lyrics!,
+            data.lyricsWriters,
+            data.lyricsCopyright,
+          );
+        }
+        return null;
+      case TrackPageSectionType.similarTracks:
+        if (data.similarTracks != null && data.similarTracks!.isNotEmpty) {
+          return _buildSimilarTracksSection(context, data.similarTracks!);
+        }
+        return null;
+    }
   }
 
   List<Widget> _buildBodySections(BuildContext context) {
     final platform = PlatformManager.instance.getPlatform(_track.platformId);
-    final customSections = platform.buildTrackPageSections(
+    final configured = platform.buildTrackPageSections(
       context,
       _track,
       _pageData,
     );
-
-    if (customSections.isNotEmpty) {
-      return customSections.map((s) => s.builder(context)).toList();
-    }
-
+    final sections = configured.isNotEmpty ? configured : _defaultSections;
     final data = _pageData;
-    if (data == null) return const [];
 
     final widgets = <Widget>[];
-
-    // 1. Featured in Album
-    if (data.album != null && data.album!.title?.isNotEmpty == true) {
-      widgets.add(_buildFeaturedAlbumSection(context, data.album!));
+    for (final section in sections) {
+      if (section.type != null) {
+        if (data == null) continue;
+        final built = _buildStandardSection(context, section.type!, data);
+        if (built != null) widgets.add(built);
+      } else if (section.builder != null) {
+        widgets.add(section.builder!(context));
+      }
     }
-
-    // 2. Song Bio
-    if (data.bio != null && data.bio!.isNotEmpty) {
-      widgets.add(_buildSongBioSection(context, data.bio!));
-    }
-
-    // 3. Tags (Genres, Moods, Themes)
-    if (data.chipGroups != null && data.chipGroups!.isNotEmpty) {
-      widgets.add(_buildTagsSection(context, data.chipGroups!));
-    }
-
-    // 4. Community Rating
-    if (data.rating != null && data.rating!.totalVotes > 0) {
-      widgets.add(_buildRatingSection(context, data.rating!));
-    }
-
-    // 5. Details (Tempo, Key, Energy, Language, Occasion)
-    if (data.details != null && data.details!.isNotEmpty) {
-      widgets.add(_buildDetailsSection(context, data.details!));
-    }
-
-    // 6. Credits (Publishers, Writers, Composers)
-    if (data.credits != null && data.credits!.isNotEmpty) {
-      widgets.add(_buildCreditsSection(context, data.credits!));
-    }
-
-    // 7. Disclaimer
-    if (data.disclaimer != null && data.disclaimer!.isNotEmpty) {
-      widgets.add(
-        _buildDisclaimerSection(
-          context,
-          data.disclaimer!,
-          data.disclaimerUpdatedBy,
-          data.disclaimerUpdatedDate,
-        ),
-      );
-    }
-
-    // 8. Lyrics
-    if (data.lyrics != null &&
-        ((data.lyrics!.syncedLyrics?.isNotEmpty ?? false) ||
-            (data.lyrics!.unsyncedLyrics?.isNotEmpty ?? false))) {
-      widgets.add(
-        _buildLyricsSection(
-          context,
-          data.lyrics!,
-          data.lyricsWriters,
-          data.lyricsCopyright,
-        ),
-      );
-    }
-
-    // 9. Similar Songs
-    if (data.similarTracks != null && data.similarTracks!.isNotEmpty) {
-      widgets.add(_buildSimilarTracksSection(context, data.similarTracks!));
-    }
-
     return widgets;
   }
 
@@ -836,10 +854,7 @@ class _TrackDetailsState extends State<TrackDetails> {
           displayAlbum,
           onTap: () {
             if (displayAlbum.id != null && displayAlbum.id!.isNotEmpty) {
-              context.push(
-                '/album/${Uri.encodeComponent(displayAlbum.id!)}',
-                extra: displayAlbum,
-              );
+              pushAlbum(context, displayAlbum);
             }
           },
         ),
@@ -1057,12 +1072,21 @@ class _TrackDetailsState extends State<TrackDetails> {
     BuildContext context,
     Map<String, dynamic> details,
   ) {
+    final labelColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.72);
+    final valueColor = Theme.of(context).colorScheme.onSurface;
+
     Widget buildRow(IconData icon, String label, dynamic value) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 18.0, color: Theme.of(context).disabledColor),
+            Padding(
+              padding: const EdgeInsets.only(top: 1.0),
+              child: Icon(icon, size: 18.0, color: labelColor),
+            ),
             const SizedBox(width: 12.0),
             Expanded(
               flex: 2,
@@ -1070,7 +1094,8 @@ class _TrackDetailsState extends State<TrackDetails> {
                 label.i18n,
                 style: TextStyle(
                   fontSize: 13.5,
-                  color: Theme.of(context).disabledColor,
+                  fontWeight: FontWeight.w500,
+                  color: labelColor,
                 ),
               ),
             ),
@@ -1097,18 +1122,20 @@ class _TrackDetailsState extends State<TrackDetails> {
                         const SizedBox(width: 8.0),
                         Text(
                           '$value/10',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.0,
                             fontWeight: FontWeight.w600,
+                            color: valueColor,
                           ),
                         ),
                       ],
                     )
                   : Text(
                       value.toString(),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
+                        color: valueColor,
                       ),
                     ),
             ),
@@ -1117,21 +1144,57 @@ class _TrackDetailsState extends State<TrackDetails> {
       );
     }
 
+    IconData iconForDetail(String key) {
+      switch (key) {
+        case 'Tempo':
+          return Icons.speed;
+        case 'Key':
+          return Icons.music_note;
+        case 'Energy':
+          return Icons.bolt;
+        case 'Language':
+          return Icons.language;
+        case 'Occasion':
+          return Icons.celebration;
+        case 'Likes':
+          return Icons.favorite_outline;
+        case 'Reposts':
+          return Icons.repeat;
+        case 'Comments':
+          return Icons.chat_bubble_outline;
+        case 'Uploaded':
+          return Icons.calendar_today_outlined;
+        case 'License':
+        case 'P-Line':
+        case 'C-Line':
+          return Icons.copyright_outlined;
+        case 'Artist':
+          return Icons.person_outline;
+        case 'Artwork':
+          return Icons.palette_outlined;
+        case 'Publishers':
+        case 'Publisher':
+          return Icons.business;
+        case 'Writers':
+        case 'Composers':
+        case 'Writer / Composer':
+          return Icons.edit_note;
+        case 'Release':
+          return Icons.album_outlined;
+        case 'ISRC':
+          return Icons.qr_code;
+        default:
+          return Icons.info_outline;
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const FreezerDivider(),
         _buildSectionTitle('Details'.i18n),
-        if (details.containsKey('Tempo'))
-          buildRow(Icons.speed, 'Tempo', details['Tempo']),
-        if (details.containsKey('Key'))
-          buildRow(Icons.music_note, 'Key', details['Key']),
-        if (details.containsKey('Energy'))
-          buildRow(Icons.bolt, 'Energy', details['Energy']),
-        if (details.containsKey('Language'))
-          buildRow(Icons.language, 'Language', details['Language']),
-        if (details.containsKey('Occasion'))
-          buildRow(Icons.celebration, 'Occasion', details['Occasion']),
+        for (final entry in details.entries)
+          buildRow(iconForDetail(entry.key), entry.key, entry.value),
       ],
     );
   }
@@ -1140,6 +1203,11 @@ class _TrackDetailsState extends State<TrackDetails> {
     BuildContext context,
     Map<String, String> credits,
   ) {
+    final labelColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.72);
+    final valueColor = Theme.of(context).colorScheme.onSurface;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1149,15 +1217,18 @@ class _TrackDetailsState extends State<TrackDetails> {
           return Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: 16.0,
-              vertical: 4.0,
+              vertical: 6.0,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.business,
-                  size: 18.0,
-                  color: Theme.of(context).disabledColor,
+                Padding(
+                  padding: const EdgeInsets.only(top: 1.0),
+                  child: Icon(
+                    Icons.business,
+                    size: 18.0,
+                    color: labelColor,
+                  ),
                 ),
                 const SizedBox(width: 12.0),
                 Expanded(
@@ -1166,7 +1237,8 @@ class _TrackDetailsState extends State<TrackDetails> {
                     entry.key.i18n,
                     style: TextStyle(
                       fontSize: 13.5,
-                      color: Theme.of(context).disabledColor,
+                      fontWeight: FontWeight.w500,
+                      color: labelColor,
                     ),
                   ),
                 ),
@@ -1174,9 +1246,10 @@ class _TrackDetailsState extends State<TrackDetails> {
                   flex: 3,
                   child: Text(
                     entry.value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
+                      color: valueColor,
                     ),
                   ),
                 ),
@@ -1346,13 +1419,75 @@ class MakeTrackOffline extends StatefulWidget {
 
 class _MakeTrackOfflineState extends State<MakeTrackOffline> {
   bool _offline = false;
+  bool _downloading = false;
+  double? _progress;
+  bool _busy = false;
+  DateTime _lastProgressRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<void>? _offlineLibrarySub;
+  StreamSubscription<dynamic>? _downloadEventsSub;
 
   @override
   void initState() {
     super.initState();
-    downloadManager.checkOffline(track: widget.track).then((v) {
-      if (mounted) setState(() => _offline = v);
+    _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
+      _refreshState();
     });
+    _downloadEventsSub = downloadManager.serviceEvents.stream.listen((event) {
+      if (event is Map && event['type'] == 'progress') {
+        final now = DateTime.now();
+        if (now.difference(_lastProgressRefresh).inMilliseconds < 350) return;
+        _lastProgressRefresh = now;
+      }
+      _refreshDownloading();
+    });
+    _refreshState();
+  }
+
+  @override
+  void didUpdateWidget(covariant MakeTrackOffline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id) {
+      _refreshState();
+    }
+  }
+
+  Future<void> _refreshState() async {
+    final offline = await downloadManager.checkOffline(track: widget.track);
+    final status = await downloadProgressForTracks(
+      [widget.track],
+      private: true,
+    );
+    if (!mounted) return;
+    if (offline != _offline ||
+        status.active != _downloading ||
+        status.progress != _progress) {
+      setState(() {
+        _offline = offline;
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  Future<void> _refreshDownloading() async {
+    final status = await downloadProgressForTracks(
+      [widget.track],
+      private: true,
+    );
+    if (mounted &&
+        (status.active != _downloading || status.progress != _progress)) {
+      setState(() {
+        _downloading = status.active;
+        _progress = status.progress;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _offlineLibrarySub?.cancel();
+    _downloadEventsSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -1367,41 +1502,65 @@ class _MakeTrackOfflineState extends State<MakeTrackOffline> {
         return null;
       }),
     );
+    final isDownloading = _busy || _downloading;
+    final size = widget.isWide ? 20.0 : 32.0;
+    final primary = Theme.of(context).colorScheme.primary;
+    final iconWidget = isDownloading
+        ? SizedBox(
+            width: size * 0.78,
+            height: size * 0.78,
+            child: CircularProgressIndicator(
+              value: _busy ? null : _progress,
+              strokeWidth: 2.5,
+              color: primary,
+              backgroundColor: primary.withValues(alpha: 0.2),
+            ),
+          )
+        : Icon(_offline ? Icons.wifi_off : Icons.wifi, size: size);
 
-    if (widget.isWide) {
-      return TextButton.icon(
-        style: style,
-        icon: Icon(_offline ? Icons.wifi_off : Icons.wifi, size: 20.0),
-        label: Text('Offline'.i18n),
-        onPressed: _toggleOffline,
-      );
-    } else {
-      return TextButton(
-        style: style,
-        onPressed: _toggleOffline,
-        child: Row(
-          children: [
-            Icon(_offline ? Icons.wifi_off : Icons.wifi, size: 32.0),
-            Container(width: 4),
-            Text('Offline'.i18n),
-          ],
-        ),
-      );
-    }
+    return TextButton(
+      style: style,
+      onPressed: _toggleOffline,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          iconWidget,
+          Container(width: 4),
+          Text(isDownloading ? 'Downloading'.i18n : 'Offline'.i18n),
+        ],
+      ),
+    );
   }
 
   Future<void> _toggleOffline() async {
+    if (_busy) return;
     if (!_offline) {
-      final added = await downloadManager.addOfflineTrack(
-        widget.track,
-        private: true,
-      );
-      if (!added) return;
-      MenuSheet().showDownloadStartedToast();
-      if (mounted) setState(() => _offline = true);
+      setState(() {
+        _busy = true;
+        _downloading = true;
+      });
+      try {
+        final added = await downloadManager.addOfflineTrack(
+          widget.track,
+          private: true,
+        );
+        if (!added) return;
+        MenuSheet().showDownloadStartedToast();
+        if (mounted) setState(() => _offline = true);
+      } finally {
+        if (mounted) {
+          setState(() => _busy = false);
+          unawaited(_refreshDownloading());
+        }
+      }
     } else {
       await downloadManager.removeOfflineTracks([widget.track]);
-      if (mounted) setState(() => _offline = false);
+      if (mounted) {
+        setState(() {
+          _offline = false;
+          _downloading = false;
+        });
+      }
     }
   }
 }

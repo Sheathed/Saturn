@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -11,6 +11,7 @@ import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../../utils/format_utils.dart';
 import '../../utils/json_isolate.dart';
+import '../../utils/web_backend.dart';
 import '../stream_provider.dart';
 import 'youtube_music_auth.dart';
 import 'youtube_music_javascript.dart';
@@ -237,6 +238,13 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     }
   }
 
+  YouTubeMusicSignatureSolver? _sharedSolver;
+
+  YouTubeMusicSignatureSolver _getOrCreateSolver() =>
+      _sharedSolver ??= YouTubeMusicSignatureSolver(
+        executeOnRootIsolate: _executeJavaScriptOnRootIsolate,
+      );
+
   Future<YoutubeExplode> _createYoutube({
     required bool authenticated,
     required bool solveChallenges,
@@ -244,16 +252,12 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     return YoutubeExplode(
       httpClient: YoutubeHttpClient(
         _AuthenticatedHttpClient(
-          http.Client(),
+          WebBackend.createHttpClient(),
           authenticated ? _cookieGetter : null,
           authenticated ? _visitorDataGetter : null,
         ),
       ),
-      jsSolver: solveChallenges
-          ? YouTubeMusicSignatureSolver(
-              executeOnRootIsolate: _executeJavaScriptOnRootIsolate,
-            )
-          : null,
+      jsSolver: solveChallenges ? _getOrCreateSolver() : null,
     );
   }
 
@@ -307,27 +311,42 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     }
   }
 
+  http.Client? _probeClient;
+  http.Client get _sharedProbeClient =>
+      _probeClient ??= WebBackend.createHttpClient();
+
   Future<bool> _canReadAudio(
     StreamInfo stream,
     Map<String, String> headers,
   ) async {
-    final client = http.Client();
     try {
       final request = http.Request('GET', stream.url)
         ..headers.addAll(headers)
-        ..headers['Range'] = 'bytes=0-';
-      final response = await client
+        ..headers['Range'] = 'bytes=0-1';
+      final response = await _sharedProbeClient
           .send(request)
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 6));
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {
+        final len = response.contentLength;
+        if (len != null && len >= 0 && len <= 4096) {
+          await response.stream.drain<void>().catchError((_) {});
+        }
         _log.info(
           'YouTube audio itag ${stream.tag} returned HTTP ${response.statusCode}',
         );
         return false;
       }
+      if (response.statusCode == HttpStatus.partialContent) {
+        // Drain the tiny 2-byte 206 response cleanly so the keep-alive socket
+        // can be reused on the next track load without a fresh TLS handshake.
+        final bytes = await response.stream
+            .fold<int>(0, (sum, chunk) => sum + chunk.length)
+            .timeout(const Duration(seconds: 6));
+        return bytes > 0;
+      }
       final first = await response.stream.first.timeout(
-        const Duration(seconds: 8),
+        const Duration(seconds: 6),
       );
       return first.isNotEmpty;
     } on TimeoutException {
@@ -338,8 +357,6 @@ class YouTubeMusicStreamProvider extends StreamProvider {
         'Could not read YouTube audio itag ${stream.tag}: ${error.runtimeType}',
       );
       return false;
-    } finally {
-      client.close();
     }
   }
 
@@ -438,12 +455,21 @@ class YouTubeMusicStreamProvider extends StreamProvider {
 
     await _refreshCookie();
 
-    final directResponse = await _tryGetDirectExternalPodcastStream(
-      track,
-      videoId,
-    );
-    if (directResponse != null) {
-      return directResponse;
+    // Only probe for externally hosted podcast RSS streams up front when the
+    // track looks like a podcast episode; regular music tracks skip this extra
+    // /youtubei/v1/player round-trip and fall back to it only if getManifest
+    // finds no playable audio streams.
+    final albumId = track.album?.id ?? '';
+    final likelyPodcast =
+        albumId.startsWith('MPSP') || albumId.startsWith('MPED');
+    if (likelyPodcast) {
+      final directResponse = await _tryGetDirectExternalPodcastStream(
+        track,
+        videoId,
+      );
+      if (directResponse != null) {
+        return directResponse;
+      }
     }
 
     final cookie = _cookieGetter?.call() ?? '';
@@ -592,6 +618,15 @@ class YouTubeMusicStreamProvider extends StreamProvider {
     }
     final stream = selected;
     if (stream == null) {
+      if (!likelyPodcast) {
+        final directResponse = await _tryGetDirectExternalPodcastStream(
+          track,
+          videoId,
+        );
+        if (directResponse != null) {
+          return directResponse;
+        }
+      }
       final liveUrl = await getLiveStreamUrl(videoId);
       if (liveUrl != null) {
         return StreamResponse(
@@ -691,6 +726,7 @@ class YouTubeMusicStreamProvider extends StreamProvider {
         'size': stream.size.totalBytes,
         if (track.duration != null && track.duration! > Duration.zero)
           'durationMilliseconds': track.duration!.inMilliseconds,
+        if (track.loudnessDb != null) 'loudnessDb': track.loudnessDb,
       },
     );
   }
@@ -783,6 +819,19 @@ class YouTubeMusicStreamProvider extends StreamProvider {
       }
 
       if (playerRes == null) return null;
+
+      // Capture YouTube Music per-track loudnessDb (offset relative to -14 LUFS)
+      // so Saturn's static loudness normalizer matches Deezer & SoundCloud.
+      final playerConfig = playerRes['playerConfig'] as Map<String, dynamic>?;
+      final audioConfig = playerConfig?['audioConfig'] as Map<String, dynamic>?;
+      final rawLoudness = audioConfig?['loudnessDb'];
+      final ytLoudnessOffset =
+          rawLoudness is num
+              ? rawLoudness.toDouble()
+              : double.tryParse(rawLoudness?.toString() ?? '');
+      if (ytLoudnessOffset != null && ytLoudnessOffset.isFinite) {
+        track.loudnessDb = -14.0 + ytLoudnessOffset;
+      }
 
       final videoDetails = playerRes['videoDetails'] as Map<String, dynamic>?;
       final isExternallyHosted =

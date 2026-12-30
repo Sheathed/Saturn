@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';

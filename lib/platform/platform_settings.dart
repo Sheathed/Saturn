@@ -69,3 +69,16 @@ class ActionPlatformSetting extends PlatformSetting {
     required this.onAction,
   });
 }
+
+class WidgetPlatformSetting extends PlatformSetting {
+  final Widget Function(BuildContext context) builder;
+
+  const WidgetPlatformSetting({
+    required super.id,
+    required this.builder,
+  }) : super(
+         title: '',
+         description: '',
+         icon: Icons.tune,
+       );
+}

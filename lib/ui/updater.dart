@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
+import '../translations.i18n.dart';
 import 'elements.dart';
 import '../utils/update_service.dart';
 
@@ -116,10 +117,10 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
 
     return Scaffold(
       appBar: FreezerAppBar(
-        'Updates',
+        'Updates'.i18n,
         actions: [
           IconButton(
-            tooltip: 'Check again',
+            tooltip: 'Check again'.i18n,
             onPressed: _loading ? null : _load,
             icon: const Icon(Icons.refresh),
           ),
@@ -132,7 +133,7 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                 children: [
                   CircularProgressIndicator(color: theme.colorScheme.primary),
                   const SizedBox(height: 16),
-                  const Text('Checking for updates…'),
+                  Text('Checking for updates…'.i18n),
                 ],
               ),
             )
@@ -152,7 +153,7 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Couldn’t check for updates',
+                        'Couldn’t check for updates'.i18n,
                         style: theme.textTheme.titleLarge,
                         textAlign: TextAlign.center,
                       ),
@@ -168,7 +169,7 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                       FilledButton.icon(
                         onPressed: _load,
                         icon: const Icon(Icons.refresh),
-                        label: const Text('Try again'),
+                        label: Text('Try again'.i18n),
                       ),
                     ],
                   ),
@@ -195,45 +196,63 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(22),
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Icon(
-                                _updateAvailable
-                                    ? Icons.system_update_alt
-                                    : Icons.check_circle_outline,
-                                size: 34,
-                                color: statusColor,
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _updateAvailable
-                                          ? 'An update is available'
-                                          : 'You’re up to date',
-                                      style: theme.textTheme.titleLarge
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
-                                          ),
+                              Row(
+                                children: [
+                                  Icon(
+                                    _updateAvailable
+                                        ? Icons.system_update_alt
+                                        : Icons.check_circle_outline,
+                                    size: 34,
+                                    color: statusColor,
+                                  ),
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _updateAvailable
+                                              ? 'An update is available'.i18n
+                                              : 'You’re up to date'.i18n,
+                                          style: theme.textTheme.titleLarge
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          _updateAvailable
+                                              ? 'Version $_latestVersion is ready to download.'
+                                              : 'You’re running the latest release of Saturn.'.i18n,
+                                          style: theme.textTheme.bodyMedium,
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _updateAvailable
-                                          ? 'Version $_latestVersion is ready to download.'
-                                          : 'You’re running the latest release of Saturn.',
-                                      style: theme.textTheme.bodyMedium,
+                                  ),
+                                  if (_updateAvailable &&
+                                      constraints.maxWidth >= 520) ...[
+                                    const SizedBox(width: 16),
+                                    FilledButton.icon(
+                                      onPressed: _openRelease,
+                                      icon: const Icon(Icons.open_in_new),
+                                      label: Text('View update'.i18n),
                                     ),
                                   ],
-                                ),
+                                ],
                               ),
-                              if (_updateAvailable)
+                              if (_updateAvailable &&
+                                  constraints.maxWidth < 520) ...[
+                                const SizedBox(height: 16),
                                 FilledButton.icon(
                                   onPressed: _openRelease,
                                   icon: const Icon(Icons.open_in_new),
-                                  label: const Text('View update'),
+                                  label: Text('View update'.i18n),
                                 ),
+                              ],
                             ],
                           ),
                         ),
@@ -277,7 +296,10 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                         ),
                       ],
                       const SizedBox(height: 24),
-                      Text('Release notes', style: theme.textTheme.titleLarge),
+                      Text(
+                        'Release notes'.i18n,
+                        style: theme.textTheme.titleLarge,
+                      ),
                       const SizedBox(height: 10),
                       Card(
                         margin: EdgeInsets.zero,
@@ -377,11 +399,11 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                       if (!_updateAvailable && _updateUrl != null) ...[
                         const SizedBox(height: 12),
                         Align(
-                          alignment: Alignment.centerLeft,
+                          alignment: AlignmentDirectional.centerStart,
                           child: TextButton.icon(
                             onPressed: _openRelease,
                             icon: const Icon(Icons.open_in_new),
-                            label: const Text('View release on GitHub'),
+                            label: Text('View release on GitHub'.i18n),
                           ),
                         ),
                       ],

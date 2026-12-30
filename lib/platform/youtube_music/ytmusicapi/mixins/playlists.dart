@@ -110,6 +110,111 @@ class PlaylistsMixin {
   Future<JsonDict> getSavedEpisodes({int limit = 100}) =>
       getPlaylist('SE', limit: limit);
 
+  static String? _extractContinuationToken(dynamic continuations) {
+    if (continuations is! List) return null;
+    for (final entry in continuations) {
+      if (entry is! Map) continue;
+      final next = entry['nextContinuationData'];
+      if (next is Map && next['continuation'] is String) {
+        return next['continuation'] as String;
+      }
+      final reload = entry['reloadContinuationData'];
+      if (reload is Map && reload['continuation'] is String) {
+        return reload['continuation'] as String;
+      }
+    }
+    return null;
+  }
+
+  /// Fetches the "Suggestions" shelf for an editable YouTube Music playlist.
+  ///
+  /// Returns a map with `title`, `tracks` (parsed playlist item dicts), and
+  /// `refreshToken` (optional continuation token to reload suggestions).
+  Future<JsonDict> getPlaylistSuggestions(
+    String playlistId, {
+    String? continuationToken,
+  }) async {
+    try {
+      String? token = continuationToken;
+      if (token == null || token.isEmpty) {
+        final response = await playlistRaw(playlistId);
+        final contents = response['contents'];
+        final twoCol = contents is Map
+            ? contents['twoColumnBrowseResultsRenderer']
+            : null;
+        final secondary = twoCol is Map ? twoCol['secondaryContents'] : null;
+        final sectionList = secondary is Map
+            ? secondary['sectionListRenderer']
+            : null;
+        token = sectionList is Map
+            ? _extractContinuationToken(sectionList['continuations'])
+            : null;
+      }
+
+      for (int hop = 0; hop < 3 && token != null && token.isNotEmpty; hop++) {
+        final contResponse = await client.post(
+          'browse',
+          body: {'continuation': token},
+        );
+        final contContents = contResponse['continuationContents'];
+        if (contContents is! Map) break;
+
+        // Direct musicShelfContinuation (returned when refreshing Suggestions)
+        final directShelf = contContents['musicShelfContinuation'];
+        if (directShelf is Map) {
+          final rows = directShelf['contents'] as List? ?? const [];
+          final tracks = playlist_parsers.parsePlaylistItems(rows);
+          final refreshToken = _extractContinuationToken(
+            directShelf['continuations'],
+          );
+          return {
+            'title': 'Suggestions',
+            'tracks': tracks,
+            'refreshToken': refreshToken,
+          };
+        }
+
+        final sectionListCont = contContents['sectionListContinuation'];
+        if (sectionListCont is! Map) break;
+        final sections = sectionListCont['contents'] as List? ?? const [];
+        for (final section in sections) {
+          if (section is! Map) continue;
+          final shelf = section['musicShelfRenderer'];
+          if (shelf is! Map) continue;
+          final rows = shelf['contents'] as List? ?? const [];
+          final tracks = playlist_parsers.parsePlaylistItems(rows);
+          if (tracks.isEmpty) continue;
+          String title = 'Suggestions';
+          final titleObj = shelf['title'];
+          if (titleObj is Map && titleObj['runs'] is List) {
+            final runs = titleObj['runs'] as List;
+            final text = runs
+                .whereType<Map>()
+                .map((r) => r['text']?.toString() ?? '')
+                .join()
+                .trim();
+            if (text.isNotEmpty) title = text;
+          }
+          final refreshToken = _extractContinuationToken(shelf['continuations']);
+          return {
+            'title': title,
+            'tracks': tracks,
+            'refreshToken': refreshToken,
+          };
+        }
+
+        token = _extractContinuationToken(sectionListCont['continuations']);
+      }
+    } catch (error, stackTrace) {
+      _log.warning(
+        'Failed to load playlist suggestions for $playlistId',
+        error,
+        stackTrace,
+      );
+    }
+    return const {'title': 'Suggestions', 'tracks': <JsonDict>[]};
+  }
+
   Future<JsonDict> createPlaylistRaw(
     String title, {
     String description = '',

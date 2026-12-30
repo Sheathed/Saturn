@@ -342,3 +342,138 @@ query DiscoverFeed {
   }
 }
 ''';
+
+const soundCloudTopFansQuery = r'''
+query TopFans($input: TopFansInput!, $trackUrn: ID!) {
+  topFans(input: $input) {
+    sessionUserIsArtist
+    isWithinFirstPeriod
+    hasArtistOptedOut
+    firstPeriodDays
+    allTime {
+      showFanPlaceholder
+      showArtistPlaceholder
+      fans {
+        __typename
+        totalPlays
+        fan {
+          allowedInteractions(trackUrn: $trackUrn) {
+            canRemove
+          }
+          avatarUrlTemplate
+          username
+          verified
+          urn
+        }
+      }
+    }
+    firstPeriod {
+      showFanPlaceholder
+      showArtistPlaceholder
+      fans {
+        __typename
+        totalPlays
+        fan {
+          allowedInteractions(trackUrn: $trackUrn) {
+            canRemove
+          }
+          avatarUrlTemplate
+          username
+          verified
+          urn
+        }
+      }
+    }
+  }
+}
+''';
+
+const soundCloudFeaturedPlaylistsQuery = r'''
+query FeaturedPlaylists($input: FeaturedPlaylistsInput!) {
+  featuredPlaylists(input: $input) {
+    urn
+  }
+}
+''';
+
+const soundCloudCommentsWithReactionsQuery = r'''
+query CommentsWithReactions(
+  $trackUrn: ID!
+  $creatorUrn: String
+  $options: TrackCommentsOptionsInput
+) {
+  trackComments(trackUrn: $trackUrn, options: $options) {
+    comments {
+      body
+      trackTime
+      createdAtTimestamp
+      urn
+      user {
+        urn
+        username
+        permalink
+        userAvatarUrlTemplate
+        verified
+      }
+      reactions {
+        creatorReaction(creatorUrn: $creatorUrn)
+        reactionCounts {
+          reactionTypeValueUrn
+          count
+        }
+        userReaction
+      }
+      replies {
+        comments {
+          body
+          trackTime
+          createdAtTimestamp
+          urn
+          user {
+            urn
+            username
+            permalink
+            userAvatarUrlTemplate
+            verified
+          }
+          reactions {
+            creatorReaction(creatorUrn: $creatorUrn)
+            reactionCounts {
+              reactionTypeValueUrn
+              count
+            }
+            userReaction
+          }
+        }
+        total
+        pageInfo {
+          endCursor
+          hasNextPage
+        }
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}
+''';
+
+const soundCloudTrackCommentsQuery = r'''
+query CommentsForWaveform(
+  $trackUrn: ID!
+  $options: TrackCommentsOptionsInput
+) {
+  trackComments(trackUrn: $trackUrn, options: $options) {
+    comments {
+      urn
+      body
+      trackTime
+      user {
+        userAvatarUrlTemplate
+      }
+    }
+  }
+}
+''';

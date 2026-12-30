@@ -1,35 +1,79 @@
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'toast.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:palette_generator_master/palette_generator_master.dart';
 import '../translations.i18n.dart';
+import '../utils/web_backend.dart';
+
+/// `flutter_cache_manager` throws on non-200/304 responses without draining
+/// `response.stream`, which leaves dart:io sockets stuck in `CLOSE-WAIT`
+/// forever and can eventually exhaust the OS file descriptor limit (`EMFILE`).
+class _DrainingHttpClient extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request);
+    if (response.statusCode != 200 && response.statusCode != 304) {
+      await response.stream.drain<void>().catchError((_) {});
+      return http.StreamedResponse(
+        const Stream<List<int>>.empty(),
+        response.statusCode,
+        contentLength: 0,
+        request: response.request,
+        headers: response.headers,
+        isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase,
+      );
+    }
+    return response;
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+final CacheManager saturnImageCacheManager = CacheManager(
+  Config(
+    DefaultCacheManager.key,
+    fileService: HttpFileService(httpClient: _DrainingHttpClient()),
+  ),
+);
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
 ImageProvider<Object> imageProviderForSource(String source) {
   final uri = Uri.tryParse(source);
   if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-    return CachedNetworkImageProvider(source);
+    final resolved = kIsWeb ? WebBackend.proxyImageUrl(source) : source;
+    return CachedNetworkImageProvider(
+      resolved,
+      cacheManager: saturnImageCacheManager,
+    );
   }
-  if (uri != null && uri.scheme == 'file') {
+  if (!kIsWeb && uri != null && uri.scheme == 'file') {
     return FileImage(File.fromUri(uri));
   }
   return AssetImage(source);
 }
 
 class ImagesDatabase {
-  static const _paletteSize = Size(64, 64);
+  static const _paletteSize = Size(24, 24);
   final Map<String, Future<PaletteGeneratorMaster>> _paletteRequests = {};
   /*
   !!! Using the wrappers so i don't have to rewrite most of the code, because of migration to cached network image
   */
 
   void saveImage(String url) {
-    CachedNetworkImageProvider(url);
+    CachedNetworkImageProvider(url, cacheManager: saturnImageCacheManager);
   }
 
   Future<PaletteGeneratorMaster> getPaletteGenerator(String url) {
@@ -78,6 +122,7 @@ class CachedImage extends StatefulWidget {
   final bool fullThumb;
   final bool rounded;
   final BoxFit? fit;
+  final IconData? placeholderIcon;
 
   const CachedImage({
     super.key,
@@ -88,6 +133,7 @@ class CachedImage extends StatefulWidget {
     this.fullThumb = false,
     this.rounded = false,
     this.fit,
+    this.placeholderIcon,
   });
 
   @override
@@ -107,6 +153,8 @@ class _CachedImageState extends State<CachedImage> {
           circular: false,
           rounded: false,
           fullThumb: widget.fullThumb,
+          fit: widget.fit,
+          placeholderIcon: widget.placeholderIcon,
         ),
       );
     }
@@ -122,6 +170,8 @@ class _CachedImageState extends State<CachedImage> {
             circular: false,
             rounded: false,
             fullThumb: widget.fullThumb,
+            fit: widget.fit,
+            placeholderIcon: widget.placeholderIcon,
           ),
         ),
       );
@@ -134,20 +184,48 @@ class _CachedImageState extends State<CachedImage> {
       if (logicalSize == null || !logicalSize.isFinite || logicalSize <= 0) {
         return null;
       }
-      // BoxFit.cover can crop a wide or tall source before filling the box.
-      // Decode at 3x physical size so common wide or tall artwork still has
-      // enough pixels after BoxFit.cover crops it to the display box.
-      const oversampling = 3.0;
+      // Decode at 2.0x physical width so wide 16:9 / 2:1 landscape covers
+      // (e.g. YouTube / NeuroKaraoke banners) still have full 1:1 vertical
+      // resolution after BoxFit.cover crops them into a square box.
+      const oversampling = 2.0;
       return (logicalSize * devicePixelRatio * oversampling)
           .round()
-          .clamp(1, 4096)
+          .clamp(1, 2048)
           .toInt();
     }
+
     // Decode to a single target dimension. Supplying both dimensions to the
     // image decoder can force non-square source art into the widget's box
     // before BoxFit.cover gets a chance to crop it, which visibly stretches
     // portrait and landscape covers in tiles and the player bar.
     final cacheWidth = decodeSize(effectiveWidth);
+
+    const filterQuality = FilterQuality.high;
+
+    Widget placeholder() {
+      if (widget.placeholderIcon != null) {
+        return Container(
+          width: effectiveWidth,
+          height: effectiveHeight,
+          alignment: Alignment.center,
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: Icon(
+            widget.placeholderIcon,
+            size: effectiveWidth == null
+                ? 24
+                : (effectiveWidth * 0.56).clamp(18, 32),
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        );
+      }
+      return Image.asset(
+        'assets/cover_thumb.jpg',
+        width: effectiveWidth,
+        height: effectiveHeight,
+        fit: widget.fit ?? BoxFit.cover,
+        filterQuality: filterQuality,
+      );
+    }
 
     final uri = Uri.tryParse(widget.url);
     if (uri?.scheme == 'file') {
@@ -157,14 +235,8 @@ class _CachedImageState extends State<CachedImage> {
         height: effectiveHeight,
         cacheWidth: cacheWidth,
         fit: widget.fit ?? BoxFit.cover,
-        filterQuality: FilterQuality.high,
-        errorBuilder: (context, error, stackTrace) => Image.asset(
-          'assets/cover_thumb.jpg',
-          width: effectiveWidth,
-          height: effectiveHeight,
-          fit: widget.fit ?? BoxFit.cover,
-          filterQuality: FilterQuality.high,
-        ),
+        filterQuality: filterQuality,
+        errorBuilder: (context, error, stackTrace) => placeholder(),
       );
     }
 
@@ -175,7 +247,10 @@ class _CachedImageState extends State<CachedImage> {
           height: effectiveHeight,
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           child: Icon(
-            Icons.music_note,
+            widget.placeholderIcon ?? Icons.music_note,
+            size: widget.placeholderIcon != null && effectiveWidth != null
+                ? (effectiveWidth * 0.56).clamp(18, 32)
+                : null,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         );
@@ -185,18 +260,20 @@ class _CachedImageState extends State<CachedImage> {
         width: effectiveWidth,
         height: effectiveHeight,
         fit: widget.fit ?? BoxFit.cover,
-        filterQuality: FilterQuality.high,
+        filterQuality: filterQuality,
       );
     }
 
     return CachedNetworkImage(
-      imageUrl: widget.url,
+      cacheManager: saturnImageCacheManager,
+      imageUrl: kIsWeb ? WebBackend.proxyImageUrl(widget.url) : widget.url,
       width: effectiveWidth,
       height: effectiveHeight,
       memCacheWidth: cacheWidth,
       fit: widget.fit ?? BoxFit.cover,
-      filterQuality: FilterQuality.high,
+      filterQuality: filterQuality,
       placeholder: (context, url) {
+        if (widget.placeholderIcon != null) return placeholder();
         if (widget.fullThumb) {
           return Image.asset(
             'assets/cover.jpg',
@@ -210,11 +287,7 @@ class _CachedImageState extends State<CachedImage> {
           height: effectiveHeight,
         );
       },
-      errorWidget: (context, url, error) => Image.asset(
-        'assets/cover_thumb.jpg',
-        width: effectiveWidth,
-        height: effectiveHeight,
-      ),
+      errorWidget: (context, url, error) => placeholder(),
     );
   }
 }
@@ -325,15 +398,11 @@ class _ZoomableImageState extends State<ZoomableImage> {
         bytes: bytes,
       );
       if (!context.mounted || path == null) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Album art saved'.i18n)));
+      await Fluttertoast.showToast(msg: 'Album art saved'.i18n);
     } catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${'Could not save album art'.i18n}: $error'),
-        ),
+      await Fluttertoast.showToast(
+        msg: '${'Could not save album art'.i18n}: $error',
       );
     }
   }

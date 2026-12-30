@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 import 'package:silky_scroll/silky_scroll.dart';
 import 'package:saturn/ui/smooth_scroll_config.dart';
 
+import '../../../translations.i18n.dart';
 import '../../../ui/toast.dart';
 import 'neuro_radio_service.dart';
 
@@ -174,7 +175,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Request a Song',
+                      'Request a Song'.i18n,
                       style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -182,7 +183,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
-                    tooltip: 'Close',
+                    tooltip: 'Close'.i18n,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -196,7 +197,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                 controller: _searchController,
                 onChanged: _onSearchChanged,
                 decoration: InputDecoration(
-                  hintText: 'Search for a song',
+                  hintText: 'Search for a song'.i18n,
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: _searchController.text.isNotEmpty
                       ? IconButton(
@@ -226,7 +227,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
               child: Text(
                 _isLoading && _pageData == null
-                    ? 'Loading songs...'
+                    ? 'Loading songs...'.i18n
                     : 'Showing $startItem - $endItem of $total songs',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.textTheme.bodySmall?.color?.withValues(
@@ -256,7 +257,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              'Could not load songs',
+                              'Could not load songs'.i18n,
                               style: theme.textTheme.titleMedium,
                             ),
                             const SizedBox(height: 4),
@@ -268,7 +269,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                             const SizedBox(height: 16),
                             FilledButton.tonal(
                               onPressed: () => _fetchPage(_currentPage),
-                              child: const Text('Retry'),
+                              child: Text('Retry'.i18n),
                             ),
                           ],
                         ),
@@ -288,7 +289,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              'No matching songs found',
+                              'No matching songs found'.i18n,
                               style: theme.textTheme.titleMedium,
                             ),
                           ],
@@ -387,18 +388,18 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                                         ),
                                       )
                                     : isRequested
-                                    ? const Row(
+                                    ? Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(
+                                          const Icon(
                                             Icons.check,
                                             size: 16,
                                             color: Colors.teal,
                                           ),
-                                          SizedBox(width: 4),
+                                          const SizedBox(width: 4),
                                           Text(
-                                            'REQUESTED',
-                                            style: TextStyle(
+                                            'REQUESTED'.i18n,
+                                            style: const TextStyle(
                                               color: Colors.teal,
                                               fontSize: 12,
                                               fontWeight: FontWeight.bold,
@@ -407,7 +408,7 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                                         ],
                                       )
                                     : Text(
-                                        'REQUEST',
+                                        'REQUEST'.i18n,
                                         style: TextStyle(
                                           color: colorScheme.primary,
                                           fontSize: 12,
@@ -446,14 +447,14 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                   children: [
                     IconButton(
                       icon: const Icon(Icons.first_page_rounded),
-                      tooltip: 'First Page',
+                      tooltip: 'First Page'.i18n,
                       onPressed: _currentPage > 1
                           ? () => _fetchPage(1)
                           : null,
                     ),
                     IconButton(
                       icon: const Icon(Icons.chevron_left_rounded),
-                      tooltip: 'Previous Page',
+                      tooltip: 'Previous Page'.i18n,
                       onPressed: _currentPage > 1
                           ? () => _fetchPage(_currentPage - 1)
                           : null,
@@ -476,14 +477,14 @@ class _NeuroRadioRequestDialogState extends State<NeuroRadioRequestDialog> {
                     const SizedBox(width: 8),
                     IconButton(
                       icon: const Icon(Icons.chevron_right_rounded),
-                      tooltip: 'Next Page',
+                      tooltip: 'Next Page'.i18n,
                       onPressed: _currentPage < totalPages
                           ? () => _fetchPage(_currentPage + 1)
                           : null,
                     ),
                     IconButton(
                       icon: const Icon(Icons.last_page_rounded),
-                      tooltip: 'Last Page',
+                      tooltip: 'Last Page'.i18n,
                       onPressed: _currentPage < totalPages
                           ? () => _fetchPage(totalPages)
                           : null,

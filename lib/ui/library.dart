@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:logging/logging.dart';
 import 'package:saturn/settings.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -20,6 +21,7 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import 'login_screen.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
 import 'toast.dart';
 import '../translations.i18n.dart';
 import '../ui/details_screens.dart';
@@ -28,8 +30,45 @@ import '../ui/error.dart';
 import '../ui/tiles.dart';
 import '../ui/local_playlists.dart';
 import 'menu.dart';
+import 'mixed_view_helpers.dart';
 import '../utils/logging.dart';
+import '../utils/page_cache.dart';
 import 'mobile_scrollbar.dart';
+
+DateTime? _parseReleaseDate(String? raw) {
+  final value = raw?.trim();
+  if (value == null || value.isEmpty) return null;
+  final normalized = value
+      .replaceAll('/', '-')
+      .replaceFirstMapped(
+        RegExp(r'([+-]\d{2})(\d{2})$'),
+        (m) => '${m[1]}:${m[2]}',
+      );
+  final parsed = DateTime.tryParse(normalized);
+  if (parsed != null) return parsed;
+  final yearMatch = RegExp(r'^(\d{4})$').firstMatch(value);
+  if (yearMatch != null) {
+    final year = int.tryParse(yearMatch.group(1)!);
+    if (year != null) return DateTime(year);
+  }
+  return null;
+}
+
+Future<List<MusicPlatform>> _loggedInLibraryPlatforms(
+  bool Function(MusicPlatform p) predicate,
+) async {
+  final loggedIn = await PlatformRegistry.instance.loggedInPlatforms;
+  final matching = loggedIn.where(predicate).toList();
+  if (matching.isEmpty) {
+    final active = PlatformManager.instance.active;
+    return predicate(active) ? [active] : const [];
+  }
+  final activeId = PlatformManager.instance.activePlatformId;
+  return [
+    ...matching.where((p) => p.platformId == activeId),
+    ...matching.where((p) => p.platformId != activeId),
+  ];
+}
 
 class _LibraryEmptyState extends StatelessWidget {
   final IconData icon;
@@ -89,22 +128,39 @@ class LibraryAppBar extends StatelessWidget implements PreferredSizeWidget {
     return FreezerAppBar(
       'Library'.i18n,
       actions: <Widget>[
-        IconButton(
-          icon: Icon(Icons.file_download, semanticLabel: 'Download'.i18n),
-          onPressed: () {
-            context.push('/downloads');
-          },
-        ),
+        if (!kIsWeb)
+          IconButton(
+            icon: Icon(Icons.file_download, semanticLabel: 'Download'.i18n),
+            onPressed: () {
+              context.push('/downloads');
+            },
+          ),
         IconButton(
           icon: const UpdateAwareSettingsIcon(),
           onPressed: () {
             context.push('/settings');
           },
         ),
-        const PlatformToggleIcon(),
+        const PlatformToggleIcon(supportsAllPlatforms: true),
       ],
     );
   }
+}
+
+Future<void> _playLibraryShuffle() async {
+  final tracks = await PlatformManager.instance.active.getLibraryShuffle();
+  if (tracks.isEmpty) return;
+  final firstId = tracks.first.id;
+  if (firstId == null || firstId.isEmpty) return;
+  await GetIt.I<AudioPlayerHandler>().playFromTrackList(
+    tracks,
+    firstId,
+    QueueSource(
+      id: 'libraryshuffle',
+      source: 'libraryshuffle',
+      text: 'Library shuffle'.i18n,
+    ),
+  );
 }
 
 class LibraryScreen extends StatelessWidget {
@@ -112,183 +168,211 @@ class LibraryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    ClubService.instance.ensureConnectServerProbed();
     return Scaffold(
       appBar: const LibraryAppBar(),
-      body: SilkyListView(
-        silkyConfig: silkyScrollConfig,
-        children: <Widget>[
-          Container(height: 4.0),
-          if (!downloadManager.running && downloadManager.queueSize > 0)
-            ListTile(
-              title: Text('Downloads'.i18n),
-              leading: const LeadingIcon(
-                Icons.file_download,
-                color: Colors.grey,
-              ),
-              subtitle: Text(
-                'Downloading is currently stopped, click here to resume.'.i18n,
-              ),
-              onTap: () {
-                downloadManager.start();
-                context.push('/downloads');
-              },
-            ),
-          ListTile(
-            title: Text('Shuffle'.i18n),
-            leading: const LeadingIcon(Icons.shuffle, color: Color(0xffeca704)),
-            onTap: () async {
-              List<Track> tracks = await PlatformManager.instance.active
-                  .getLibraryShuffle();
-              GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                tracks,
-                tracks[0].id!,
-                QueueSource(
-                  id: 'libraryshuffle',
-                  source: 'libraryshuffle',
-                  text: 'Library shuffle'.i18n,
-                ),
-              );
-            },
-          ),
-          const FreezerDivider(),
-          if (PlatformManager.instance.active.capabilities.supportsLibrarySync)
-            ListTile(
-              title: Text('Tracks'.i18n),
-              leading: const LeadingIcon(
-                Icons.audiotrack,
-                color: Color(0xffbe3266),
-              ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const LibraryTracks(),
-                  ),
-                );
-              },
-            ),
-          if (PlatformManager.instance.active.capabilities.supportsAlbums)
-            ListTile(
-              title: Text('Albums'.i18n),
-              leading: const LeadingIcon(Icons.album, color: Color(0xff4b2e7e)),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const LibraryAlbums(),
-                  ),
-                );
-              },
-            ),
-          if (PlatformManager.instance.active.capabilities.supportsArtists)
-            ListTile(
-              title: Text('Artists'.i18n),
-              leading: const LeadingIcon(
-                Icons.recent_actors,
-                color: Color(0xff384697),
-              ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const LibraryArtists(),
-                  ),
-                );
-              },
-            ),
-          ListTile(
-            title: Text('Playlists'.i18n),
-            leading: const LeadingIcon(
-              Icons.playlist_play,
-              color: Color(0xff0880b5),
-            ),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (context) => const LibraryPlaylists(),
-                ),
-              );
-            },
-          ),
-          if (PlatformManager.instance.active.capabilities.supportsShows)
-            ListTile(
-              title: Text('Podcasts'.i18n),
-              leading: const LeadingIcon(
-                Icons.podcasts,
-                color: Color.fromARGB(255, 181, 8, 172),
-              ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (context) => const LibraryShows()),
-                );
-              },
-            ),
-          const FreezerDivider(),
-          ListTile(
-            title: Text('History'.i18n),
-            leading: const LeadingIcon(Icons.history, color: Color(0xff009a85)),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => const HistoryScreen()),
-              );
-            },
-          ),
-          const FreezerDivider(),
-          ExpansionTile(
-            title: Text('Statistics'.i18n),
-            leading: const LeadingIcon(Icons.insert_chart, color: Colors.grey),
-            textColor: Theme.of(context).primaryColor,
-            iconColor: Theme.of(context).primaryColor,
+      body: ListenableBuilder(
+        listenable: Listenable.merge([
+          PlatformManager.instance,
+          ClubService.instance,
+        ]),
+        builder: (context, _) => FutureBuilder<List<MusicPlatform>>(
+          future: PlatformRegistry.instance.loggedInPlatforms,
+          initialData: [PlatformManager.instance.active],
+          builder: (context, snapshot) {
+            final loggedIn =
+                (snapshot.data != null && snapshot.data!.isNotEmpty)
+                    ? snapshot.data!
+                    : [PlatformManager.instance.active];
+            final platforms = PlatformManager.instance.isAllPlatformsSelected &&
+                    loggedIn.length > 1
+                ? loggedIn
+                : [PlatformManager.instance.active];
+            final anyLibrarySync = platforms.any(
+              (p) => p.capabilities.supportsLibrarySync,
+            );
+            final anyAlbums = platforms.any(
+              (p) => p.capabilities.supportsAlbums,
+            );
+            final anyArtists = platforms.any(
+              (p) => p.capabilities.supportsArtists,
+            );
+            final anyShows = platforms.any((p) => p.capabilities.supportsShows);
+
+            return SilkyListView(
+            silkyConfig: silkyScrollConfig,
             children: <Widget>[
-              FutureBuilder(
-                future: downloadManager.getStats(),
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) return const ErrorScreen();
-                  if (!snapshot.hasData) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4.0),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          CircularProgressIndicator(
-                            color: Theme.of(context).primaryColor,
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                  List<String> data = snapshot.data!;
-                  return Column(
-                    children: <Widget>[
-                      ListTile(
-                        title: Text('Offline tracks'.i18n),
-                        leading: const Icon(Icons.audiotrack),
-                        trailing: Text(data[0]),
-                      ),
-                      ListTile(
-                        title: Text('Offline albums'.i18n),
-                        leading: const Icon(Icons.album),
-                        trailing: Text(data[1]),
-                      ),
-                      ListTile(
-                        title: Text('Local Playlists'.i18n),
-                        leading: const Icon(Icons.playlist_add),
-                        trailing: Text(data[2]),
-                      ),
-                      ListTile(
-                        title: Text('Offline size'.i18n),
-                        leading: const Icon(Icons.sd_card),
-                        trailing: Text(data[3]),
-                      ),
-                      ListTile(
-                        title: Text('Free space'.i18n),
-                        leading: const Icon(Icons.disc_full),
-                        trailing: Text(data[4]),
-                      ),
-                    ],
-                  );
-                },
+              Container(height: 4.0),
+              if (!kIsWeb &&
+                  !downloadManager.running &&
+                  downloadManager.queueSize > 0)
+                ListTile(
+                  title: Text('Downloads'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.file_download,
+                    color: Colors.grey,
+                  ),
+                  subtitle: Text(
+                    'Downloading is currently stopped, click here to resume.'
+                        .i18n,
+                  ),
+                  onTap: () {
+                    downloadManager.start();
+                    context.push('/downloads');
+                  },
+                ),
+              if (PlatformManager
+                  .instance
+                  .active
+                  .capabilities
+                  .supportsLibraryShuffle) ...[
+                ListTile(
+                  title: Text('Shuffle'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.shuffle,
+                    color: Color(0xffeca704),
+                  ),
+                  onTap: _playLibraryShuffle,
+                ),
+                const FreezerDivider(),
+              ],
+              if (anyLibrarySync)
+                ListTile(
+                  title: Text('Tracks'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.audiotrack,
+                    color: Color(0xffbe3266),
+                  ),
+                  onTap: () => context.push(AppRoutes.libraryTracks),
+                ),
+              if (anyAlbums)
+                ListTile(
+                  title: Text('Albums'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.album,
+                    color: Color(0xff4b2e7e),
+                  ),
+                  onTap: () => context.push(AppRoutes.libraryAlbums),
+                ),
+              if (anyArtists)
+                ListTile(
+                  title: Text('Artists'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.recent_actors,
+                    color: Color(0xff384697),
+                  ),
+                  onTap: () => context.push(AppRoutes.libraryArtists),
+                ),
+              ListTile(
+                title: Text('Playlists'.i18n),
+                leading: const LeadingIcon(
+                  Icons.playlist_play,
+                  color: Color(0xff0880b5),
+                ),
+                onTap: () => context.push(AppRoutes.libraryPlaylists),
               ),
+              if (anyShows)
+                ListTile(
+                  title: Text('Podcasts'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.podcasts,
+                    color: Color.fromARGB(255, 181, 8, 172),
+                  ),
+                  onTap: () => context.push(AppRoutes.libraryPodcasts),
+                ),
+              const FreezerDivider(),
+              ListTile(
+                title: Text('History'.i18n),
+                leading: const LeadingIcon(
+                  Icons.history,
+                  color: Color(0xff009a85),
+                ),
+                onTap: () => context.push(AppRoutes.libraryHistory),
+              ),
+              if (ClubService.instance.ownServerSupportsClubs ||
+                  ClubService.instance.isInClub)
+                ListTile(
+                  title: Text('Clubs'.i18n),
+                  subtitle: ClubService.instance.isInClub
+                      ? Text(
+                          ClubService.instance.clubName ?? 'Listening together',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                      : null,
+                  leading: const LeadingIcon(
+                    Icons.groups_rounded,
+                    color: Color(0xff5b4bc4),
+                  ),
+                  onTap: () => context.push(AppRoutes.club),
+                ),
+              if (!kIsWeb) ...[
+                const FreezerDivider(),
+                ExpansionTile(
+                  title: Text('Statistics'.i18n),
+                  leading: const LeadingIcon(
+                    Icons.insert_chart,
+                    color: Colors.grey,
+                  ),
+                  textColor: Theme.of(context).primaryColor,
+                  iconColor: Theme.of(context).primaryColor,
+                  children: <Widget>[
+                    FutureBuilder(
+                      future: downloadManager.getStats(),
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) return const ErrorScreen();
+                        if (!snapshot.hasData) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4.0),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: <Widget>[
+                                CircularProgressIndicator(
+                                  color: Theme.of(context).primaryColor,
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        List<String> data = snapshot.data!;
+                        return Column(
+                          children: <Widget>[
+                            ListTile(
+                              title: Text('Offline tracks'.i18n),
+                              leading: const Icon(Icons.audiotrack),
+                              trailing: Text(data[0]),
+                            ),
+                            ListTile(
+                              title: Text('Offline albums'.i18n),
+                              leading: const Icon(Icons.album),
+                              trailing: Text(data[1]),
+                            ),
+                            ListTile(
+                              title: Text('Local Playlists'.i18n),
+                              leading: const Icon(Icons.playlist_add),
+                              trailing: Text(data[2]),
+                            ),
+                            ListTile(
+                              title: Text('Offline size'.i18n),
+                              leading: const Icon(Icons.sd_card),
+                              trailing: Text(data[3]),
+                            ),
+                            ListTile(
+                              title: Text('Free space'.i18n),
+                              leading: const Icon(Icons.disc_full),
+                              trailing: Text(data[4]),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ],
             ],
-          ),
-        ],
+          );
+        },
+      ),
       ),
     );
   }
@@ -312,7 +396,38 @@ class _LibraryTracksState extends State<LibraryTracks> {
   Sorting _sort = Sorting(sourceType: SortSourceTypes.TRACKS);
   int _sortVersion = 0;
 
+  List<MusicPlatform> _platforms = const [];
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
+  final Map<String, List<Track>> _mixedTracksByPlatform = {};
+  bool _mixedLoaded = false;
+
+  bool get _isMixedView =>
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  MusicPlatform get _selectedPlatform =>
+      _isMixedView
+          ? PlatformManager.instance.active
+          : PlatformManager.instance.getPlatform(_selectedPlatformId);
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      _onPlatformSelected(nextId);
+    }
+  }
+
   void _onScroll() {
+    if (_isMixedView) return;
     if (!_scrollController.hasClients) return;
     if (_loading || trackCount == null || tracks.length >= trackCount!) {
       return;
@@ -324,20 +439,67 @@ class _LibraryTracksState extends State<LibraryTracks> {
   }
 
   Playlist get _playlist => Playlist(
-    id: 'favorites_${PlatformManager.instance.active.platformId}',
+    id: _isMixedView
+        ? 'favorites_mixed'
+        : 'favorites_${_selectedPlatform.platformId}',
     title: 'Favorites'.i18n,
     tracks: tracks,
     trackCount: tracks.length,
-    platformId: PlatformManager.instance.active.platformId,
+    platformId: _isMixedView ? 'local' : _selectedPlatform.platformId,
   );
+
+  Future<void> _initPlatformsAndLoad() async {
+    final platforms = await _loggedInLibraryPlatforms(
+      (p) => p.capabilities.supportsLibrarySync,
+    );
+    if (!mounted) return;
+    setState(() {
+      _platforms = platforms;
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
+    });
+    await _load();
+  }
+
+  void _onPlatformSelected(String platformId) {
+    if (_selectedPlatformId == platformId) return;
+    setState(() {
+      _selectedPlatformId = platformId;
+      _sortVersion++;
+      _loading = false;
+      _showingCachedTracks = false;
+      tracks.clear();
+      trackCount = null;
+      if (_isMixedView && _mixedLoaded) {
+        tracks = mergeMixedTracks(
+          _mixedTracksByPlatform.values.toList(),
+          _sort,
+        );
+        trackCount = tracks.length;
+        _makeFavorite();
+      }
+    });
+    if (!(_isMixedView && _mixedLoaded)) {
+      _load();
+    }
+  }
 
   Future _reverse() async {
     if (mounted) {
       setState(() {
         _sort.reverse = !_sort.reverse;
         _sortVersion++;
-        tracks.clear();
-        trackCount = null;
+        if (_isMixedView && _mixedLoaded) {
+          tracks = mergeMixedTracks(
+            _mixedTracksByPlatform.values.toList(),
+            _sort,
+          );
+          trackCount = tracks.length;
+          _makeFavorite();
+        } else {
+          _showingCachedTracks = false;
+          tracks.clear();
+          trackCount = null;
+        }
       });
     }
     //Save sorting in cache
@@ -348,16 +510,120 @@ class _LibraryTracksState extends State<LibraryTracks> {
       cache.sorts.add(_sort);
     }
     await cache.save();
-    _load();
+    if (!(_isMixedView && _mixedLoaded)) {
+      _load();
+    }
   }
+
+  Future<void> _loadMixed(int version) async {
+    // Hydrate immediately from per-platform disk cache before hitting network.
+    final cachedByPlatform = <String, List<Track>>{};
+    await Future.wait(
+      _platforms.map((platform) async {
+        final cached = await PageCache.readList(
+          'lib_tracks_${platform.platformId}',
+          Track.fromJson,
+        );
+        if (cached != null && cached.isNotEmpty) {
+          for (final t in cached) {
+            t.favorite = true;
+          }
+          cachedByPlatform[platform.platformId] = cached;
+        }
+      }),
+    );
+    if (mounted && version == _sortVersion && cachedByPlatform.isNotEmpty) {
+      _mixedTracksByPlatform
+        ..clear()
+        ..addAll(cachedByPlatform);
+      setState(() {
+        tracks = mergeMixedTracks(
+          _mixedTracksByPlatform.values.toList(),
+          _sort,
+        );
+        trackCount = tracks.length;
+        _makeFavorite();
+      });
+    }
+
+    List<ConnectivityResult> connectivity = await Connectivity()
+        .checkConnectivity();
+    if (connectivity.isEmpty ||
+        connectivity.contains(ConnectivityResult.none)) {
+      if (tracks.isEmpty) await _loadOffline();
+      _loading = false;
+      return;
+    }
+    if (mounted) setState(() {});
+
+    final freshByPlatform = <String, List<Track>>{};
+    await Future.wait(
+      _platforms.map((platform) async {
+        try {
+          final list = await platform.getAllFavoriteTracks();
+          if (!mounted || version != _sortVersion) return;
+          for (final t in list) {
+            t.favorite = true;
+          }
+          freshByPlatform[platform.platformId] = list;
+          _mixedTracksByPlatform[platform.platformId] = list;
+          unawaited(
+            PageCache.writeList(
+              'lib_tracks_${platform.platformId}',
+              list,
+              (t) => t.toJson(),
+              maxItems: 150,
+            ),
+          );
+          setState(() {
+            tracks = mergeMixedTracks(
+              _mixedTracksByPlatform.values.toList(),
+              _sort,
+            );
+            trackCount = tracks.length;
+          });
+        } catch (error, stackTrace) {
+          appLogger.warning(
+            'Failed to load mixed favorite tracks for ${platform.platformId}',
+            error,
+            stackTrace,
+          );
+        }
+      }),
+    );
+
+    if (!mounted || version != _sortVersion) {
+      _loading = false;
+      return;
+    }
+    setState(() {
+      _mixedLoaded = freshByPlatform.isNotEmpty || _mixedTracksByPlatform.isNotEmpty;
+      tracks = mergeMixedTracks(
+        _mixedTracksByPlatform.values.toList(),
+        _sort,
+      );
+      trackCount = tracks.length;
+      _makeFavorite();
+      _loading = false;
+    });
+  }
+
+  bool _showingCachedTracks = false;
 
   Future _load() async {
     if (_loading) return;
     _loading = true;
     final version = _sortVersion;
 
+    if (_isMixedView) {
+      await _loadMixed(version);
+      return;
+    }
+
     //Already loaded
-    if (trackCount != null && (tracks.length >= (trackCount ?? 0))) {
+    if (!_showingCachedTracks &&
+        trackCount != null &&
+        (tracks.length >= (trackCount ?? 0))) {
       if (cache.activeLibraryTracks.length != trackCount) {
         if (mounted) {
           setState(() {
@@ -370,6 +636,24 @@ class _LibraryTracksState extends State<LibraryTracks> {
       return;
     }
 
+    final platform = _selectedPlatform;
+    if (tracks.isEmpty) {
+      final cached = await PageCache.readList(
+        'lib_tracks_${platform.platformId}',
+        Track.fromJson,
+      );
+      if (cached != null &&
+          cached.isNotEmpty &&
+          mounted &&
+          version == _sortVersion) {
+        setState(() {
+          tracks = List<Track>.from(cached);
+          _showingCachedTracks = true;
+          _makeFavorite();
+        });
+      }
+    }
+
     List<ConnectivityResult> connectivity = await Connectivity()
         .checkConnectivity();
     if (connectivity.isNotEmpty &&
@@ -377,8 +661,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
       if (mounted) setState(() {});
 
       TrackPageResponse? page;
-      final platform = PlatformManager.instance.active;
-      final start = tracks.length;
+      final start = _showingCachedTracks ? 0 : tracks.length;
       try {
         page = await platform.getFavoriteTracks(
           start: start,
@@ -400,9 +683,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
           _load();
           return;
         }
-        // Keep already loaded online favorites if a later page request fails.
-        // Replacing the list with the offline-only library here made tracks
-        // disappear during scroll pagination when that local list was empty.
+        // Keep already loaded online/cached favorites if a later page request fails.
         if (tracks.isEmpty) await _loadOffline();
         _loading = false;
         return;
@@ -414,8 +695,14 @@ class _LibraryTracksState extends State<LibraryTracks> {
       }
       if (mounted) {
         setState(() {
-          tracks.addAll(page!.tracks);
-          final cachedCount = cache.activeLibraryTracks.length;
+          if (_showingCachedTracks) {
+            tracks = List<Track>.from(page!.tracks);
+            _showingCachedTracks = false;
+          } else {
+            tracks.addAll(page!.tracks);
+          }
+          final cachedCount =
+              cache.platformLibraryTracks[platform.platformId]?.length ?? 0;
           if (page.totalCount != null && page.totalCount! >= cachedCount) {
             trackCount = page.totalCount;
           } else if (cachedCount > (page.totalCount ?? 0)) {
@@ -426,7 +713,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
             trackCount = tracks.length;
           }
           _makeFavorite();
-          final platformId = PlatformManager.instance.active.platformId;
+          final platformId = platform.platformId;
           final ids = tracks
               .map((track) => track.id)
               .whereType<String>()
@@ -436,8 +723,9 @@ class _LibraryTracksState extends State<LibraryTracks> {
               platformId,
               () => <String>[],
             );
+            final cachedSet = cached.toSet();
             for (final id in ids) {
-              if (!cached.contains(id)) cached.add(id);
+              if (cachedSet.add(id)) cached.add(id);
             }
           } else {
             cache.platformLibraryTracks[platformId] = ids;
@@ -445,12 +733,22 @@ class _LibraryTracksState extends State<LibraryTracks> {
           cache.notifyTrackFavoritesChanged();
           _loading = false;
         });
+        if (_sort.type == SortType.DEFAULT && !_sort.reverse) {
+          unawaited(
+            PageCache.writeList(
+              'lib_tracks_${platform.platformId}',
+              tracks,
+              (t) => t.toJson(),
+              maxItems: 150,
+            ),
+          );
+        }
         await cache.save();
       } else {
         _loading = false;
       }
     } else {
-      await _loadOffline();
+      if (tracks.isEmpty) await _loadOffline();
       _loading = false;
     }
   }
@@ -491,10 +789,11 @@ class _LibraryTracksState extends State<LibraryTracks> {
   @override
   void initState() {
     _scrollController.addListener(_onScroll);
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     // Restore the requested order before the first network page is fetched.
     int? index = Sorting.index(SortSourceTypes.TRACKS);
     if (index != null) _sort = cache.sorts[index];
-    _load();
+    unawaited(_initPlatformsAndLoad());
     //Load all offline tracks
     _loadAllOffline();
 
@@ -503,6 +802,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -515,6 +815,18 @@ class _LibraryTracksState extends State<LibraryTracks> {
       appBar: FreezerAppBar(
         'Tracks'.i18n,
         actions: [
+          if ((kIsWeb ||
+                  (defaultTargetPlatform != TargetPlatform.android &&
+                      defaultTargetPlatform != TargetPlatform.iOS)) &&
+              PlatformManager
+                  .instance
+                  .active
+                  .capabilities
+                  .supportsLibraryShuffle)
+            IconButton(
+              icon: Icon(Icons.shuffle, semanticLabel: 'Library shuffle'.i18n),
+              onPressed: _playLibraryShuffle,
+            ),
           IconButton(
             icon: Icon(
               _sort.reverse
@@ -529,14 +841,25 @@ class _LibraryTracksState extends State<LibraryTracks> {
             },
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               if (mounted) {
                 setState(() {
                   _sort.type = s;
                   _sortVersion++;
-                  tracks.clear();
-                  trackCount = null;
+                  if (_isMixedView && _mixedLoaded) {
+                    tracks = mergeMixedTracks(
+                      _mixedTracksByPlatform.values.toList(),
+                      _sort,
+                    );
+                    trackCount = tracks.length;
+                    _makeFavorite();
+                  } else {
+                    _showingCachedTracks = false;
+                    tracks.clear();
+                    trackCount = null;
+                  }
                 });
               }
               //Save sorting in cache
@@ -547,7 +870,9 @@ class _LibraryTracksState extends State<LibraryTracks> {
                 cache.sorts.add(_sort);
               }
               await cache.save();
-              _load();
+              if (!(_isMixedView && _mixedLoaded)) {
+                _load();
+              }
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
               PopupMenuItem(
@@ -565,6 +890,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
             ],
             child: Icon(Icons.sort, size: 32.0, semanticLabel: 'Sort'.i18n),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -583,45 +909,32 @@ class _LibraryTracksState extends State<LibraryTracks> {
                 return Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.max,
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: <Widget>[
-                        MakePlaylistOffline(_playlist, size: 32.0),
-                        TextButton(
-                          style: ButtonStyle(
-                            overlayColor:
-                                WidgetStateProperty.resolveWith<Color?>((
-                                  Set<WidgetState> states,
-                                ) {
-                                  if (states.contains(WidgetState.pressed)) {
-                                    return Theme.of(
-                                      context,
-                                    ).primaryColor.withValues(alpha: 0.3);
-                                  }
-                                  return null;
-                                }),
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              const Icon(Icons.file_download, size: 32.0),
-                              Container(width: 4),
-                              Text('Download'.i18n),
-                            ],
-                          ),
-                          onPressed: () async {
-                            if (await downloadManager.addOfflinePlaylist(
-                                  _playlist,
-                                  private: false,
-                                ) !=
-                                false) {
-                              MenuSheet().showDownloadStartedToast();
-                            }
-                          },
+                    if (!kIsWeb) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.max,
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: <Widget>[
+                            MakePlaylistOffline(_playlist, size: 32.0),
+                            DownloadActionButton(
+                              tracks: _playlist.tracks,
+                              size: 32.0,
+                              onDownload: () async {
+                                if (await downloadManager.addOfflinePlaylist(
+                                      _playlist,
+                                      private: false,
+                                    ) !=
+                                    false) {
+                                  MenuSheet().showDownloadStartedToast();
+                                }
+                              },
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    const FreezerDivider(),
+                      ),
+                      const FreezerDivider(),
+                    ],
                   ],
                 );
               }
@@ -641,16 +954,35 @@ class _LibraryTracksState extends State<LibraryTracks> {
                   });
                 }
                 Track t = tracks[trackIndex];
+                void handleRemoveFavorite() {
+                  setState(() {
+                    tracks.removeWhere(
+                      (track) =>
+                          t.id == track.id && t.platformId == track.platformId,
+                    );
+                    _mixedTracksByPlatform[t.platformId]?.removeWhere(
+                      (track) => t.id == track.id,
+                    );
+                  });
+                }
                 return TrackTile(
                   t,
-                  key: Key('track_${t.id}'),
+                  showPlatformBadge: _isMixedView,
+                  key: Key('track_${t.platformId}_${t.id}'),
+                  onRemoveFavorite: handleRemoveFavorite,
                   onTap: () {
                     GetIt.I<AudioPlayerHandler>().playFromTrackList(
                       tracks,
                       t.id!,
-                      (PlatformManager.instance.active.favoritesQueueSource
-                        ..sort = _sort
-                        ..totalCount = trackCount),
+                      _isMixedView
+                          ? QueueSource(
+                              id: 'favorites_mixed',
+                              source: 'favorites_mixed',
+                              text: 'Favorites'.i18n,
+                            )
+                          : (_selectedPlatform.favoritesQueueSource
+                            ..sort = _sort
+                            ..totalCount = trackCount),
                     );
                   },
                   onHold: () {
@@ -658,11 +990,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                     m.defaultTrackMenu(
                       t,
                       context: context,
-                      onRemove: () {
-                        setState(() {
-                          tracks.removeWhere((track) => t.id == track.id);
-                        });
-                      },
+                      onRemove: handleRemoveFavorite,
                     );
                   },
                 );
@@ -768,15 +1096,58 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
   List<Album>? _albums;
   Sorting _sort = Sorting(sourceType: SortSourceTypes.ALBUMS);
   final ScrollController _scrollController = ScrollController();
+  List<MusicPlatform> _platforms = const [];
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
+
+  bool get _showPlatformBadges =>
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      setState(() => _selectedPlatformId = nextId);
+    }
+  }
+
+  @override
+  void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   List<Album> get _sorted {
-    List<Album> albums = List.from(_albums ?? []);
+    List<Album> albums = (_albums ?? [])
+        .where(
+          (a) =>
+              _selectedPlatformId == PlatformManager.allPlatformsId ||
+              a.platformId == _selectedPlatformId,
+        )
+        .toList();
     if (albums.isNotEmpty) {
-      if (!PlatformManager.instance.active.capabilities.preservesLibraryOrder &&
+      if (!_showPlatformBadges &&
+          !PlatformManager.instance
+              .getPlatform(_selectedPlatformId)
+              .capabilities
+              .preservesLibraryOrder &&
           albums.every((album) => album.favoriteDate != null)) {
         albums.sort((a, b) => a.favoriteDate!.compareTo(b.favoriteDate!));
       }
-      switch (_sort.type) {
+      final effectiveSortType =
+          _showPlatformBadges && _sort.type == SortType.DEFAULT
+              ? SortType.ALPHABETIC
+              : _sort.type;
+      switch (effectiveSortType) {
         case SortType.DEFAULT:
           break;
         case SortType.ALPHABETIC:
@@ -795,8 +1166,8 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
           break;
         case SortType.RELEASE_DATE:
           albums.sort((a, b) {
-            final left = DateTime.tryParse(a.releaseDate ?? '');
-            final right = DateTime.tryParse(b.releaseDate ?? '');
+            final left = _parseReleaseDate(a.releaseDate);
+            final right = _parseReleaseDate(b.releaseDate);
             if (left == null) return right == null ? 0 : 1;
             if (right == null) return -1;
             return left.compareTo(right);
@@ -812,18 +1183,71 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
   }
 
   Future _load() async {
+    final platforms = await _loggedInLibraryPlatforms(
+      (p) => p.capabilities.supportsAlbums,
+    );
+    if (!mounted) return;
+    setState(() {
+      _platforms = platforms;
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
+    });
     if (settings.offlineMode) return;
-    try {
-      List<Album> albums = await PlatformManager.instance.active
-          .getUserAlbums();
-      if (mounted) setState(() => _albums = albums);
-    } catch (e) {
-      Logger.root.severe('Error loading albums: $e', StackTrace);
+
+    // Show cached albums immediately while refreshing in the background.
+    final cachedPerPlatform = <String, List<Album>>{};
+    await Future.wait(
+      platforms.map((platform) async {
+        final cached = await PageCache.readList(
+          'lib_albums_${platform.platformId}',
+          Album.fromJson,
+        );
+        if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+      }),
+    );
+    if (!mounted) return;
+    if (cachedPerPlatform.isNotEmpty) {
+      final cachedMerged = <Album>[];
+      for (final p in platforms) {
+        cachedMerged.addAll(cachedPerPlatform[p.platformId] ?? const <Album>[]);
+      }
+      setState(() => _albums = cachedMerged);
+    }
+
+    final perPlatform = Map<String, List<Album>>.from(cachedPerPlatform);
+    var anySuccess = false;
+    await Future.wait(
+      platforms.map((platform) async {
+        try {
+          final list = await platform.getUserAlbums();
+          perPlatform[platform.platformId] = list;
+          anySuccess = true;
+          unawaited(
+            PageCache.writeList(
+              'lib_albums_${platform.platformId}',
+              list,
+              (a) => a.toJson(),
+            ),
+          );
+        } catch (e) {
+          Logger.root.severe(
+            'Error loading albums for ${platform.platformId}: $e',
+          );
+        }
+      }),
+    );
+    if (!mounted) return;
+    if (anySuccess || (_albums?.isEmpty ?? true)) {
+      final merged = <Album>[];
+      for (final p in platforms) {
+        merged.addAll(perPlatform[p.platformId] ?? const <Album>[]);
+      }
+      setState(() => _albums = merged);
     }
   }
 
   @override
   void initState() {
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     _load();
     //Load sorting
     int? index = Sorting.index(SortSourceTypes.ALBUMS);
@@ -864,6 +1288,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             child: const Icon(Icons.sort, size: 32.0),
             onSelected: (SortType s) async {
@@ -878,13 +1303,13 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                 cache.sorts[index] = _sort;
               }
               await cache.save();
-              await _load();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (!_showPlatformBadges)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.ALPHABETIC,
                 child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
@@ -899,6 +1324,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
               ),
             ],
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -935,18 +1361,15 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 70,
+                      extraTextHeight: 44,
                       itemBuilder: (context, i) {
                         final album = sortedAlbums[i];
                         return LayoutBuilder(
                           builder: (context, constraints) => AlbumCard(
                             album,
                             width: constraints.maxWidth,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => AlbumDetails(album),
-                              ),
-                            ),
+                            showPlatformBadge: _showPlatformBadges,
+                            onTap: () => pushAlbum(context, album),
                             onHold: () => MenuSheet().defaultAlbumMenu(
                               album,
                               context: context,
@@ -964,13 +1387,8 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                       Album a = sortedAlbums[i];
                       return AlbumTile(
                         a,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => AlbumDetails(a),
-                            ),
-                          );
-                        },
+                        showPlatformBadge: _showPlatformBadges,
+                        onTap: () => pushAlbum(context, a),
                         onHold: () async {
                           MenuSheet m = MenuSheet();
                           m.defaultAlbumMenu(
@@ -1031,11 +1449,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                               album,
                               width: constraints.maxWidth,
                               showPlatformBadge: true,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (context) => AlbumDetails(album),
-                                ),
-                              ),
+                              onTap: () => pushAlbum(context, album),
                               onHold: () => MenuSheet().defaultAlbumMenu(
                                 album,
                                 context: context,
@@ -1054,11 +1468,7 @@ class _LibraryAlbumsState extends State<LibraryAlbums> {
                         return AlbumTile(
                           album,
                           showPlatformBadge: true,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => AlbumDetails(album),
-                            ),
-                          ),
+                          onTap: () => pushAlbum(context, album),
                           onHold: () => MenuSheet().defaultAlbumMenu(
                             album,
                             context: context,
@@ -1093,15 +1503,58 @@ class _LibraryArtistsState extends State<LibraryArtists> {
   bool _loading = true;
   bool _error = false;
   final ScrollController _scrollController = ScrollController();
+  List<MusicPlatform> _platforms = const [];
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
+
+  bool get _showPlatformBadges =>
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      setState(() => _selectedPlatformId = nextId);
+    }
+  }
+
+  @override
+  void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   List<Artist> get _sorted {
-    List<Artist> artists = List.from(_artists);
+    List<Artist> artists = _artists
+        .where(
+          (a) =>
+              _selectedPlatformId == PlatformManager.allPlatformsId ||
+              a.platformId == _selectedPlatformId,
+        )
+        .toList();
     if (artists.isNotEmpty) {
-      if (!PlatformManager.instance.active.capabilities.preservesLibraryOrder &&
+      if (!_showPlatformBadges &&
+          !PlatformManager.instance
+              .getPlatform(_selectedPlatformId)
+              .capabilities
+              .preservesLibraryOrder &&
           artists.every((artist) => artist.favoriteDate != null)) {
         artists.sort((a, b) => a.favoriteDate!.compareTo(b.favoriteDate!));
       }
-      switch (_sort.type) {
+      final effectiveSortType =
+          _showPlatformBadges && _sort.type == SortType.DEFAULT
+              ? SortType.ALPHABETIC
+              : _sort.type;
+      switch (effectiveSortType) {
         case SortType.DEFAULT:
           break;
         case SortType.POPULARITY:
@@ -1126,21 +1579,79 @@ class _LibraryArtistsState extends State<LibraryArtists> {
   //Load data
   Future _load() async {
     if (mounted) setState(() => _loading = true);
-    //Fetch
-    List<Artist>? data;
-    try {
-      data = await PlatformManager.instance.active.getUserArtists();
-    } catch (e) {
-      if (kDebugMode) {
-        appLogger.fine('Library item loading failed', e);
+    final platforms = await _loggedInLibraryPlatforms(
+      (p) => p.capabilities.supportsArtists,
+    );
+    if (!mounted) return;
+    setState(() {
+      _platforms = platforms;
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
+    });
+
+    // Show cached artists immediately while refreshing in the background.
+    final cachedPerPlatform = <String, List<Artist>>{};
+    await Future.wait(
+      platforms.map((platform) async {
+        final cached = await PageCache.readList(
+          'lib_artists_${platform.platformId}',
+          Artist.fromJson,
+        );
+        if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+      }),
+    );
+    if (!mounted) return;
+    var showedCached = false;
+    if (cachedPerPlatform.isNotEmpty) {
+      final cachedMerged = <Artist>[];
+      for (final p in platforms) {
+        cachedMerged.addAll(
+          cachedPerPlatform[p.platformId] ?? const <Artist>[],
+        );
       }
+      showedCached = true;
+      setState(() {
+        _artists = cachedMerged;
+        _error = false;
+        _loading = false;
+      });
     }
+
+    final perPlatform = Map<String, List<Artist>>.from(cachedPerPlatform);
+    var anySuccess = false;
+    await Future.wait(
+      platforms.map((platform) async {
+        try {
+          final data = await platform.getUserArtists();
+          perPlatform[platform.platformId] = data;
+          anySuccess = true;
+          unawaited(
+            PageCache.writeList(
+              'lib_artists_${platform.platformId}',
+              data,
+              (a) => a.toJson(),
+            ),
+          );
+        } catch (e) {
+          if (kDebugMode) {
+            appLogger.fine(
+              'Library artists loading failed for ${platform.platformId}',
+              e,
+            );
+          }
+        }
+      }),
+    );
     //Update UI
     if (mounted) {
+      final merged = <Artist>[];
+      for (final p in platforms) {
+        merged.addAll(perPlatform[p.platformId] ?? const <Artist>[]);
+      }
       setState(() {
-        if (data != null) {
-          _artists = data;
-        } else {
+        if (anySuccess) {
+          _artists = merged;
+          _error = false;
+        } else if (!showedCached) {
           _error = true;
         }
         _loading = false;
@@ -1162,6 +1673,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
 
   @override
   void initState() {
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     //Restore sort
     int? index = Sorting.index(SortSourceTypes.ARTISTS);
     if (index != null) {
@@ -1190,6 +1702,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               setState(() => _sort.type = s);
@@ -1203,10 +1716,11 @@ class _LibraryArtistsState extends State<LibraryArtists> {
               await cache.save();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (!_showPlatformBadges)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.ALPHABETIC,
                 child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
@@ -1218,6 +1732,7 @@ class _LibraryArtistsState extends State<LibraryArtists> {
             ],
             child: const Icon(Icons.sort, size: 32.0),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -1265,19 +1780,17 @@ class _LibraryArtistsState extends State<LibraryArtists> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 58,
+                      extraTextHeight: 28,
                       itemBuilder: (context, i) {
                         final artist = sortedArtists[i];
                         return LayoutBuilder(
                           builder: (context, constraints) => ArtistTile(
                             artist,
                             width: constraints.maxWidth,
+                            showPlatformBadge: _showPlatformBadges,
                             onTap: () {
                               if (artist.id != null) {
-                                context.push(
-                                  '/artist/${Uri.encodeComponent(artist.id!)}',
-                                  extra: artist,
-                                );
+                                pushArtist(context, artist);
                               }
                             },
                             onHold: () => MenuSheet().defaultArtistMenu(
@@ -1297,12 +1810,10 @@ class _LibraryArtistsState extends State<LibraryArtists> {
                       Artist a = sortedArtists[i];
                       return ArtistHorizontalTile(
                         a,
+                        showPlatformBadge: _showPlatformBadges,
                         onTap: () {
                           if (a.id != null) {
-                            context.push(
-                              '/artist/${Uri.encodeComponent(a.id!)}',
-                              extra: a,
-                            );
+                            pushArtist(context, a);
                           }
                         },
                         onHold: () {
@@ -1366,6 +1877,50 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
   late Future<List<Playlist>> _offlinePlaylistsFuture;
   String _filter = '';
   Timer? _filterDebounce;
+  List<MusicPlatform> _platforms = const [];
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
+
+  bool get _isMixedView =>
+      _platforms.length > 1 &&
+      _selectedPlatformId == PlatformManager.allPlatformsId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      _onPlatformSelected(nextId);
+    }
+  }
+
+  Future<void> _initPlatformsAndLoad() async {
+    final platforms = await _loggedInLibraryPlatforms((_) => true);
+    if (!mounted) return;
+    setState(() {
+      _platforms = platforms;
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
+    });
+    await _load(reset: true);
+  }
+
+  void _onPlatformSelected(String platformId) {
+    if (_selectedPlatformId == platformId) return;
+    setState(() {
+      _selectedPlatformId = platformId;
+      _playlists = null;
+      _hasMorePlaylists = false;
+      _loadingPlaylistPage = false;
+      _playlistRequestGeneration++;
+    });
+    _load(reset: true);
+  }
 
   void _onFilterChanged(String value) {
     setState(() {
@@ -1384,7 +1939,6 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
     final requestGeneration = reset
         ? ++_playlistRequestGeneration
         : _playlistRequestGeneration;
-    final platform = PlatformManager.instance.active;
     final start = reset ? 0 : (_playlists?.length ?? 0);
     if (!mounted) return;
     setState(() {
@@ -1400,7 +1954,10 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
         final offlinePlaylists = await downloadManager.getOfflinePlaylists();
         if (!mounted || requestGeneration != _playlistRequestGeneration) return;
         final sorted = offlinePlaylists
-            .where((playlist) => playlist.platformId == platform.platformId)
+            .where(
+              (playlist) =>
+                  _isMixedView || playlist.platformId == _selectedPlatformId,
+            )
             .toList()
             .applyPlaylistSorting(_sort, query: _filter);
         setState(() {
@@ -1420,6 +1977,92 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
       return;
     }
 
+    if (_isMixedView) {
+      final effectiveSort = _sort.type == SortType.DEFAULT
+          ? Sorting(
+              type: SortType.ALPHABETIC,
+              reverse: _sort.reverse,
+              sourceType: _sort.sourceType,
+            )
+          : _sort;
+
+      final cachedPerPlatform = <String, List<Playlist>>{};
+      await Future.wait(
+        _platforms.map((platform) async {
+          final cached = await PageCache.readList(
+            'lib_playlists_${platform.platformId}',
+            Playlist.fromJson,
+          );
+          if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+        }),
+      );
+      if (!mounted || requestGeneration != _playlistRequestGeneration) return;
+      if (cachedPerPlatform.isNotEmpty) {
+        final cachedMerged = <Playlist>[];
+        for (final p in _platforms) {
+          cachedMerged.addAll(
+            cachedPerPlatform[p.platformId] ?? const <Playlist>[],
+          );
+        }
+        setState(() {
+          _playlists = cachedMerged.applyPlaylistSorting(
+            effectiveSort,
+            query: _filter,
+          );
+        });
+      }
+
+      final perPlatform = Map<String, List<Playlist>>.from(cachedPerPlatform);
+      await Future.wait(
+        _platforms.map((platform) async {
+          try {
+            final list = await platform.getUserPlaylists();
+            perPlatform[platform.platformId] = list;
+            unawaited(
+              PageCache.writeList(
+                'lib_playlists_${platform.platformId}',
+                list,
+                (pl) => pl.toJson(),
+              ),
+            );
+          } catch (error, stackTrace) {
+            Logger.root.severe(
+              'Error loading playlists for ${platform.platformId}: $error',
+              error,
+              stackTrace,
+            );
+          }
+        }),
+      );
+      if (!mounted || requestGeneration != _playlistRequestGeneration) return;
+      final merged = <Playlist>[];
+      for (final p in _platforms) {
+        merged.addAll(perPlatform[p.platformId] ?? const <Playlist>[]);
+      }
+      setState(() {
+        _playlists = merged.applyPlaylistSorting(effectiveSort, query: _filter);
+        _hasMorePlaylists = false;
+        _loadingPlaylistPage = false;
+      });
+      return;
+    }
+
+    final platform = PlatformManager.instance.getPlatform(_selectedPlatformId);
+    var showedCached = false;
+    if (reset && _filter.isEmpty) {
+      final cached = await PageCache.readList(
+        'lib_playlists_${platform.platformId}',
+        Playlist.fromJson,
+      );
+      if (cached != null &&
+          mounted &&
+          requestGeneration == _playlistRequestGeneration) {
+        showedCached = true;
+        setState(() {
+          _playlists = cached.applyPlaylistSorting(_sort, query: _filter);
+        });
+      }
+    }
     try {
       final page = await platform.getUserPlaylistsPage(
         start: start,
@@ -1429,18 +2072,28 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
         refresh: reset,
       );
       if (!mounted || requestGeneration != _playlistRequestGeneration) return;
+      final nextList = reset
+          ? page.playlists
+          : [...?_playlists, ...page.playlists];
       setState(() {
-        _playlists = reset
-            ? page.playlists
-            : [...?_playlists, ...page.playlists];
+        _playlists = nextList;
         _hasMorePlaylists = page.hasMore;
         _loadingPlaylistPage = false;
       });
+      if (_filter.isEmpty && _sort.type == SortType.DEFAULT && !_sort.reverse) {
+        unawaited(
+          PageCache.writeList(
+            'lib_playlists_${platform.platformId}',
+            nextList,
+            (pl) => pl.toJson(),
+          ),
+        );
+      }
     } catch (error, stackTrace) {
       Logger.root.severe('Error loading playlists: $error', error, stackTrace);
       if (!mounted || requestGeneration != _playlistRequestGeneration) return;
       setState(() {
-        _playlists = reset ? [] : _playlists;
+        _playlists = (reset && !showedCached) ? [] : _playlists;
         _hasMorePlaylists = false;
         _loadingPlaylistPage = false;
       });
@@ -1475,6 +2128,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
   @override
   void initState() {
     super.initState();
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     _offlinePlaylistsFuture = downloadManager.getOfflinePlaylists();
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       if (!mounted) return;
@@ -1488,11 +2142,12 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
       _sort = cache.sorts[index];
     }
 
-    _load();
+    unawaited(_initPlatformsAndLoad());
   }
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
     _filterDebounce?.cancel();
     _offlineLibrarySub?.cancel();
     _scrollController.dispose();
@@ -1517,6 +2172,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               setState(() => _sort.type = s);
@@ -1529,12 +2185,14 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
               }
 
               await cache.save();
+              await _load();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (!_isMixedView)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.USER,
                 child: Text('User'.i18n, style: popupMenuTextStyle()),
@@ -1550,6 +2208,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
             ],
             child: const Icon(Icons.sort, size: 32.0),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -1668,7 +2327,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 70,
+                      extraTextHeight: 44,
                       itemBuilder: (context, i) {
                         if (i == 0) {
                           return CreatePlaylistGridCard(
@@ -1680,11 +2339,8 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                           builder: (context, constraints) => PlaylistCardTile(
                             playlist,
                             width: constraints.maxWidth,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => PlaylistDetails(playlist),
-                              ),
-                            ),
+                            showPlatformBadge: _isMixedView,
+                            onTap: () => pushPlaylist(context, playlist),
                             onHold: () => MenuSheet().defaultPlaylistMenu(
                               playlist,
                               context: context,
@@ -1704,11 +2360,8 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                       Playlist p = sortedPlaylists[i];
                       return PlaylistTile(
                         p,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => PlaylistDetails(p),
-                          ),
-                        ),
+                        showPlatformBadge: _isMixedView,
+                        onTap: () => pushPlaylist(context, p),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultPlaylistMenu(
@@ -1780,7 +2433,7 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                           horizontal: 16,
                           vertical: 8,
                         ),
-                        extraTextHeight: 70,
+                        extraTextHeight: 44,
                         itemBuilder: (context, i) {
                           final playlist = playlists[i];
                           return LayoutBuilder(
@@ -1790,18 +2443,13 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                               subtitleOverride:
                                   '${playlist.trackCount ?? playlist.tracks?.length ?? 0} ${'Tracks'.i18n}',
                               width: constraints.maxWidth,
-                              onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (context) =>
-                                      PlaylistDetails(playlist),
-                                ),
-                              ),
+                              onTap: () => pushPlaylist(context, playlist),
                               onHold: () => MenuSheet().defaultPlaylistMenu(
                                 playlist,
                                 context: context,
                                 onRemove: () => setState(() {
                                   playlists.remove(playlist);
-                                  _playlists!.remove(playlist);
+                                  _playlists?.remove(playlist);
                                 }),
                               ),
                             ),
@@ -1816,17 +2464,13 @@ class _LibraryPlaylistsState extends State<LibraryPlaylists> {
                           showPlatformBadge: true,
                           subtitleOverride:
                               '${playlist.trackCount ?? playlist.tracks?.length ?? 0} ${'Tracks'.i18n}',
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => PlaylistDetails(playlist),
-                            ),
-                          ),
+                          onTap: () => pushPlaylist(context, playlist),
                           onHold: () => MenuSheet().defaultPlaylistMenu(
                             playlist,
                             context: context,
                             onRemove: () => setState(() {
                               playlists.remove(playlist);
-                              _playlists!.remove(playlist);
+                              _playlists?.remove(playlist);
                             }),
                           ),
                         );
@@ -1864,14 +2508,47 @@ class _LibraryShowsState extends State<LibraryShows> {
   Sorting _sort = Sorting(sourceType: SortSourceTypes.SHOWS);
   final ScrollController _scrollController = ScrollController();
   String _filter = '';
+  List<MusicPlatform> _platforms = const [];
+  String _selectedPlatformId = PlatformManager.instance.effectiveViewPlatformId;
+
+  String _resolvePlatformSelection(List<MusicPlatform> platforms) {
+    if (platforms.length > 1 &&
+        PlatformManager.instance.isAllPlatformsSelected) {
+      return PlatformManager.allPlatformsId;
+    }
+    return PlatformManager.instance.activePlatformId;
+  }
+
+  void _onPlatformManagerChanged() {
+    if (!mounted) return;
+    final nextId = _resolvePlatformSelection(_platforms);
+    if (nextId != _selectedPlatformId) {
+      setState(() => _selectedPlatformId = nextId);
+    }
+  }
+
+  @override
+  void dispose() {
+    PlatformManager.instance.removeListener(_onPlatformManagerChanged);
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   List<Show> get _sorted {
-    List<Show> shows = List.from(
-      _shows!.where(
-        (p) => p.name!.toLowerCase().contains(_filter.toLowerCase()),
-      ),
-    );
-    switch (_sort.type) {
+    List<Show> shows = _shows!
+        .where(
+          (p) =>
+              (_selectedPlatformId == PlatformManager.allPlatformsId ||
+                  p.platformId == _selectedPlatformId) &&
+              (p.name ?? '').toLowerCase().contains(_filter.toLowerCase()),
+        )
+        .toList();
+    final effectiveSortType =
+        _selectedPlatformId == PlatformManager.allPlatformsId &&
+                _sort.type == SortType.DEFAULT
+            ? SortType.ALPHABETIC
+            : _sort.type;
+    switch (effectiveSortType) {
       case SortType.DEFAULT:
         break;
       case SortType.ALPHABETIC:
@@ -1887,12 +2564,66 @@ class _LibraryShowsState extends State<LibraryShows> {
   }
 
   Future _load() async {
+    final platforms = await _loggedInLibraryPlatforms(
+      (p) => p.capabilities.supportsShows,
+    );
+    if (!mounted) return;
+    setState(() {
+      _platforms = platforms;
+      _selectedPlatformId = _resolvePlatformSelection(platforms);
+    });
     if (!settings.offlineMode) {
-      try {
-        List<Show> shows = await PlatformManager.instance.active.getUserShows();
-        if (mounted) setState(() => _shows = shows);
-      } catch (e) {
-        Logger.root.severe('Error loading shows: $e');
+      // Show cached podcasts immediately while refreshing in the background.
+      final cachedPerPlatform = <String, List<Show>>{};
+      await Future.wait(
+        platforms.map((platform) async {
+          final cached = await PageCache.readList(
+            'lib_shows_${platform.platformId}',
+            Show.fromJson,
+          );
+          if (cached != null) cachedPerPlatform[platform.platformId] = cached;
+        }),
+      );
+      if (!mounted) return;
+      if (cachedPerPlatform.isNotEmpty) {
+        final cachedMerged = <Show>[];
+        for (final p in platforms) {
+          cachedMerged.addAll(
+            cachedPerPlatform[p.platformId] ?? const <Show>[],
+          );
+        }
+        setState(() => _shows = cachedMerged);
+      }
+
+      final perPlatform = Map<String, List<Show>>.from(cachedPerPlatform);
+      var anySuccess = false;
+      await Future.wait(
+        platforms.map((platform) async {
+          try {
+            final shows = await platform.getUserShows();
+            perPlatform[platform.platformId] = shows;
+            anySuccess = true;
+            unawaited(
+              PageCache.writeList(
+                'lib_shows_${platform.platformId}',
+                shows,
+                (s) => s.toJson(),
+              ),
+            );
+          } catch (e) {
+            Logger.root.severe(
+              'Error loading shows for ${platform.platformId}: $e',
+            );
+          }
+        }),
+      );
+      if (!mounted) return;
+      if (anySuccess || (_shows?.isEmpty ?? true)) {
+        final merged = <Show>[];
+        for (final p in platforms) {
+          merged.addAll(perPlatform[p.platformId] ?? const <Show>[]);
+        }
+        setState(() => _shows = merged);
       }
     }
   }
@@ -1911,6 +2642,7 @@ class _LibraryShowsState extends State<LibraryShows> {
 
   @override
   void initState() {
+    PlatformManager.instance.addListener(_onPlatformManagerChanged);
     //Restore sort
     int? index = Sorting.index(SortSourceTypes.SHOWS);
     if (index != null) {
@@ -1939,6 +2671,7 @@ class _LibraryShowsState extends State<LibraryShows> {
             onPressed: () => _reverse(),
           ),
           PopupMenuButton(
+            tooltip: '',
             color: Theme.of(context).scaffoldBackgroundColor,
             onSelected: (SortType s) async {
               setState(() => _sort.type = s);
@@ -1953,10 +2686,11 @@ class _LibraryShowsState extends State<LibraryShows> {
               await cache.save();
             },
             itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-              PopupMenuItem(
-                value: SortType.DEFAULT,
-                child: Text('Default'.i18n, style: popupMenuTextStyle()),
-              ),
+              if (_selectedPlatformId != PlatformManager.allPlatformsId)
+                PopupMenuItem(
+                  value: SortType.DEFAULT,
+                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
+                ),
               PopupMenuItem(
                 value: SortType.ALPHABETIC,
                 child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
@@ -1964,6 +2698,7 @@ class _LibraryShowsState extends State<LibraryShows> {
             ],
             child: const Icon(Icons.sort, size: 32.0),
           ),
+          const PlatformToggleIcon(supportsAllPlatforms: true),
           Container(width: 8.0),
         ],
       ),
@@ -2032,18 +2767,16 @@ class _LibraryShowsState extends State<LibraryShows> {
                         horizontal: 16,
                         vertical: 8,
                       ),
-                      extraTextHeight: 64,
+                      extraTextHeight: 44,
                       itemBuilder: (context, i) {
                         final show = sortedShows[i];
                         return LayoutBuilder(
                           builder: (context, constraints) => ShowCard(
                             show,
                             width: constraints.maxWidth,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (context) => ShowScreen(show),
-                              ),
-                            ),
+                            showPlatformBadge: _selectedPlatformId ==
+                                PlatformManager.allPlatformsId,
+                            onTap: () => pushShow(context, show),
                             onHold: () => MenuSheet().defaultShowMenu(
                               show,
                               context: context,
@@ -2062,11 +2795,9 @@ class _LibraryShowsState extends State<LibraryShows> {
                       Show s = sortedShows[i];
                       return ShowTile(
                         s,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (context) => ShowScreen(s),
-                          ),
-                        ),
+                        showPlatformBadge: _selectedPlatformId ==
+                            PlatformManager.allPlatformsId,
+                        onTap: () => pushShow(context, s),
                         onHold: () {
                           MenuSheet m = MenuSheet();
                           m.defaultShowMenu(
@@ -2125,36 +2856,95 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  late final List<MusicPlatform> _historyPlatforms;
+    with TickerProviderStateMixin {
+  static List<MusicPlatform>? _lastSignedInHistoryPlatforms;
+
+  late TabController _tabController;
+  List<MusicPlatform> _historyPlatforms = const [];
   final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    _historyPlatforms = PlatformRegistry.instance.allPlatforms
-        .where((p) => p.capabilities.supportsHistory)
-        .toList();
+    _historyPlatforms = List<MusicPlatform>.from(
+      _lastSignedInHistoryPlatforms ?? const [],
+    );
+    _tabController = _createTabController(_historyPlatforms);
+    PlatformManager.instance.addListener(_refreshHistoryPlatforms);
+    unawaited(_refreshHistoryPlatforms());
+  }
 
-    final activeIndex = _historyPlatforms.indexWhere(
+  TabController _createTabController(List<MusicPlatform> platforms) {
+    final activeIndex = platforms.indexWhere(
       (p) => p.platformId == PlatformManager.instance.activePlatformId,
     );
-    final initialIndex = activeIndex >= 0 ? activeIndex + 1 : 0;
-    _tabController = TabController(
-      length: 1 + _historyPlatforms.length,
+    final savedIndex = settings.historyTabPlatformId == 'local'
+        ? -1
+        : platforms.indexWhere(
+            (p) => p.platformId == settings.historyTabPlatformId,
+          );
+    final initialIndex = settings.historyTabPlatformId == 'local'
+        ? 0
+        : savedIndex >= 0
+        ? savedIndex + 1
+        : activeIndex >= 0
+        ? activeIndex + 1
+        : 0;
+    final controller = TabController(
+      length: 1 + platforms.length,
       vsync: this,
-      initialIndex: initialIndex,
+      initialIndex: initialIndex.clamp(0, platforms.length),
     );
-    _tabController.addListener(_onTabChanged);
+    controller.addListener(_onTabChanged);
+    return controller;
+  }
+
+  Future<void> _refreshHistoryPlatforms() async {
+    final loggedIn = await PlatformRegistry.instance.loggedInPlatforms;
+    final signedInHistory = loggedIn
+        .where((p) => p.capabilities.supportsHistory)
+        .toList();
+    _lastSignedInHistoryPlatforms = signedInHistory;
+    if (!mounted) return;
+
+    final unchanged =
+        signedInHistory.length == _historyPlatforms.length &&
+        List.generate(
+          signedInHistory.length,
+          (i) =>
+              signedInHistory[i].platformId == _historyPlatforms[i].platformId,
+        ).every((match) => match);
+    if (unchanged) return;
+
+    final oldController = _tabController;
+    final newController = _createTabController(signedInHistory);
+    setState(() {
+      _historyPlatforms = signedInHistory;
+      _tabController = newController;
+    });
+    oldController.removeListener(_onTabChanged);
+    oldController.dispose();
+    _saveSelectedTab();
   }
 
   void _onTabChanged() {
+    if (_tabController.indexIsChanging) return;
     if (mounted) setState(() {});
+    _saveSelectedTab();
+  }
+
+  void _saveSelectedTab() {
+    final selectedTabId = _tabController.index == 0
+        ? 'local'
+        : _historyPlatforms[_tabController.index - 1].platformId;
+    if (settings.historyTabPlatformId == selectedTabId) return;
+    settings.historyTabPlatformId = selectedTabId;
+    unawaited(settings.save());
   }
 
   @override
   void dispose() {
+    PlatformManager.instance.removeListener(_refreshHistoryPlatforms);
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _scrollController.dispose();
@@ -2229,7 +3019,7 @@ class _HistoryScreenState extends State<HistoryScreen>
         actions: [
           if (_tabController.index == 0)
             IconButton(
-              tooltip: 'Clear local history',
+              tooltip: 'Clear local history'.i18n,
               icon: Icon(Icons.delete_sweep, semanticLabel: 'Clear all'.i18n),
               onPressed: () {
                 setState(() => cache.history = []);

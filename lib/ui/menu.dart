@@ -4,11 +4,11 @@ import 'package:saturn/platform/platform_registry.dart';
 // ignore_for_file: use_build_context_synchronously
 
 import 'dart:async';
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:universal_io/io.dart';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:share_plus/share_plus.dart';
@@ -20,9 +20,12 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../service/audio_service.dart';
+import '../service/club_service.dart';
+import '../service/new_year_service.dart';
 import '../platform/soundcloud/soundcloud_client.dart';
 import '../translations.i18n.dart';
 import '../ui/cached_image.dart';
+import '../ui/new_year_sync_dialog.dart';
 import '../ui/mosaic_image.dart';
 import '../ui/error.dart';
 import 'toast.dart';
@@ -30,6 +33,8 @@ import '../router/app_router.dart';
 import 'local_playlists.dart';
 
 class MenuSheet {
+  static int _activeMenuSheetCount = 0;
+
   Function navigateCallback;
   final bool closeOnAction;
 
@@ -81,24 +86,29 @@ class MenuSheet {
         : null;
     final sheetContext = bodyContext ?? context;
     if (bodyContext != null) bodyOverlayActive.value = true;
+    _activeMenuSheetCount++;
     showModalBottomSheet<void>(
       isScrollControlled: true,
       context: sheetContext,
       builder: (BuildContext context) {
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight:
-                (MediaQuery.of(context).orientation == Orientation.landscape)
-                ? 220
-                : 350,
-          ),
-          child: SilkySingleChildScrollView(
-            silkyConfig: silkyScrollConfig,
-            child: Column(children: options),
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight:
+                  (MediaQuery.of(context).orientation == Orientation.landscape)
+                  ? 220
+                  : 350,
+            ),
+            child: SilkySingleChildScrollView(
+              silkyConfig: silkyScrollConfig,
+              child: Column(children: options),
+            ),
           ),
         );
       },
     ).whenComplete(() {
+      if (_activeMenuSheetCount > 0) _activeMenuSheetCount--;
       if (bodyContext != null) bodyOverlayActive.value = false;
     });
   }
@@ -109,39 +119,58 @@ class MenuSheet {
     List<Widget> options,
     RelativeRect position,
   ) async {
-    // Convert ListTile widgets to PopupMenuItems
-    final items = options
-        .map((widget) {
-          if (widget is ListTile) {
-            return PopupMenuItem<VoidCallback>(
-              padding: EdgeInsets.zero,
-              onTap: () {
-                // Schedule the onTap callback to run after the popup menu dismisses
-                // This avoids navigator lock errors
-                if (widget.onTap != null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    widget.onTap!();
-                  });
-                }
-              },
-              child: ListTile(
-                leading: widget.leading,
-                title: widget.title,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
-                dense: true,
-              ),
-            );
-          }
-          return null;
-        })
-        .whereType<PopupMenuItem<VoidCallback>>()
-        .toList();
+    // Convert ListTile and Divider widgets to PopupMenuEntries, skipping
+    // leading, trailing, or consecutive dividers.
+    final items = <PopupMenuEntry<VoidCallback>>[];
+    for (final widget in options) {
+      if (widget is Divider) {
+        if (items.isNotEmpty && items.last is! PopupMenuDivider) {
+          items.add(const PopupMenuDivider(height: 8));
+        }
+      } else if (widget is ListTile) {
+        items.add(
+          PopupMenuItem<VoidCallback>(
+            padding: EdgeInsets.zero,
+            onTap: () {
+              // Schedule the onTap callback to run after the popup menu dismisses
+              // This avoids navigator lock errors
+              if (widget.onTap != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  widget.onTap!();
+                });
+              }
+            },
+            child: ListTile(
+              leading: widget.leading,
+              title: widget.title,
+              subtitle: widget.subtitle,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+              dense: true,
+            ),
+          ),
+        );
+      }
+    }
+    while (items.isNotEmpty && items.last is PopupMenuDivider) {
+      items.removeLast();
+    }
+
+    if (items.isEmpty) return;
 
     await showMenu<VoidCallback>(
       context: context,
       position: position,
       items: items,
     );
+  }
+
+  /// Flattens non-empty option groups in priority order.
+  List<Widget> _joinOptionGroups(List<List<Widget>> groups) {
+    final result = <Widget>[];
+    for (final group in groups) {
+      result.addAll(group.where((w) => w is! SizedBox));
+    }
+    return result;
   }
 
   //===================
@@ -154,87 +183,208 @@ class MenuSheet {
         : null;
     final sheetContext = bodyContext ?? context;
     if (bodyContext != null) bodyOverlayActive.value = true;
+    _activeMenuSheetCount++;
+
+    final capabilities = PlatformRegistry.instance
+        .get(track.platformId)
+        ?.capabilities;
+    final canOpenTrack =
+        capabilities?.supportsTrackPage == true &&
+        track.id != null &&
+        track.id!.isNotEmpty;
+    final navigableArtists = _artistTargetsForTrack(track);
+    final canOpenAlbum =
+        track.album != null &&
+        track.album!.id != null &&
+        track.album!.id!.isNotEmpty;
+
     showModalBottomSheet<void>(
       isScrollControlled: true,
       context: sheetContext,
-      builder: (BuildContext context) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(height: 16.0),
-            Row(
-              mainAxisSize: MainAxisSize.max,
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: <Widget>[
-                Semantics(
-                  label: 'Album art'.i18n,
-                  image: true,
-                  child: CachedImage(
-                    url: track.albumArt?.full ?? '',
-                    height: 128,
-                    width: 128,
+      builder: (BuildContext sheetBuilderContext) {
+        final primary = Theme.of(sheetBuilderContext).primaryColor;
+        final subtleColor = Theme.of(
+          sheetBuilderContext,
+        ).colorScheme.onSurface.withValues(alpha: 0.72);
+
+        void openTrackPage() {
+          final id = track.id;
+          if (id == null || id.isEmpty) return;
+          _close(sheetBuilderContext);
+          navigateCallback();
+          appRouter.push(
+            '/track/${Uri.encodeComponent(id)}?platform=${track.platformId}',
+            extra: track,
+          );
+        }
+
+        void openArtistPage(Artist artist) {
+          unawaited(
+            _openArtistWithLookup(
+              artist,
+              sheetBuilderContext,
+              fallbackPlatformId: track.platformId,
+            ),
+          );
+        }
+
+        void openAlbumPage() {
+          final album = track.album;
+          final id = album?.id;
+          if (album == null || id == null || id.isEmpty) return;
+          _close(sheetBuilderContext);
+          navigateCallback();
+          appRouter.push('/album/$id', extra: album);
+        }
+
+        return SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+            const SizedBox(height: 16.0),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Semantics(
+                    label: 'Album art'.i18n,
+                    image: true,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8.0),
+                      child: CachedImage(
+                        url: track.albumArt?.full ?? '',
+                        height: 96,
+                        width: 96,
+                      ),
+                    ),
                   ),
-                ),
-                SizedBox(
-                  width: 240.0,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        track.title ?? '',
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 22.0,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        track.artistString ?? '',
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        style: const TextStyle(fontSize: 20.0),
-                      ),
-                      Container(height: 8.0),
-                      Text(
-                        track.album?.title ?? '',
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
-                      Text(
-                        track.durationString ?? '',
-                        style: const TextStyle(
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      if (track.unavailable == true) ...[
-                        Container(height: 4.0),
-                        Text(
-                          track.unavailableMessage,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.redAccent,
-                            fontSize: 13.0,
-                            fontWeight: FontWeight.bold,
+                  const SizedBox(width: 14.0),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6.0),
+                          onTap: canOpenTrack ? openTrackPage : null,
+                          child: Text(
+                            track.title ?? '',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18.0,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
+                        const SizedBox(height: 3.0),
+                        if (navigableArtists.length == 1)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(4.0),
+                            onTap: () => openArtistPage(navigableArtists.first),
+                            child: Text(
+                              track.artistString ??
+                                  navigableArtists.first.name ??
+                                  '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15.0,
+                                color: primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          )
+                        else if (navigableArtists.length > 1)
+                          Wrap(
+                            spacing: 2.0,
+                            runSpacing: 2.0,
+                            children: [
+                              for (var i = 0; i < navigableArtists.length; i++)
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(4.0),
+                                  onTap: () =>
+                                      openArtistPage(navigableArtists[i]),
+                                  child: Text(
+                                    '${navigableArtists[i].name ?? ''}${i < navigableArtists.length - 1 ? ', ' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15.0,
+                                      color: primary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          )
+                        else if ((track.artistString ?? '').isNotEmpty)
+                          Text(
+                            track.artistString!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.0,
+                              color: subtleColor,
+                            ),
+                          ),
+                        if ((track.album?.title ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 3.0),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(4.0),
+                            onTap: canOpenAlbum ? openAlbumPage : null,
+                            child: Text(
+                              track.album!.title!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.0,
+                                color: canOpenAlbum ? primary.withValues(alpha: 0.85) : subtleColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if ((track.durationString ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 2.0),
+                          Text(
+                            track.durationString!,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: subtleColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (track.unavailable == true) ...[
+                          const SizedBox(height: 4.0),
+                          Text(
+                            track.unavailableMessage,
+                            style: const TextStyle(
+                              color: Colors.redAccent,
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            Container(height: 16.0),
+            const SizedBox(height: 12.0),
+            const Divider(height: 1),
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight:
-                    (MediaQuery.of(context).orientation ==
+                    (MediaQuery.of(sheetBuilderContext).orientation ==
                         Orientation.landscape)
-                    ? 200
-                    : 350,
+                    ? 220
+                    : 380,
               ),
               child: SilkySingleChildScrollView(
                 silkyConfig: silkyScrollConfig,
@@ -242,9 +392,11 @@ class MenuSheet {
               ),
             ),
           ],
+          ),
         );
       },
     ).whenComplete(() {
+      if (_activeMenuSheetCount > 0) _activeMenuSheetCount--;
       if (bodyContext != null) bodyOverlayActive.value = false;
     });
   }
@@ -253,10 +405,10 @@ class MenuSheet {
   void defaultTrackMenu(
     Track track, {
     required BuildContext context,
+    List<Widget> leadingOptions = const [],
     List<Widget> options = const [],
     Function? onRemove,
   }) {
-    List<Widget> queueOptions = [];
     final mediaItem = GetIt.I<AudioPlayerHandler>().mediaItem.value;
     final isCurrentRadioStation =
         mediaItem != null &&
@@ -273,7 +425,7 @@ class MenuSheet {
         track.platformId != 'youtube_music';
 
     if (isRadioWithoutSong) {
-      showWithTrack(context, track, [...options]);
+      showWithTrack(context, track, [...leadingOptions, ...options]);
       return;
     }
 
@@ -294,46 +446,78 @@ class MenuSheet {
         .get(effectiveTrack.platformId)
         ?.capabilities;
     final isPodcastEpisode = _isPodcastEpisodeTrack(effectiveTrack);
+    final navigableArtists = _artistTargetsForTrack(effectiveTrack);
 
-    showWithTrack(context, effectiveTrack, [
-      ...queueOptions,
-      if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
-          !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
-        addToQueueNext(effectiveTrack, context),
-        addToQueue(effectiveTrack, context),
-      ],
-      if (capabilities?.supportsLibrarySync == true)
-        (cache.checkTrackFavorite(effectiveTrack))
-            ? removeFavoriteTrack(effectiveTrack, context, onUpdate: onRemove)
-            : addTrackFavorite(effectiveTrack, context),
-      if (capabilities?.supportsPlaylistEdit == true)
-        addToPlaylist(effectiveTrack, context),
-      if (!isPodcastEpisode && capabilities?.supportsDownload == true) ...[
-        offlineTrack(effectiveTrack, context),
-        downloadTrack(effectiveTrack, context),
-      ],
-      shareTile(
-        'track',
-        effectiveTrack.id ?? '',
-        platformId: effectiveTrack.platformId,
-      ),
-      if (capabilities?.supportsSmartRadio == true)
-        playMix(effectiveTrack, context),
-      if (capabilities?.supportsTrackPage == true)
-        showTrack(effectiveTrack, context),
-      if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
-        showAlbum(effectiveTrack.album!, context),
-      ...List.generate(
-        (effectiveTrack.navigableArtists ?? effectiveTrack.artists)?.length ??
-            0,
-        (i) => showArtist(
-          (effectiveTrack.navigableArtists ?? effectiveTrack.artists)![i],
-          context,
-        ),
-      ),
-      ..._platformOptions(context, effectiveTrack.platformId, effectiveTrack),
-      ...options,
-    ]);
+    showWithTrack(
+      context,
+      effectiveTrack,
+      _joinOptionGroups([
+        // 1. Context & library actions (most frequent)
+        [
+          ...leadingOptions,
+          if (capabilities?.supportsLibrarySync == true)
+            (cache.checkTrackFavorite(effectiveTrack))
+                ? removeFavoriteTrack(
+                    effectiveTrack,
+                    context,
+                    onUpdate: onRemove,
+                  )
+                : addTrackFavorite(effectiveTrack, context),
+          if (capabilities?.supportsPlaylistEdit == true)
+            addToPlaylist(effectiveTrack, context),
+        ],
+        // 2. Queue & radio playback
+        [
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
+            addToQueueNext(effectiveTrack, context),
+            addToQueue(effectiveTrack, context),
+          ],
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              NewYearCountdownService.isInNewYearWindow())
+            syncToMidnight(effectiveTrack, context),
+          if (capabilities?.supportsSmartRadio == true)
+            playMix(effectiveTrack, context),
+        ],
+        // 3. Navigation
+        [
+          if (capabilities?.supportsTrackPage == true)
+            showTrack(effectiveTrack, context),
+          if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
+            showAlbum(effectiveTrack.album!, context),
+          ...List.generate(
+            navigableArtists.length,
+            (i) => showArtist(
+              navigableArtists[i],
+              context,
+              fallbackPlatformId: effectiveTrack.platformId,
+            ),
+          ),
+        ],
+        // 4. Offline & downloads
+        [
+          if (!isPodcastEpisode && capabilities?.supportsDownload == true) ...[
+            offlineTrack(effectiveTrack, context),
+            downloadTrack(effectiveTrack, context),
+          ],
+        ],
+        // 5. Platform extras & share
+        [
+          ..._platformOptions(
+            context,
+            effectiveTrack.platformId,
+            effectiveTrack,
+          ),
+          shareTile(
+            'track',
+            effectiveTrack.id ?? '',
+            platformId: effectiveTrack.platformId,
+          ),
+        ],
+        // 6. Additional caller utilities (e.g. Output Devices, Sleep timer)
+        options,
+      ]),
+    );
   }
 
   //Default track popup menu (shows as popup instead of bottom sheet)
@@ -390,86 +574,122 @@ class MenuSheet {
     final isQueued = canDownload
         ? await downloadManager.isQueued(effectiveTrack.id ?? '')
         : false;
+    final navigableArtists = _artistTargetsForTrack(effectiveTrack);
 
-    await showPopup(context, [
-      ...leadingOptions,
-      if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
-          !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
-        addToQueueNext(effectiveTrack, context),
-        addToQueue(effectiveTrack, context),
-      ],
-      if (capabilities?.supportsLibrarySync == true)
-        (cache.checkTrackFavorite(effectiveTrack))
-            ? removeFavoriteTrack(effectiveTrack, context, onUpdate: onRemove)
-            : addTrackFavorite(effectiveTrack, context),
-      if (capabilities?.supportsPlaylistEdit == true)
-        addToPlaylist(effectiveTrack, context),
-      if (canDownload)
-        ListTile(
-          title: Text(isOffline ? 'Remove offline'.i18n : 'Offline'.i18n),
-          leading: const Icon(Icons.offline_pin),
-          onTap: () async {
-            if (!isOffline && effectiveTrack.unavailable == true) {
-              Fluttertoast.showToast(msg: effectiveTrack.unavailableMessage);
-              return;
-            }
-            if (isOffline) {
-              await downloadManager.removeOfflineTracks([effectiveTrack]);
-              Fluttertoast.showToast(
-                msg: 'Track removed from offline!'.i18n,
-                gravity: ToastGravity.BOTTOM,
-                toastLength: Toast.LENGTH_SHORT,
-              );
-            } else {
-              await downloadManager.addOfflineTrack(
-                effectiveTrack,
-                private: true,
-              );
-            }
-            if (context.mounted) _close(context);
-          },
-        ),
-      if (canDownload && !isQueued)
-        ListTile(
-          title: Text('Download'.i18n),
-          leading: const Icon(Icons.file_download),
-          onTap: () async {
-            if (effectiveTrack.unavailable == true) {
-              Fluttertoast.showToast(msg: effectiveTrack.unavailableMessage);
-              return;
-            }
-            if (await downloadManager.addOfflineTrack(
-              effectiveTrack,
-              private: false,
-              isSingleton: true,
-            )) {
-              showDownloadStartedToast();
-            }
-            if (context.mounted) _close(context);
-          },
-        ),
-      shareTile(
-        'track',
-        effectiveTrack.id ?? '',
-        platformId: effectiveTrack.platformId,
-      ),
-      if (capabilities?.supportsSmartRadio == true)
-        playMix(effectiveTrack, context),
-      if (capabilities?.supportsTrackPage == true)
-        showTrack(effectiveTrack, context),
-      if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
-        showAlbum(effectiveTrack.album!, context),
-      ...List.generate(
-        (effectiveTrack.navigableArtists ?? effectiveTrack.artists)?.length ??
-            0,
-        (i) => showArtist(
-          (effectiveTrack.navigableArtists ?? effectiveTrack.artists)![i],
-          context,
-        ),
-      ),
-      ..._platformOptions(context, effectiveTrack.platformId, effectiveTrack),
-      ...options,
-    ], position);
+    await showPopup(
+      context,
+      _joinOptionGroups([
+        // 1. Context & library actions (most frequent)
+        [
+          ...leadingOptions,
+          if (capabilities?.supportsLibrarySync == true)
+            (cache.checkTrackFavorite(effectiveTrack))
+                ? removeFavoriteTrack(
+                    effectiveTrack,
+                    context,
+                    onUpdate: onRemove,
+                  )
+                : addTrackFavorite(effectiveTrack, context),
+          if (capabilities?.supportsPlaylistEdit == true)
+            addToPlaylist(effectiveTrack, context),
+        ],
+        // 2. Queue & radio playback
+        [
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              !_isCurrentTrack(effectiveTrack, mediaItem)) ...[
+            addToQueueNext(effectiveTrack, context),
+            addToQueue(effectiveTrack, context),
+          ],
+          if (!AudioPlayerHandler.isRadioItem(mediaItem) &&
+              NewYearCountdownService.isInNewYearWindow())
+            syncToMidnight(effectiveTrack, context),
+          if (capabilities?.supportsSmartRadio == true)
+            playMix(effectiveTrack, context),
+        ],
+        // 3. Navigation
+        [
+          if (capabilities?.supportsTrackPage == true)
+            showTrack(effectiveTrack, context),
+          if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
+            showAlbum(effectiveTrack.album!, context),
+          ...List.generate(
+            navigableArtists.length,
+            (i) => showArtist(
+              navigableArtists[i],
+              context,
+              fallbackPlatformId: effectiveTrack.platformId,
+            ),
+          ),
+        ],
+        // 4. Offline & downloads
+        [
+          if (canDownload)
+            ListTile(
+              title: Text(isOffline ? 'Remove offline'.i18n : 'Offline'.i18n),
+              leading: const Icon(Icons.offline_pin),
+              onTap: () async {
+                if (!isOffline && effectiveTrack.unavailable == true) {
+                  Fluttertoast.showToast(
+                    msg: effectiveTrack.unavailableMessage,
+                  );
+                  return;
+                }
+                if (isOffline) {
+                  await downloadManager.removeOfflineTracks([effectiveTrack]);
+                  Fluttertoast.showToast(
+                    msg: 'Track removed from offline!'.i18n,
+                    gravity: ToastGravity.BOTTOM,
+                    toastLength: Toast.LENGTH_SHORT,
+                  );
+                } else {
+                  await downloadManager.addOfflineTrack(
+                    effectiveTrack,
+                    private: true,
+                  );
+                }
+                if (context.mounted) _close(context);
+              },
+            ),
+          if (canDownload && !isQueued)
+            ListTile(
+              title: Text('Download'.i18n),
+              leading: const Icon(Icons.file_download),
+              onTap: () async {
+                if (effectiveTrack.unavailable == true) {
+                  Fluttertoast.showToast(
+                    msg: effectiveTrack.unavailableMessage,
+                  );
+                  return;
+                }
+                if (await downloadManager.addOfflineTrack(
+                  effectiveTrack,
+                  private: false,
+                  isSingleton: true,
+                )) {
+                  showDownloadStartedToast();
+                }
+                if (context.mounted) _close(context);
+              },
+            ),
+        ],
+        // 5. Platform extras & share
+        [
+          ..._platformOptions(
+            context,
+            effectiveTrack.platformId,
+            effectiveTrack,
+          ),
+          shareTile(
+            'track',
+            effectiveTrack.id ?? '',
+            platformId: effectiveTrack.platformId,
+          ),
+        ],
+        // 6. Additional caller utilities
+        options,
+      ]),
+      position,
+    );
   }
 
   //===================
@@ -486,11 +706,13 @@ class MenuSheet {
       }
       //-1 = next
       await GetIt.I<AudioPlayerHandler>().insertQueueItem(-1, t.toMediaItem());
-      Fluttertoast.showToast(
-        msg: 'Playing next'.i18n,
-        gravity: ToastGravity.BOTTOM,
-        toastLength: Toast.LENGTH_SHORT,
-      );
+      if (!ClubService.instance.isClubListener) {
+        Fluttertoast.showToast(
+          msg: 'Playing next'.i18n,
+          gravity: ToastGravity.BOTTOM,
+          toastLength: Toast.LENGTH_SHORT,
+        );
+      }
       if (context.mounted) _close(context);
     },
   );
@@ -504,11 +726,13 @@ class MenuSheet {
         return;
       }
       await GetIt.I<AudioPlayerHandler>().addQueueItem(t.toMediaItem());
-      Fluttertoast.showToast(
-        msg: 'Queued'.i18n,
-        gravity: ToastGravity.BOTTOM,
-        toastLength: Toast.LENGTH_SHORT,
-      );
+      if (!ClubService.instance.isClubListener) {
+        Fluttertoast.showToast(
+          msg: 'Queued'.i18n,
+          gravity: ToastGravity.BOTTOM,
+          toastLength: Toast.LENGTH_SHORT,
+        );
+      }
       if (context.mounted) _close(context);
     },
   );
@@ -690,21 +914,114 @@ class MenuSheet {
     },
   );
 
+  List<Artist> _artistTargetsForTrack(Track track) {
+    final seen = <String>{};
+    final source = track.navigableArtists?.isNotEmpty == true
+        ? track.navigableArtists!
+        : track.artists ?? const <Artist>[];
+    final artists = <Artist>[];
+    for (final artist in source) {
+      final name = artist.name?.trim();
+      final id = artist.id?.trim();
+      if (name == null || name.isEmpty) continue;
+      final platformId =
+          artist.platformId.isNotEmpty ? artist.platformId : track.platformId;
+      final key = id?.isNotEmpty == true
+          ? '$platformId:$id'
+          : '$platformId:${name.toLowerCase()}';
+      if (!seen.add(key)) continue;
+      artists.add(
+        Artist(
+          id: id?.isNotEmpty == true ? id : null,
+          name: name,
+          picture: artist.picture,
+          platformId: platformId,
+        ),
+      );
+    }
+    if (artists.isEmpty) {
+      final names = (track.displayArtistName ?? track.artistString ?? '')
+          .split(',')
+          .map((name) => name.trim())
+          .where((name) => name.isNotEmpty);
+      for (final name in names) {
+        final key = '${track.platformId}:${name.toLowerCase()}';
+        if (seen.add(key)) {
+          artists.add(Artist(name: name, platformId: track.platformId));
+        }
+      }
+    }
+    return artists;
+  }
+
+  Future<void> _openArtistWithLookup(
+    Artist artist,
+    BuildContext context, {
+    String? fallbackPlatformId,
+  }) async {
+    _close(context);
+    var target = artist;
+    if (target.id?.isNotEmpty != true) {
+      final name = target.name?.trim();
+      final platformId = target.platformId.isNotEmpty
+          ? target.platformId
+          : (fallbackPlatformId ?? PlatformManager.instance.activePlatformId);
+      final platform = PlatformRegistry.instance.get(platformId);
+      if (name == null || name.isEmpty || platform == null) return;
+      try {
+        final results = await platform.search(name);
+        final artists = results.artists ?? const <Artist>[];
+        final normalizedName = name.toLowerCase();
+        target =
+            artists
+                .where(
+                  (result) =>
+                      result.name?.trim().toLowerCase() == normalizedName &&
+                      result.id?.isNotEmpty == true,
+                )
+                .firstOrNull ??
+            (artists.length == 1 && artists.first.id?.isNotEmpty == true
+                ? artists.first
+                : target);
+      } catch (error, stack) {
+        Logger.root.warning('Artist lookup failed for "$name"', error, stack);
+        return;
+      }
+    }
+    final id = target.id;
+    if (id == null || id.isEmpty) return;
+    navigateCallback();
+    appRouter.push('/artist/${Uri.encodeComponent(id)}', extra: target);
+  }
+
+  Widget syncToMidnight(Track track, BuildContext context) => ListTile(
+    title: Text('Sync to midnight'.i18n),
+    leading: const Icon(Icons.celebration),
+    onTap: () {
+      _close(context);
+      unawaited(showNewYearSyncDialog(context, track));
+    },
+  );
+
   //Redirect to artist page (ie from track)
-  Widget showArtist(Artist a, BuildContext context) => ListTile(
+  Widget showArtist(
+    Artist a,
+    BuildContext context, {
+    String? fallbackPlatformId,
+  }) => ListTile(
     title: Text(
       'Go to'.i18n + ' ${a.name}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),
     leading: const Icon(Icons.recent_actors),
-    onTap: () {
-      final id = a.id;
-      if (id == null || id.isEmpty) return;
-      _close(context);
-      navigateCallback();
-      appRouter.push('/artist/${Uri.encodeComponent(id)}', extra: a);
-    },
+    onTap: () => unawaited(
+      _openArtistWithLookup(
+        a,
+        context,
+        fallbackPlatformId: fallbackPlatformId,
+      ),
+    ),
   );
 
   Widget showPodcast(Show show, BuildContext context) => ListTile(
@@ -825,6 +1142,11 @@ class MenuSheet {
         (album.library != null && onRemove != null)
             ? removeAlbum(album, context, onRemove: onRemove)
             : libraryAlbum(album, context),
+      if (ClubService.instance.isConnected &&
+          (ClubService.instance.canControlPlayback ||
+              ClubService.instance.allowSongRequests))
+        clubAlbumTile(album, context),
+      addAlbumToPlaylist(album, context),
       if (capabilities?.supportsDownload == true) ...[
         offlineAlbum(album, context),
         downloadAlbum(album, context),
@@ -838,6 +1160,175 @@ class MenuSheet {
   //===================
   // ALBUM OPTIONS
   //===================
+
+  Widget clubAlbumTile(Album album, BuildContext context) {
+    final club = ClubService.instance;
+    final isDj = club.canControlPlayback;
+    return ListTile(
+      title: Text(isDj ? 'Add to Club queue'.i18n : 'Request for Club'.i18n),
+      leading: Icon(isDj ? Icons.playlist_add_rounded : Icons.groups_rounded),
+      onTap: () async {
+        _close(context);
+        try {
+          List<Track> tracks = album.tracks ?? const [];
+          if (album.id != null && (tracks.isEmpty || tracks.length <= 1)) {
+            final platform = PlatformRegistry.instance.get(album.platformId);
+            if (platform != null) {
+              final full = await platform.getAlbum(album.id!);
+              if (full.tracks != null && full.tracks!.isNotEmpty) {
+                tracks = full.tracks!;
+              }
+            }
+          }
+          if (tracks.isEmpty) {
+            Fluttertoast.showToast(msg: 'Album has no tracks'.i18n);
+            return;
+          }
+          final label = 'album "${album.title ?? 'Album'}"';
+          if (isDj) {
+            final err = await club.queueTracksAsDj(
+              tracks,
+              collectionTitle: label,
+            );
+            Fluttertoast.showToast(msg: err ?? 'Queued $label');
+          } else {
+            final err = club.requestTracks(tracks, collectionTitle: label);
+            Fluttertoast.showToast(msg: err ?? 'Requested $label');
+          }
+        } catch (_) {
+          Fluttertoast.showToast(msg: 'Could not load album tracks'.i18n);
+        }
+      },
+    );
+  }
+
+  Widget clubPlaylistTile(Playlist playlist, BuildContext context) {
+    final club = ClubService.instance;
+    final isDj = club.canControlPlayback;
+    return ListTile(
+      title: Text(isDj ? 'Add to Club queue'.i18n : 'Request for Club'.i18n),
+      leading: Icon(isDj ? Icons.playlist_add_rounded : Icons.groups_rounded),
+      onTap: () async {
+        _close(context);
+        try {
+          List<Track> tracks = playlist.tracks ?? const [];
+          final needsFullFetch =
+              playlist.id != null &&
+              (tracks.isEmpty ||
+                  tracks.length <= 1 ||
+                  (playlist.trackCount != null &&
+                      tracks.length < playlist.trackCount!));
+          if (needsFullFetch) {
+            final isLocal =
+                playlist.id!.startsWith('local_') ||
+                playlist.platformId == 'local';
+            if (isLocal) {
+              final cleanId = playlist.id!.startsWith('local_')
+                  ? playlist.id!.substring(6)
+                  : playlist.id!;
+              final lp = await downloadManager.localPlaylistManager
+                  .getPlaylist(cleanId);
+              if (lp != null) {
+                tracks = await downloadManager.loadLocalPlaylistTracks(
+                  lp,
+                  start: 0,
+                  limit: lp.trackCount > 0 ? lp.trackCount : 10000,
+                );
+              }
+            } else {
+              final platform = PlatformRegistry.instance.get(
+                playlist.platformId,
+              );
+              if (platform != null) {
+                final full = await platform.getFullPlaylist(playlist.id!);
+                if (full.tracks != null && full.tracks!.isNotEmpty) {
+                  tracks = full.tracks!;
+                }
+              }
+            }
+          }
+          if (tracks.isEmpty) {
+            Fluttertoast.showToast(msg: 'Playlist has no tracks'.i18n);
+            return;
+          }
+          final label = 'playlist "${playlist.title ?? 'Playlist'}"';
+          if (isDj) {
+            final err = await club.queueTracksAsDj(
+              tracks,
+              collectionTitle: label,
+            );
+            Fluttertoast.showToast(msg: err ?? 'Queued $label');
+          } else {
+            final err = club.requestTracks(tracks, collectionTitle: label);
+            Fluttertoast.showToast(msg: err ?? 'Requested $label');
+          }
+        } catch (_) {
+          Fluttertoast.showToast(msg: 'Could not load playlist tracks'.i18n);
+        }
+      },
+    );
+  }
+
+  Future<void> _addTracksToOnlinePlaylist(
+    List<Track> tracks,
+    Playlist targetPlaylist,
+  ) async {
+    final platform = PlatformManager.instance.getPlatform(
+      targetPlaylist.platformId,
+    );
+    var added = 0;
+    Object? lastError;
+    for (final track in tracks) {
+      final trackId = track.id;
+      if (trackId == null || trackId.isEmpty) continue;
+      try {
+        await platform.addToPlaylist(trackId, targetPlaylist.id!);
+        added++;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (added == 0 && lastError != null) {
+      throw lastError;
+    }
+  }
+
+  Widget addAlbumToPlaylist(Album a, BuildContext context) => ListTile(
+    title: Text('Add to playlist'.i18n),
+    leading: const Icon(Icons.playlist_add),
+    onTap: () async {
+      final rootContext = context;
+      if (context.mounted) _close(context);
+      List<Track>? cachedTracks = a.tracks?.isNotEmpty == true
+          ? a.tracks
+          : null;
+      Future<List<Track>> loadTracks() async {
+        if (cachedTracks != null) return cachedTracks!;
+        final full = await PlatformManager.instance
+            .getPlatform(a.platformId)
+            .getAlbum(a.id!);
+        cachedTracks = full.tracks ?? const [];
+        return cachedTracks!;
+      }
+
+      if (!rootContext.mounted) return;
+      await showDialog<void>(
+        context: rootContext,
+        builder: (dialogContext) => SelectPlaylistDialog(
+          platformId: a.platformId,
+          defaultNewTitle: a.title,
+          loadTracks: loadTracks,
+          callback: (Playlist target) async {
+            final tracks = await loadTracks();
+            if (tracks.isEmpty) {
+              throw StateError('No tracks found in album');
+            }
+            await _addTracksToOnlinePlaylist(tracks, target);
+          },
+        ),
+      );
+    },
+  );
 
   Widget downloadAlbum(Album a, BuildContext context) => ListTile(
     title: Text('Download'.i18n),
@@ -1032,10 +1523,15 @@ class MenuSheet {
         playlist.platformId == 'local';
     if (isLocal) {
       show(context, [
+        if (ClubService.instance.isConnected &&
+            (ClubService.instance.canControlPlayback ||
+                ClubService.instance.allowSongRequests))
+          clubPlaylistTile(playlist, context),
         editLocalPlaylist(playlist, context, onUpdate: onUpdate),
+        addPlaylistToPlaylist(playlist, context),
         exportLocalPlaylist(playlist, context),
-        addPlaylistOffline(playlist, context),
-        downloadPlaylist(playlist, context),
+        if (!kIsWeb) addPlaylistOffline(playlist, context),
+        if (!kIsWeb) downloadPlaylist(playlist, context),
         deleteLocalPlaylist(playlist, context, onRemove: onRemove),
         ...options,
       ]);
@@ -1050,6 +1546,11 @@ class MenuSheet {
         cache.checkPlaylistFavorite(playlist)
             ? removePlaylistLibrary(playlist, context, onRemove: onRemove)
             : addPlaylistLibrary(playlist, context),
+      if (ClubService.instance.isConnected &&
+          (ClubService.instance.canControlPlayback ||
+              ClubService.instance.allowSongRequests))
+        clubPlaylistTile(playlist, context),
+      addPlaylistToPlaylist(playlist, context),
       if (capabilities?.supportsDownload == true) ...[
         addPlaylistOffline(playlist, context),
         downloadPlaylist(playlist, context),
@@ -1066,6 +1567,63 @@ class MenuSheet {
   //===================
   // PLAYLIST OPTIONS
   //===================
+
+  Widget addPlaylistToPlaylist(Playlist p, BuildContext context) => ListTile(
+    title: Text('Add to playlist'.i18n),
+    leading: const Icon(Icons.playlist_add),
+    onTap: () async {
+      final rootContext = context;
+      if (context.mounted) _close(context);
+      final isLocal =
+          p.id?.startsWith('local_') == true || p.platformId == 'local';
+      List<Track>? cachedTracks = p.tracks?.isNotEmpty == true
+          ? p.tracks
+          : null;
+      Future<List<Track>> loadTracks() async {
+        if (cachedTracks != null) return cachedTracks!;
+        if (isLocal) {
+          final cleanId = p.id!.startsWith('local_')
+              ? p.id!.substring('local_'.length)
+              : p.id!;
+          final local = await downloadManager.localPlaylistManager.getPlaylist(
+            cleanId,
+          );
+          if (local == null) return const [];
+          cachedTracks = await downloadManager.loadLocalPlaylistTracks(
+            local,
+            start: 0,
+            limit: local.trackCount > 0 ? local.trackCount : 10000,
+          );
+          return cachedTracks!;
+        }
+        final full = await PlatformManager.instance
+            .getPlatform(p.platformId)
+            .getFullPlaylist(p.id!);
+        cachedTracks = full.tracks ?? const [];
+        return cachedTracks!;
+      }
+
+      if (!rootContext.mounted) return;
+      await showDialog<void>(
+        context: rootContext,
+        builder: (dialogContext) => SelectPlaylistDialog(
+          platformId: isLocal
+              ? PlatformManager.instance.active.platformId
+              : p.platformId,
+          defaultNewTitle: p.title,
+          defaultNewDescription: p.description,
+          loadTracks: loadTracks,
+          callback: (Playlist target) async {
+            final tracks = await loadTracks();
+            if (tracks.isEmpty) {
+              throw StateError('No tracks found in playlist');
+            }
+            await _addTracksToOnlinePlaylist(tracks, target);
+          },
+        ),
+      );
+    },
+  );
 
   Widget removePlaylistLibrary(
     Playlist p,
@@ -1158,6 +1716,8 @@ class MenuSheet {
           trackIds: localPlaylist.trackIds,
           createdAt: localPlaylist.createdAt,
           updatedAt: DateTime.now(),
+          offline: localPlaylist.offline,
+          mosaicImages: localPlaylist.mosaicImages,
         );
         await downloadManager.localPlaylistManager.updatePlaylist(updated);
         p.title = title;
@@ -1191,11 +1751,18 @@ class MenuSheet {
             context: context,
             builder: (context) => AlertDialog(
               title: Text('Exported'.i18n),
-              content: Text('Playlist saved successfully.'),
+              content: Text('Playlist saved successfully.'.i18n),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text('OK'.i18n),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text('OK'.i18n),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1210,9 +1777,16 @@ class MenuSheet {
               title: Text('Error'.i18n),
               content: Text('Failed to export playlist: $e'),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text('OK'.i18n),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text('OK'.i18n),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1239,13 +1813,20 @@ class MenuSheet {
           title: Text('Delete playlist?'.i18n),
           content: Text('This cannot be undone.'.i18n),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text('Cancel'.i18n),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text('Delete'.i18n),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text('Cancel'.i18n),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text('Delete'.i18n),
+                ),
+              ],
             ),
           ],
         ),
@@ -1638,7 +2219,7 @@ class MenuSheet {
   );
 
   void _close(BuildContext context) {
-    if (!closeOnAction) return;
+    if (!closeOnAction || _activeMenuSheetCount == 0) return;
     // Menu sheets in the main shell are hosted by the unconstrained overlay
     // navigator. Menu item callbacks capture the page's (width-constrained)
     // context, so popping Navigator.of(context) would dismiss that page instead
@@ -1651,6 +2232,20 @@ class MenuSheet {
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
+  }
+
+  /// Closes a menu bottom sheet when a platform-specific menu action runs.
+  /// Popup menus dismiss themselves before their deferred action runs, so this
+  /// deliberately does nothing unless [show] or [showWithTrack] is active.
+  static void closeActiveSheet(BuildContext context) {
+    if (_activeMenuSheetCount == 0) return;
+    final overlayNavigator = bodyOverlayNavigatorKey.currentState;
+    if (bodyOverlayActive.value && overlayNavigator?.canPop() == true) {
+      overlayNavigator!.pop();
+      return;
+    }
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
   }
 }
 
@@ -1714,78 +2309,85 @@ class _SleepTimerDialogState extends State<SleepTimerDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Dismiss'.i18n),
-          onPressed: () {
-            Navigator.of(context).pop();
-          },
-        ),
-        if (cache.sleepTimer != null)
-          TextButton(
-            style: ButtonStyle(
-              overlayColor: WidgetStateProperty.resolveWith<Color?>((
-                Set<WidgetState> states,
-              ) {
-                if (states.contains(WidgetState.pressed)) {
-                  return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-                }
-                return null;
-              }),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Dismiss'.i18n),
+              onPressed: () {
+                Navigator.of(context).pop();
+              },
             ),
-            child: Text('Cancel current timer'.i18n),
-            onPressed: () {
-              cache.sleepTimer!.cancel();
-              cache.sleepTimer = null;
-              cache.sleepTimerTime = null;
-              Fluttertoast.showToast(
-                msg: 'Sleep timer canceled'.i18n,
-                gravity: ToastGravity.BOTTOM,
-                toastLength: Toast.LENGTH_SHORT,
-              );
-              Navigator.of(context).pop();
-            },
-          ),
-        TextButton(
-          style: ButtonStyle(
-            overlayColor: WidgetStateProperty.resolveWith<Color?>((
-              Set<WidgetState> states,
-            ) {
-              if (states.contains(WidgetState.pressed)) {
-                return Theme.of(context).primaryColor.withValues(alpha: 0.3);
-              }
-              return null;
-            }),
-          ),
-          child: Text('Save'.i18n),
-          onPressed: () {
-            Duration duration = Duration(hours: hours, minutes: minutes);
-            cache.sleepTimer?.cancel();
-            //Create timer
-            cache.sleepTimer = Stream.fromFuture(Future.delayed(duration))
-                .listen((_) {
-                  GetIt.I<AudioPlayerHandler>().pause();
-                  cache.sleepTimer?.cancel();
-                  cache.sleepTimerTime = null;
+            if (cache.sleepTimer != null)
+              TextButton(
+                style: ButtonStyle(
+                  overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                    Set<WidgetState> states,
+                  ) {
+                    if (states.contains(WidgetState.pressed)) {
+                      return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                    }
+                    return null;
+                  }),
+                ),
+                child: Text('Cancel current timer'.i18n),
+                onPressed: () {
+                  cache.sleepTimer!.cancel();
                   cache.sleepTimer = null;
-                });
-            cache.sleepTimerTime = DateTime.now().add(duration);
-            Fluttertoast.showToast(
-              msg: 'Sleep timer set'.i18n,
-              gravity: ToastGravity.BOTTOM,
-              toastLength: Toast.LENGTH_SHORT,
-            );
-            Navigator.of(context).pop();
-          },
+                  cache.sleepTimerTime = null;
+                  Fluttertoast.showToast(
+                    msg: 'Sleep timer canceled'.i18n,
+                    gravity: ToastGravity.BOTTOM,
+                    toastLength: Toast.LENGTH_SHORT,
+                  );
+                  Navigator.of(context).pop();
+                },
+              ),
+            TextButton(
+              style: ButtonStyle(
+                overlayColor: WidgetStateProperty.resolveWith<Color?>((
+                  Set<WidgetState> states,
+                ) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return Theme.of(context).primaryColor.withValues(alpha: 0.3);
+                  }
+                  return null;
+                }),
+              ),
+              child: Text('Save'.i18n),
+              onPressed: () {
+                Duration duration = Duration(hours: hours, minutes: minutes);
+                cache.sleepTimer?.cancel();
+                //Create timer
+                cache.sleepTimer = Stream.fromFuture(Future.delayed(duration))
+                    .listen((_) {
+                      GetIt.I<AudioPlayerHandler>().pause();
+                      cache.sleepTimer?.cancel();
+                      cache.sleepTimerTime = null;
+                      cache.sleepTimer = null;
+                    });
+                cache.sleepTimerTime = DateTime.now().add(duration);
+                Fluttertoast.showToast(
+                  msg: 'Sleep timer set'.i18n,
+                  gravity: ToastGravity.BOTTOM,
+                  toastLength: Toast.LENGTH_SHORT,
+                );
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -1885,8 +2487,22 @@ class _SleepTimerPickerScrollBehavior extends MaterialScrollBehavior {
 
 class SelectPlaylistDialog extends StatefulWidget {
   final Track? track;
+  final List<Track>? tracks;
+  final Future<List<Track>> Function()? loadTracks;
+  final String? platformId;
+  final String? defaultNewTitle;
+  final String? defaultNewDescription;
   final Future<void> Function(Playlist) callback;
-  const SelectPlaylistDialog({this.track, required this.callback, super.key});
+  const SelectPlaylistDialog({
+    this.track,
+    this.tracks,
+    this.loadTracks,
+    this.platformId,
+    this.defaultNewTitle,
+    this.defaultNewDescription,
+    required this.callback,
+    super.key,
+  });
 
   @override
   _SelectPlaylistDialogState createState() => _SelectPlaylistDialogState();
@@ -1896,21 +2512,53 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
   bool createNew = false;
   bool _adding = false;
   bool _creatingLocal = false;
+  List<Track>? _resolvedTracks;
   late dynamic _platform;
   late Future<List<dynamic>> _playlistsFuture;
+
+  bool get _isBulk => widget.tracks != null || widget.loadTracks != null;
 
   @override
   void initState() {
     super.initState();
     _platform = PlatformManager.instance.getPlatform(
-      widget.track?.platformId ?? PlatformManager.instance.active.platformId,
+      widget.platformId ??
+          widget.track?.platformId ??
+          widget.tracks?.firstOrNull?.platformId ??
+          PlatformManager.instance.active.platformId,
     );
     _playlistsFuture = _loadPlaylists();
   }
 
+  Future<List<Track>> _getTracks() async {
+    if (_resolvedTracks != null) return _resolvedTracks!;
+    if (widget.tracks != null) {
+      _resolvedTracks = widget.tracks;
+      return _resolvedTracks!;
+    }
+    if (widget.loadTracks != null) {
+      _resolvedTracks = await widget.loadTracks!();
+      return _resolvedTracks!;
+    }
+    if (widget.track != null) {
+      _resolvedTracks = [widget.track!];
+      return _resolvedTracks!;
+    }
+    return const [];
+  }
+
   Future<List<dynamic>> _loadPlaylists() async {
-    final platformPlaylists =
-        await _platform.getUserPlaylists() as List<Playlist>;
+    List<Playlist> platformPlaylists = [];
+    if (_platform.capabilities.supportsPlaylistEdit == true) {
+      try {
+        platformPlaylists =
+            (await _platform.getUserPlaylists() as List<Playlist>)
+                .where((p) => _platform.supportsAddingCatalogTracks(p))
+                .toList();
+      } catch (_) {
+        // Keep local playlists available even if platform playlist loading fails.
+      }
+    }
     List<LocalPlaylist> localPlaylists = [];
     try {
       localPlaylists = await downloadManager.localPlaylistManager
@@ -1954,13 +2602,12 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     try {
       await widget.callback(playlist);
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Track added to'.i18n + ' ${playlist.title}')),
-        );
+      await Fluttertoast.showToast(
+        msg: _isBulk
+            ? 'Tracks added to'.i18n + ' ${playlist.title}'
+            : 'Track added to'.i18n + ' ${playlist.title}',
+      );
     } catch (error) {
       await Fluttertoast.showToast(msg: 'Could not add track: $error');
     } finally {
@@ -1972,18 +2619,25 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     if (_adding) return;
     setState(() => _adding = true);
     try {
+      final tracks = await _getTracks();
+      final refs = tracks
+          .where((t) => t.id != null && t.id!.isNotEmpty)
+          .map((t) => '${t.platformId}:${t.id!}')
+          .toList();
+      if (refs.isEmpty) {
+        throw StateError('No tracks to add');
+      }
       await downloadManager.localPlaylistManager.addTracksToPlaylist(
         playlist.id,
-        ['${widget.track!.platformId}:${widget.track!.id!}'],
+        refs,
       );
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('Track added to'.i18n + ' ${playlist.title}')),
-        );
+      await Fluttertoast.showToast(
+        msg: refs.length == 1
+            ? 'Track added to'.i18n + ' ${playlist.title}'
+            : 'Added ${refs.length} tracks to ${playlist.title}',
+      );
     } catch (error) {
       await Fluttertoast.showToast(msg: 'Could not add track: $error');
     } finally {
@@ -1999,6 +2653,8 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     await showDialog<void>(
       context: context,
       builder: (context) => CreateLocalPlaylistDialog(
+        initialTitle: widget.defaultNewTitle,
+        initialDescription: widget.defaultNewDescription,
         onSave: (value, details) {
           title = value;
           description = details;
@@ -2009,27 +2665,26 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
 
     setState(() => _creatingLocal = true);
     try {
-      final track = widget.track;
+      final tracks = await _getTracks();
+      final refs = tracks
+          .where((t) => t.id != null && t.id!.isNotEmpty)
+          .map((t) => '${t.platformId}:${t.id!}')
+          .toList();
       final playlist = await downloadManager.localPlaylistManager
           .createPlaylist(
             title: title!.trim(),
             description: description,
-            trackIds: track != null && track.id != null
-                ? ['${track.platformId}:${track.id}']
-                : const [],
+            trackIds: refs,
           );
       if (!mounted) return;
 
-      if (track != null) {
-        final messenger = ScaffoldMessenger.of(context);
+      if (refs.isNotEmpty) {
         Navigator.of(context).pop();
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text('Track added to'.i18n + ' ${playlist.title}'),
-            ),
-          );
+        await Fluttertoast.showToast(
+          msg: refs.length == 1
+              ? 'Track added to'.i18n + ' ${playlist.title}'
+              : 'Added ${refs.length} tracks to ${playlist.title}',
+        );
       } else {
         setState(() => _playlistsFuture = _loadPlaylists());
       }
@@ -2040,14 +2695,39 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
     }
   }
 
+  Future<void> _startCreateOnlinePlaylist() async {
+    if (_adding) return;
+    if (widget.loadTracks != null && _resolvedTracks == null) {
+      setState(() => _adding = true);
+      try {
+        await _getTracks();
+      } catch (error) {
+        await Fluttertoast.showToast(msg: 'Could not load tracks: $error');
+        if (mounted) setState(() => _adding = false);
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _adding = false;
+        createNew = true;
+      });
+      return;
+    }
+    setState(() => createNew = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     //Create new playlist
     if (createNew) {
-      if (widget.track == null) {
+      final initialTracks =
+          _resolvedTracks ??
+          widget.tracks ??
+          (widget.track != null ? [widget.track!] : null);
+      if (initialTracks == null || initialTracks.isEmpty) {
         return const CreatePlaylistDialog();
       }
-      return CreatePlaylistDialog(tracks: [widget.track!]);
+      return CreatePlaylistDialog(tracks: initialTracks);
     }
 
     final platform = _platform;
@@ -2254,22 +2934,23 @@ class _SelectPlaylistDialogState extends State<SelectPlaylistDialog> {
                         ),
                       ),
                     ],
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                      child: FilledButton.tonalIcon(
-                        onPressed: _adding
-                            ? null
-                            : () => setState(() => createNew = true),
-                        icon: const Icon(Icons.add_rounded),
-                        label: Text('Create new playlist'.i18n),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
+                    if (platform.capabilities.supportsPlaylistEdit == true)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                        child: FilledButton.tonalIcon(
+                          onPressed: _adding
+                              ? null
+                              : _startCreateOnlinePlaylist,
+                          icon: const Icon(Icons.add_rounded),
+                          label: Text('Create new playlist'.i18n),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     const SizedBox(height: 16),
                   ],
                 ),
@@ -2418,17 +3099,10 @@ class _CreatePlaylistDialogState extends State<CreatePlaylistDialog> {
                   );
             }
             if (!context.mounted) return;
-            final messenger = ScaffoldMessenger.of(context);
             Navigator.of(context).pop();
-            messenger
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(
-                    edit ? 'Playlist updated!'.i18n : 'Playlist created!'.i18n,
-                  ),
-                ),
-              );
+            await Fluttertoast.showToast(
+              msg: edit ? 'Playlist updated!'.i18n : 'Playlist created!'.i18n,
+            );
           },
         ),
       ],

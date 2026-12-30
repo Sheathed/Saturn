@@ -8,6 +8,7 @@ import '../../../api/cache.dart';
 import '../../../api/definitions.dart';
 import '../../../platform/platform_manager.dart';
 import '../../../service/audio_service.dart';
+import '../../../translations.i18n.dart';
 import '../../../ui/toast.dart';
 import 'neuro_radio_service.dart';
 
@@ -97,14 +98,14 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
       if (newFav) {
         await platform.addFavoriteTrack(trackId);
         Fluttertoast.showToast(
-          msg: 'Added to favorites',
+          msg: 'Added to favorites'.i18n,
           backgroundColor: const Color(0xFF00695C),
           textColor: Colors.white,
         );
       } else {
         await platform.removeFavoriteTrack(trackId);
         Fluttertoast.showToast(
-          msg: 'Removed from favorites',
+          msg: 'Removed from favorites'.i18n,
           backgroundColor: Colors.grey[850],
           textColor: Colors.white,
         );
@@ -207,7 +208,7 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Station History',
+                          'Station History'.i18n,
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
@@ -226,13 +227,13 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
                   ),
                   IconButton(
                     icon: const Icon(Icons.refresh_rounded, size: 20),
-                    tooltip: 'Refresh',
+                    tooltip: 'Refresh'.i18n,
                     visualDensity: VisualDensity.compact,
                     onPressed: _isLoading ? null : _fetchHistory,
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 20),
-                    tooltip: 'Close',
+                    tooltip: 'Close'.i18n,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -266,7 +267,7 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
                                 ),
                                 const SizedBox(height: 10),
                                 Text(
-                                  'Could not load station history',
+                                  'Could not load station history'.i18n,
                                   style: theme.textTheme.titleSmall,
                                 ),
                                 const SizedBox(height: 12),
@@ -276,25 +277,25 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
                                     Icons.refresh_rounded,
                                     size: 16,
                                   ),
-                                  label: const Text('Try Again'),
+                                  label: Text('Try Again'.i18n),
                                 ),
                               ],
                             ),
                           )
-                        : const Padding(
-                            padding: EdgeInsets.all(28),
+                        : Padding(
+                            padding: const EdgeInsets.all(28),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
+                                const Icon(
                                   Icons.history_rounded,
                                   size: 40,
                                   color: Colors.white38,
                                 ),
-                                SizedBox(height: 10),
+                                const SizedBox(height: 10),
                                 Text(
-                                  'No recently played songs recorded yet',
-                                  style: TextStyle(
+                                  'No recently played songs recorded yet'.i18n,
+                                  style: const TextStyle(
                                     color: Colors.white60,
                                     fontSize: 13,
                                   ),
@@ -411,8 +412,8 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
                                   ),
                                   visualDensity: VisualDensity.compact,
                                   tooltip: _isTrackFavorite(track)
-                                      ? 'Remove from favorites'
-                                      : 'Add to favorites',
+                                      ? 'Remove from favorites'.i18n
+                                      : 'Add to favorites'.i18n,
                                   onPressed: () => _toggleFavorite(track),
                                 ),
                                 const SizedBox(width: 2),
@@ -422,7 +423,7 @@ class _NeuroRadioHistoryDialogState extends State<NeuroRadioHistoryDialog> {
                                     size: 26,
                                   ),
                                   visualDensity: VisualDensity.compact,
-                                  tooltip: 'Play track',
+                                  tooltip: 'Play track'.i18n,
                                   onPressed: () => _playTrack(track),
                                 ),
                               ],

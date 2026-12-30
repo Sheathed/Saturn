@@ -1,9 +1,12 @@
-import 'package:audio_service/audio_service.dart';
+import 'dart:typed_data';
+
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/definitions.dart';
 import 'download_metadata.dart';
 import 'platform_capabilities.dart';
+import 'song_recognition.dart';
 import 'stream_provider.dart';
 import 'platform_settings.dart';
 
@@ -21,6 +24,22 @@ class PlatformLinkResponse {
 }
 
 enum PlatformLinkType { track, album, artist, playlist }
+
+/// A named collection of suggested tracks for adding to a playlist (e.g.
+/// "Suggested tracks", "Favourite tracks", "Top tracks", or another playlist).
+class PlaylistSuggestionSource {
+  final String id;
+  final String title;
+  final List<Track> tracks;
+  final Future<List<Track>> Function()? onRefresh;
+
+  const PlaylistSuggestionSource({
+    required this.id,
+    required this.title,
+    required this.tracks,
+    this.onRefresh,
+  });
+}
 
 /// A page from the tracks library. Unlike playlist pages, this carries the
 /// provider's authoritative total when one is available.
@@ -181,11 +200,33 @@ class TrackCommunityRating {
   });
 }
 
-class TrackPageSection {
-  final String? title;
-  final Widget Function(BuildContext context) builder;
+enum TrackPageSectionType {
+  featuredAlbum,
+  bio,
+  tags,
+  rating,
+  details,
+  credits,
+  disclaimer,
+  lyrics,
+  similarTracks,
+}
 
-  const TrackPageSection({this.title, required this.builder});
+class TrackPageSection {
+  final TrackPageSectionType? type;
+  final String? title;
+  final Widget Function(BuildContext context)? builder;
+
+  /// A custom platform-provided section widget.
+  const TrackPageSection({
+    this.title,
+    required Widget Function(BuildContext context) this.builder,
+  }) : type = null;
+
+  /// A built-in [TrackDetails] section rendered from [TrackPageData].
+  const TrackPageSection.standard(TrackPageSectionType this.type)
+    : title = null,
+      builder = null;
 }
 
 /// Result of a login attempt.
@@ -299,8 +340,10 @@ abstract class MusicPlatform {
     Artist artist,
   ) => const [];
 
-  /// Optional platform-specific sections to render on the track details page.
-  /// If empty, the default sections from [TrackPageData] are rendered.
+  /// Optional ordered list of sections to render on the track details page.
+  /// Platforms can mix built-in [TrackPageSection.standard] entries with custom
+  /// [TrackPageSection] widgets in any order. When empty, [TrackDetails] uses
+  /// its default section order from [TrackPageData].
   List<TrackPageSection> buildTrackPageSections(
     BuildContext context,
     Track track,
@@ -593,6 +636,38 @@ abstract class MusicPlatform {
   Future<void> addToPlaylist(String trackId, String playlistId);
   Future<void> removeFromPlaylist(String trackId, String playlistId);
 
+  /// Returns platform-native suggested track sources for adding tracks to
+  /// [playlistId] (e.g. Deezer's Playlist Assistant or YouTube Music's
+  /// playlist suggestions). Platforms without a native endpoint return empty
+  /// and the UI falls back to listening history, favorites, and user playlists.
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) async => const [];
+
+  /// Optional custom screen for adding tracks to [playlist] (e.g., Deezer's
+  /// "My MP3s" uploader). Returning `null` uses the default
+  /// `PlaylistAddTracksScreen`.
+  ///
+  /// The returned screen may invoke [onTrackAdded]/[onTrackRemoved] and/or pop
+  /// with `true` to signal that the playlist should reload.
+  Widget? buildPlaylistAddTracksScreen(
+    BuildContext context,
+    Playlist playlist, {
+    ValueChanged<Track>? onTrackAdded,
+    ValueChanged<Track>? onTrackRemoved,
+  }) => null;
+
+  /// Optional custom label for the top "Add tracks" row in editable playlists.
+  String? playlistAddTracksLabel(Playlist playlist) => null;
+
+  /// Optional custom icon for the top "Add tracks" row in editable playlists.
+  IconData? playlistAddTracksIcon(Playlist playlist) => null;
+
+  /// Whether normal catalog tracks can be added to [playlist] from the track
+  /// context menu. Override to return `false` for special playlists like
+  /// Deezer's "My MP3s" (which only accepts uploaded MP3 files).
+  bool supportsAddingCatalogTracks(Playlist playlist) => true;
+
   // ---------------------------------------------------------------------------
   // Discovery
   // ---------------------------------------------------------------------------
@@ -685,6 +760,49 @@ abstract class MusicPlatform {
   Future<bool> isFavoriteShow(String id);
   Future<void> addFavoriteShow(String id);
   Future<void> removeFavoriteShow(String id);
+
+  /// Returns the signed-in user's profile picture URL on this platform, if available.
+  /// Used by Listen Together / Clubs so users can pick an avatar from any logged-in platform.
+  Future<String?> getUserAvatarUrl() async => null;
+
+  /// Identify a song from 16 kHz mono signed 16-bit little-endian PCM audio.
+  ///
+  /// Defaults to the built-in keyless Shazam acoustic fingerprinter and
+  /// resolves the match onto this platform via [resolveRecognizedTrack].
+  /// Platforms with their own native recognition API can override this method.
+  Future<SongRecognitionResult> recognizeSong(
+    Uint8List pcm16Mono16k, {
+    required int sampleDurationMs,
+  }) async {
+    final signature = await ShazamSignatureGenerator.fromI16Async(
+      pcm16Mono16k,
+    );
+    final result = await ShazamRecognitionClient.recognize(
+      signature: signature,
+      sampleDurationMs: sampleDurationMs,
+      platformId: platformId,
+    );
+    Track? matched;
+    try {
+      matched = await resolveRecognizedTrack(result);
+    } catch (_) {}
+    if (matched != null) {
+      matched.platformId = platformId;
+    }
+    return result.copyWith(matchedTrack: matched);
+  }
+
+  /// Resolves a [SongRecognitionResult] to a playable [Track] on this platform.
+  ///
+  /// Defaults to searching this platform for [SongRecognitionResult.searchQuery].
+  Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
+    final query = result.searchQuery;
+    if (query.isEmpty) return null;
+    final searchRes = await search(query);
+    final tracks = searchRes.tracks;
+    if (tracks == null || tracks.isEmpty) return null;
+    return SongRecognitionMatcher.findBestMatch(tracks, result);
+  }
 
   // ---------------------------------------------------------------------------
   // Streaming

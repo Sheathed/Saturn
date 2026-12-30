@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -10,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_config.dart';
+import 'rpc_service.dart';
 
 class UpdateService extends ChangeNotifier {
   UpdateService._();
@@ -145,8 +146,12 @@ class UpdateService extends ChangeNotifier {
     if (_notificationSetup) return;
     final initialization = InitializationSettings(
       android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
-      iOS: const DarwinInitializationSettings(),
-      macOS: const DarwinInitializationSettings(),
+      iOS: DarwinInitializationSettings(
+        notificationCategories: DiscordRPCService.darwinNotificationCategories,
+      ),
+      macOS: DarwinInitializationSettings(
+        notificationCategories: DiscordRPCService.darwinNotificationCategories,
+      ),
       linux: const LinuxInitializationSettings(defaultActionName: 'Open'),
       windows: const WindowsInitializationSettings(
         appName: 'Saturn',
@@ -157,6 +162,7 @@ class UpdateService extends ChangeNotifier {
     await _notifications.initialize(
       settings: initialization,
       onDidReceiveNotificationResponse: (response) {
+        if (DiscordRPCService.handleNotificationResponse(response)) return;
         final url = response.payload ?? releasePageUrl;
         if (url == null) return;
         final uri = Uri.tryParse(url);
@@ -164,6 +170,8 @@ class UpdateService extends ChangeNotifier {
           unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
         }
       },
+      onDidReceiveBackgroundNotificationResponse:
+          saturnJoinNotificationBackgroundHandler,
     );
     if (Platform.isAndroid) {
       await _notifications

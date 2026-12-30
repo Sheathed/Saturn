@@ -1,11 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' as flutter_material;
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:logging/logging.dart';
 import 'package:saturn/platform/deezer/deezer_widgets.dart';
 import 'package:saturn/platform/platform_registry.dart';
+import '../../ui/toast.dart';
 
+import 'deezer_family_profile_ui.dart';
 import 'deezer_login_widget.dart';
+import 'deezer_mp3_upload_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../platform/deezer/deezer_api.dart';
@@ -24,8 +26,9 @@ import 'deezer_image_urls.dart';
 import 'deezer_browse_categories_section.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../utils/logging.dart';
+import '../../utils/page_cache.dart';
 import '../../ui/elements.dart';
 import '../../ui/tiles.dart';
 import 'deezer_stream_provider.dart';
@@ -33,7 +36,6 @@ import 'deezer_quick_access_screen.dart';
 import 'package:simple_icons/simple_icons.dart';
 import 'package:fluttericon/font_awesome5_icons.dart';
 import 'package:fluttericon/typicons_icons.dart';
-import 'package:audio_service/audio_service.dart';
 import 'package:get_it/get_it.dart';
 import '../../service/audio_service.dart';
 import '../platform_settings.dart';
@@ -47,6 +49,9 @@ import 'package:country_currency_pickers/utils/utils.dart';
 /// app can talk to Deezer through the abstract [MusicPlatform] interface without
 /// any direct DeezerAPI references outside this directory.
 class DeezerPlatform extends MusicPlatform {
+  static const String myMp3sPlaylistId = 'my_mp3s';
+  static const String topTracksPlaylistId = 'top_tracks';
+
   static DeezerPlatform get instance =>
       PlatformRegistry.instance.get('deezer') as DeezerPlatform? ??
       DeezerPlatform();
@@ -54,6 +59,60 @@ class DeezerPlatform extends MusicPlatform {
   // Keep a reference to the existing global singleton so we don't break the
   // old code paths that still reference it during the migration.
   DeezerAPI get _api => deezerAPI;
+
+  List<DeezerFamilyProfile>? _cachedFamilyProfiles;
+
+  List<DeezerFamilyProfile>? get cachedFamilyProfiles => _cachedFamilyProfiles;
+
+  /// Returns switchable Deezer Family profiles for the signed-in account.
+  Future<List<DeezerFamilyProfile>> getFamilyProfiles({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _cachedFamilyProfiles != null) {
+      return _cachedFamilyProfiles!;
+    }
+    final profiles = await _api.getFamilyProfiles(onlySwitchable: true);
+    _cachedFamilyProfiles = profiles;
+    return profiles;
+  }
+
+  /// Switches to another Deezer Family profile, persists the new ARL, clears
+  /// cached Deezer account state, and notifies listeners.
+  Future<bool> switchFamilyProfile(String accountId) async {
+    final updatedArl = await _api.switchFamilyProfile(accountId);
+    if (updatedArl == null || updatedArl.isEmpty) {
+      return false;
+    }
+
+    arl = updatedArl;
+    await g.settings.save();
+
+    cache.platformLibraryTracks.remove(platformId);
+    cache.platformLibraryPlaylists.remove(platformId);
+    cache.trackFavoriteRevision.value++;
+    try {
+      await cache.save();
+    } catch (e, st) {
+      appLogger.warning('Could not save cache after Deezer profile switch', e, st);
+    }
+    try {
+      await PageCache.clearPlatform(platformId);
+    } catch (e, st) {
+      appLogger.warning('Could not clear Deezer page cache after profile switch', e, st);
+    }
+    try {
+      final hp = HomePage();
+      if (await hp.exists()) {
+        await hp.wipe();
+      }
+    } catch (e, st) {
+      appLogger.warning('Could not wipe HomePage cache after Deezer profile switch', e, st);
+    }
+
+    _cachedFamilyProfiles = await _api.getFamilyProfiles(onlySwitchable: true);
+    await PlatformManager.instance.refreshLoggedInStatus(forceNotify: true);
+    return true;
+  }
 
   Map<String, dynamic> get _config {
     final c = g.settings.platformConfigs['deezer'];
@@ -117,6 +176,25 @@ class DeezerPlatform extends MusicPlatform {
   String get platformName => 'Deezer';
 
   @override
+  Future<String?> getUserAvatarUrl() async {
+    try {
+      final profiles = await getFamilyProfiles();
+      final uid = _api.userId?.toString();
+      if (uid != null && uid.isNotEmpty) {
+        for (final p in profiles) {
+          if (p.id == uid && p.avatarUrl != null) {
+            return p.avatarUrl;
+          }
+        }
+      }
+      for (final p in profiles) {
+        if (p.avatarUrl != null) return p.avatarUrl;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
   IconData get platformIcon => SimpleIcons.deezer;
 
   @override
@@ -167,15 +245,10 @@ class DeezerPlatform extends MusicPlatform {
       title: 'Shows'.i18n,
       icon: const Icon(FontAwesome5.podcast, color: Colors.white),
       color: const Color(0xff7c42bb),
-      onTap: (context) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => ShowScreen(
-              Show(id: 'shows', name: 'Shows'.i18n, platformId: 'deezer'),
-            ),
-          ),
-        );
-      },
+      onTap: (context) => pushShow(
+        context,
+        Show(id: 'shows', name: 'Shows'.i18n, platformId: 'deezer'),
+      ),
     ),
     QuickAccessItem(
       title: 'Charts'.i18n,
@@ -200,6 +273,10 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   List<PlatformSetting> get settings => [
+    WidgetPlatformSetting(
+      id: 'deezer_family_profile',
+      builder: (_) => const DeezerFamilyProfileSettingsTile(),
+    ),
     ChoicePlatformSetting(
       id: 'deezer_language',
       title: 'Content language'.i18n,
@@ -284,6 +361,19 @@ class DeezerPlatform extends MusicPlatform {
         );
       },
     ),
+    BooleanPlatformSetting(
+      id: 'deezer_disable_flac_24',
+      title: 'Disable 24-bit FLAC'.i18n,
+      description:
+          'Only request 16-bit CD-quality FLAC when FLAC quality is selected.'
+              .i18n,
+      icon: Icons.high_quality,
+      currentValue: _config['disableFlac24'] == true,
+      onChanged: (value) async {
+        _config['disableFlac24'] = value;
+        await g.settings.save();
+      },
+    ),
     ActionPlatformSetting(
       id: 'deezer_copy_arl',
       title: 'Copy ARL'.i18n,
@@ -311,7 +401,7 @@ class DeezerPlatform extends MusicPlatform {
     await migrateLegacyArlIfNeeded();
     final currentArl = arl;
     if (currentArl == null || currentArl.isEmpty) return false;
-    if (_api.token != null) {
+    if (_api.token != null && _api.arl == currentArl) {
       return true;
     }
 
@@ -340,8 +430,10 @@ class DeezerPlatform extends MusicPlatform {
   @override
   Future<void> logout() async {
     arl = null;
+    _cachedFamilyProfiles = null;
     deezerAPI = DeezerAPI();
     await g.settings.save();
+    await PageCache.clearPlatform(platformId);
   }
 
   @override
@@ -648,11 +740,7 @@ class DeezerPlatform extends MusicPlatform {
             final playlist = item as Playlist;
             return PlaylistTile(
               playlist,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PlaylistDetails(playlist),
-                ),
-              ),
+              onTap: () => pushPlaylist(context, playlist),
             );
           },
         ),
@@ -669,9 +757,7 @@ class DeezerPlatform extends MusicPlatform {
             final similar = item as Artist;
             return ArtistHorizontalTile(
               similar,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => ArtistDetails(similar)),
-              ),
+              onTap: () => pushArtist(context, similar),
             );
           },
         ),
@@ -680,12 +766,111 @@ class DeezerPlatform extends MusicPlatform {
     return sections;
   }
 
-  @override
-  Future<Playlist> getPlaylist(String id, {int limit = 100}) =>
-      _api.playlist(id, nb: limit);
+  Future<({bool success, String? uploadId, String? error})> uploadPersonalMp3({
+    required String filename,
+    required Uint8List bytes,
+  }) async {
+    final result = await _api.uploadPersonalMp3(
+      filename: filename,
+      bytes: bytes,
+    );
+    if (result.success) {
+      invalidatePlaylistTracksCache(myMp3sPlaylistId);
+    }
+    return result;
+  }
+
+  Playlist _buildMyMp3sPlaylist({
+    List<Track>? tracks,
+    int? trackCount,
+  }) {
+    Duration? totalDuration;
+    if (tracks != null && tracks.isNotEmpty) {
+      var sum = Duration.zero;
+      for (final t in tracks) {
+        sum += t.duration ?? Duration.zero;
+      }
+      totalDuration = sum;
+    }
+    return Playlist(
+      id: myMp3sPlaylistId,
+      title: 'My MP3s'.i18n,
+      user: User(
+        id: _api.userId,
+        name: _api.userName ?? 'Unavailable',
+      ),
+      tracks: tracks,
+      trackCount: trackCount,
+      duration: totalDuration,
+      coverIcon: Icons.audio_file_rounded,
+      editable: true,
+      library: true,
+      platformId: 'deezer',
+    );
+  }
+
+  Playlist _buildTopTracksPlaylist({
+    List<Track>? tracks,
+    int? trackCount,
+  }) {
+    Duration? totalDuration;
+    if (tracks != null && tracks.isNotEmpty) {
+      var sum = Duration.zero;
+      for (final t in tracks) {
+        sum += t.duration ?? Duration.zero;
+      }
+      totalDuration = sum;
+    }
+    return Playlist(
+      id: topTracksPlaylistId,
+      title: 'Top tracks'.i18n,
+      user: User(
+        id: _api.userId,
+        name: _api.userName ?? 'Unavailable',
+      ),
+      tracks: tracks,
+      trackCount: trackCount,
+      duration: totalDuration,
+      coverIcon: Icons.leaderboard_rounded,
+      editable: false,
+      library: true,
+      platformId: 'deezer',
+    );
+  }
 
   @override
-  Future<Playlist> getFullPlaylist(String id) => _api.fullPlaylist(id);
+  Future<Playlist> getPlaylist(String id, {int limit = 100}) async {
+    if (id == myMp3sPlaylistId) {
+      final res = await _api.getPersonalSongs(start: 0, nb: limit);
+      return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    if (id == topTracksPlaylistId) {
+      final res = await _api.getUserTopSongs(start: 0, nb: limit);
+      return _buildTopTracksPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    final p = await _api.playlist(id, nb: limit);
+    if (id == _api.favoritesPlaylistId?.toString()) {
+      p.coverIcon = Icons.favorite_rounded;
+    }
+    return p;
+  }
+
+  @override
+  Future<Playlist> getFullPlaylist(String id) async {
+    if (id == myMp3sPlaylistId) {
+      final res = await _api.getPersonalSongs(start: 0, nb: 2000);
+      return _buildMyMp3sPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    if (id == topTracksPlaylistId) {
+      final res = await _api.getUserTopSongs(start: 0, nb: 500);
+      return _buildTopTracksPlaylist(tracks: res.tracks, trackCount: res.total);
+    }
+    final p = await _api.fullPlaylist(id);
+    if (id == _api.favoritesPlaylistId?.toString()) {
+      p.coverIcon = Icons.favorite_rounded;
+    }
+    return p;
+  }
 
   @override
   Future<Lyrics> getLyrics(String trackId) => _api.lyrics(trackId);
@@ -730,16 +915,14 @@ class DeezerPlatform extends MusicPlatform {
           id: favId,
           title: 'Loved tracks'.i18n,
           user: User(name: _api.userName ?? 'Unavailable'),
-          image: ImageDetails(
-            thumbUrl: 'assets/favorites_thumb.jpg',
-            fullUrl:
-                'https://e-cdns-images.dzcdn.net/images/cover/d41d8cd98f00b204e9800998ecf8427e/500x500-000000-80-0-0.jpg',
-          ),
+          coverIcon: Icons.favorite_rounded,
           trackCount: favCount,
           library: true,
         ),
       );
     }
+    playlists.add(_buildMyMp3sPlaylist());
+    playlists.add(_buildTopTracksPlaylist());
     return playlists;
   }
 
@@ -955,12 +1138,53 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   Future<void> addToPlaylist(String trackId, String playlistId) async {
+    if (playlistId == myMp3sPlaylistId || playlistId == topTracksPlaylistId) {
+      throw UnsupportedError('Cannot add streaming tracks to this playlist.');
+    }
     await _api.addToPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);
   }
 
   @override
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) => (playlistId == myMp3sPlaylistId || playlistId == topTracksPlaylistId)
+      ? Future.value(const [])
+      : _api.getPlaylistAssistantSources(playlistId);
+
+  @override
+  Widget? buildPlaylistAddTracksScreen(
+    BuildContext context,
+    Playlist playlist, {
+    ValueChanged<Track>? onTrackAdded,
+    ValueChanged<Track>? onTrackRemoved,
+  }) {
+    if (playlist.id == myMp3sPlaylistId) {
+      return DeezerMp3UploadScreen(playlist: playlist);
+    }
+    return null;
+  }
+
+  @override
+  String? playlistAddTracksLabel(Playlist playlist) =>
+      playlist.id == myMp3sPlaylistId ? 'Upload MP3s'.i18n : null;
+
+  @override
+  IconData? playlistAddTracksIcon(Playlist playlist) =>
+      playlist.id == myMp3sPlaylistId ? Icons.upload_file : null;
+
+  @override
+  bool supportsAddingCatalogTracks(Playlist playlist) =>
+      playlist.id != myMp3sPlaylistId && playlist.id != topTracksPlaylistId;
+
+  @override
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
+    if (playlistId == topTracksPlaylistId) return;
+    if (playlistId == myMp3sPlaylistId) {
+      await _api.deletePersonalSong(trackId);
+      invalidatePlaylistTracksCache(playlistId);
+      return;
+    }
     await _api.removeFromPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);
   }
@@ -973,7 +1197,7 @@ class DeezerPlatform extends MusicPlatform {
   Future<HomePage> getHomePage() => _api.homePage();
   @override
   Widget getHomeWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getHomePage);
+      HomePageScreen(loadPage: getHomePage, cacheKey: 'home_deezer');
 
   @override
   Listenable get homeQuickAccessListenable => deezerPinRevision;
@@ -1158,7 +1382,7 @@ class DeezerPlatform extends MusicPlatform {
 
   @override
   Widget getExploreWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getExplorePage);
+      HomePageScreen(loadPage: getExplorePage, cacheKey: 'explore_deezer');
 
   @override
   Future<HomePage> getChannel(String target) => _api.getChannel(
@@ -1422,8 +1646,21 @@ class DeezerPlatform extends MusicPlatform {
   }) => _api.discographyPage(artistId, start: start, nb: nb);
 
   @override
-  Future<List<Track>> getPlaylistTracks(String id, int start, {int nb = 100}) =>
-      _api.playlistTracksPage(id, start, nb: nb);
+  Future<List<Track>> getPlaylistTracks(
+    String id,
+    int start, {
+    int nb = 100,
+  }) async {
+    if (id == myMp3sPlaylistId) {
+      final res = await _api.getPersonalSongs(start: start, nb: nb);
+      return res.tracks;
+    }
+    if (id == topTracksPlaylistId) {
+      final res = await _api.getUserTopSongs(start: start, nb: nb);
+      return res.tracks;
+    }
+    return _api.playlistTracksPage(id, start, nb: nb);
+  }
 
   @override
   Future<List<MediaItem>?> getAndroidAutoItems(String parentId) async {

@@ -28,6 +28,11 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
+  discord_xcfw = File.expand_path('Frameworks/discord_partner_sdk.xcframework', __dir__)
+  if File.exist?(discord_xcfw)
+    pod 'DiscordPartnerSdk', :path => 'Frameworks'
+  end
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths
@@ -37,5 +42,21 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
+  end
+
+  # Force-load Saturn's Rust audio core staticlib when built via tool/build_ios_rust.sh
+  # so Dart FFI's DynamicLibrary.process() can resolve all exported C symbols.
+  rust_lib = File.expand_path('Runner/libsaturn_audio_core.a', __dir__)
+  if File.exist?(rust_lib)
+    installer.aggregate_targets.each do |aggregate_target|
+      aggregate_target.xcconfigs.each do |_config_name, config_file|
+        flags = config_file.attributes['OTHER_LDFLAGS'] || '$(inherited)'
+        force_load = "-force_load \"#{rust_lib}\""
+        unless flags.include?(force_load)
+          config_file.attributes['OTHER_LDFLAGS'] = "#{flags} #{force_load}"
+          config_file.save_as(aggregate_target.xcconfig_path(_config_name))
+        end
+      end
+    end
   end
 end

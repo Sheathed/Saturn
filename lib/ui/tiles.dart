@@ -3,9 +3,8 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fluttericon/octicons_icons.dart';
 import 'package:get_it/get_it.dart';
-import 'package:go_router/go_router.dart';
+import '../router/app_router.dart';
 import 'package:saturn/api/cache.dart';
 import 'package:saturn/ui/menu.dart';
 import 'package:saturn/ui/toast.dart';
@@ -21,7 +20,7 @@ import 'cached_image.dart';
 export 'responsive_media_grid.dart';
 
 Widget _pinnedBadge() => Tooltip(
-  message: 'Pinned to Listen again',
+  message: 'Pinned to Speed dial'.i18n,
   child: Container(
     padding: const EdgeInsets.all(2),
     decoration: BoxDecoration(
@@ -41,8 +40,14 @@ Widget _pinnedBadge() => Tooltip(
 );
 
 const Widget _offlineDot = Padding(
-  padding: EdgeInsets.symmetric(horizontal: 2.0),
-  child: Icon(Octicons.primitive_dot, color: Colors.green, size: 12.0),
+  padding: EdgeInsets.symmetric(horizontal: 4.0),
+  child: SizedBox(
+    width: 8.0,
+    height: 8.0,
+    child: DecoratedBox(
+      decoration: BoxDecoration(color: Colors.green, shape: BoxShape.circle),
+    ),
+  ),
 );
 
 String _trackArtworkUrl(Track track) {
@@ -147,9 +152,15 @@ class PlatformBadge extends StatelessWidget {
 }
 
 Widget platformSubtitle(BuildContext context, String text, String platformId) {
-  if (platformId == 'local' ||
-      platformId.isEmpty) {
+  final hasText = text.trim().isNotEmpty;
+  if (platformId == 'local' || platformId.isEmpty) {
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
+  }
+  if (!hasText) {
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: PlatformBadge(platformId),
+    );
   }
   return Row(
     children: [
@@ -205,7 +216,7 @@ class _ArtistLinksTextState extends State<ArtistLinksText> {
       if (id == null || id.isEmpty) return null;
       return TapGestureRecognizer()
         ..onTap = () =>
-            context.push('/artist/${Uri.encodeComponent(id)}', extra: artist);
+            pushArtist(context, artist);
     }).toList();
   }
 
@@ -268,6 +279,9 @@ class TrackTile extends StatefulWidget {
   final Widget? trailing;
   final bool? trailingBypass;
   final List<Widget> popupLeadingOptions;
+  final List<Widget> Function(BuildContext context, MenuSheet menu)?
+  popupOptionsBuilder;
+  final VoidCallback? onRemoveFavorite;
   final bool showPlatformBadge;
   final bool hidePlatformBadge;
   final bool hideDuration;
@@ -289,6 +303,8 @@ class TrackTile extends StatefulWidget {
     this.trailing,
     this.trailingBypass,
     this.popupLeadingOptions = const [],
+    this.popupOptionsBuilder,
+    this.onRemoveFavorite,
     this.showPlatformBadge = false,
     this.hidePlatformBadge = false,
     this.hideDuration = false,
@@ -314,10 +330,27 @@ class _TrackTileState extends State<TrackTile> {
   StreamSubscription<void>? _offlineLibrarySub;
   bool _isOffline = false;
   bool nowPlaying = false;
+  bool _listeningHostPlatform = false;
+
+  void _onHostPlatformChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncHostPlatformListener() {
+    final shouldListen = widget.track.unavailableOnPlatforms != null;
+    if (shouldListen && !_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.addListener(_onHostPlatformChanged);
+      _listeningHostPlatform = true;
+    } else if (!shouldListen && _listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncHostPlatformListener();
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       _refreshOfflineState();
     });
@@ -333,7 +366,12 @@ class _TrackTileState extends State<TrackTile> {
         }
       }
     });
-    _refreshOfflineState();
+    final cachedOffline = downloadManager.checkOfflineTrackSync(widget.track);
+    if (cachedOffline != null) {
+      _isOffline = cachedOffline;
+    } else {
+      _refreshOfflineState();
+    }
   }
 
   Future<void> _refreshOfflineState() async {
@@ -344,17 +382,27 @@ class _TrackTileState extends State<TrackTile> {
   @override
   void didUpdateWidget(TrackTile oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncHostPlatformListener();
     if (oldWidget.track.id != widget.track.id ||
         oldWidget.track.platformId != widget.track.platformId) {
       nowPlaying =
           widget.track.id ==
           GetIt.I<AudioPlayerHandler>().mediaItem.value?.id;
-      _refreshOfflineState();
+      final cachedOffline = downloadManager.checkOfflineTrackSync(widget.track);
+      if (cachedOffline != null) {
+        _isOffline = cachedOffline;
+      } else {
+        _refreshOfflineState();
+      }
     }
   }
 
   @override
   void dispose() {
+    if (_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
     _mediaItemSub?.cancel();
     _offlineLibrarySub?.cancel();
     super.dispose();
@@ -376,49 +424,48 @@ class _TrackTileState extends State<TrackTile> {
             widget.track.platformId == 'deezer' &&
             widget.track.id?.startsWith('radio:') == true;
 
-        Widget tile = ListTile(
-          contentPadding: widget.contentPadding,
-          minTileHeight: widget.minTileHeight,
-          minVerticalPadding: widget.minTileHeight == null ? null : 0,
-          tileColor: widget.tileColor,
-          shape: widget.shape,
-          title: Text(
-            widget.track.title ?? '',
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: nowPlaying ? Theme.of(context).primaryColor : null,
-            ),
+        final titleWidget = Text(
+          widget.track.title ?? '',
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: nowPlaying ? Theme.of(context).primaryColor : null,
           ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  if (widget.track.explicit == true && widget.hideDuration)
-                    Container(
-                      margin: const EdgeInsets.only(right: 6.0),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4.0,
-                        vertical: 1.0,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(2.0),
-                      ),
-                      child: const Text(
-                        'E',
-                        style: TextStyle(
-                          color: Colors.red,
-                          fontSize: 10.0,
-                          fontWeight: FontWeight.bold,
-                        ),
+        );
+        final subtitleWidget = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                if (widget.track.explicit == true && widget.hideDuration)
+                  Container(
+                    margin: const EdgeInsets.only(right: 6.0),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.0,
+                      vertical: 1.0,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(2.0),
+                    ),
+                    child: const Text(
+                      'E',
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
+                  ),
+                if (widget.track.unavailable == true ||
+                    (widget.subtitleOverride != null
+                        ? widget.subtitleOverride!.trim().isNotEmpty
+                        : (widget.track.artistString?.trim().isNotEmpty ==
+                              true)))
                   Flexible(
                     child: widget.track.unavailable == true
                         ? Text(
@@ -441,25 +488,58 @@ class _TrackTileState extends State<TrackTile> {
                             overflow: TextOverflow.ellipsis,
                           ),
                   ),
-                  if (!widget.minimal &&
-                      widget.showPlatformBadge &&
-                      !widget.hidePlatformBadge &&
-                      widget.track.platformId.isNotEmpty &&
-                      widget.track.platformId != 'local') ...[
+                if (!widget.minimal &&
+                    widget.showPlatformBadge &&
+                    !widget.hidePlatformBadge &&
+                    widget.track.platformId.isNotEmpty &&
+                    widget.track.platformId != 'local') ...[
+                  if (widget.track.unavailable == true ||
+                      (widget.subtitleOverride != null
+                          ? widget.subtitleOverride!.trim().isNotEmpty
+                          : (widget.track.artistString?.trim().isNotEmpty ==
+                                true)))
                     const SizedBox(width: 6),
-                    PlatformBadge(widget.track.platformId),
-                  ],
+                  PlatformBadge(widget.track.platformId),
                 ],
+              ],
+            ),
+            if (widget.secondarySubtitle?.isNotEmpty == true)
+              Text(
+                widget.secondarySubtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              if (widget.secondarySubtitle?.isNotEmpty == true)
-                Text(
-                  widget.secondarySubtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-            ],
-          ),
+          ],
+        );
+
+        Widget tile = ListTile(
+          contentPadding: widget.contentPadding,
+          minTileHeight: widget.minTileHeight,
+          minVerticalPadding: widget.minTileHeight == null ? null : 0,
+          visualDensity: widget.minTileHeight == null
+              ? null
+              : VisualDensity.standard,
+          titleAlignment: ListTileTitleAlignment.center,
+          tileColor: widget.tileColor,
+          shape: widget.shape,
+          title: widget.minTileHeight != null
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    titleWidget,
+                    const SizedBox(height: 2.0),
+                    DefaultTextStyle.merge(
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      child: subtitleWidget,
+                    ),
+                  ],
+                )
+              : titleWidget,
+          subtitle: widget.minTileHeight != null ? null : subtitleWidget,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -606,6 +686,7 @@ class _TrackTileState extends State<TrackTile> {
                         try {
                           if (isFavorite) {
                             await platform.removeFavoriteTrack(trackId);
+                            widget.onRemoveFavorite?.call();
                           } else {
                             await platform.addFavoriteTrack(trackId);
                           }
@@ -684,11 +765,16 @@ class _TrackTileState extends State<TrackTile> {
                           Offset.zero & overlay.size,
                         );
 
-                        MenuSheet().defaultTrackPopup(
+                        final menu = MenuSheet(closeOnAction: false);
+                        menu.defaultTrackPopup(
                           widget.track,
                           context: context,
                           position: position,
-                          leadingOptions: widget.popupLeadingOptions,
+                          leadingOptions: [
+                            ...widget.popupLeadingOptions,
+                            ...?widget.popupOptionsBuilder?.call(context, menu),
+                          ],
+                          onRemove: widget.onRemoveFavorite,
                         );
                       },
                     );
@@ -717,6 +803,7 @@ class AlbumTile extends StatelessWidget {
   final bool showPlatformBadge;
   final bool hidePlatformBadge;
   final String? subtitleOverride;
+  final EdgeInsetsGeometry? contentPadding;
 
   const AlbumTile(
     this.album, {
@@ -727,33 +814,41 @@ class AlbumTile extends StatelessWidget {
     this.showPlatformBadge = false,
     this.hidePlatformBadge = false,
     this.subtitleOverride,
+    this.contentPadding,
   });
 
   @override
   Widget build(BuildContext context) {
+    final hasArtist =
+        album.artistString?.trim().isNotEmpty == true ||
+        album.artists?.isNotEmpty == true;
+    final showBadge =
+        showPlatformBadge &&
+        !hidePlatformBadge &&
+        album.platformId != 'local' &&
+        album.platformId.isNotEmpty;
     final subtitle = Row(
       children: [
-        Flexible(
-          child: ArtistLinksText(
-            artists: album.artists,
-            fallback: album.artistString,
-            maxLines: 1,
+        if (hasArtist)
+          Flexible(
+            child: ArtistLinksText(
+              artists: album.artists,
+              fallback: album.artistString,
+              maxLines: 1,
+            ),
           ),
-        ),
-        if (showPlatformBadge &&
-            !hidePlatformBadge &&
-            album.platformId != 'local' &&
-            album.platformId.isNotEmpty) ...[
-          const SizedBox(width: 6),
+        if (showBadge) ...[
+          if (hasArtist) const SizedBox(width: 6),
           PlatformBadge(album.platformId),
         ],
       ],
     );
     return ListTile(
+      contentPadding: contentPadding,
       title: Text(album.title ?? '', maxLines: 1),
       subtitle: subtitle,
       leading: _pinnedImage(
-        CachedImage(url: album.art?.thumb ?? '', width: 48),
+        CachedImage(url: album.art?.thumb ?? '', width: 48, rounded: true),
         album.pinned,
       ),
       onTap: onTap,
@@ -768,6 +863,7 @@ class ArtistTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final double? width;
+  final bool showPlatformBadge;
 
   const ArtistTile(
     this.artist, {
@@ -775,6 +871,7 @@ class ArtistTile extends StatelessWidget {
     this.onTap,
     this.onHold,
     this.width,
+    this.showPlatformBadge = false,
   });
 
   @override
@@ -782,7 +879,11 @@ class ArtistTile extends StatelessWidget {
     final cardWidth = width ?? 150.0;
     final containerSize = (cardWidth - 16.0).clamp(60.0, 400.0);
     final circleSize = (containerSize - 16.0).clamp(40.0, 380.0);
-    final cardHeight = containerSize + 64.0;
+    final cardHeight = containerSize + 44.0;
+    final showBadge =
+        showPlatformBadge &&
+        artist.platformId.isNotEmpty &&
+        artist.platformId != 'local';
     return SizedBox(
       width: cardWidth,
       height: cardHeight,
@@ -820,6 +921,14 @@ class ArtistTile extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  if (showBadge) ...[
+                    PlatformBadge(
+                      artist.platformId,
+                      iconOnly: true,
+                      dense: true,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   Flexible(
                     child: Text(
                       artist.name ?? '',
@@ -851,6 +960,44 @@ class ArtistTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class PlaylistIconCover extends StatelessWidget {
+  final IconData icon;
+  final double size;
+  final bool rounded;
+
+  const PlaylistIconCover({
+    super.key,
+    required this.icon,
+    required this.size,
+    this.rounded = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: rounded ? BorderRadius.circular(8.0) : null,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            primary.withValues(alpha: 0.85),
+            primary.withValues(alpha: 0.45),
+          ],
+        ),
+      ),
+      child: Icon(
+        icon,
+        size: size * 0.48,
+        color: Theme.of(context).colorScheme.onPrimary,
       ),
     );
   }
@@ -932,23 +1079,30 @@ class _PlaylistTileState extends State<PlaylistTile> {
       title: Text(playlist.title ?? '', maxLines: 1),
       subtitle: Row(
         children: [
-          Flexible(
-            child: Text(
-              subtitle?.trim().isNotEmpty == true ? subtitle! : ' ',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          if (subtitle?.trim().isNotEmpty == true)
+            Flexible(
+              child: Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            )
+          else if (!showBadge)
+            const Flexible(
+              child: Text(' ', maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-          ),
           if (showBadge) ...[
-            const SizedBox(width: 6),
+            if (subtitle?.trim().isNotEmpty == true) const SizedBox(width: 6),
             PlatformBadge(playlist.platformId),
           ],
         ],
       ),
       leading: _pinnedImage(
-        ((playlist.image?.thumb ?? '').isEmpty &&
-                playlist.mosaicImages != null &&
-                playlist.mosaicImages!.isNotEmpty)
+        playlist.coverIcon != null
+            ? PlaylistIconCover(icon: playlist.coverIcon!, size: 48)
+            : ((playlist.image?.thumb ?? '').isEmpty &&
+                  playlist.mosaicImages != null &&
+                  playlist.mosaicImages!.isNotEmpty)
             ? MosaicImage(urls: playlist.mosaicImages!, width: 48, height: 48)
             : CachedImage(url: playlist.image?.thumb ?? '', width: 48),
         playlist.pinned,
@@ -975,6 +1129,7 @@ class ArtistHorizontalTile extends StatelessWidget {
   final VoidCallback? onHold;
   final Widget? trailing;
   final bool showPlatformBadge;
+  final EdgeInsetsGeometry? contentPadding;
 
   const ArtistHorizontalTile(
     this.artist, {
@@ -984,6 +1139,7 @@ class ArtistHorizontalTile extends StatelessWidget {
     this.onTap,
     this.trailing,
     this.showPlatformBadge = false,
+    this.contentPadding,
   });
 
   @override
@@ -994,6 +1150,7 @@ class ArtistHorizontalTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2.0),
       child: ListTile(
+        contentPadding: contentPadding,
         title: Row(
           children: [
             if (rank != null)
@@ -1032,7 +1189,13 @@ class ArtistHorizontalTile extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             _pinnedImage(
-              CachedImage(url: artist.picture?.thumb ?? '', circular: true),
+              CachedImage(
+                url: artist.picture?.thumb ?? '',
+                width: 40,
+                height: 40,
+                circular: true,
+                placeholderIcon: Icons.person,
+              ),
               artist.pinned,
             ),
             if (artist.variation != null)
@@ -1165,7 +1328,7 @@ class _PlaylistCardTileState extends State<PlaylistCardTile> {
     final subtitle = widget.subtitleOverride ?? creatorName;
     final cardWidth = widget.width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
     final showBadge = widget.showPlatformBadge &&
         playlist.platformId.isNotEmpty &&
         playlist.platformId != 'local';
@@ -1182,9 +1345,15 @@ class _PlaylistCardTileState extends State<PlaylistCardTile> {
               padding: const EdgeInsets.all(8),
               child: Stack(
                 children: [
-                  ((playlist.image?.thumb ?? '').isEmpty &&
-                          playlist.mosaicImages != null &&
-                          playlist.mosaicImages!.isNotEmpty)
+                  playlist.coverIcon != null
+                      ? PlaylistIconCover(
+                          icon: playlist.coverIcon!,
+                          size: imageSize,
+                          rounded: true,
+                        )
+                      : ((playlist.image?.thumb ?? '').isEmpty &&
+                            playlist.mosaicImages != null &&
+                            playlist.mosaicImages!.isNotEmpty)
                       ? MosaicImage(
                           urls: playlist.mosaicImages!,
                           width: imageSize,
@@ -1325,7 +1494,7 @@ class AlbumCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
     final artistSubtitle = album.artistString?.trim() ?? '';
     final showBadge = showPlatformBadge &&
         album.platformId.isNotEmpty &&
@@ -1352,23 +1521,32 @@ class AlbumCard extends StatelessWidget {
                   ),
                   if (album.pinned)
                     Positioned(top: 4, right: 4, child: _pinnedBadge()),
-                  if (showBadge)
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: PlatformBadge(album.platformId, iconOnly: true),
-                    ),
                 ],
               ),
             ),
             SizedBox(
               width: (cardWidth - 6.0).clamp(50.0, 400.0),
-              child: Text(
-                album.title ?? '',
-                maxLines: 1,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (showBadge) ...[
+                    PlatformBadge(
+                      album.platformId,
+                      iconOnly: true,
+                      dense: true,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      album.title ?? '',
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14.0),
+                    ),
+                  ),
+                ],
               ),
             ),
             Container(height: 4.0),
@@ -1415,10 +1593,27 @@ class TrackCard extends StatefulWidget {
 class _TrackCardState extends State<TrackCard> {
   late bool _isOffline;
   StreamSubscription<void>? _offlineLibrarySub;
+  bool _listeningHostPlatform = false;
+
+  void _onHostPlatformChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _syncHostPlatformListener() {
+    final shouldListen = widget.track.unavailableOnPlatforms != null;
+    if (shouldListen && !_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.addListener(_onHostPlatformChanged);
+      _listeningHostPlatform = true;
+    } else if (!shouldListen && _listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _syncHostPlatformListener();
     _isOffline = widget.track.offline == true;
     _offlineLibrarySub = downloadManager.offlineLibraryChanged.listen((_) {
       _refreshOfflineState();
@@ -1429,6 +1624,7 @@ class _TrackCardState extends State<TrackCard> {
   @override
   void didUpdateWidget(covariant TrackCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncHostPlatformListener();
     if (oldWidget.track.id != widget.track.id ||
         oldWidget.track.platformId != widget.track.platformId) {
       _isOffline = widget.track.offline == true;
@@ -1445,6 +1641,10 @@ class _TrackCardState extends State<TrackCard> {
 
   @override
   void dispose() {
+    if (_listeningHostPlatform) {
+      Track.effectivePlaybackPlatform.removeListener(_onHostPlatformChanged);
+      _listeningHostPlatform = false;
+    }
     _offlineLibrarySub?.cancel();
     super.dispose();
   }
@@ -1458,7 +1658,7 @@ class _TrackCardState extends State<TrackCard> {
 
     final cardWidth = widget.width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
 
     final card = SizedBox(
       width: cardWidth,
@@ -1583,6 +1783,7 @@ class ShowCard extends StatelessWidget {
   final VoidCallback? onHold;
   final Widget? trailing;
   final double? width;
+  final bool showPlatformBadge;
 
   const ShowCard(
     this.show, {
@@ -1591,13 +1792,18 @@ class ShowCard extends StatelessWidget {
     this.onHold,
     this.trailing,
     this.width,
+    this.showPlatformBadge = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
+    final showBadge =
+        showPlatformBadge &&
+        show.platformId.isNotEmpty &&
+        show.platformId != 'local';
 
     return SizedBox(
       width: cardWidth,
@@ -1631,12 +1837,27 @@ class ShowCard extends StatelessWidget {
             ),
             SizedBox(
               width: (cardWidth - 6.0).clamp(50.0, 400.0),
-              child: Text(
-                show.name ?? '',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 14.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (showBadge) ...[
+                    PlatformBadge(
+                      show.platformId,
+                      iconOnly: true,
+                      dense: true,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      show.name ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14.0),
+                    ),
+                  ),
+                ],
               ),
             ),
             if (show.creator != null && show.creator!.isNotEmpty)
@@ -1715,7 +1936,7 @@ class ShowEpisodeCard extends StatelessWidget {
 
     final cardWidth = width ?? 150.0;
     final imageSize = (cardWidth - 16.0).clamp(60.0, 400.0);
-    final cardHeight = imageSize + 64.0;
+    final cardHeight = imageSize + 58.0;
 
     return SizedBox(
       width: cardWidth,
@@ -1812,6 +2033,7 @@ class ShowTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final Widget? trailing;
+  final bool showPlatformBadge;
 
   const ShowTile(
     this.show, {
@@ -1819,6 +2041,7 @@ class ShowTile extends StatelessWidget {
     this.onTap,
     this.onHold,
     this.trailing,
+    this.showPlatformBadge = false,
   });
 
   @override
@@ -1829,11 +2052,13 @@ class ShowTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(
-        show.creator ?? '',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: showPlatformBadge
+          ? platformSubtitle(context, show.creator ?? '', show.platformId)
+          : Text(
+              show.creator ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
       onTap: onTap,
       onLongPress: onHold,
       leading: _pinnedImage(
@@ -1984,7 +2209,7 @@ class ShowEpisodeTile extends StatelessWidget {
                         const SizedBox(height: 5.0),
                         Text(
                           metadata,
-                          textAlign: TextAlign.left,
+                          textAlign: TextAlign.start,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.bold,

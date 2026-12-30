@@ -14,7 +14,8 @@ bool isLiveRenderer(JsonDict renderer, {dynamic videoType}) {
     }
     for (final value in badges) {
       final badge = asJsonDict(value);
-      if (badge?.containsKey('liveBadgeRenderer') == true) {
+      if (badge?.containsKey('liveBadgeRenderer') == true ||
+          badge?.containsKey('liveBadge') == true) {
         return true;
       }
       final inline = asJsonDict(badge?['musicInlineBadgeRenderer']);

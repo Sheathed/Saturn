@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:audio_service/audio_service.dart';
+import 'package:saturn/service/saturn_audio_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
@@ -13,10 +13,9 @@ import '../../api/definitions.dart';
 import '../../platform/stream_provider.dart';
 import '../../settings.dart';
 import '../../utils/format_utils.dart';
-import '../stream_proxy_server.dart';
 
-/// Deezer playback is served by the shared local proxy. Token resolution and
-/// decryption stay entirely on the server side.
+/// Deezer stream provider. Resolves direct CDN URLs + Blowfish keys for
+/// inline Rust decryption in both playback and background downloads.
 class DeezerStreamProvider extends StreamProvider {
   static const _flac24DisplayFormat = 'FLAC 24-bit';
 
@@ -24,8 +23,17 @@ class DeezerStreamProvider extends StreamProvider {
 
   DeezerStreamProvider(this.api);
 
-  final Map<String, ({String url, int quality, String format})> _resolvedUrls =
-      {};
+  final Map<
+    String,
+    ({
+      String url,
+      String streamTrackId,
+      int quality,
+      String format,
+      bool encrypted,
+    })
+  >
+  _resolvedUrls = {};
   bool _authorized = false;
 
   @override
@@ -42,33 +50,32 @@ class DeezerStreamProvider extends StreamProvider {
   Future<StreamResponse> getStream(Track track, AudioQuality quality) async {
     final trackId = track.id!;
     final streamTrackId = track.fallback?.id ?? trackId;
-    final isUploadedMp3 = streamTrackId.startsWith('-');
-
-    // The shared proxy uses the process-specific port selected at startup.
+    final direct = await resolveDirectStream(track, quality);
+    if (direct == null || direct.url.isEmpty) {
+      throw StreamUnavailableException(
+        'Could not resolve Deezer stream for $trackId',
+      );
+    }
     final qualityCode = switch (quality) {
       AudioQuality.MP3_128 => 1,
       AudioQuality.MP3_320 => 3,
       AudioQuality.FLAC => 9,
       AudioQuality.ASK => 3,
     };
-    final effectiveQualityCode =
-        _resolvedUrls['$trackId:$qualityCode']?.quality ?? qualityCode;
-    final proxyUrl = StreamProxyServer.instance
-        .streamUriFor(track.toMediaItem(), qualityCode)
-        .toString();
-
-    final isFlac = effectiveQualityCode == 9 && !isUploadedMp3;
-    final resolved = _resolvedUrls['$trackId:$qualityCode'];
-    final resolvedFormat = resolved?.format;
-    final format = _displayFormat(resolvedFormat) ??
-        (isUploadedMp3 ? 'MP3' : (isFlac ? 'FLAC' : 'MP3'));
+    final effectiveStreamTrackId =
+        _resolvedUrls['$trackId:$qualityCode']?.streamTrackId ?? streamTrackId;
     return StreamResponse(
-      url: proxyUrl,
-      format: format,
-      bitrate: null,
-      requiresFormatProbe: true,
-      requiresDecryption: false, // Proxy handles decryption in-flight
-      meta: {'trackId': trackId, 'streamTrackId': streamTrackId},
+      url: direct.url,
+      format: direct.format,
+      bitrate: direct.bitrate,
+      requiresFormatProbe: false,
+      requiresDecryption: direct.blowfishStripeKey != null,
+      requestHeaders: direct.headers,
+      meta: {
+        'trackId': trackId,
+        'streamTrackId': effectiveStreamTrackId,
+        if (direct.loudnessDb != null) 'loudnessDb': direct.loudnessDb,
+      },
     );
   }
 
@@ -79,9 +86,8 @@ class DeezerStreamProvider extends StreamProvider {
     String outputPath,
     Map<String, dynamic> meta,
   ) async {
-    throw UnsupportedError(
-      'Deezer stream-server responses are already decrypted',
-    );
+    final streamTrackId = (meta['streamTrackId'] as String?) ?? trackId;
+    await DeezerDecryptor.decryptFile(streamTrackId, inputPath, outputPath);
   }
 
   @override
@@ -134,6 +140,7 @@ class DeezerStreamProvider extends StreamProvider {
   String? _displayFormat(String? apiFormat) {
     if (apiFormat == null || apiFormat.isEmpty) return null;
     if (apiFormat == 'FLAC_24') return _flac24DisplayFormat;
+    if (apiFormat.startsWith('MP3_')) return 'MP3';
     return apiFormat;
   }
 
@@ -159,14 +166,17 @@ class DeezerStreamProvider extends StreamProvider {
       if (!_authorized) return;
     }
 
-    final details = await _playbackDetailsForTrack(track, streamTrackId);
-    final token = details != null && details.length >= 3
-        ? details[2]?.toString() ?? ''
-        : '';
+    final resolvedDetails = await _playbackDetailsForTrack(
+      track,
+      streamTrackId,
+    );
+    if (resolvedDetails == null) return;
+    final effectiveStreamTrackId = resolvedDetails.streamTrackId;
+    final playbackDetails = resolvedDetails.details;
+    final token = playbackDetails[2]?.toString() ?? '';
     if (token.isEmpty) return;
-    final playbackDetails = details!;
 
-    final candidates = streamTrackId.startsWith('-')
+    final candidates = effectiveStreamTrackId.startsWith('-')
         ? <int>[qualityCode]
         : switch (qualityCode) {
             9 => <int>[9, 3, 1],
@@ -175,7 +185,7 @@ class DeezerStreamProvider extends StreamProvider {
           };
     for (final candidateQuality in candidates) {
       final candidate = await _getTrackUrl(
-        streamTrackId,
+        effectiveStreamTrackId,
         token,
         playbackDetails[0]?.toString() ?? '',
         playbackDetails[1]?.toString() ?? '',
@@ -184,8 +194,10 @@ class DeezerStreamProvider extends StreamProvider {
       if (candidate == null || candidate.url.isEmpty) continue;
       _resolvedUrls[cacheKey] = (
         url: candidate.url,
+        streamTrackId: effectiveStreamTrackId,
         quality: candidateQuality,
         format: candidate.format,
+        encrypted: candidate.encrypted,
       );
       while (_resolvedUrls.length > 512) {
         _resolvedUrls.remove(_resolvedUrls.keys.first);
@@ -199,20 +211,65 @@ class DeezerStreamProvider extends StreamProvider {
       details.length >= 3 &&
       details[2]?.toString().trim().isNotEmpty == true;
 
-  Future<List<dynamic>?> _playbackDetailsForTrack(
+  /// Resolves both the Deezer playback details AND the exact Deezer track ID
+  /// that owns the returned token (so Blowfish key derivation always matches
+  /// the fallback track ID when Deezer redirects a track to a fallback).
+  Future<({String streamTrackId, List<dynamic> details})?>
+  _playbackDetailsForTrack(
     Track track,
     String streamTrackId,
   ) async {
-    if (_hasTrackToken(track.playbackDetailsFallback)) {
-      return track.playbackDetailsFallback;
+    final isFallbackTrack =
+        track.fallback?.id == streamTrackId && streamTrackId != track.id;
+
+    if (isFallbackTrack) {
+      if (_hasTrackToken(track.playbackDetailsFallback)) {
+        return (
+          streamTrackId: streamTrackId,
+          details: track.playbackDetailsFallback!,
+        );
+      }
+    } else {
+      if (_hasTrackToken(track.playbackDetails)) {
+        return (streamTrackId: streamTrackId, details: track.playbackDetails!);
+      }
+      if (_hasTrackToken(track.playbackDetailsFallback)) {
+        return (
+          streamTrackId: track.fallback?.id ?? streamTrackId,
+          details: track.playbackDetailsFallback!,
+        );
+      }
     }
-    if (_hasTrackToken(track.playbackDetails)) return track.playbackDetails;
+
+    // A track token is bound to its track ID. If the track is being played
+    // through Deezer's supplied FALLBACK ID, never pair that ID with the
+    // original track's token; fetch the fallback's own playback details.
     try {
       final fullTrack = await api.track(streamTrackId);
-      if (_hasTrackToken(fullTrack.playbackDetailsFallback)) {
-        return fullTrack.playbackDetailsFallback;
+      if (fullTrack.id != null && fullTrack.id != streamTrackId) {
+        Logger.root.warning(
+          'Deezer returned track ${fullTrack.id} while resolving '
+          'playback details for $streamTrackId',
+        );
+        return null;
       }
-      return fullTrack.playbackDetails;
+      if (_hasTrackToken(fullTrack.playbackDetailsFallback)) {
+        final fallbackId = fullTrack.fallback?.id;
+        return (
+          streamTrackId:
+              (fallbackId != null && fallbackId.isNotEmpty)
+                  ? fallbackId
+                  : streamTrackId,
+          details: fullTrack.playbackDetailsFallback!,
+        );
+      }
+      if (_hasTrackToken(fullTrack.playbackDetails)) {
+        return (
+          streamTrackId: streamTrackId,
+          details: fullTrack.playbackDetails!,
+        );
+      }
+      return null;
     } catch (error, stack) {
       Logger.root.warning(
         'Failed to fetch full track details for $streamTrackId: $error',
@@ -221,6 +278,111 @@ class DeezerStreamProvider extends StreamProvider {
       );
       return null;
     }
+  }
+
+  /// Resolves the direct Deezer CDN URL + optional 16-byte Blowfish decryption
+  /// key so the audio engine (or web stream server) can stream and decrypt
+  /// inline without bouncing audio bytes through Dart's local `StreamProxyServer`.
+  @override
+  Future<DirectStreamResult?> resolveDirectStream(
+    Track track,
+    AudioQuality quality,
+  ) async {
+    final trackId = track.id;
+    if (trackId == null || trackId.isEmpty) return null;
+    final streamTrackId = track.fallback?.id ?? trackId;
+
+    if (!_authorized || api.licenseToken?.isNotEmpty != true) {
+      _authorized =
+          await api.authorize() && api.licenseToken?.isNotEmpty == true;
+      if (!_authorized) return null;
+    }
+
+    if (streamTrackId.startsWith('radio:')) {
+      final radioId = streamTrackId.substring(6);
+      final url = await api.getLivestreamUrl(radioId);
+      if (url == null || url.isEmpty) return null;
+      return DirectStreamResult(url: url, format: 'MP3', bitrate: 128);
+    }
+
+    final requestedQuality = switch (quality) {
+      AudioQuality.MP3_128 => 1,
+      AudioQuality.MP3_320 => 3,
+      AudioQuality.FLAC => 9,
+      AudioQuality.ASK => 3,
+    };
+    final resolvedDetails = await _playbackDetailsForTrack(
+      track,
+      streamTrackId,
+    );
+    if (resolvedDetails == null) return null;
+    final effectiveStreamTrackId = resolvedDetails.streamTrackId;
+    final playbackDetails = resolvedDetails.details;
+
+    final candidateQualities =
+        effectiveStreamTrackId.startsWith('-')
+            ? <int>[requestedQuality]
+            : switch (requestedQuality) {
+              9 => <int>[9, 3, 1],
+              3 => <int>[3, 1],
+              _ => <int>[1],
+            };
+
+    ({
+      String url,
+      String streamTrackId,
+      int quality,
+      String format,
+      bool encrypted,
+    })?
+    resolved;
+    for (final candidateQuality in candidateQualities) {
+      final candidate = await _getTrackUrl(
+        effectiveStreamTrackId,
+        playbackDetails[2]?.toString() ?? '',
+        playbackDetails[0]?.toString() ?? '',
+        playbackDetails[1]?.toString() ?? '',
+        candidateQuality,
+      );
+      if (candidate != null) {
+        resolved = (
+          url: candidate.url,
+          streamTrackId: effectiveStreamTrackId,
+          quality: candidateQuality,
+          format: candidate.format,
+          encrypted: candidate.encrypted,
+        );
+        break;
+      }
+    }
+    if (resolved == null) return null;
+
+    final cacheKey = '$trackId:$requestedQuality';
+    _resolvedUrls[cacheKey] = resolved;
+
+    final isUploadedMp3 =
+        effectiveStreamTrackId.startsWith('-') || resolved.format == 'MP3_MISC';
+    final isEncrypted =
+        resolved.encrypted && !resolved.url.contains('/mobile/media/v1/url/');
+    final deezerKey = isEncrypted
+        ? await DeezerDecryptor.getKey(effectiveStreamTrackId)
+        : null;
+    final displayFormat =
+        _displayFormat(resolved.format) ??
+        (isUploadedMp3
+            ? 'MP3'
+            : (resolved.quality == 9 ? 'FLAC' : 'MP3'));
+    final bitrate =
+        resolved.quality == 1
+            ? 128
+            : (resolved.quality == 3 ? 320 : null);
+
+    return DirectStreamResult(
+      url: resolved.url,
+      format: displayFormat,
+      bitrate: bitrate,
+      blowfishStripeKey: deezerKey,
+    );
   }
 
   Future<void> _handleDeezerStream(
@@ -268,11 +430,11 @@ class DeezerStreamProvider extends StreamProvider {
       // Resolve once for HEAD/GET/range requests. The upstream URL remains
       // usable throughout an active stream, avoiding repeated API calls.
       final track = Track.fromMediaItem(registeredItem);
-      final playbackDetails = await _playbackDetailsForTrack(
+      final resolvedDetails = await _playbackDetailsForTrack(
         track,
         streamTrackId,
       );
-      if (!_hasTrackToken(playbackDetails)) {
+      if (resolvedDetails == null) {
         Logger.root.warning('ERROR: Track $trackId missing playback details');
         request.response
           ..statusCode = HttpStatus.notFound
@@ -280,10 +442,12 @@ class DeezerStreamProvider extends StreamProvider {
           ..close();
         return;
       }
+      final effectiveStreamTrackId = resolvedDetails.streamTrackId;
+      final playbackDetails = resolvedDetails.details;
       // Some tracks have no FLAC or 320 kbps source. Fall back only after
       // Deezer cannot provide the requested format, then report the format
       // actually served to the player and quality probe.
-      final candidateQualities = streamTrackId.startsWith('-')
+      final candidateQualities = effectiveStreamTrackId.startsWith('-')
           ? <int>[quality]
           : switch (quality) {
               9 => <int>[9, 3, 1],
@@ -292,17 +456,19 @@ class DeezerStreamProvider extends StreamProvider {
             };
       for (final candidateQuality in candidateQualities) {
         final candidate = await _getTrackUrl(
-          streamTrackId,
-          playbackDetails?[2]?.toString() ?? '',
-          playbackDetails?[0]?.toString() ?? '',
-          playbackDetails?[1]?.toString() ?? '',
+          effectiveStreamTrackId,
+          playbackDetails[2]?.toString() ?? '',
+          playbackDetails[0]?.toString() ?? '',
+          playbackDetails[1]?.toString() ?? '',
           candidateQuality,
         );
         if (candidate != null) {
           resolved = (
             url: candidate.url,
+            streamTrackId: effectiveStreamTrackId,
             quality: candidateQuality,
             format: candidate.format,
+            encrypted: candidate.encrypted,
           );
           break;
         }
@@ -324,6 +490,7 @@ class DeezerStreamProvider extends StreamProvider {
       return;
     }
     final url = resolved.url;
+    final effectiveStreamTrackId = resolved.streamTrackId;
     final effectiveQuality = resolved.quality;
 
     // Parse range header
@@ -341,18 +508,20 @@ class DeezerStreamProvider extends StreamProvider {
       }
     }
 
-    // All Deezer URLs are encrypted with BF_CBC_STRIPE in 2048-byte chunks
-    const encrypted = true;
+    // Trust Deezer's returned cipher metadata (both catalog tracks and My MP3s
+    // served via /v1/get_url use BF_CBC_STRIPE unless cipher=NONE).
+    final encrypted =
+        resolved.encrypted && !url.contains('/mobile/media/v1/url/');
     int deezerStart = startBytes;
     if (encrypted) {
       deezerStart = startBytes - (startBytes % 2048);
     }
-    final dropBytes = startBytes % 2048;
+    final dropBytes = encrypted ? (startBytes % 2048) : 0;
 
     // Align end range to full 2048-byte chunk boundaries so Blowfish-CBC
-    // can decrypt the trailing chunk if needed
-    int? deezerEnd;
-    if (endBytes != null) {
+    // can decrypt the trailing chunk if needed.
+    int? deezerEnd = endBytes;
+    if (encrypted && endBytes != null) {
       final endChunk = endBytes ~/ 2048;
       deezerEnd = ((endChunk + 1) * 2048) - 1;
     }
@@ -400,19 +569,21 @@ class DeezerStreamProvider extends StreamProvider {
                 await api.authorize() && api.licenseToken?.isNotEmpty == true;
           }
           final freshToken = _authorized
-              ? await _getFreshTrackToken(streamTrackId)
+              ? await _getFreshTrackToken(effectiveStreamTrackId)
               : null;
           if (freshToken?.isNotEmpty == true) {
             final refreshedUrl = await _getTrackUrlFromAPI(
-              streamTrackId,
+              effectiveStreamTrackId,
               freshToken!,
               effectiveQuality,
             );
             if (refreshedUrl != null && refreshedUrl.url.isNotEmpty) {
               _resolvedUrls[cacheKey] = (
                 url: refreshedUrl.url,
+                streamTrackId: effectiveStreamTrackId,
                 quality: effectiveQuality,
                 format: refreshedUrl.format,
+                encrypted: refreshedUrl.encrypted,
               );
               deezerResponse = await openStreamUrl(refreshedUrl.url);
             }
@@ -510,16 +681,22 @@ class DeezerStreamProvider extends StreamProvider {
         );
       }
 
-      // Stream with decryption
+      // Stream directly for unencrypted uploads (My MP3s / cipher=NONE),
+      // or decrypt inline in 2048-byte Blowfish-CBC stripes for catalog tracks.
       try {
-        await _streamWithDecryption(
-          deezerResponse,
-          request.response,
-          streamTrackId,
-          deezerStart,
-          dropBytes,
-          outContentLength,
-        );
+        if (!encrypted) {
+          await request.response.addStream(deezerResponse);
+          await request.response.close();
+        } else {
+          await _streamWithDecryption(
+            deezerResponse,
+            request.response,
+            effectiveStreamTrackId,
+            deezerStart,
+            dropBytes,
+            outContentLength,
+          );
+        }
       } catch (e, st) {
         Logger.root.warning('ERROR during streaming: $e\n$st');
         rethrow;
@@ -658,7 +835,7 @@ class DeezerStreamProvider extends StreamProvider {
   }
 
   /// Get track URL - tries modern API first, falls back to legacy
-  Future<({String url, String format})?> _getTrackUrl(
+  Future<({String url, String format, bool encrypted})?> _getTrackUrl(
     String trackId,
     String trackToken,
     String md5origin,
@@ -695,33 +872,41 @@ class DeezerStreamProvider extends StreamProvider {
   }
 
   /// Get track URL from Deezer API (modern method)
-  Future<({String url, String format})?> _getTrackUrlFromAPI(
+  Future<({String url, String format, bool encrypted})?> _getTrackUrlFromAPI(
     String trackId,
     String trackToken,
     int quality,
   ) async {
     try {
-      final formats = trackId.startsWith('-')
+      final isUploadedTrack = trackId.startsWith('-');
+      final deezerCfg = settings.platformConfigs['deezer'];
+      final disableFlac24 =
+          deezerCfg is Map && deezerCfg['disableFlac24'] == true;
+      final formats = isUploadedTrack
           ? <String>['MP3_MISC']
           : switch (quality) {
-              9 => <String>['FLAC_24', 'FLAC'],
+              9 => disableFlac24
+                  ? <String>['FLAC']
+                  : <String>['FLAC_24', 'FLAC'],
               3 => <String>['MP3_320'],
               _ => <String>['MP3_128'],
             };
+
+      final requestedFormats = formats
+          .map(
+            (format) => {
+              'cipher': 'BF_CBC_STRIPE',
+              'format': format,
+            },
+          )
+          .toList();
 
       final payload = {
         'license_token': api.licenseToken,
         'media': [
           {
             'type': 'FULL',
-            'formats': formats
-                .map(
-                  (format) => {
-                    'cipher': 'BF_CBC_STRIPE',
-                    'format': format,
-                  },
-                )
-                .toList(),
+            'formats': requestedFormats,
           },
         ],
         'track_tokens': [trackToken],
@@ -754,7 +939,16 @@ class DeezerStreamProvider extends StreamProvider {
                 // rather than claiming 24-bit based only on request order.
                 final format = media['format']?.toString() ??
                     (quality == 9 ? 'FLAC' : formats.first);
-                return (url: url, format: format);
+                final rawCipher = media['cipher'];
+                final cipherType = (rawCipher is Map
+                        ? rawCipher['type']
+                        : rawCipher)
+                    ?.toString()
+                    .toUpperCase();
+                final encrypted =
+                    cipherType != 'NONE' &&
+                    !url.contains('/mobile/media/v1/url/');
+                return (url: url, format: format, encrypted: encrypted);
               } else {
                 Logger.root.warning('No sources in media item');
               }

@@ -1,5 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show appFlavor;
-import 'dart:io';
+import 'package:universal_io/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show getDatabasesPath;
@@ -20,20 +21,27 @@ String get appTitle {
   }
 }
 
+Future<Directory>? _cachedFlavorSupportDirectory;
+
 /// Returns Saturn's flavor-isolated app data directory.
 ///
 /// Stable keeps the historical directory so existing installs continue to
 /// use their current settings, database, and downloads. Canary and dev get
 /// dedicated subdirectories on every desktop platform.
-Future<Directory> getFlavorSupportDirectory() async {
-  final base = await getApplicationSupportDirectory();
-  final directory = appBuildFlavor == 'stable'
-      ? base
-      : Directory(p.join(base.path, 'flavors', appBuildFlavor));
-  if (!await directory.exists()) {
-    await directory.create(recursive: true);
+Future<Directory> getFlavorSupportDirectory() {
+  if (kIsWeb) {
+    return Future<Directory>.value(Directory('/saturn_web'));
   }
-  return directory;
+  return _cachedFlavorSupportDirectory ??= () async {
+    final base = await getApplicationSupportDirectory();
+    final directory = appBuildFlavor == 'stable'
+        ? base
+        : Directory(p.join(base.path, 'flavors', appBuildFlavor));
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+    return directory;
+  }();
 }
 
 /// Flavor-specific database directory.

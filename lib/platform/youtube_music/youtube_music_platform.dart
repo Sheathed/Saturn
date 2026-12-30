@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:get_it/get_it.dart';
 
@@ -14,11 +15,13 @@ import 'package:saturn/platform/youtube_music/youtube_music_speed_dial.dart';
 import '../../api/definitions.dart';
 import '../../service/audio_service.dart';
 import '../../translations.i18n.dart';
-import '../../ui/details_screens.dart';
+import '../../router/app_router.dart';
 import '../../ui/elements.dart';
 import '../../ui/home_screen.dart';
 import '../../ui/menu.dart';
+import '../../ui/toast.dart';
 import '../../ui/tiles.dart';
+import '../../utils/page_cache.dart';
 import '../deezer/deezer_widgets.dart';
 import '../../settings.dart' show AudioQuality;
 import '../../settings.dart' as app_settings;
@@ -26,7 +29,10 @@ import '../download_metadata.dart';
 import '../music_platform.dart';
 import '../platform_capabilities.dart';
 import '../platform_settings.dart';
+import '../song_recognition.dart';
 import '../stream_provider.dart';
+import 'youtube_data_api_oauth.dart';
+import 'youtube_enhanced_login_screen.dart';
 import 'youtube_music_account.dart';
 import 'youtube_music_api.dart';
 import 'youtube_music_auth.dart';
@@ -87,6 +93,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     _applySavedLocale();
     _loadStoredCredentials();
     _api.client.onSessionExpired = _handleSessionExpired;
+    _api.client.onCookiesUpdated = _persistRotatedCookies;
     _api.client.refreshAuthentication = refreshSessionFromWebView
         ? _refreshCookieFromWebView
         : null;
@@ -134,6 +141,13 @@ class YouTubeMusicPlatform extends MusicPlatform {
   YouTubeMusicApi get api => _api;
   bool get isGuest => _isGuest;
   bool get sessionExpired => _sessionExpired;
+
+  /// Reloads locale and saved cookies/guest state from `settings.platformConfigs`
+  /// (e.g. after Saturn Connect account sync pulls credentials from another device).
+  void reloadStoredCredentials() {
+    _applySavedLocale();
+    _loadStoredCredentials();
+  }
 
   void _handleSessionExpired() {
     _log.warning('YouTube Music session expired. Reverting to guest mode.');
@@ -210,6 +224,34 @@ class YouTubeMusicPlatform extends MusicPlatform {
     return true;
   }
 
+  Future<void> _persistRotatedCookies(
+    String cookie,
+    Map<String, String?> changes,
+  ) async {
+    _isGuest = false;
+    _sessionExpired = false;
+
+    // Keep the still-authenticated WebView and HTTP cookie jars in sync. This
+    // prevents the next WebView refresh from replacing freshly rotated HTTP
+    // cookies with the older values that were copied at login.
+    await YouTubeMusicWebCookies.installUpdates(changes);
+
+    final config = _storedConfig()
+      ..['cookie'] = cookie
+      ..['isGuest'] = false
+      ..remove('sessionExpired');
+    app_settings.settings.platformConfigs['youtube_music'] = config;
+    try {
+      await app_settings.settings.save();
+    } catch (error, stack) {
+      _log.warning(
+        'Could not persist rotated YouTube Music cookies.',
+        error,
+        stack,
+      );
+    }
+  }
+
   /// Reads the WebView session used by the login screen.
   Future<String> readWebViewCookieHeader() =>
       YouTubeMusicWebCookies.readCookieHeader();
@@ -263,6 +305,35 @@ class YouTubeMusicPlatform extends MusicPlatform {
   String get platformName => 'YouTube Music';
 
   @override
+  Future<String?> getUserAvatarUrl() async {
+    final cached = _account?.photoUrl?.trim();
+    if (cached != null && cached.isNotEmpty) return cached;
+    final cfg = app_settings.settings.platformConfigs[platformId];
+    if (cfg is Map) {
+      final photo = cfg['accountPhoto']?.toString().trim();
+      if (photo != null && photo.isNotEmpty) return photo;
+    }
+    if (!_api.client.isAuthenticated) return null;
+    try {
+      final account = await _api.getAccountInfo();
+      final photo = account?.photoUrl?.trim();
+      if (photo != null && photo.isNotEmpty) {
+        _account = account;
+        final existing = app_settings.settings.platformConfigs[platformId];
+        if (existing is Map) {
+          app_settings.settings.platformConfigs[platformId] = {
+            ...Map<String, dynamic>.from(existing),
+            'accountPhoto': photo,
+          };
+          await app_settings.settings.save();
+        }
+        return photo;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
   IconData get platformIcon => SimpleIcons.youtubemusic;
 
   @override
@@ -296,6 +367,46 @@ class YouTubeMusicPlatform extends MusicPlatform {
           .map((code) => ChoicePlatformOption(value: code, label: code))
           .toList(growable: false),
       onChanged: (value) => _saveLocale('country', value),
+    ),
+    ActionPlatformSetting(
+      id: 'youtube_music_enhanced_login',
+      title: 'Enhanced Login (YouTube Data API)'.i18n,
+      description:
+          'Connect your own Google Cloud OAuth app for exact Liked Songs timestamps.'
+              .i18n,
+      icon: Icons.auto_awesome_outlined,
+      currentValueDisplay: YouTubeDataApiOAuth.instance.isConnected
+          ? 'Connected'.i18n
+          : 'Not connected'.i18n,
+      onAction: (context) async {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => const YouTubeEnhancedLoginScreen(),
+          ),
+        );
+      },
+    ),
+    ActionPlatformSetting(
+      id: 'youtube_music_copy_cookie',
+      title: 'Copy Cookie Header'.i18n,
+      description:
+          'Copy YouTube Music session cookies as a Cookie header string.'.i18n,
+      icon: Icons.copy,
+      currentValueDisplay: '',
+      onAction: (context) async {
+        final stored = _storedConfig()['cookie'] as String?;
+        final cookie = (_api.client.cookie?.isNotEmpty ?? false)
+            ? _api.client.cookie!
+            : (stored ?? '');
+        if (cookie.isNotEmpty) {
+          await Clipboard.setData(ClipboardData(text: cookie));
+          await Fluttertoast.showToast(msg: 'YouTube Music cookie copied'.i18n);
+        } else {
+          await Fluttertoast.showToast(
+            msg: 'No YouTube Music cookie saved (guest mode)'.i18n,
+          );
+        }
+      },
     ),
   ];
 
@@ -540,6 +651,10 @@ class YouTubeMusicPlatform extends MusicPlatform {
       app_settings.settings.platformConfigs['youtube_music'] = config;
     }
     await app_settings.settings.save();
+    await PageCache.clearPlatform(platformId);
+    await YouTubeDataApiOAuth.instance.disconnect(
+      clearClientCredentials: false,
+    );
     try {
       await YouTubeMusicWebCookies.clear();
     } catch (error, stack) {
@@ -563,8 +678,47 @@ class YouTubeMusicPlatform extends MusicPlatform {
   @override
   String? get favoritesPlaylistId => 'LM';
 
+  Future<void> _applyEnhancedLikedTimestamps(
+    List<Track> tracks, {
+    bool allowSync = true,
+  }) async {
+    final oauth = YouTubeDataApiOAuth.instance;
+    if (!oauth.isConnected || tracks.isEmpty) return;
+
+    var timestamps = oauth.cachedLikedTimestamps;
+    if (allowSync) {
+      final hasMissing = tracks.any(
+        (t) => t.id != null && !timestamps.containsKey(t.id),
+      );
+      if (timestamps.isEmpty || hasMissing) {
+        timestamps = await oauth.syncLikedTimestamps();
+      }
+    }
+    if (timestamps.isEmpty) return;
+    for (final track in tracks) {
+      final id = track.id;
+      if (id == null) continue;
+      final addedMs = timestamps[id];
+      if (addedMs != null) {
+        track.addedDate = addedMs;
+      }
+    }
+  }
+
   @override
-  Future<List<Track>> getAllFavoriteTracks() => _api.getAllLikedTracks();
+  Future<List<Track>> getAllFavoriteTracks() async {
+    final rawTracks = await _api.getAllLikedTracks();
+    final seen = <String>{};
+    final tracks = <Track>[];
+    for (final track in rawTracks) {
+      final id = track.id;
+      if (id == null || id.isEmpty || seen.add(id)) {
+        tracks.add(track);
+      }
+    }
+    await _applyEnhancedLikedTimestamps(tracks);
+    return tracks;
+  }
 
   @override
   Future<TrackPageResponse> getFavoriteTracks({
@@ -575,12 +729,29 @@ class YouTubeMusicPlatform extends MusicPlatform {
     if (!_api.client.isAuthenticated) {
       return const TrackPageResponse(tracks: [], hasMore: false);
     }
+    // YouTube Music's Liked Music (LM) is returned newest-first, which is the
+    // opposite of Deezer's oldest-first default. Invert `reverse` on DEFAULT
+    // sort so `reverse: true` shows newest-first consistently across platforms.
+    final effectiveSort = sort != null && sort.type == SortType.DEFAULT
+        ? Sorting(
+            type: sort.type,
+            reverse: !sort.reverse,
+            id: sort.id,
+            sourceType: sort.sourceType,
+          )
+        : sort;
     final needsSort =
-        sort != null && (sort.reverse || sort.type != SortType.DEFAULT);
+        effectiveSort != null &&
+        (effectiveSort.reverse || effectiveSort.type != SortType.DEFAULT);
     if (needsSort) {
-      return super.getFavoriteTracks(start: start, limit: limit, sort: sort);
+      return super.getFavoriteTracks(
+        start: start,
+        limit: limit,
+        sort: effectiveSort,
+      );
     }
     final page = await _api.getFavoriteTracks(start: start, limit: limit);
+    await _applyEnhancedLikedTimestamps(page.tracks, allowSync: start == 0);
     if (page.totalCount != null) return page;
     return TrackPageResponse(
       tracks: page.tracks,
@@ -690,11 +861,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
             final playlist = item as Playlist;
             return PlaylistTile(
               playlist,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PlaylistDetails(playlist),
-                ),
-              ),
+              onTap: () => pushPlaylist(context, playlist),
             );
           },
         ),
@@ -711,9 +878,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
             final similar = item as Artist;
             return ArtistHorizontalTile(
               similar,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => ArtistDetails(similar)),
-              ),
+              onTap: () => pushArtist(context, similar),
             );
           },
         ),
@@ -818,6 +983,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     try {
       await _api.rateTrack(id, rating: 'LIKE');
       invalidateFavoriteTracksCache();
+      await YouTubeDataApiOAuth.instance.recordLocalLike(id);
       _log.info('[YouTubeMusicPlatform] addFavoriteTrack completed for id=$id');
     } catch (e, st) {
       _log.warning(
@@ -835,6 +1001,7 @@ class YouTubeMusicPlatform extends MusicPlatform {
     try {
       await _api.rateTrack(id, rating: 'INDIFFERENT');
       invalidateFavoriteTracksCache();
+      await YouTubeDataApiOAuth.instance.removeLocalLike(id);
       _log.info(
         '[YouTubeMusicPlatform] removeFavoriteTrack completed for id=$id',
       );
@@ -1002,6 +1169,11 @@ class YouTubeMusicPlatform extends MusicPlatform {
   }
 
   @override
+  Future<List<PlaylistSuggestionSource>> getPlaylistSuggestions(
+    String playlistId,
+  ) => _api.getPlaylistSuggestions(playlistId);
+
+  @override
   Future<void> removeFromPlaylist(String trackId, String playlistId) async {
     await _api.removeFromPlaylist(trackId, playlistId);
     invalidatePlaylistTracksCache(playlistId);
@@ -1066,13 +1238,9 @@ class YouTubeMusicPlatform extends MusicPlatform {
     }
 
     if (cleanBrowseId.startsWith('VL') || cleanBrowseId.startsWith('PL')) {
-      Navigator.push(
+      pushPlaylist(
         context,
-        MaterialPageRoute(
-          builder: (_) => PlaylistDetails(
-            Playlist(id: cleanBrowseId, title: title, platformId: platformId),
-          ),
-        ),
+        Playlist(id: cleanBrowseId, title: title, platformId: platformId),
       );
       return true;
     }
@@ -1537,6 +1705,80 @@ class YouTubeMusicPlatform extends MusicPlatform {
   }
 
   @override
+  Future<SongRecognitionResult> recognizeSong(
+    Uint8List pcm16Mono16k, {
+    required int sampleDurationMs,
+  }) async {
+    final signature = await ShazamSignatureGenerator.fromI16Async(
+      pcm16Mono16k,
+    );
+    final result = await ShazamRecognitionClient.recognize(
+      signature: signature,
+      sampleDurationMs: sampleDurationMs,
+      platformId: platformId,
+      hl: _api.client.hl,
+      gl: _api.client.gl,
+    );
+
+    Track? matched;
+    try {
+      matched = await resolveRecognizedTrack(result);
+    } catch (_) {}
+    if (matched != null) {
+      matched.platformId = platformId;
+    }
+
+    return result.copyWith(matchedTrack: matched);
+  }
+
+  @override
+  Future<Track?> resolveRecognizedTrack(SongRecognitionResult result) async {
+    Track? matched;
+    try {
+      final searchResults = await _api.search(result.searchQuery);
+      final tracks = searchResults.tracks ?? const <Track>[];
+      if (tracks.isNotEmpty) {
+        if (result.youtubeVideoId != null) {
+          for (final t in tracks) {
+            if (t.id == result.youtubeVideoId) {
+              matched = t;
+              break;
+            }
+          }
+        }
+        matched ??= SongRecognitionMatcher.findBestMatch(tracks, result);
+      }
+    } catch (e, st) {
+      _log.fine('Could not resolve recognized track on YouTube Music', e, st);
+    }
+
+    if (matched == null &&
+        result.youtubeVideoId != null &&
+        result.youtubeVideoId!.isNotEmpty) {
+      matched = Track(
+        id: result.youtubeVideoId,
+        title: result.title,
+        artists: [
+          if (result.artist.isNotEmpty)
+            Artist(name: result.artist, platformId: platformId),
+        ],
+        album: result.album != null
+            ? Album(title: result.album, platformId: platformId)
+            : null,
+        albumArt: result.coverArtUrl != null
+            ? ImageDetails(
+                fullUrl: result.coverArtUrl,
+                thumbUrl: result.coverArtUrl,
+              )
+            : null,
+        platformId: platformId,
+      );
+    }
+
+    return matched;
+  }
+
+  @override
   Future<List<Track>> getPlaylistTracks(String id, int start, {int nb = 100}) =>
       _api.getPlaylistTracksPage(id, start, limit: nb);
 
@@ -1555,14 +1797,25 @@ class YouTubeMusicPlatform extends MusicPlatform {
         ListTile(
           leading: Icon(isPinned ? Icons.push_pin_outlined : Icons.push_pin),
           title: Text(
-            isPinned ? 'Unpin from Listen again' : 'Pin to Listen again',
+            isPinned ? 'Unpin from Speed dial'.i18n : 'Pin to Speed dial'.i18n,
           ),
-          onTap: () {
-            Navigator.pop(context);
-            YouTubeMusicSpeedDialManager.instance.togglePin(
-              speedDialItem,
-              onSendFeedback: _api.sendFeedbackToken,
-            );
+          onTap: () async {
+            MenuSheet.closeActiveSheet(context);
+            try {
+              await YouTubeMusicSpeedDialManager.instance.togglePin(
+                speedDialItem,
+                onSendFeedback: _api.sendFeedbackToken,
+              );
+            } catch (error, stackTrace) {
+              _log.warning(
+                'Could not update YouTube Music Speed dial',
+                error,
+                stackTrace,
+              );
+              await Fluttertoast.showToast(
+                msg: 'Could not update Speed dial: $error',
+              );
+            }
           },
         ),
       ];

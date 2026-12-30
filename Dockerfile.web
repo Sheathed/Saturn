@@ -1,15 +1,16 @@
-# Self-hosted Saturn Web (build locally — no prebuilt image is published).
-# IMPORTANT: Saturn Web is a single-instance personal web player with no
-# built-in user authentication. Always run it behind an authenticating reverse
-# proxy (e.g. Authentik Forward Auth, Authelia, Traefik, Caddy, or Tailscale)
-# and never expose port 8080 directly to the public internet.
+# Self-hosted Saturn Web (build locally; no prebuilt image is published).
+# Built-in multi-user profiles (PIN/password) and optional OIDC SSO are enabled
+# by default. Set OIDC_* environment variables (see compose.web.yaml) to connect
+# Authentik, Authelia, Pocket ID, Keycloak, or any OpenID Connect provider, and
+# put port 8080 behind a reverse proxy with HTTPS before exposing it publicly.
 
-FROM ghcr.io/cirruslabs/flutter:stable AS web-builder
+FROM ghcr.io/knottx/flutter:stable AS web-builder
 WORKDIR /src
-COPY pubspec.yaml pubspec.lock ./
+COPY pubspec.yaml pubspec.lock* ./
 RUN flutter pub get
 COPY . .
-RUN flutter build web --release --no-tree-shake-icons --pwa-strategy=none
+RUN dart run build_runner build --delete-conflicting-outputs
+RUN flutter build web --release
 
 FROM rust:1-bookworm AS server-builder
 WORKDIR /src/native/saturn_web_server

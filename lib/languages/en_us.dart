@@ -1264,5 +1264,7 @@ const language_en_US = {
     'Starts in': 'Starts in',
     'Playing for midnight': 'Playing for midnight',
     'Happy New Year': 'Happy New Year',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Keep Saturn open so playback can start on time for midnight.',
   },
 };

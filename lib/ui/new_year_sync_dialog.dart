@@ -333,6 +333,16 @@ class _NewYearSyncDialogState extends State<_NewYearSyncDialog> {
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+              const SizedBox(height: 6),
+              Text(
+                'Keep Saturn open so playback can start on time for midnight.'
+                    .i18n,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.85,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -451,6 +461,10 @@ class NewYearCountdownBanner extends StatelessWidget {
               ),
             ),
           );
+        }
+
+        if (service.hasSyncedOnce) {
+          return const SizedBox.shrink();
         }
 
         final isNewYearsDay = NewYearCountdownService.isNewYearsDay(now);

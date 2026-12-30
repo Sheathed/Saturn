@@ -24,6 +24,7 @@ import '../router/app_router.dart';
 
 import '../service/audio_service.dart';
 import '../service/club_service.dart';
+import '../service/new_year_service.dart';
 import '../service/saturn_connect_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
@@ -35,6 +36,7 @@ import 'elements.dart';
 import 'toast.dart';
 import 'lyrics.dart';
 import 'menu.dart';
+import 'new_year_sync_dialog.dart';
 import 'playback_tick_builder.dart';
 import 'player_bar.dart';
 import 'router.dart';
@@ -1460,6 +1462,18 @@ class _DesktopTrackActions extends StatelessWidget {
             .whereType<ListTile>(),
       menuEntry(menu.sleepTimer(context)),
       menuEntry(menu.wakelock(context)),
+      if (!isDeezerRadioWithoutTrack &&
+          NewYearCountdownService.isInNewYearWindow())
+        ListTile(
+          title: Text('Sync to midnight'.i18n),
+          leading: Icon(
+            Icons.celebration,
+            color: NewYearCountdownService.instance.hasSchedule
+                ? Theme.of(context).colorScheme.primary
+                : null,
+          ),
+          onTap: () => showNewYearSyncDialog(context, track),
+        ),
     ];
 
     final actions = entries.map((entry) {
@@ -1535,6 +1549,7 @@ Widget _desktopActionIcon(Widget source, Color defaultColor) {
       Icons.online_prediction => 25.0,
       Icons.access_time => 22.0,
       Icons.screen_lock_portrait => 21.0,
+      Icons.celebration => 22.0,
       _ => 24.0,
     };
     return SizedBox(

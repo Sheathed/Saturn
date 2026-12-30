@@ -51,10 +51,13 @@ class NewYearCountdownService extends ChangeNotifier {
   static final NewYearCountdownService instance = NewYearCountdownService._();
 
   NewYearSchedule? _schedule;
+  bool _hasSyncedOnce = false;
   Timer? _tickTimer;
   Timer? _triggerTimer;
   Timer? _midnightTimer;
   Timer? _catchUpTimer;
+
+  bool get hasSyncedOnce => _hasSyncedOnce;
 
   /// Temporary test overrides (toggled by tapping the egg icon in Settings 5x).
   static bool testModeEnabled = false;
@@ -152,6 +155,7 @@ class NewYearCountdownService extends ChangeNotifier {
       startAt: startAt,
     );
     _schedule = entry;
+    _hasSyncedOnce = true;
     notifyListeners();
 
     // 1-second UI countdown ticker while a schedule is active.

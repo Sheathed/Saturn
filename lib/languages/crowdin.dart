@@ -1266,6 +1266,8 @@ const crowdin = {
         'زامن أغنية لتبدأ أو تنتهي أو تصل للحظة مميزة عند منتصف الليل',
     'Sync current': 'مزامنة الحالية',
     'Pick song': 'اختر أغنية',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'أبقِ Saturn مفتوحاً حتى يبدأ التشغيل في الوقت المناسب لمنتصف الليل.',
   },
   'ast-es': {
     'Next': 'Siguiente',
@@ -2566,6 +2568,8 @@ const crowdin = {
         "Sincroniza una canción pa qu'entame, fine o llegue al puntu clave a medianueche",
     'Sync current': 'Sincronizar actual',
     'Pick song': 'Escoyer canción',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Caltén Saturn abiertu pa que la reproducción pueda entamar a tiempu pa medianueche.',
   },
   'bul-bg': {
     'Next': 'Следващо',
@@ -3867,6 +3871,8 @@ const crowdin = {
         'Синхронизирай песен да започне, завърши или достигне избран момент в полунощ',
     'Sync current': 'Синхронизирай текущата',
     'Pick song': 'Избери песен',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Дръжте Saturn отворен, за да може възпроизвеждането да започне навреме за полунощ.',
   },
   'cs-cz': {
     'Next': 'Další',
@@ -5151,6 +5157,8 @@ const crowdin = {
         'Synchronizujte skladbu tak, aby o půlnoci začala, skončila nebo trefila zvolený moment',
     'Sync current': 'Synchronizovat aktuální',
     'Pick song': 'Vybrat skladbu',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Nechte Saturn otevřený, aby přehrávání mohlo začít včas na půlnoc.',
   },
   'de-de': {
     'Next': 'Nächster',
@@ -6443,6 +6451,8 @@ const crowdin = {
         'Synchronisiere einen Song, damit er um Mitternacht startet, endet oder den Drop trifft',
     'Sync current': 'Aktuellen syncen',
     'Pick song': 'Song wählen',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Lasse Saturn geöffnet, damit die Wiedergabe pünktlich zu Mitternacht starten kann.',
   },
   'el-gr': {
     'Next': 'Επόμενο',
@@ -7761,6 +7771,8 @@ const crowdin = {
         'Συγχρονίστε ένα τραγούδι για να ξεκινήσει, να τελειώσει ή να χτυπήσει το drop τα μεσάνυχτα',
     'Sync current': 'Συγχρονισμός τρέχοντος',
     'Pick song': 'Επιλογή τραγουδιού',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Κρατήστε το Saturn ανοιχτό ώστε η αναπαραγωγή να ξεκινήσει εγκαίρως για τα μεσάνυχτα.',
   },
   'en-gb': {
     'Next': 'Next',
@@ -9027,6 +9039,8 @@ const crowdin = {
         'Sync a song to start, end, or hit a beat drop at midnight',
     'Sync current': 'Sync current',
     'Pick song': 'Pick song',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Keep Saturn open so playback can start on time for midnight.',
   },
   'es-es': {
     'Next': 'Siguiente',
@@ -10336,6 +10350,8 @@ const crowdin = {
         'Sincroniza una canción para que empiece, termine o llegue al clímax a medianoche',
     'Sync current': 'Sincronizar actual',
     'Pick song': 'Elegir canción',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Mantén Saturn abierto para que la reproducción pueda empezar a tiempo para la medianoche.',
   },
   'fa-ir': {
     'Next': 'بعدی',
@@ -11611,6 +11627,8 @@ const crowdin = {
         'آهنگی را تنظیم کنید تا در نیمه‌شب شروع شود، تمام شود یا به نقطه دلخواه برسد',
     'Sync current': 'تنظیم آهنگ فعلی',
     'Pick song': 'انتخاب آهنگ',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Saturn را باز نگه دارید تا پخش به‌موقع برای نیمه‌شب شروع شود.',
   },
   'fil-ph': {
     'Next': 'Susunod',
@@ -12900,6 +12918,8 @@ const crowdin = {
         'Mag-sync ng kanta upang magsimula, matapos, o tumama sa beat drop sa hatinggabi',
     'Sync current': 'I-sync ang kasalukuyan',
     'Pick song': 'Pumili ng kanta',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Panatilihing bukas ang Saturn upang makapagsimula ang playback nang sakto para sa hatinggabi.',
   },
   'fr-fr': {
     'Next': 'Suivant',
@@ -14209,6 +14229,8 @@ const crowdin = {
         'Synchronisez un titre pour démarrer, se terminer ou tomber sur un drop à minuit',
     'Sync current': "Synchroniser l'actuel",
     'Pick song': 'Choisir un titre',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Gardez Saturn ouvert afin que la lecture puisse démarrer à temps pour minuit.',
   },
   'he-il': {
     'Next': 'הבא',
@@ -15467,6 +15489,8 @@ const crowdin = {
         'סנכרן שיר כך שיתחיל, יסתיים או יגיע לשיא בדיוק בחצות',
     'Sync current': 'סנכרן נוכחי',
     'Pick song': 'בחר שיר',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'השאר את Saturn פתוח כדי שהניגון יוכל להתחיל בזמן לחצות.',
   },
   'hi-in': {
     'Next': 'अगला',
@@ -16747,6 +16771,8 @@ const crowdin = {
         'गाने को मध्यरात्रि पर शुरू करने, खत्म करने या बीट ड्रॉप से मिलाने के लिए सिंक करें',
     'Sync current': 'वर्तमान सिंक करें',
     'Pick song': 'गाना चुनें',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Saturn को खुला रखें ताकि मध्यरात्रि के लिए प्लेबैक समय पर शुरू हो सके।',
   },
   'hr-hr': {
     'Next': 'Sljedeće',
@@ -18037,6 +18063,8 @@ const crowdin = {
         'Sinkroniziraj pjesmu da počne, završi ili pogodi drop točno u ponoć',
     'Sync current': 'Sinkroniziraj trenutnu',
     'Pick song': 'Odaberi pjesmu',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Držite Saturn otvorenim kako bi reprodukcija mogla započeti na vrijeme za ponoć.',
   },
   'hu-hu': {
     'Next': 'Következő',
@@ -19339,6 +19367,8 @@ const crowdin = {
         'Szinkronizálj egy dalt, hogy éjfélkor induljon, érjen véget vagy érje el a csúcspontot',
     'Sync current': 'Aktuális szinkronizálása',
     'Pick song': 'Dal választása',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Tartsd nyitva a Saturnt, hogy a lejátszás időben elindulhasson éjfélre.',
   },
   'id-id': {
     'Next': 'Selanjutnya',
@@ -20618,6 +20648,8 @@ const crowdin = {
         'Sinkronkan lagu agar mulai, selesai, atau tepat di beat drop saat tengah malam',
     'Sync current': 'Sinkronkan saat ini',
     'Pick song': 'Pilih lagu',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Biarkan Saturn tetap terbuka agar pemutaran dapat dimulai tepat waktu untuk tengah malam.',
   },
   'it-it': {
     'Next': 'Successivo',
@@ -21917,6 +21949,8 @@ const crowdin = {
         'Sincronizza un brano per iniziare, finire o colpire il drop a mezzanotte',
     'Sync current': 'Sincronizza attuale',
     'Pick song': 'Scegli brano',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Tieni aperto Saturn affinché la riproduzione possa iniziare in tempo per mezzanotte.',
   },
   'ko-ko': {
     'Next': '다음',
@@ -23134,6 +23168,8 @@ const crowdin = {
         '자정에 맞춰 노래가 시작되거나 끝나거나 하이라이트가 나오도록 동기화하세요',
     'Sync current': '현재 곡 동기화',
     'Pick song': '곡 선택',
+    'Keep Saturn open so playback can start on time for midnight.':
+        '자정에 맞춰 재생이 시작될 수 있도록 Saturn을 열어 두세요.',
   },
   'lt-lt': {
     'Next': 'Sekantis',
@@ -24433,6 +24469,8 @@ const crowdin = {
         'Sinchronizuokite dainą, kad ji prasidėtų, baigtųsi arba pasiektų kulminaciją vidurnaktį',
     'Sync current': 'Sinchronizuoti dabartinę',
     'Pick song': 'Pasirinkti dainą',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Palikite „Saturn“ atidarytą, kad atkūrimas prasidėtų laiku iki vidurnakčio.',
   },
   'nl-nl': {
     'Next': 'Volgende',
@@ -25715,6 +25753,8 @@ const crowdin = {
         'Synchroniseer een nummer om te starten, eindigen of de drop te raken om middernacht',
     'Sync current': 'Huidige syncen',
     'Pick song': 'Nummer kiezen',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Houd Saturn geopend zodat het afspelen op tijd voor middernacht kan starten.',
   },
   'pl-pl': {
     'Next': 'Następny',
@@ -27003,6 +27043,8 @@ const crowdin = {
         'Zsynchronizuj utwór tak, aby zaczął się, skończył lub trafił w drop o północy',
     'Sync current': 'Synchronizuj bieżący',
     'Pick song': 'Wybierz utwór',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Pozostaw Saturn otwarty, aby odtwarzanie mogło rozpocząć się na czas o północy.',
   },
   'pt-br': {
     'Next': 'Próximo',
@@ -28290,6 +28332,8 @@ const crowdin = {
         'Sincronize uma música para começar, terminar ou acertar o drop à meia-noite',
     'Sync current': 'Sincronizar atual',
     'Pick song': 'Escolher música',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Mantenha o Saturn aberto para que a reprodução possa começar a tempo para a meia-noite.',
   },
   'ro-ro': {
     'Next': 'Următorul',
@@ -29586,6 +29630,8 @@ const crowdin = {
         'Sincronizează o melodie să înceapă, să se termine sau să atingă momentul cheie la miezul nopții',
     'Sync current': 'Sincronizează curentă',
     'Pick song': 'Alege melodie',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Păstrează Saturn deschis pentru ca redarea să poată începe la timp pentru miezul nopții.',
   },
   'ru-ru': {
     'Next': 'Следующий',
@@ -30871,6 +30917,8 @@ const crowdin = {
         'Синхронизируйте трек, чтобы он начался, закончился или попал в дроп ровно в полночь',
     'Sync current': 'Синхр. текущий',
     'Pick song': 'Выбрать трек',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Не закрывайте Saturn, чтобы воспроизведение началось вовремя к полуночи.',
   },
   'sk-sk': {
     'Next': 'Ďalšia',
@@ -32158,6 +32206,8 @@ const crowdin = {
         'Synchronizujte skladbu tak, aby o polnoci začala, skončila alebo trafila zvolený moment',
     'Sync current': 'Synchronizovať aktuálnu',
     'Pick song': 'Vybrať skladbu',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Nechajte Saturn otvorený, aby sa prehrávanie mohlo spustiť včas na polnoc.',
   },
   'sl-sl': {
     'Next': 'Naslednja',
@@ -33452,6 +33502,8 @@ const crowdin = {
         'Sinhroniziraj skladbo, da se ob polnoči začne, konča ali zadene izbrani trenutek',
     'Sync current': 'Sinhroniziraj trenutno',
     'Pick song': 'Izberi skladbo',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Ohranite Saturn odprt, da se lahko predvajanje začne pravočasno za polnoč.',
   },
   'tr-tr': {
     'Next': 'Sonraki',
@@ -34741,6 +34793,8 @@ const crowdin = {
         'Bir şarkıyı gece yarısında başlayacak, bitecek veya en iyi anına denk gelecek şekilde ayarla',
     'Sync current': 'Mevcut şarkıyı ayarla',
     'Pick song': 'Şarkı seç',
+    'Keep Saturn open so playback can start on time for midnight.':
+        "Oynatmanın gece yarısı için zamanında başlayabilmesi adına Saturn'ü açık tutun.",
   },
   'uk-ua': {
     'Next': 'Наступний',
@@ -36031,6 +36085,8 @@ const crowdin = {
         'Синхронізуйте пісню, щоб вона почалася, закінчилася або потрапила в дроп рівно опівночі',
     'Sync current': 'Синхр. поточну',
     'Pick song': 'Обрати пісню',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Залишайте Saturn відкритим, щоб відтворення почалося вчасно до півночі.',
   },
   'ur-pk': {
     'Next': 'اگلا',
@@ -37312,6 +37368,8 @@ const crowdin = {
         'کسی گانے کو آدھی رات پر شروع، ختم یا خاص لمحے پر لانے کے لیے سنک کریں',
     'Sync current': 'موجودہ سنک کریں',
     'Pick song': 'گانا منتخب کریں',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Saturn کو کھلا رکھیں تاکہ آدھی رات کے لیے پلے بیک وقت پر شروع ہو سکے۔',
   },
   'vi-vi': {
     'Next': 'Tiếp theo',
@@ -38595,6 +38653,8 @@ const crowdin = {
         'Đồng bộ một bài hát để bắt đầu, kết thúc hoặc rơi đúng đoạn cao trào lúc nửa đêm',
     'Sync current': 'Đồng bộ bài hiện tại',
     'Pick song': 'Chọn bài hát',
+    'Keep Saturn open so playback can start on time for midnight.':
+        'Giữ Saturn mở để quá trình phát có thể bắt đầu đúng giờ cho nửa đêm.',
   },
   'zh-cn': {
     'Next': '下一首',
@@ -39792,5 +39852,7 @@ const crowdin = {
         '设置歌曲在零点准时开始、结束或卡点高潮',
     'Sync current': '同步当前歌曲',
     'Pick song': '选择歌曲',
+    'Keep Saturn open so playback can start on time for midnight.':
+        '请保持 Saturn 打开，以便播放能够在零点准时开始。',
   },
 };

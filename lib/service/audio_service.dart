@@ -2589,6 +2589,8 @@ class AudioPlayerHandler {
       if (_player.audioSource != null) {
         await _player.moveAudioSource(oldIndex, newIndex);
       }
+      unawaited(_saveQueueToFile());
+      ClubService.instance.notifyLocalQueueChanged();
     } finally {
       _rearranging = false;
     }

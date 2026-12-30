@@ -1556,6 +1556,20 @@ class ClubService extends ChangeNotifier {
     );
   }
 
+  /// Called by [AudioPlayerHandler] right after a user-initiated queue reorder,
+  /// insertion, or removal so DJ/Host queue edits publish immediately.
+  void notifyLocalQueueChanged() {
+    if (!_connected ||
+        !canControlPlayback ||
+        _applyingRemoteSync ||
+        _handoffSyncPending) {
+      return;
+    }
+    _outboundDebounce?.cancel();
+    _outboundDebounce = null;
+    unawaited(_publishLocalStateToClub(force: true));
+  }
+
   /// Called by [AudioPlayerHandler] right after a user-initiated seek (or
   /// restart-to-0 on skipToPrevious) so Club listeners jump immediately.
   void notifyLocalSeek(Duration position) {
@@ -1717,6 +1731,9 @@ class ClubService extends ChangeNotifier {
     if (tracks.isEmpty) return;
     final showUrlsById = _extractShowUrls(_queueItems);
 
+    _outboundDebounce?.cancel();
+    _outboundDebounce = null;
+    _applyingRemoteSyncTimer?.cancel();
     _applyingRemoteSync = true;
     try {
       // Sync the entire queue order (additions, removals, shuffles, reorders)
@@ -1732,9 +1749,7 @@ class ClubService extends ChangeNotifier {
     } catch (e) {
       _log.warning('Club upcoming queue sync failed: $e');
     } finally {
-      Future<void>.delayed(const Duration(milliseconds: 350), () {
-        _applyingRemoteSync = false;
-      });
+      _releaseRemoteSyncSoon();
     }
   }
 
@@ -1969,21 +1984,31 @@ class ClubService extends ChangeNotifier {
           );
         }
         // Same track is already loaded — NEVER restart the stream!
-        // Sync any newly added/approved upcoming tracks into the local queue seamlessly.
+        // Sync queue order (additions, removals, shuffles, reorders) seamlessly.
         if (syncUpcomingQueue) {
-          final existingIds = handler.queue.value.map((i) => i.id).toSet();
-          final localIdx = handler.playbackState.value.queueIndex ?? 0;
-          for (var i = targetIdx + 1; i < tracks.length; i++) {
-            final t = tracks[i];
-            if (t.id == null || existingIds.contains(t.id)) continue;
-            final mediaItem = t.toMediaItem();
-            final desiredPos = localIdx + (i - targetIdx);
-            if (desiredPos >= 0 && desiredPos <= handler.queue.value.length) {
-              await handler.insertQueueItem(desiredPos, mediaItem);
-            } else {
-              await handler.addQueueItem(mediaItem);
+          final localIds = handler.queue.value.map((i) => i.id).toList();
+          final clubIds = tracks
+              .map((t) => t.id)
+              .whereType<String>()
+              .where((id) => id.isNotEmpty)
+              .toList();
+          var queueDiffers = localIds.length != clubIds.length;
+          if (!queueDiffers) {
+            for (var i = 0; i < localIds.length; i++) {
+              if (localIds[i] != clubIds[i]) {
+                queueDiffers = true;
+                break;
+              }
             }
-            existingIds.add(t.id!);
+          }
+          if (queueDiffers &&
+              targetIdx < tracks.length &&
+              tracks[targetIdx].id == localCurrentId) {
+            await handler.replaceQueueKeepingCurrent(
+              tracks,
+              targetIdx,
+              showUrlsById: showUrlsById,
+            );
           }
         }
 
@@ -2152,12 +2177,19 @@ class ClubService extends ChangeNotifier {
   /// - Locked (< 55ms): restore exact club playback speed.
   Future<void> _checkAndCorrectDrift() async {
     if (!_connected ||
-        _lastPlaybackFromSelf ||
         _listenerLocallyPaused ||
         _applyingRemoteSync ||
         !_playback.playing ||
         _isHostActivelyBuffering ||
         !GetIt.I.isRegistered<AudioPlayerHandler>()) {
+      return;
+    }
+    // The Club host is always the playback clock authority and must never
+    // speed-nudge itself (even after a DJ triggers a track change or seek).
+    if (isHost || _lastPlaybackFromSelf) {
+      if (_appliedNudgeSpeed != null) {
+        _restoreNudgedSpeed(targetSpeed: _playback.speed);
+      }
       return;
     }
     final handler = GetIt.I<AudioPlayerHandler>();

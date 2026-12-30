@@ -190,10 +190,7 @@ class MenuSheet {
         capabilities?.supportsTrackPage == true &&
         track.id != null &&
         track.id!.isNotEmpty;
-    final navigableArtists =
-        (track.navigableArtists ?? track.artists ?? const <Artist>[])
-            .where((a) => a.id != null && a.id!.isNotEmpty)
-            .toList();
+    final navigableArtists = _artistTargetsForTrack(track);
     final canOpenAlbum =
         track.album != null &&
         track.album!.id != null &&
@@ -220,11 +217,13 @@ class MenuSheet {
         }
 
         void openArtistPage(Artist artist) {
-          final id = artist.id;
-          if (id == null || id.isEmpty) return;
-          _close(sheetBuilderContext);
-          navigateCallback();
-          appRouter.push('/artist/$id', extra: artist);
+          unawaited(
+            _openArtistWithLookup(
+              artist,
+              sheetBuilderContext,
+              fallbackPlatformId: track.platformId,
+            ),
+          );
         }
 
         void openAlbumPage() {
@@ -445,8 +444,7 @@ class MenuSheet {
         .get(effectiveTrack.platformId)
         ?.capabilities;
     final isPodcastEpisode = _isPodcastEpisodeTrack(effectiveTrack);
-    final navigableArtists =
-        effectiveTrack.navigableArtists ?? effectiveTrack.artists;
+    final navigableArtists = _artistTargetsForTrack(effectiveTrack);
 
     showWithTrack(
       context,
@@ -483,8 +481,12 @@ class MenuSheet {
           if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
             showAlbum(effectiveTrack.album!, context),
           ...List.generate(
-            navigableArtists?.length ?? 0,
-            (i) => showArtist(navigableArtists![i], context),
+            navigableArtists.length,
+            (i) => showArtist(
+              navigableArtists[i],
+              context,
+              fallbackPlatformId: effectiveTrack.platformId,
+            ),
           ),
         ],
         // 4. Offline & downloads
@@ -567,8 +569,7 @@ class MenuSheet {
     final isQueued = canDownload
         ? await downloadManager.isQueued(effectiveTrack.id ?? '')
         : false;
-    final navigableArtists =
-        effectiveTrack.navigableArtists ?? effectiveTrack.artists;
+    final navigableArtists = _artistTargetsForTrack(effectiveTrack);
 
     await showPopup(
       context,
@@ -604,8 +605,12 @@ class MenuSheet {
           if (effectiveTrack.album != null && effectiveTrack.album!.id != null)
             showAlbum(effectiveTrack.album!, context),
           ...List.generate(
-            navigableArtists?.length ?? 0,
-            (i) => showArtist(navigableArtists![i], context),
+            navigableArtists.length,
+            (i) => showArtist(
+              navigableArtists[i],
+              context,
+              fallbackPlatformId: effectiveTrack.platformId,
+            ),
           ),
         ],
         // 4. Offline & downloads
@@ -901,21 +906,105 @@ class MenuSheet {
     },
   );
 
+  List<Artist> _artistTargetsForTrack(Track track) {
+    final seen = <String>{};
+    final source = track.navigableArtists?.isNotEmpty == true
+        ? track.navigableArtists!
+        : track.artists ?? const <Artist>[];
+    final artists = <Artist>[];
+    for (final artist in source) {
+      final name = artist.name?.trim();
+      final id = artist.id?.trim();
+      if (name == null || name.isEmpty) continue;
+      final platformId =
+          artist.platformId.isNotEmpty ? artist.platformId : track.platformId;
+      final key = id?.isNotEmpty == true
+          ? '$platformId:$id'
+          : '$platformId:${name.toLowerCase()}';
+      if (!seen.add(key)) continue;
+      artists.add(
+        Artist(
+          id: id?.isNotEmpty == true ? id : null,
+          name: name,
+          picture: artist.picture,
+          platformId: platformId,
+        ),
+      );
+    }
+    if (artists.isEmpty) {
+      final names = (track.displayArtistName ?? track.artistString ?? '')
+          .split(',')
+          .map((name) => name.trim())
+          .where((name) => name.isNotEmpty);
+      for (final name in names) {
+        final key = '${track.platformId}:${name.toLowerCase()}';
+        if (seen.add(key)) {
+          artists.add(Artist(name: name, platformId: track.platformId));
+        }
+      }
+    }
+    return artists;
+  }
+
+  Future<void> _openArtistWithLookup(
+    Artist artist,
+    BuildContext context, {
+    String? fallbackPlatformId,
+  }) async {
+    _close(context);
+    var target = artist;
+    if (target.id?.isNotEmpty != true) {
+      final name = target.name?.trim();
+      final platformId = target.platformId.isNotEmpty
+          ? target.platformId
+          : (fallbackPlatformId ?? PlatformManager.instance.activePlatformId);
+      final platform = PlatformRegistry.instance.get(platformId);
+      if (name == null || name.isEmpty || platform == null) return;
+      try {
+        final results = await platform.search(name);
+        final artists = results.artists ?? const <Artist>[];
+        final normalizedName = name.toLowerCase();
+        target =
+            artists
+                .where(
+                  (result) =>
+                      result.name?.trim().toLowerCase() == normalizedName &&
+                      result.id?.isNotEmpty == true,
+                )
+                .firstOrNull ??
+            (artists.length == 1 && artists.first.id?.isNotEmpty == true
+                ? artists.first
+                : target);
+      } catch (error, stack) {
+        Logger.root.warning('Artist lookup failed for "$name"', error, stack);
+        return;
+      }
+    }
+    final id = target.id;
+    if (id == null || id.isEmpty) return;
+    navigateCallback();
+    appRouter.push('/artist/${Uri.encodeComponent(id)}', extra: target);
+  }
+
   //Redirect to artist page (ie from track)
-  Widget showArtist(Artist a, BuildContext context) => ListTile(
+  Widget showArtist(
+    Artist a,
+    BuildContext context, {
+    String? fallbackPlatformId,
+  }) => ListTile(
     title: Text(
       'Go to'.i18n + ' ${a.name}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),
     leading: const Icon(Icons.recent_actors),
-    onTap: () {
-      final id = a.id;
-      if (id == null || id.isEmpty) return;
-      _close(context);
-      navigateCallback();
-      appRouter.push('/artist/${Uri.encodeComponent(id)}', extra: a);
-    },
+    onTap: () => unawaited(
+      _openArtistWithLookup(
+        a,
+        context,
+        fallbackPlatformId: fallbackPlatformId,
+      ),
+    ),
   );
 
   Widget showPodcast(Show show, BuildContext context) => ListTile(

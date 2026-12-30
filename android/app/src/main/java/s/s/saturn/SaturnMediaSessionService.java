@@ -1184,7 +1184,9 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 "saturn_playback_behavior", MODE_PRIVATE
         ).getBoolean("pauseOnTaskRemoved", false);
         if (shutdownOnTaskRemoved) {
-            if (proxyPlayer != null && proxyPlayer.playing) {
+            // Never pause a remote Saturn Connect host when swiping away a
+            // controlling phone — only pause local playback on this device.
+            if (!pendingRemote && proxyPlayer != null && proxyPlayer.playing) {
                 proxyPlayer.pause();
             }
             cancelPauseForegroundGrace();
@@ -1200,7 +1202,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             }
             safeUpdateNotification(false);
             mainHandler.postDelayed(() -> {
-                if (proxyPlayer != null && proxyPlayer.playing) {
+                if (!pendingRemote && proxyPlayer != null && proxyPlayer.playing) {
                     return;
                 }
                 try {
@@ -1208,7 +1210,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                 } catch (Throwable ignored) {
                 }
                 android.os.Process.killProcess(android.os.Process.myPid());
-            }, 400);
+            }, pendingRemote ? 100 : 400);
             return;
         }
         // Do NOT call super.onTaskRemoved() — MediaSessionService's default

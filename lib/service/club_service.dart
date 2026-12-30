@@ -17,6 +17,7 @@ import 'connect/connect_ws.dart';
 import 'saturn_connect_service.dart';
 
 enum ClubRole { host, dj, guest }
+
 enum ClubInvitePermission { everyone, djs, host }
 
 ClubInvitePermission clubInvitePermissionFromString(String? raw) {
@@ -392,6 +393,7 @@ class ClubService extends ChangeNotifier {
     if (eff == null || _cachedPublicClubsServer != eff) return const [];
     return _cachedPublicClubs;
   }
+
   String? get serverUrl => _serverUrl;
   String? get clubCode => _clubCode;
   String? get clubName => _clubName;
@@ -438,6 +440,7 @@ class ClubService extends ChangeNotifier {
         return isHost;
     }
   }
+
   bool get isClubListener => _connected && !canControlPlayback;
   bool get isListenerPlaybackLocked => isClubListener && !_applyingRemoteSync;
   bool get isListenerLocallyPaused => _listenerLocallyPaused;
@@ -656,7 +659,9 @@ class ClubService extends ChangeNotifier {
         final list = (decoded is Map && decoded['clubs'] is List)
             ? (decoded['clubs'] as List)
                   .whereType<Map>()
-                  .map((c) => ClubSummary.fromJson(Map<String, dynamic>.from(c)))
+                  .map(
+                    (c) => ClubSummary.fromJson(Map<String, dynamic>.from(c)),
+                  )
                   .toList()
             : const <ClubSummary>[];
         _cachedPublicClubs = list;
@@ -736,7 +741,9 @@ class ClubService extends ChangeNotifier {
     final connect = SaturnConnectService.instance;
     final targetServer = effectiveClubsServerUrl;
     if (targetServer == null) {
-      throw Exception('Configure a Saturn Connect or Clubs server first to host a club.');
+      throw Exception(
+        'Configure a Saturn Connect or Clubs server first to host a club.',
+      );
     }
     final mainServer = settings.connectServerUrl != null
         ? _normalizeServerUrl(settings.connectServerUrl!)
@@ -767,7 +774,9 @@ class ClubService extends ChangeNotifier {
               'allowGuests': allowGuests,
               'allowSongRequests': allowSongRequests,
               'sharedPlayback': sharedPlayback,
-              'invitePermission': clubInvitePermissionToString(invitePermission),
+              'invitePermission': clubInvitePermissionToString(
+                invitePermission,
+              ),
               'isPublic': isPublic,
               if (cleanPassword != null && cleanPassword.isNotEmpty)
                 'password': cleanPassword,
@@ -858,8 +867,7 @@ class ClubService extends ChangeNotifier {
       final missing = await checkMissingPlatforms(allowed);
       if (missing.isNotEmpty) {
         Fluttertoast.showToast(
-          msg:
-              'Cannot move Club here: log into ${missing.join(', ')} first.',
+          msg: 'Cannot move Club here: log into ${missing.join(', ')} first.',
         );
         return false;
       }
@@ -867,8 +875,8 @@ class ClubService extends ChangeNotifier {
 
     final displayName =
         clubInfo['displayName']?.toString().trim().isNotEmpty == true
-            ? clubInfo['displayName'].toString().trim()
-            : (settings.clubDisplayName ?? 'Guest');
+        ? clubInfo['displayName'].toString().trim()
+        : (settings.clubDisplayName ?? 'Guest');
     final avatarUrl = clubInfo['avatarUrl']?.toString();
     final password = clubInfo['password']?.toString();
     final fromMemberId = clubInfo['fromMemberId']?.toString();
@@ -964,14 +972,17 @@ class ClubService extends ChangeNotifier {
     final ownServer = settings.connectServerUrl != null
         ? _normalizeServerUrl(settings.connectServerUrl!)
         : null;
-    final token = (ownServer == base && SaturnConnectService.instance.isSignedIn)
+    final token =
+        (ownServer == base && SaturnConnectService.instance.isSignedIn)
         ? settings.connectDeviceToken
         : null;
 
     final cleanPassword = password?.trim();
     final queryParams = <String, String>{
       'code': cleanCode,
-      'displayName': displayName.trim().isNotEmpty ? displayName.trim() : 'Guest',
+      'displayName': displayName.trim().isNotEmpty
+          ? displayName.trim()
+          : 'Guest',
       if (avatarUrl != null && avatarUrl.trim().isNotEmpty)
         'avatarUrl': avatarUrl.trim(),
       if (cleanPassword != null && cleanPassword.isNotEmpty)
@@ -1006,8 +1017,7 @@ class ClubService extends ChangeNotifier {
       _startClockSync();
       _startDriftCorrectionLoop();
     } on TimeoutException {
-      const msg =
-          'Timed out connecting to the Club session. Please try again.';
+      const msg = 'Timed out connecting to the Club session. Please try again.';
       _lastError = msg;
       _teardownSession();
       throw Exception(msg);
@@ -1147,9 +1157,10 @@ class ClubService extends ChangeNotifier {
     unawaited(leaveClub());
   }
 
-  static String _redactError(Object err) => err
-      .toString()
-      .replaceAll(RegExp(r'([?&](?:token|password)=)[^&\s#]+'), r'$1[redacted]');
+  static String _redactError(Object err) => err.toString().replaceAll(
+    RegExp(r'([?&](?:token|password)=)[^&\s#]+'),
+    r'$1[redacted]',
+  );
 
   void _teardownSession() {
     _outboundDebounce?.cancel();
@@ -1255,9 +1266,7 @@ class ClubService extends ChangeNotifier {
           // playback updates, so listeners never see a buffering or 0:00 blip.
           _lastPlaybackFromSelf = false;
           final handoffCompleter = _handoffCompleter;
-          unawaited(
-            _completeHandoffSync(handoffCompleter),
-          );
+          unawaited(_completeHandoffSync(handoffCompleter));
         } else if (isHost) {
           _lastPlaybackFromSelf = true;
           // Publish host's current queue & playback immediately if allowed
@@ -1503,7 +1512,7 @@ class ClubService extends ChangeNotifier {
       'title': item.title,
       'artist': item.artist ?? '',
       if (item.album != null) 'album': item.album,
-      if (remoteArt != null) 'artUrl': remoteArt,
+      'artUrl': ?remoteArt,
       if (item.duration != null) 'durationMs': item.duration!.inMilliseconds,
       if (showUrl != null && showUrl.isNotEmpty) 'showUrl': showUrl,
       if (isRadio) 'isRadio': true,
@@ -1520,7 +1529,7 @@ class ClubService extends ChangeNotifier {
       'title': track.title ?? 'Unknown',
       'artist': track.artistString,
       if (track.album?.title != null) 'album': track.album!.title,
-      if (remoteArt != null) 'artUrl': remoteArt,
+      'artUrl': ?remoteArt,
       if (track.duration != null) 'durationMs': track.duration!.inMilliseconds,
     };
   }
@@ -1538,10 +1547,7 @@ class ClubService extends ChangeNotifier {
           ? [Artist(name: artistStr, platformId: pid)]
           : const [],
       album: wire['album'] != null
-          ? Album(
-              title: wire['album']?.toString(),
-              platformId: pid,
-            )
+          ? Album(title: wire['album']?.toString(), platformId: pid)
           : null,
       albumArt: art != null && art.isNotEmpty
           ? ImageDetails(fullUrl: art, thumbUrl: art)
@@ -1671,10 +1677,7 @@ class ClubService extends ChangeNotifier {
       // Keep local _playback in sync on the Host/DJ too (server excludes sender).
       _playback = ConnectPlaybackState.fromJson(snapshot);
       localUiChanged = true;
-      _sendWs({
-        'type': 'club_playback_update',
-        'snapshot': snapshot,
-      });
+      _sendWs({'type': 'club_playback_update', 'snapshot': snapshot});
     }
 
     if (localUiChanged) {
@@ -1785,7 +1788,9 @@ class ClubService extends ChangeNotifier {
     }
   }
 
-  void _releaseRemoteSyncSoon([Duration delay = const Duration(milliseconds: 250)]) {
+  void _releaseRemoteSyncSoon([
+    Duration delay = const Duration(milliseconds: 250),
+  ]) {
     _applyingRemoteSyncTimer?.cancel();
     _applyingRemoteSyncTimer = Timer(delay, () {
       if (!_syncInProgress) {
@@ -1832,7 +1837,10 @@ class ClubService extends ChangeNotifier {
     for (final w in wireList) {
       final id = w['id']?.toString();
       final showUrl = w['showUrl']?.toString().trim();
-      if (id != null && id.isNotEmpty && showUrl != null && showUrl.isNotEmpty) {
+      if (id != null &&
+          id.isNotEmpty &&
+          showUrl != null &&
+          showUrl.isNotEmpty) {
         map[id] = showUrl;
       }
     }
@@ -1846,7 +1854,9 @@ class ClubService extends ChangeNotifier {
         (cur['id']?.toString().startsWith('radio:') ?? false);
   }
 
-  Future<void> _runSingleLocalAudioSync({bool syncUpcomingQueue = false}) async {
+  Future<void> _runSingleLocalAudioSync({
+    bool syncUpcomingQueue = false,
+  }) async {
     if (!_connected || !GetIt.I.isRegistered<AudioPlayerHandler>()) return;
     if (isClubListener && _listenerLocallyPaused) return;
     final handler = GetIt.I<AudioPlayerHandler>();
@@ -1854,7 +1864,9 @@ class ClubService extends ChangeNotifier {
     final currentTrackWire = _playback.currentTrack;
     final rawWireList = _queueItems.isNotEmpty
         ? _queueItems
-        : (currentTrackWire != null ? [currentTrackWire] : const <Map<String, dynamic>>[]);
+        : (currentTrackWire != null
+              ? [currentTrackWire]
+              : const <Map<String, dynamic>>[]);
     final tracks = rawWireList.map(_wireToTrack).toList();
     final showUrlsById = _extractShowUrls(rawWireList);
 
@@ -1940,7 +1952,9 @@ class ClubService extends ChangeNotifier {
         // Match Host playback speed (e.g. 1.5x for group podcast listening).
         if (!isRadioTrack &&
             (handler.player.speed - _playback.speed).abs() > 0.01) {
-          unawaited(handler.player.setSpeed(_playback.speed).catchError((_) {}));
+          unawaited(
+            handler.player.setSpeed(_playback.speed).catchError((_) {}),
+          );
         }
       } else {
         await handler.syncClubShuffleAndRepeat(
@@ -1950,7 +1964,9 @@ class ClubService extends ChangeNotifier {
         if (!isRadioTrack &&
             _appliedNudgeSpeed == null &&
             (handler.player.speed - _playback.speed).abs() > 0.01) {
-          unawaited(handler.player.setSpeed(_playback.speed).catchError((_) {}));
+          unawaited(
+            handler.player.setSpeed(_playback.speed).catchError((_) {}),
+          );
         }
         // Same track is already loaded — NEVER restart the stream!
         // Sync any newly added/approved upcoming tracks into the local queue seamlessly.
@@ -2038,93 +2054,95 @@ class ClubService extends ChangeNotifier {
     var attempts = 0;
     const maxAttempts = 75; // up to ~15s while stream fetches/buffers
 
-    _postStartCatchUpTimer = Timer.periodic(
-      const Duration(milliseconds: 200),
-      (timer) async {
-        attempts++;
-        if (!_connected ||
-            _lastPlaybackFromSelf ||
-            !_playback.playing ||
-            !GetIt.I.isRegistered<AudioPlayerHandler>()) {
-          timer.cancel();
-          return;
-        }
-        if (_isHostActivelyBuffering) {
-          if (attempts >= maxAttempts) timer.cancel();
-          return;
-        }
-        final handler = GetIt.I<AudioPlayerHandler>();
-        if (handler.mediaItem.value?.id != expectedTrackId) {
-          timer.cancel();
-          return;
-        }
-        final isReady =
-            handler.player.processingState == AudioProcessingState.ready &&
-            handler.player.playing;
-        if (waitForReady && !isReady) {
-          if (attempts >= maxAttempts) timer.cancel();
-          return;
-        }
-        if (!waitForReady && !isReady && attempts < 15) {
-          return;
-        }
+    _postStartCatchUpTimer = Timer.periodic(const Duration(milliseconds: 200), (
+      timer,
+    ) async {
+      attempts++;
+      if (!_connected ||
+          _lastPlaybackFromSelf ||
+          !_playback.playing ||
+          !GetIt.I.isRegistered<AudioPlayerHandler>()) {
         timer.cancel();
+        return;
+      }
+      if (_isHostActivelyBuffering) {
+        if (attempts >= maxAttempts) timer.cancel();
+        return;
+      }
+      final handler = GetIt.I<AudioPlayerHandler>();
+      if (handler.mediaItem.value?.id != expectedTrackId) {
+        timer.cancel();
+        return;
+      }
+      final isReady =
+          handler.player.processingState == AudioProcessingState.ready &&
+          handler.player.playing;
+      if (waitForReady && !isReady) {
+        if (attempts >= maxAttempts) timer.cancel();
+        return;
+      }
+      if (!waitForReady && !isReady && attempts < 15) {
+        return;
+      }
+      timer.cancel();
 
-        // Give the audio pipeline a brief moment to start advancing frames.
-        await Future<void>.delayed(const Duration(milliseconds: 140));
-        if (!_connected ||
-            _lastPlaybackFromSelf ||
-            !_playback.playing ||
-            _isHostActivelyBuffering ||
-            handler.mediaItem.value?.id != expectedTrackId) {
-          return;
-        }
+      // Give the audio pipeline a brief moment to start advancing frames.
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      if (!_connected ||
+          _lastPlaybackFromSelf ||
+          !_playback.playing ||
+          _isHostActivelyBuffering ||
+          handler.mediaItem.value?.id != expectedTrackId) {
+        return;
+      }
 
-        Future<void> applyCatchUpSeek() async {
-          final liveTargetMs = _estimatedClubPositionMs();
-          final localPosMs = handler.player.position.inMilliseconds;
-          final driftMs = liveTargetMs - localPosMs;
+      Future<void> applyCatchUpSeek() async {
+        final liveTargetMs = _estimatedClubPositionMs();
+        final localPosMs = handler.player.position.inMilliseconds;
+        final driftMs = liveTargetMs - localPosMs;
 
-          if (driftMs.abs() > 350) {
-            _applyingRemoteSyncTimer?.cancel();
-            _applyingRemoteSync = true;
-            try {
-              // Add a small 60ms lead when seeking forward to account for seek settle.
-              final seekTargetMs =
-                  (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(0, 0x7fffffff);
-              await handler.seekLocalPlayback(
-                Duration(milliseconds: seekTargetMs),
-              );
-              _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
-            } catch (_) {} finally {
-              _releaseRemoteSyncSoon();
-            }
-          } else if (driftMs.abs() > 80) {
-            // Small residual latency: smoothly pull in with click-free speed nudge.
-            await _checkAndCorrectDrift();
+        if (driftMs.abs() > 350) {
+          _applyingRemoteSyncTimer?.cancel();
+          _applyingRemoteSync = true;
+          try {
+            // Add a small 60ms lead when seeking forward to account for seek settle.
+            final seekTargetMs = (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(
+              0,
+              0x7fffffff,
+            );
+            await handler.seekLocalPlayback(
+              Duration(milliseconds: seekTargetMs),
+            );
+            _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
+          } catch (_) {
+          } finally {
+            _releaseRemoteSyncSoon();
           }
+        } else if (driftMs.abs() > 80) {
+          // Small residual latency: smoothly pull in with click-free speed nudge.
+          await _checkAndCorrectDrift();
         }
+      }
 
+      await applyCatchUpSeek();
+
+      // Verify once more 350ms later in case the backend ignored or reset
+      // the initial seek right after stream open.
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (!_connected ||
+          _lastPlaybackFromSelf ||
+          !_playback.playing ||
+          _isHostActivelyBuffering ||
+          handler.mediaItem.value?.id != expectedTrackId) {
+        return;
+      }
+      final verifyDriftMs =
+          (_estimatedClubPositionMs() - handler.player.position.inMilliseconds)
+              .abs();
+      if (verifyDriftMs > 500) {
         await applyCatchUpSeek();
-
-        // Verify once more 350ms later in case the backend ignored or reset
-        // the initial seek right after stream open.
-        await Future<void>.delayed(const Duration(milliseconds: 350));
-        if (!_connected ||
-            _lastPlaybackFromSelf ||
-            !_playback.playing ||
-            _isHostActivelyBuffering ||
-            handler.mediaItem.value?.id != expectedTrackId) {
-          return;
-        }
-        final verifyDriftMs =
-            (_estimatedClubPositionMs() - handler.player.position.inMilliseconds)
-                .abs();
-        if (verifyDriftMs > 500) {
-          await applyCatchUpSeek();
-        }
-      },
-    );
+      }
+    });
   }
 
   /// Periodic click-free drift correction for listeners.
@@ -2172,8 +2190,7 @@ class ClubService extends ChangeNotifier {
     if (!handler.player.playing || state != AudioProcessingState.ready) {
       return;
     }
-    if (targetTrackId != null &&
-        handler.mediaItem.value?.id != targetTrackId) {
+    if (targetTrackId != null && handler.mediaItem.value?.id != targetTrackId) {
       return;
     }
 
@@ -2198,16 +2215,15 @@ class ClubService extends ChangeNotifier {
             ),
           ),
         );
-      } catch (_) {} finally {
+      } catch (_) {
+      } finally {
         _releaseRemoteSyncSoon();
       }
       return;
     }
 
     if (absDrift > 80) {
-      final magnitude = absDrift > 450
-          ? 0.05
-          : (absDrift > 200 ? 0.035 : 0.02);
+      final magnitude = absDrift > 450 ? 0.05 : (absDrift > 200 ? 0.035 : 0.02);
       final baseSpeed = _playback.speed.clamp(0.5, 2.0);
       final minSpeed = (baseSpeed - 0.08).clamp(0.5, 2.0);
       final maxSpeed = (baseSpeed + 0.08).clamp(0.5, 2.0);

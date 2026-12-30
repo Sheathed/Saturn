@@ -343,8 +343,9 @@ class ClubService extends ChangeNotifier {
   String? _cachedPublicClubsServer;
   static Map<String, String>? _cachedPlatformAvatars;
   static DateTime? _cachedPlatformAvatarsAt;
-  double? _appliedNudgeSpeed;
   int _lastCorrectiveSeekWallMs = 0;
+  String? _loadingTrackId;
+  int _loadingTrackStartedWallMs = 0;
   String? _lastError;
   ClubInviteTarget? _pendingInvite;
 
@@ -1053,18 +1054,9 @@ class ClubService extends ChangeNotifier {
 
   void _startDriftCorrectionLoop() {
     _driftTimer?.cancel();
-    _driftTimer = Timer.periodic(const Duration(milliseconds: 1000), (_) {
+    _driftTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
       unawaited(_checkAndCorrectDrift());
     });
-  }
-
-  void _restoreNudgedSpeed({double? targetSpeed}) {
-    if (_appliedNudgeSpeed == null) return;
-    _appliedNudgeSpeed = null;
-    if (!GetIt.I.isRegistered<AudioPlayerHandler>()) return;
-    final handler = GetIt.I<AudioPlayerHandler>();
-    final speed = (targetSpeed ?? _playback.speed).clamp(0.5, 2.0);
-    unawaited(handler.player.setSpeed(speed).catchError((_) {}));
   }
 
   /// Whether the host's `buffering` flag is still fresh. Guards against an
@@ -1113,7 +1105,8 @@ class ClubService extends ChangeNotifier {
     _syncInProgress = false;
     _pendingSync = false;
     _pendingSyncUpcomingQueue = false;
-    _restoreNudgedSpeed(targetSpeed: 1.0);
+    _loadingTrackId = null;
+    _loadingTrackStartedWallMs = 0;
     for (final sub in _audioSubs) {
       unawaited(sub.cancel());
     }
@@ -1179,7 +1172,8 @@ class ClubService extends ChangeNotifier {
     _syncInProgress = false;
     _pendingSync = false;
     _pendingSyncUpcomingQueue = false;
-    _restoreNudgedSpeed(targetSpeed: 1.0);
+    _loadingTrackId = null;
+    _loadingTrackStartedWallMs = 0;
     for (final sub in _audioSubs) {
       unawaited(sub.cancel());
     }
@@ -1699,10 +1693,8 @@ class ClubService extends ChangeNotifier {
 
     // 2. Only publish playback_update when track/playing/buffering/speed/index/
     // shuffle/repeat changes OR when a manual seek jumped position by > 2 seconds
-    // relative to elapsed time. Ignore micro-nudged playback speed while following another DJ.
-    final effectiveSpeed = _appliedNudgeSpeed != null
-        ? _playback.speed
-        : pb.speed;
+    // relative to elapsed time.
+    final effectiveSpeed = pb.speed;
     final isBuffering =
         pb.processingState == AudioProcessingState.buffering ||
         pb.processingState == AudioProcessingState.loading;
@@ -1722,7 +1714,6 @@ class ClubService extends ChangeNotifier {
 
     if (force || playbackKey != _lastPlaybackKey || positionJumped) {
       _lastPlaybackFromSelf = true;
-      _restoreNudgedSpeed(targetSpeed: effectiveSpeed);
       _lastPlaybackKey = playbackKey;
       _lastPublishedTrackId = activeTrackId;
       _lastSentPosMs = posMs;
@@ -1956,14 +1947,24 @@ class ClubService extends ChangeNotifier {
 
     final localCurrentId = handler.mediaItem.value?.id;
     final loadedSourceId = handler.player.audioSource?.tag.id;
+    final playerState = handler.player.processingState;
+    final nowWallMs = DateTime.now().millisecondsSinceEpoch;
+    final alreadyLoadingThisTrack =
+        _loadingTrackId == tracks[targetIdx].id &&
+        nowWallMs - _loadingTrackStartedWallMs < 5000 &&
+        (playerState == AudioProcessingState.loading ||
+            playerState == AudioProcessingState.buffering ||
+            playerState == AudioProcessingState.idle);
     final playerUnloaded =
-        handler.player.audioSource == null ||
-        loadedSourceId != tracks[targetIdx].id ||
-        handler.player.processingState == AudioProcessingState.idle ||
-        handler.player.processingState == AudioProcessingState.error ||
-        handler.player.processingState == AudioProcessingState.completed;
+        !alreadyLoadingThisTrack &&
+        (handler.player.audioSource == null ||
+            loadedSourceId != tracks[targetIdx].id ||
+            playerState == AudioProcessingState.idle ||
+            playerState == AudioProcessingState.error ||
+            playerState == AudioProcessingState.completed);
     final needsTrackChange =
-        localCurrentId != tracks[targetIdx].id || playerUnloaded;
+        !alreadyLoadingThisTrack &&
+        (localCurrentId != tracks[targetIdx].id || playerUnloaded);
 
     if (needsTrackChange || !syncUpcomingQueue) {
       _postStartCatchUpTimer?.cancel();
@@ -1981,7 +1982,8 @@ class ClubService extends ChangeNotifier {
         text: _clubName ?? 'Listen Together',
       );
       if (needsTrackChange) {
-        _restoreNudgedSpeed(targetSpeed: _playback.speed);
+        _loadingTrackId = tracks[targetIdx].id;
+        _loadingTrackStartedWallMs = nowWallMs;
         // When a brand-new track just started at 0:00, begin cleanly at 0:00
         // rather than chopping off the opening second due to transit latency.
         final startPos =
@@ -2037,7 +2039,6 @@ class ClubService extends ChangeNotifier {
           repeatMode: targetRepeatMode,
         );
         if (!isRadioTrack &&
-            _appliedNudgeSpeed == null &&
             (handler.player.speed - _playback.speed).abs() > 0.01) {
           unawaited(
             handler.player.setSpeed(_playback.speed).catchError((_) {}),
@@ -2077,7 +2078,6 @@ class ClubService extends ChangeNotifier {
         final localPosMs = handler.player.position.inMilliseconds;
 
         if (!_playback.playing) {
-          _restoreNudgedSpeed(targetSpeed: _playback.speed);
           if (wasPlaying) {
             await handler.pauseLocalPlayback();
           }
@@ -2091,7 +2091,6 @@ class ClubService extends ChangeNotifier {
           // latency) first, start audio directly via playLocalPlayback so
           // listener locks or Connect remote-control never swallow the resume,
           // then run a one-shot post-resume catch-up.
-          _restoreNudgedSpeed(targetSpeed: _playback.speed);
           if (!isRadioTrack) {
             final freshTargetMs = _estimatedClubPositionMs();
             if ((localPosMs - freshTargetMs).abs() > 250) {
@@ -2107,19 +2106,22 @@ class ClubService extends ChangeNotifier {
               waitForReady: true,
             );
           }
-        } else if (!isRadioTrack) {
-          // Already playing the same track: jump immediately on manual seeks
-          // (>500ms); tiny residual drift is handled smoothly by the speed nudger.
+        } else if (!isRadioTrack && !alreadyLoadingThisTrack) {
+          // Already playing the same track: snap on real seeks / significant
+          // drift (>600ms) with a cooldown so rapid host updates never cause
+          // double-seeks or repeated song restarts.
           final freshTargetMs = _estimatedClubPositionMs();
           final residualDriftMs = (localPosMs - freshTargetMs).abs();
-          if (residualDriftMs > 500) {
-            _restoreNudgedSpeed(targetSpeed: _playback.speed);
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (residualDriftMs > 600 &&
+              nowMs - _lastCorrectiveSeekWallMs >= 3000) {
+            final lead = freshTargetMs > localPosMs ? 40 : 0;
             await handler.seekLocalPlayback(
-              Duration(milliseconds: freshTargetMs + 60),
+              Duration(
+                milliseconds: (freshTargetMs + lead).clamp(0, 0x7fffffff),
+              ),
             );
-            _lastCorrectiveSeekWallMs = DateTime.now().millisecondsSinceEpoch;
-          } else if (residualDriftMs > 80) {
-            unawaited(_checkAndCorrectDrift());
+            _lastCorrectiveSeekWallMs = nowMs;
           }
         }
       }
@@ -2181,17 +2183,17 @@ class ClubService extends ChangeNotifier {
         return;
       }
 
-      Future<void> applyCatchUpSeek() async {
+      Future<void> applyCatchUpSeek({required int thresholdMs}) async {
         final liveTargetMs = _estimatedClubPositionMs();
         final localPosMs = handler.player.position.inMilliseconds;
         final driftMs = liveTargetMs - localPosMs;
 
-        if (driftMs.abs() > 350) {
+        if (driftMs.abs() > thresholdMs) {
           _applyingRemoteSyncTimer?.cancel();
           _applyingRemoteSync = true;
           try {
-            // Add a small 60ms lead when seeking forward to account for seek settle.
-            final seekTargetMs = (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(
+            // Add a small 40ms lead when seeking forward to account for seek settle.
+            final seekTargetMs = (liveTargetMs + (driftMs > 0 ? 40 : 0)).clamp(
               0,
               0x7fffffff,
             );
@@ -2203,53 +2205,29 @@ class ClubService extends ChangeNotifier {
           } finally {
             _releaseRemoteSyncSoon();
           }
-        } else if (driftMs.abs() > 80) {
-          // Small residual latency: smoothly pull in with click-free speed nudge.
-          await _checkAndCorrectDrift();
         }
       }
 
-      await applyCatchUpSeek();
-
-      // Verify once more 350ms later in case the backend ignored or reset
-      // the initial seek right after stream open.
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-      if (!_connected ||
-          _lastPlaybackFromSelf ||
-          !_playback.playing ||
-          _isHostActivelyBuffering ||
-          handler.mediaItem.value?.id != expectedTrackId) {
-        return;
-      }
-      final verifyDriftMs =
-          (_estimatedClubPositionMs() - handler.player.position.inMilliseconds)
-              .abs();
-      if (verifyDriftMs > 500) {
-        await applyCatchUpSeek();
-      }
+      // Single post-buffer catch-up once the track is ready and advancing;
+      // only seek if stream load latency left the listener >900ms off so
+      // normal track starts never sound like a double-start.
+      await applyCatchUpSeek(thresholdMs: 900);
     });
   }
 
-  /// Periodic click-free drift correction for listeners.
-  /// - Large drift (> 1400ms): single hard seek (rate-limited to once per 4s).
-  /// - Moderate drift (110ms..1400ms): subtle ±2%..±5% playback-rate micro-nudge
-  ///   so audio catches up seamlessly with zero re-buffering or clicks.
-  /// - Locked (< 55ms): restore exact club playback speed.
+  /// Periodic seek-only drift watchdog for non-host listeners.
+  /// Keeps audio at exact 1.0x (or explicit host podcast speed) with zero
+  /// pitch/tempo warping; only issues a single corrective seek if drift
+  /// exceeds 900ms (rate-limited to once per 6s).
   Future<void> _checkAndCorrectDrift() async {
     if (!_connected ||
+        isHost ||
+        _lastPlaybackFromSelf ||
         _listenerLocallyPaused ||
         _applyingRemoteSync ||
         !_playback.playing ||
         _isHostActivelyBuffering ||
         !GetIt.I.isRegistered<AudioPlayerHandler>()) {
-      return;
-    }
-    // The Club host is always the playback clock authority and must never
-    // speed-nudge itself (even after a DJ triggers a track change or seek).
-    if (isHost || _lastPlaybackFromSelf) {
-      if (_appliedNudgeSpeed != null) {
-        _restoreNudgedSpeed(targetSpeed: _playback.speed);
-      }
       return;
     }
     final handler = GetIt.I<AudioPlayerHandler>();
@@ -2291,17 +2269,16 @@ class ClubService extends ChangeNotifier {
     final driftMs = liveTargetMs - localPosMs;
     final absDrift = driftMs.abs();
 
-    if (absDrift > 1400) {
+    if (absDrift > 900) {
       final now = DateTime.now().millisecondsSinceEpoch;
-      if (now - _lastCorrectiveSeekWallMs < 4000) return;
+      if (now - _lastCorrectiveSeekWallMs < 6000) return;
       _lastCorrectiveSeekWallMs = now;
-      _restoreNudgedSpeed(targetSpeed: _playback.speed);
       _applyingRemoteSyncTimer?.cancel();
       _applyingRemoteSync = true;
       try {
         await handler.seekLocalPlayback(
           Duration(
-            milliseconds: (liveTargetMs + (driftMs > 0 ? 60 : 0)).clamp(
+            milliseconds: (liveTargetMs + (driftMs > 0 ? 40 : 0)).clamp(
               0,
               0x7fffffff,
             ),
@@ -2311,28 +2288,6 @@ class ClubService extends ChangeNotifier {
       } finally {
         _releaseRemoteSyncSoon();
       }
-      return;
-    }
-
-    if (absDrift > 80) {
-      final magnitude = absDrift > 450 ? 0.05 : (absDrift > 200 ? 0.035 : 0.02);
-      final baseSpeed = _playback.speed.clamp(0.5, 2.0);
-      final minSpeed = (baseSpeed - 0.08).clamp(0.5, 2.0);
-      final maxSpeed = (baseSpeed + 0.08).clamp(0.5, 2.0);
-      final desiredSpeed =
-          (baseSpeed * (1.0 + (driftMs > 0 ? magnitude : -magnitude))).clamp(
-            minSpeed,
-            maxSpeed,
-          );
-      if (_appliedNudgeSpeed == null ||
-          (_appliedNudgeSpeed! - desiredSpeed).abs() >= 0.005) {
-        _appliedNudgeSpeed = desiredSpeed;
-        try {
-          await handler.player.setSpeed(desiredSpeed);
-        } catch (_) {}
-      }
-    } else if (absDrift < 35 && _appliedNudgeSpeed != null) {
-      _restoreNudgedSpeed(targetSpeed: _playback.speed);
     }
   }
 
@@ -2347,7 +2302,6 @@ class ClubService extends ChangeNotifier {
     _postStartCatchUpTimer = null;
     _pendingSync = false;
     _pendingSyncUpcomingQueue = false;
-    _restoreNudgedSpeed(targetSpeed: _playback.speed);
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       await GetIt.I<AudioPlayerHandler>().pauseLocalPlayback();
     }

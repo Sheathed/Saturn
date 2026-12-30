@@ -1681,14 +1681,98 @@ class SaturnConnectService extends ChangeNotifier {
     return null;
   }
 
+  static List<Map<String, dynamic>>? _encodeArtistsForWire(Object? raw) {
+    if (raw == null || raw == 'null') return null;
+    try {
+      final decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is! List || decoded.isEmpty) return null;
+      final out = <Map<String, dynamic>>[];
+      for (final entry in decoded) {
+        if (entry is Map) {
+          out.add(Map<String, dynamic>.from(entry));
+        }
+      }
+      return out.isEmpty ? null : out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<Artist>? _decodeArtistsFromWire(
+    Object? raw, {
+    required String platformId,
+  }) {
+    if (raw == null || raw == 'null') return null;
+    try {
+      final decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is! List || decoded.isEmpty) return null;
+      final out = <Artist>[];
+      for (final entry in decoded) {
+        if (entry is Map) {
+          final map = Map<String, dynamic>.from(entry);
+          final artist = Artist.fromJson(map);
+          if (artist.platformId.isEmpty) {
+            artist.platformId = platformId;
+          }
+          out.add(artist);
+        }
+      }
+      return out.isEmpty ? null : out;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Map<String, dynamic> _mediaItemToWire(
     MediaItem item, {
     Duration? fallbackDuration,
   }) {
+    final extras = item.extras;
     final cdnArt = _resolveCdnArtUrl(item);
-    final artCaption = item.extras?['caption']?.toString().trim();
-    final qualityFormat = item.extras?['qualityFormat']?.toString();
-    final qualityBitrateRaw = item.extras?['qualityBitrate'];
+    final thumbUrl = extras?['thumb']?.toString().trim();
+    final artCaption = extras?['caption']?.toString().trim();
+    final albumId = extras?['albumId']?.toString().trim();
+    final releaseDate = extras?['releaseDate']?.toString().trim();
+    final displayArtistName = extras?['displayArtistName']?.toString().trim();
+    final variationRaw = extras?['variation'];
+    final variation = variationRaw is num
+        ? variationRaw.toInt()
+        : int.tryParse(variationRaw?.toString() ?? '');
+    final contributorsRaw = extras?['contributors']?.toString();
+    final contributors =
+        (contributorsRaw != null &&
+            contributorsRaw.isNotEmpty &&
+            contributorsRaw != 'null')
+        ? contributorsRaw
+        : null;
+    final fallbackId = extras?['fallbackId']?.toString().trim();
+    final artists = _encodeArtistsForWire(extras?['artists']);
+    final navigableArtists = _encodeArtistsForWire(
+      extras?['navigableArtists'],
+    );
+    final trackNumberRaw = extras?['trackNumber'];
+    final trackNumber = trackNumberRaw is num
+        ? trackNumberRaw.toInt()
+        : int.tryParse(trackNumberRaw?.toString() ?? '');
+    final discNumberRaw = extras?['discNumber'];
+    final discNumber = discNumberRaw is num
+        ? discNumberRaw.toInt()
+        : int.tryParse(discNumberRaw?.toString() ?? '');
+    final explicitRaw = extras?['explicit'];
+    final explicit = explicitRaw is bool
+        ? explicitRaw
+        : (explicitRaw == 1 || explicitRaw == '1'
+              ? true
+              : (explicitRaw == 0 || explicitRaw == '0' ? false : null));
+    final loudnessRaw = extras?['loudnessDb'];
+    final loudnessDb = loudnessRaw is num
+        ? loudnessRaw.toDouble()
+        : double.tryParse(loudnessRaw?.toString() ?? '');
+    final showUrl = extras?['showUrl']?.toString().trim();
+    final showJson = extras?['show']?.toString();
+    final publishedDate = extras?['publishedDate']?.toString();
+    final qualityFormat = extras?['qualityFormat']?.toString();
+    final qualityBitrateRaw = extras?['qualityBitrate'];
     final qualityBitrate = qualityBitrateRaw is num
         ? qualityBitrateRaw.toInt()
         : int.tryParse(qualityBitrateRaw?.toString() ?? '');
@@ -1700,11 +1784,27 @@ class SaturnConnectService extends ChangeNotifier {
               : null);
     return {
       'id': item.id,
-      'platformId': item.extras?['platformId']?.toString() ?? 'deezer',
+      'platformId': extras?['platformId']?.toString() ?? 'deezer',
       'title': item.title,
       'artist': item.artist ?? '',
+      'artists': ?artists,
+      'navigableArtists': ?navigableArtists,
+      if (displayArtistName != null && displayArtistName.isNotEmpty)
+        'displayArtistName': displayArtistName,
       if (item.album != null) 'album': item.album,
+      if (albumId != null && albumId.isNotEmpty) 'albumId': albumId,
+      if (releaseDate != null && releaseDate.isNotEmpty)
+        'releaseDate': releaseDate,
+      'trackNumber': ?trackNumber,
+      'discNumber': ?discNumber,
+      'explicit': ?explicit,
+      if (loudnessDb != null && loudnessDb.isFinite) 'loudnessDb': loudnessDb,
+      'variation': ?variation,
+      'contributors': ?contributors,
+      if (fallbackId != null && fallbackId.isNotEmpty) 'fallbackId': fallbackId,
       'artUrl': ?cdnArt,
+      if (thumbUrl != null && thumbUrl.isNotEmpty && thumbUrl != cdnArt)
+        'thumbUrl': thumbUrl,
       if (artCaption != null && artCaption.isNotEmpty) 'artCaption': artCaption,
       if (resolvedDuration != null)
         'durationMs': resolvedDuration.inMilliseconds,
@@ -1712,17 +1812,20 @@ class SaturnConnectService extends ChangeNotifier {
         'qualityFormat': qualityFormat,
       if (qualityBitrate != null && qualityBitrate > 0)
         'qualityBitrate': qualityBitrate,
-      if (item.extras?['unavailable'] is bool)
-        'unavailable': item.extras?['unavailable'] == true,
-      if (item.extras?['unavailableOnPlatforms'] is List)
-        'unavailableOnPlatforms':
-            (item.extras!['unavailableOnPlatforms'] as List)
-                .map((platform) => platform.toString())
-                .toList(),
-      if (item.extras?['unavailableReason'] is String)
-        'unavailableReason': item.extras?['unavailableReason'],
-      if (item.extras?['skipPlaybackAttempt'] is bool)
-        'skipPlaybackAttempt': item.extras?['skipPlaybackAttempt'] == true,
+      if (showUrl != null && showUrl.isNotEmpty) 'showUrl': showUrl,
+      if (showJson != null && showJson.isNotEmpty) 'show': showJson,
+      if (publishedDate != null && publishedDate.isNotEmpty)
+        'publishedDate': publishedDate,
+      if (extras?['unavailable'] is bool)
+        'unavailable': extras!['unavailable'] == true,
+      if (extras?['unavailableOnPlatforms'] is List)
+        'unavailableOnPlatforms': (extras!['unavailableOnPlatforms'] as List)
+            .map((platform) => platform.toString())
+            .toList(),
+      if (extras?['unavailableReason'] is String)
+        'unavailableReason': extras!['unavailableReason'],
+      if (extras?['skipPlaybackAttempt'] is bool)
+        'skipPlaybackAttempt': extras!['skipPlaybackAttempt'] == true,
     };
   }
 
@@ -1991,6 +2094,127 @@ class SaturnConnectService extends ChangeNotifier {
     }
   }
 
+  Track _wireToTrack(
+    Map<dynamic, dynamic> raw, {
+    Map<String, String> localCaptions = const {},
+  }) {
+    final id = raw['id']?.toString() ?? '';
+    final platformId = raw['platformId']?.toString() ?? 'deezer';
+    final art = raw['artUrl']?.toString();
+    final thumbRaw = raw['thumbUrl']?.toString();
+    final artCaptionRaw = raw['artCaption']?.toString().trim();
+    final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
+        ? artCaptionRaw
+        : localCaptions['$platformId:$id'];
+    final localArt = art == null || art.isEmpty
+        ? null
+        : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
+    final localThumb = thumbRaw == null || thumbRaw.isEmpty
+        ? localArt
+        : SoundCloudRelay.prepareUrl(Uri.parse(thumbRaw)).uri.toString();
+
+    final artists =
+        _decodeArtistsFromWire(raw['artists'], platformId: platformId) ??
+        [
+          Artist(
+            name: raw['artist']?.toString() ?? '',
+            platformId: platformId,
+          ),
+        ];
+    final navigableArtists = _decodeArtistsFromWire(
+      raw['navigableArtists'],
+      platformId: platformId,
+    );
+    final albumTitle = raw['album']?.toString();
+    final albumId = raw['albumId']?.toString().trim();
+    final releaseDate = raw['releaseDate']?.toString().trim();
+    final album =
+        (albumTitle != null && albumTitle.isNotEmpty) ||
+            (albumId != null && albumId.isNotEmpty)
+        ? Album(
+            id: (albumId != null && albumId.isNotEmpty) ? albumId : null,
+            title: albumTitle,
+            releaseDate: (releaseDate != null && releaseDate.isNotEmpty)
+                ? releaseDate
+                : null,
+            platformId: platformId,
+          )
+        : null;
+    final explicitRaw = raw['explicit'];
+    final explicit = explicitRaw is bool
+        ? explicitRaw
+        : (explicitRaw == 1 || explicitRaw == '1'
+              ? true
+              : (explicitRaw == 0 || explicitRaw == '0' ? false : null));
+    final displayArtistName = raw['displayArtistName']?.toString().trim();
+
+    final variationRaw = raw['variation'];
+    final variation = variationRaw is num
+        ? variationRaw.toInt()
+        : int.tryParse(variationRaw?.toString() ?? '');
+    Contributors? contributors;
+    final contributorsRaw = raw['contributors'];
+    if (contributorsRaw is String &&
+        contributorsRaw.isNotEmpty &&
+        contributorsRaw != 'null') {
+      try {
+        final decoded = jsonDecode(contributorsRaw);
+        if (decoded is Map) {
+          contributors = Contributors.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+        }
+      } catch (_) {}
+    } else if (contributorsRaw is Map) {
+      try {
+        contributors = Contributors.fromJson(
+          Map<String, dynamic>.from(contributorsRaw),
+        );
+      } catch (_) {}
+    }
+    final fallbackId = raw['fallbackId']?.toString().trim();
+
+    return Track(
+      id: id,
+      platformId: platformId,
+      title: raw['title']?.toString() ?? 'Unknown',
+      artists: artists,
+      navigableArtists: navigableArtists,
+      displayArtistName:
+          (displayArtistName != null && displayArtistName.isNotEmpty)
+          ? displayArtistName
+          : null,
+      album: album,
+      albumArt: localArt != null
+          ? ImageDetails(
+              fullUrl: localArt,
+              thumbUrl: localThumb ?? localArt,
+              caption: artCaption,
+            )
+          : (artCaption != null ? ImageDetails(caption: artCaption) : null),
+      duration: raw['durationMs'] != null
+          ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
+          : null,
+      trackNumber: (raw['trackNumber'] as num?)?.toInt(),
+      diskNumber: (raw['discNumber'] as num?)?.toInt(),
+      explicit: explicit,
+      loudnessDb: (raw['loudnessDb'] as num?)?.toDouble(),
+      variation: variation,
+      contributors: contributors,
+      fallback: (fallbackId != null && fallbackId.isNotEmpty)
+          ? Track(id: fallbackId, platformId: platformId)
+          : null,
+      qualityFormat: raw['qualityFormat']?.toString(),
+      qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
+      unavailable: raw['unavailable'] == true,
+      unavailableOnPlatforms: _unavailablePlatformsFromWire(
+        raw['unavailableOnPlatforms'],
+      ),
+      unavailableReason: raw['unavailableReason']?.toString(),
+      skipPlaybackAttempt: raw['skipPlaybackAttempt'] == true,
+    );
+  }
+
   List<Track> _tracksFromWire(
     Map<String, dynamic> qMap,
     Map<String, dynamic>? fallbackTrack, {
@@ -2011,91 +2235,13 @@ class SaturnConnectService extends ChangeNotifier {
     for (final raw in rawItems) {
       final id = raw['id']?.toString();
       if (id == null || id.isEmpty) continue;
-      final art = raw['artUrl']?.toString();
-      final platformId = raw['platformId']?.toString() ?? 'deezer';
-      final artCaptionRaw = raw['artCaption']?.toString().trim();
-      final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
-          ? artCaptionRaw
-          : localCaptions['$platformId:$id'];
-      final localArt = art == null || art.isEmpty
-          ? null
-          : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
-      tracks.add(
-        Track(
-          id: id,
-          platformId: platformId,
-          title: raw['title']?.toString() ?? 'Unknown',
-          artists: [Artist(name: raw['artist']?.toString() ?? '')],
-          album: raw['album'] != null
-              ? Album(title: raw['album'].toString())
-              : null,
-          albumArt: localArt != null
-              ? ImageDetails(
-                  fullUrl: localArt,
-                  thumbUrl: localArt,
-                  caption: artCaption,
-                )
-              : (artCaption != null ? ImageDetails(caption: artCaption) : null),
-          duration: raw['durationMs'] != null
-              ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
-              : null,
-          qualityFormat: raw['qualityFormat']?.toString(),
-          qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
-          unavailable: raw['unavailable'] == true,
-          unavailableOnPlatforms: _unavailablePlatformsFromWire(
-            raw['unavailableOnPlatforms'],
-          ),
-          unavailableReason: raw['unavailableReason']?.toString(),
-          skipPlaybackAttempt: raw['skipPlaybackAttempt'] == true,
-        ),
-      );
+      tracks.add(_wireToTrack(raw, localCaptions: localCaptions));
     }
 
     if (tracks.isEmpty && fallbackTrack != null) {
       final id = fallbackTrack['id']?.toString();
       if (id != null && id.isNotEmpty) {
-        final art = fallbackTrack['artUrl']?.toString();
-        final platformId = fallbackTrack['platformId']?.toString() ?? 'deezer';
-        final artCaptionRaw = fallbackTrack['artCaption']?.toString().trim();
-        final artCaption = (artCaptionRaw != null && artCaptionRaw.isNotEmpty)
-            ? artCaptionRaw
-            : localCaptions['$platformId:$id'];
-        final localArt = art == null || art.isEmpty
-            ? null
-            : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
-        tracks.add(
-          Track(
-            id: id,
-            platformId: fallbackTrack['platformId']?.toString() ?? 'deezer',
-            title: fallbackTrack['title']?.toString() ?? 'Unknown',
-            artists: [Artist(name: fallbackTrack['artist']?.toString() ?? '')],
-            album: fallbackTrack['album'] != null
-                ? Album(title: fallbackTrack['album'].toString())
-                : null,
-            albumArt: localArt != null
-                ? ImageDetails(
-                    fullUrl: localArt,
-                    thumbUrl: localArt,
-                    caption: artCaption,
-                  )
-                : (artCaption != null
-                      ? ImageDetails(caption: artCaption)
-                      : null),
-            duration: fallbackTrack['durationMs'] != null
-                ? Duration(
-                    milliseconds: (fallbackTrack['durationMs'] as num).toInt(),
-                  )
-                : null,
-            qualityFormat: fallbackTrack['qualityFormat']?.toString(),
-            qualityBitrate: (fallbackTrack['qualityBitrate'] as num?)?.toInt(),
-            unavailable: fallbackTrack['unavailable'] == true,
-            unavailableOnPlatforms: _unavailablePlatformsFromWire(
-              fallbackTrack['unavailableOnPlatforms'],
-            ),
-            unavailableReason: fallbackTrack['unavailableReason']?.toString(),
-            skipPlaybackAttempt: fallbackTrack['skipPlaybackAttempt'] == true,
-          ),
-        );
+        tracks.add(_wireToTrack(fallbackTrack, localCaptions: localCaptions));
       }
     }
     return tracks;
@@ -2140,41 +2286,23 @@ class SaturnConnectService extends ChangeNotifier {
     if (raw == null) return null;
     final id = raw['id']?.toString();
     if (id == null || id.isEmpty) return null;
-    final art = raw['artUrl']?.toString();
-    final artCaptionRaw = raw['artCaption']?.toString().trim();
-    final artCaption =
-        (artCaptionRaw != null && artCaptionRaw.isNotEmpty) ? artCaptionRaw : null;
-    final platformId = raw['platformId']?.toString() ?? 'deezer';
-    final localArt = art == null || art.isEmpty
-        ? null
-        : SoundCloudRelay.prepareUrl(Uri.parse(art)).uri.toString();
-    final base = Track(
-      id: id,
-      platformId: platformId,
-      title: raw['title']?.toString() ?? 'Unknown',
-      artists: [Artist(name: raw['artist']?.toString() ?? '')],
-      album: raw['album'] != null
-          ? Album(title: raw['album'].toString())
-          : null,
-      albumArt: localArt != null
-          ? ImageDetails(
-              fullUrl: localArt,
-              thumbUrl: localArt,
-              caption: artCaption,
-            )
-          : (artCaption != null ? ImageDetails(caption: artCaption) : null),
-      duration: raw['durationMs'] != null
-          ? Duration(milliseconds: (raw['durationMs'] as num).toInt())
-          : null,
-      qualityFormat: raw['qualityFormat']?.toString(),
-      qualityBitrate: (raw['qualityBitrate'] as num?)?.toInt(),
-      unavailable: raw['unavailable'] == true,
-      unavailableOnPlatforms: _unavailablePlatformsFromWire(
-        raw['unavailableOnPlatforms'],
-      ),
-      unavailableReason: raw['unavailableReason']?.toString(),
-      skipPlaybackAttempt: raw['skipPlaybackAttempt'] == true,
-    ).toMediaItem();
+    var base = _wireToTrack(raw).toMediaItem();
+    final showUrl = raw['showUrl']?.toString();
+    final showJson = raw['show']?.toString();
+    final publishedDate = raw['publishedDate']?.toString();
+    if ((showUrl != null && showUrl.isNotEmpty) ||
+        (showJson != null && showJson.isNotEmpty) ||
+        (publishedDate != null && publishedDate.isNotEmpty)) {
+      base = base.copyWith(
+        extras: {
+          ...?base.extras,
+          if (showUrl != null && showUrl.isNotEmpty) 'showUrl': showUrl,
+          if (showJson != null && showJson.isNotEmpty) 'show': showJson,
+          if (publishedDate != null && publishedDate.isNotEmpty)
+            'publishedDate': publishedDate,
+        },
+      );
+    }
     if (id.startsWith('radio:')) {
       return base.copyWith(
         displayTitle: base.title,

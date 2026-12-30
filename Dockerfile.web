@@ -9,7 +9,7 @@ WORKDIR /src
 COPY pubspec.yaml pubspec.lock ./
 RUN flutter pub get
 COPY . .
-RUN flutter build web --release
+RUN flutter build web --release --no-tree-shake-icons --pwa-strategy=none
 
 FROM rust:1-bookworm AS server-builder
 WORKDIR /src/native/saturn_web_server

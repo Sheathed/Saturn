@@ -1743,6 +1743,16 @@ async fn main() {
 
     let index_file = web_dir.join("index.html");
     let static_service = ServeDir::new(&web_dir).fallback(ServeFile::new(index_file));
+    let static_router = Router::new()
+        .fallback_service(static_service)
+        .layer(axum::middleware::map_response(
+            |mut resp: axum::response::Response| async move {
+                resp.headers_mut().entry(header::CACHE_CONTROL).or_insert(
+                    header::HeaderValue::from_static("no-cache"),
+                );
+                resp
+            },
+        ));
 
     let app = Router::new()
         .route("/api/health", get(health_handler))
@@ -1767,7 +1777,7 @@ async fn main() {
         )
         .route("/api/proxy", any(proxy_handler))
         .route("/api/stream", get(stream_handler).head(stream_handler))
-        .fallback_service(static_service)
+        .fallback_service(static_router)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);

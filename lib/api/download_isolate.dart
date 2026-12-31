@@ -1802,6 +1802,12 @@ class _DownloadWorker {
           'WRITER',
           contributors?.writers?.join(separator),
         );
+        final lyricist = contributors?.authors?.isNotEmpty == true
+            ? contributors!.authors!.join(separator)
+            : contributors?.writers?.isNotEmpty == true
+            ? contributors!.writers!.join(separator)
+            : lyrics?.writers?.trim();
+        textTag('contributors', CommonTags.lyricist, lyricist);
       }
       for (final entry in metadata.extraTags.entries) {
         tags.add(MetadataTag.text(entry.key, entry.value));

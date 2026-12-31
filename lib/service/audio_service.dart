@@ -318,6 +318,18 @@ class AudioPlayerHandler {
     _hasLoggedFullListen = false;
   }
 
+  /// Finalizes the current listen session (logging it if long enough) and
+  /// starts a fresh session with a new `streamId` when the same track is
+  /// restarted (repeat-one, previous-to-start, or seeking back to 0:00).
+  void _handleTrackRestart() {
+    if (_currentTrackListenedSeconds >= 10 &&
+        currentIndex >= 0 &&
+        currentIndex < currentQueue.length) {
+      _logListen(currentQueue[currentIndex], isNext: true);
+    }
+    _startListenSession();
+  }
+
   QueueSource? queueSource;
   StreamSubscription? _queueStateSub;
   final BehaviorSubject<QueueState> _queueStateSubject =
@@ -1624,6 +1636,7 @@ class AudioPlayerHandler {
     final completedIndex = currentIndex;
     final Future<void> action;
     if (playbackState.value.repeatMode == AudioServiceRepeatMode.one) {
+      _handleTrackRestart();
       action = _player.seek(Duration.zero).then((_) {
         if (currentIndex == completedIndex &&
             _player.currentIndex == completedIndex) {
@@ -2656,6 +2669,7 @@ class AudioPlayerHandler {
     if (currentQueue.isEmpty) return;
     if (_player.position.inSeconds > 5 &&
         _player.processingState != AudioProcessingState.idle) {
+      _handleTrackRestart();
       if (_player.processingState == AudioProcessingState.loading) {
         await _playTrackAtIndex(currentIndex, autoPlay: true);
       } else {
@@ -2704,6 +2718,18 @@ class AudioPlayerHandler {
       return;
     }
     _currentTrackSeekCount++;
+    // Treat seeking back to the beginning after listening to at least half the
+    // track as a restart so the completed listen is logged and the replay gets
+    // a fresh session ID.
+    final trackDur = mediaItem.value?.duration;
+    final halfSeconds = (trackDur != null && trackDur > Duration.zero)
+        ? trackDur.inSeconds / 2.0
+        : 30.0;
+    if (position.inSeconds <= 3 &&
+        _player.position.inSeconds > 5 &&
+        _currentTrackListenedSeconds >= halfSeconds) {
+      _handleTrackRestart();
+    }
     // After the queue ended (or a stop) the native player is idle and would
     // silently ignore seek(). Reload the selected track at that position.
     if (_player.processingState == AudioProcessingState.idle &&

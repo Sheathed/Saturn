@@ -940,12 +940,36 @@ class NeuroKaraokePlatform extends MusicPlatform {
   // Listen logging
   // ---------------------------------------------------------------------------
 
+  final Set<String> _loggedListenSessions = <String>{};
+
   @override
   Future<void> logListen(
     String trackId,
     QueueSource? queue, {
     ListenLogDetails? details,
   }) async {
+    final listened = details?.listenDuration ?? Duration.zero;
+    final trackDuration = details?.trackDuration;
+    final requiredDuration =
+        (trackDuration != null && trackDuration > Duration.zero)
+        ? Duration(milliseconds: trackDuration.inMilliseconds ~/ 2)
+        : const Duration(seconds: 30);
+    if (listened < requiredDuration) {
+      return;
+    }
+
+    final session =
+        details?.streamId ??
+        (details?.timestamp == null
+            ? null
+            : '$trackId:${details!.timestamp!.microsecondsSinceEpoch}');
+    if (session != null && !_loggedListenSessions.add(session)) {
+      return;
+    }
+    if (_loggedListenSessions.length > 500) {
+      _loggedListenSessions.remove(_loggedListenSessions.first);
+    }
+
     String? playlistId;
     if (queue != null) {
       if (queue.source == 'favorites_page') {

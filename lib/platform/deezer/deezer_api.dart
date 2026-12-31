@@ -6,7 +6,6 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:saturn/main.dart';
 import '../../api/definitions.dart';
 import '../../settings.dart';
 import '../../utils/json_isolate.dart';
@@ -73,11 +72,14 @@ class DeezerAPI {
   String? arl;
   String? token;
   String? licenseToken;
+  bool? canStreamHq;
+  bool? canStreamLossless;
   String? userId;
   String? userName;
   String? favoritesPlaylistId;
   String? sid;
   Map<String, dynamic>? settingsMap;
+  Map<dynamic, dynamic>? _lastUserData;
 
   Future? _authorizing;
 
@@ -302,7 +304,19 @@ class DeezerAPI {
         userId = data['results']['USER']['USER_ID']?.toString() ?? '';
         userName = data['results']['USER']['BLOG_NAME'];
         favoritesPlaylistId = data['results']['USER']['LOVEDTRACKS_ID'];
-        licenseToken = data['results']['USER']['OPTIONS']['license_token'];
+        _lastUserData = data;
+        final options = data['results']['USER']['OPTIONS'];
+        licenseToken = options?['license_token'];
+        if (options is Map) {
+          canStreamHq =
+              options['web_hq'] == true || options['mobile_hq'] == true;
+          canStreamLossless =
+              options['web_lossless'] == true ||
+              options['mobile_lossless'] == true;
+        } else {
+          canStreamHq = null;
+          canStreamLossless = null;
+        }
         return true;
       }
     } catch (e) {
@@ -1848,12 +1862,21 @@ query TrackFull($trackId: String!) {
     }
   }
 
-  //Get homepage/music library from deezer
-  Future<HomePage> homePage() async {
-    // CHECK FOR FREE USERS
-    // Call API to get user data
-    Map usrdata = await callGwApi('deezer.getUserData', params: {});
-    final results = usrdata['results'] as Map?;
+  /// Checks whether the currently authorized Deezer account passes Saturn's
+  /// login access gate (paid tier, FM recommendation country, or has the
+  /// exception favorite track).
+  ///
+  /// Retries the favorites lookup once on transient failure and fails open if
+  /// favorites still cannot be fetched so bypassed free accounts are not
+  /// falsely rejected due to temporary API errors.
+  Future<({bool allowed, String? tier})> checkAccountAccess({
+    Map<dynamic, dynamic>? userData,
+  }) async {
+    final data =
+        userData ??
+        _lastUserData ??
+        await callGwApi('deezer.getUserData', params: {});
+    final results = data['results'] as Map?;
     final offerId = results?['OFFER_ID'];
     final offerName = results?['OFFER_NAME']?.toString();
     final userMap = results?['USER'] as Map?;
@@ -1862,26 +1885,43 @@ query TrackFull($trackId: String!) {
         ((userMap?['SETTING'] as Map?)?['global']
                 as Map?)?['recommendation_country']
             ?.toString();
+
     const exceptionFavoriteTrackId = '2596435502';
     var hasExceptionFavoriteTrack = false;
+    var favoritesCheckFailed = false;
     if (offerId == 0 && recCountry != 'FM') {
-      try {
-        final favoriteTrackIds = await getFavoriteTrackIds();
-        hasExceptionFavoriteTrack =
-            favoriteTrackIds?.contains(exceptionFavoriteTrackId) ?? false;
-      } catch (error) {
-        Logger.root.warning(
-          'Could not check Deezer favorites for the account exception: $error',
+      List<String>? favoriteTrackIds;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          favoriteTrackIds = await getFavoriteTrackIds();
+          if (favoriteTrackIds != null) break;
+        } catch (error) {
+          Logger.root.warning(
+            'Could not check Deezer favorites for account exception '
+            '(attempt ${attempt + 1}): $error',
+          );
+        }
+      }
+      if (favoriteTrackIds == null) {
+        favoritesCheckFailed = true;
+      } else {
+        hasExceptionFavoriteTrack = favoriteTrackIds.contains(
+          exceptionFavoriteTrackId,
         );
       }
     }
+
     final isBlockedFree =
-        offerId == 0 && recCountry != 'FM' && !hasExceptionFavoriteTrack;
+        offerId == 0 &&
+        recCountry != 'FM' &&
+        !hasExceptionFavoriteTrack &&
+        !favoritesCheckFailed;
 
     Logger.root.info(
-      'Deezer premium check: offerId=$offerId, offerName=$offerName, '
+      'Deezer access gate: offerId=$offerId, offerName=$offerName, '
       'recCountry=$recCountry, '
       'exceptionFavoriteTrack=$hasExceptionFavoriteTrack, '
+      'favoritesCheckFailed=$favoritesCheckFailed, '
       'webHq=${userOptions?['web_hq']}, '
       'webLossless=${userOptions?['web_lossless']}, '
       'mobileHq=${userOptions?['mobile_hq']}, '
@@ -1889,22 +1929,11 @@ query TrackFull($trackId: String!) {
       'blockedFree=$isBlockedFree',
     );
 
-    if (isBlockedFree) {
-      Logger.root.warning(
-        'Deezer account flagged as non-premium (offerId=$offerId, '
-        'offerName=$offerName, recCountry=$recCountry, '
-        'exceptionFavoriteTrack=$hasExceptionFavoriteTrack); logging out.',
-      );
-      settings.noPremium = true;
-      settings.tier = offerName ?? '';
-      await settings.save();
-      await logOut();
-      updateTheme();
-      // Logout clears credentials and resets navigation. Do not keep issuing
-      // authenticated homepage requests with the now-cleared Deezer session.
-      return HomePage();
-    }
+    return (allowed: !isBlockedFree, tier: offerName);
+  }
 
+  //Get homepage/music library from deezer
+  Future<HomePage> homePage() async {
     List grid = [
       'album',
       'artist',

@@ -87,6 +87,18 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
       await _promptFamilyProfileIfNeeded();
     }
     deezerAPI.arl = DeezerPlatform.instance.arl;
+    final access = await deezerAPI.checkAccountAccess();
+    if (!access.allowed) {
+      await DeezerPlatform.instance.logout();
+      settings.noPremium = true;
+      settings.tier = access.tier ?? '';
+      await settings.save();
+      await PlatformManager.instance.refreshLoggedInStatus(forceNotify: true);
+      if (mounted) {
+        setState(() {});
+      }
+      return;
+    }
     settings.offlineMode = false;
     if (GetIt.I.isRegistered<AudioPlayerHandler>()) {
       unawaited(GetIt.I<AudioPlayerHandler>().retryPendingListenLogs());
@@ -199,6 +211,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
             ],
           ),
         );
+        premiumOpen = false;
       });
     }
   }
@@ -373,6 +386,7 @@ class _DeezerLoginWidgetState extends State<DeezerLoginWidget> {
             ],
           ),
         );
+        premiumOpen = false;
       });
     }
 

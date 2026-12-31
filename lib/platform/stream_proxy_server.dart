@@ -164,6 +164,20 @@ class StreamProxyServer {
     _logger = null;
   }
 
+  /// Drops cached [StreamProvider] instances and resolved stream URLs for
+  /// [platformId] (for example after logout, login, or profile switch) so a
+  /// previous account's credentials or CDN URLs are never reused.
+  void invalidatePlatform(String platformId) {
+    _streamProviders.remove(platformId);
+    _resolvedStreams.clear();
+    _precacheRequests.clear();
+    _metadataRequests.clear();
+    _audioPrefetchClient?.close(force: true);
+    final cachedAudio = _cachedAudio;
+    _cachedAudio = null;
+    cachedAudio?.retire();
+  }
+
   /// Handle incoming HTTP requests
   Future<void> _handleRequest(HttpRequest request) async {
     final isLicenseRequest = request.uri.path.startsWith('/license/');

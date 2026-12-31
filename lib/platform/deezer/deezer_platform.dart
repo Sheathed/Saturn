@@ -18,6 +18,7 @@ import '../../platform/platform_manager.dart';
 import '../../platform/download_metadata.dart';
 import '../../platform/platform_capabilities.dart';
 import '../../platform/stream_provider.dart';
+import '../../platform/stream_proxy_server.dart';
 import '../../settings.dart' as g;
 import '../../translations.i18n.dart';
 
@@ -59,6 +60,9 @@ class DeezerPlatform extends MusicPlatform {
   // Keep a reference to the existing global singleton so we don't break the
   // old code paths that still reference it during the migration.
   DeezerAPI get _api => deezerAPI;
+
+  DeezerStreamProvider? _streamProvider;
+  DeezerAPI? _streamProviderApi;
 
   List<DeezerFamilyProfile>? _cachedFamilyProfiles;
 
@@ -153,16 +157,28 @@ class DeezerPlatform extends MusicPlatform {
   }
 
   set arl(String? value) {
+    final normalized = (value != null && value.isNotEmpty) ? value : null;
+    final previousArl = deezerAPI.arl;
     final cfg = _config;
-    if (value != null && value.isNotEmpty) {
-      cfg['arl'] = value;
+    if (normalized != null) {
+      cfg['arl'] = normalized;
     } else {
       cfg.remove('arl');
     }
     g.settings.platformConfigs['deezer'] = cfg;
     g.settings.arl = null;
-    _api.arl = value;
-    deezerAPI.arl = value;
+    if (previousArl != normalized) {
+      deezerAPI.sid = null;
+      deezerAPI.token = null;
+      deezerAPI.licenseToken = null;
+      deezerAPI.canStreamHq = null;
+      deezerAPI.canStreamLossless = null;
+      _streamProvider = null;
+      _streamProviderApi = null;
+      StreamProxyServer.instance.invalidatePlatform(platformId);
+    }
+    _api.arl = normalized;
+    deezerAPI.arl = normalized;
   }
 
   // ---------------------------------------------------------------------------
@@ -422,6 +438,14 @@ class DeezerPlatform extends MusicPlatform {
     await g.settings.save();
     final success = await _api.rawAuthorize();
     if (success) {
+      final access = await _api.checkAccountAccess();
+      if (!access.allowed) {
+        await logout();
+        g.settings.noPremium = true;
+        g.settings.tier = access.tier ?? '';
+        await g.settings.save();
+        return const AuthResult.failure('Non-Premium Account');
+      }
       return const AuthResult.success();
     }
     return const AuthResult.failure('Invalid ARL');
@@ -431,7 +455,10 @@ class DeezerPlatform extends MusicPlatform {
   Future<void> logout() async {
     arl = null;
     _cachedFamilyProfiles = null;
+    _streamProvider = null;
+    _streamProviderApi = null;
     deezerAPI = DeezerAPI();
+    StreamProxyServer.instance.invalidatePlatform(platformId);
     await g.settings.save();
     await PageCache.clearPlatform(platformId);
   }
@@ -1461,7 +1488,14 @@ class DeezerPlatform extends MusicPlatform {
   // ---------------------------------------------------------------------------
 
   @override
-  StreamProvider getStreamProvider() => DeezerStreamProvider(_api);
+  StreamProvider getStreamProvider() {
+    final currentApi = _api;
+    if (_streamProvider == null || !identical(_streamProviderApi, currentApi)) {
+      _streamProvider = DeezerStreamProvider(currentApi);
+      _streamProviderApi = currentApi;
+    }
+    return _streamProvider!;
+  }
 
   @override
   List<DownloadQualityOption> get availableDownloadQualities => const [

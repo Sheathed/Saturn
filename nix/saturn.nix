@@ -3,12 +3,12 @@
 let
   pname = "saturn";
   # Update version, build, and the AppImage hash when a stable release ships.
-  version = "4.0.2";
-  build = "58";
+  version = "4.1.1";
+  build = "101";
 
   src = pkgs.fetchurl {
     url = "https://github.com/Sheathed/Saturn/releases/download/v${version}/saturn-stable-${version}+${build}-linux.AppImage";
-    hash = "sha256-CLtebtTCufEysUNuxbxcqk3MDM79UQ4laSpI+5MOavk=";
+    hash = "sha256-iLRlIMgjSQL4Pjjxkz5Z0Sd4FB6NWSLBywDe9tPwvC4=";
   };
 
   appimageContents = pkgs.appimageTools.extract {

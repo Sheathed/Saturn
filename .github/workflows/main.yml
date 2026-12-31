@@ -17,6 +17,7 @@ on:
     paths-ignore:
       - 'pubspec.yaml'
       - 'README.md'
+      - 'nix/saturn.nix'
 
 env:
   FLUTTER_CHANNEL: "master"
@@ -580,3 +581,39 @@ jobs:
           prerelease: ${{ inputs.canary == true || inputs.dev == true }}
           make_latest: ${{ (inputs.canary || inputs.dev) && 'false' || 'true' }}
           fail_on_unmatched_files: true
+
+      - name: Update Nix package
+        if: env.BUILD_FLAVOR == 'stable'
+        run: |
+          APPIMAGE=$(find release_assets -maxdepth 1 -type f -name 'saturn-stable-*-linux.AppImage' | head -n 1)
+          if [[ -z "$APPIMAGE" ]]; then
+            echo "No stable Linux AppImage found in release_assets; skipping nix/saturn.nix update."
+            exit 0
+          fi
+
+          PACKAGE_VERSION="${{ needs.VERSION_BUMP.outputs.package_version }}"
+          VERSION="${PACKAGE_VERSION%%+*}"
+          BUILD="${PACKAGE_VERSION##*+}"
+          SRI_HASH="sha256-$(openssl dgst -sha256 -binary "$APPIMAGE" | base64 | tr -d '\n')"
+          echo "Resolved Nix package metadata: version=$VERSION build=$BUILD hash=$SRI_HASH"
+
+          BRANCH="${{ github.ref_name }}"
+          git fetch origin "$BRANCH"
+          git checkout -B "$BRANCH" "origin/$BRANCH"
+
+          sed -i \
+            -e "s|^\([[:space:]]*version = \)\"[^\"]*\";|\1\"${VERSION}\";|" \
+            -e "s|^\([[:space:]]*build = \)\"[^\"]*\";|\1\"${BUILD}\";|" \
+            -e "s|^\([[:space:]]*hash = \)\"[^\"]*\";|\1\"${SRI_HASH}\";|" \
+            nix/saturn.nix
+
+          if git diff --quiet -- nix/saturn.nix; then
+            echo "nix/saturn.nix is already up to date; skipping commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add nix/saturn.nix
+          git commit -m "chore(nix): update saturn.nix to v${VERSION}+${BUILD} [skip ci]"
+          git push origin "$BRANCH"

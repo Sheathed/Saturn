@@ -469,7 +469,11 @@ class _DownloadCoordinator {
       } else if (unavailable) {
         await _db!.update(
           'Downloads',
-          {'state': DownloadStateDart.UNAVAILABLE.index, 'unavailable': 1},
+          {
+            'quality': data['quality'] as int,
+            'state': DownloadStateDart.UNAVAILABLE.index,
+            'unavailable': 1,
+          },
           where: 'id = ?',
           whereArgs: [existing.first['id']],
         );
@@ -479,14 +483,25 @@ class _DownloadCoordinator {
         await _db!.update(
           'Downloads',
           {
+            'quality': data['quality'] as int,
             'state': DownloadStateDart.NONE.index,
             'downloaded': 0,
+            'resolvedFormat': null,
+            'resolvedBitrate': null,
             'unavailable': 0,
           },
           where: 'id = ?',
           whereArgs: [existing.first['id']],
         );
         added++;
+      } else if ((existing.first['state'] as int) ==
+          DownloadStateDart.NONE.index) {
+        await _db!.update(
+          'Downloads',
+          {'quality': data['quality'] as int},
+          where: 'id = ?',
+          whereArgs: [existing.first['id']],
+        );
       }
     }
     await _loadQueue();

@@ -183,12 +183,34 @@ impl AudioSinkHandle {
         if let Some(ref s) = self.cpal_stream {
             let _ = s.pause();
         }
+        #[cfg(target_os = "android")]
+        if let Some(ref s) = self.aaudio_stream {
+            let _ = s.request_pause();
+        }
     }
 
-    pub fn resume(&self) {
+    /// Resumes an existing audio output stream. Returns `false` if the stream
+    /// is disconnected or failed to start and must be reopened.
+    pub fn resume(&self) -> bool {
         if let Some(ref s) = self.cpal_stream {
-            let _ = s.play();
+            return s.play().is_ok();
         }
+        #[cfg(target_os = "android")]
+        if let Some(ref s) = self.aaudio_stream {
+            use ndk::audio::AudioStreamState;
+            match s.state() {
+                AudioStreamState::Started | AudioStreamState::Starting => return true,
+                AudioStreamState::Open
+                | AudioStreamState::Paused
+                | AudioStreamState::Pausing
+                | AudioStreamState::Stopped
+                | AudioStreamState::Stopping
+                | AudioStreamState::Flushed
+                | AudioStreamState::Flushing => return s.request_start().is_ok(),
+                _ => return false,
+            }
+        }
+        true
     }
 }
 
@@ -527,6 +549,11 @@ fn open_android_aaudio_stream(
         }
     }
 
+    let sink_needs_reopen = mixer
+        .lock()
+        .map(|g| Arc::clone(&g.sink_needs_reopen))
+        .unwrap_or_else(|_| Arc::new(AtomicBool::new(false)));
+
     let mixer_cb = Arc::clone(&mixer);
     let stream = builder
         .data_callback(Box::new(move |stream, audio_data, num_frames| {
@@ -550,6 +577,10 @@ fn open_android_aaudio_stream(
                 }
             }
             AudioCallbackResult::Continue
+        }))
+        .error_callback(Box::new(move |_stream, err| {
+            log::error!("Android AAudio output stream error: {err:?}");
+            sink_needs_reopen.store(true, Ordering::Relaxed);
         }))
         .open_stream()
         .map_err(|e| format!("Failed to open Android AAudio stream: {e:?}"))?;

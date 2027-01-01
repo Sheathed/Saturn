@@ -1090,6 +1090,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
                             if (proxyPlayer != null) {
                                 proxyPlayer.updatePlayback(true, pendingPositionMs, true);
                             }
+                            requestAudioFocus();
                             safeUpdateNotification(true);
                             try {
                                 MainActivity.ensureBackgroundFlutterEngine(
@@ -1260,6 +1261,7 @@ public class SaturnMediaSessionService extends MediaLibraryService {
             SaturnMediaSessionService svc = instance;
             Context ctx = svc != null ? svc.getApplicationContext() : appContext;
             if (svc != null) {
+                svc.requestAudioFocus();
                 svc.safeUpdateNotification(true);
             }
             if (ctx != null) {

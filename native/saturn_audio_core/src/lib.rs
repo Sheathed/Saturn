@@ -65,17 +65,22 @@ fn spawn_sink_worker(
                         preferred_sr,
                         output_device,
                     } => {
-                        if let Some(ref s) = sink {
-                            s.resume();
-                        } else if let Ok(handle) = start_audio_sink(
-                            Arc::clone(&mixer),
-                            exclusive,
-                            preferred_sr,
-                            output_device.as_deref(),
-                        ) {
-                            sink_sr.store(handle.sample_rate, Ordering::Relaxed);
-                            sink_exclusive_active.store(handle.exclusive_active, Ordering::Relaxed);
-                            sink = Some(handle);
+                        let resumed = sink.as_ref().map(|s| s.resume()).unwrap_or(false);
+                        if !resumed {
+                            sink = None;
+                            sink_sr.store(0, Ordering::Relaxed);
+                            sink_exclusive_active.store(false, Ordering::Relaxed);
+                            if let Ok(handle) = start_audio_sink(
+                                Arc::clone(&mixer),
+                                exclusive,
+                                preferred_sr,
+                                output_device.as_deref(),
+                            ) {
+                                sink_sr.store(handle.sample_rate, Ordering::Relaxed);
+                                sink_exclusive_active
+                                    .store(handle.exclusive_active, Ordering::Relaxed);
+                                sink = Some(handle);
+                            }
                         }
                     }
                     SinkCmd::Reopen {

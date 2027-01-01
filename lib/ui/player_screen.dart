@@ -1341,12 +1341,17 @@ class PlayerScreenDesktop extends StatelessWidget {
                               ),
                             );
                           }
-                          return Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: style,
+                          return SizedBox(
+                            height: 34,
+                            child: Center(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: style,
+                              ),
+                            ),
                           );
                         },
                       ),
@@ -4329,10 +4334,35 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
         _pageController.jumpToPage(targetPage);
       }
     } finally {
-      if (_animatingTargetPage == targetPage) {
+      final wasStillTarget = _animatingTargetPage == targetPage;
+      if (wasStillTarget) {
         _animatingTargetPage = null;
       }
       _programmaticScrollCount--;
+      // If a viewport resize on the same frame (e.g. window resize or
+      // metadata row height change when switching to a track with no artist)
+      // aborted animateToPage before it reached targetPage, finish moving to
+      // targetPage on the next frame so the carousel never stays stuck on the
+      // previous track's artwork.
+      if (wasStillTarget &&
+          mounted &&
+          _pageController.hasClients &&
+          _pageController.page?.round() != targetPage &&
+          _resolveTargetPage(audioHandler.mediaItem.value, _queue) ==
+              targetPage) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_pageController.hasClients) return;
+          final livePage = _resolveTargetPage(
+            audioHandler.mediaItem.value,
+            _queue,
+          );
+          if (livePage == targetPage &&
+              _animatingTargetPage == null &&
+              _pageController.page?.round() != targetPage) {
+            _handleMediaItemChange(audioHandler.mediaItem.value);
+          }
+        });
+      }
     }
   }
 

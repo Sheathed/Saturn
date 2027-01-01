@@ -4588,7 +4588,13 @@ class AudioPlayerHandler {
     bool? showHasMore;
     int consumedPageCount = 0;
     if (source.source == 'flow') {
-      tracks = await platform.getFlow();
+      final flowType =
+          (targetId.isEmpty ||
+              targetId == 'flow' ||
+              targetId.startsWith('flow:'))
+          ? null
+          : targetId;
+      tracks = await platform.getFlow(type: flowType);
     }
     if (source.source == 'smartradio' || source.source == 'artist_smartradio') {
       tracks = await platform.getSmartRadio(targetId);
@@ -5960,12 +5966,18 @@ class AudioPlayerHandler {
         );
       }
     }
+    final isFlow = stl.id == 'flow';
+    final flowType = stl.flowType?.trim();
     QueueSource queueSource = QueueSource(
-      id: stl.id,
-      source: (stl.id == 'flow') ? 'flow' : 'smarttracklist',
+      id: isFlow
+          ? ((flowType != null && flowType.isNotEmpty)
+                ? '${stl.platformId}:$flowType'
+                : 'flow:${stl.platformId}')
+          : stl.id,
+      source: isFlow ? 'flow' : 'smarttracklist',
       text:
           stl.title ??
-          ((stl.id == 'flow') ? 'Flow'.i18n : 'Smart track list'.i18n),
+          (isFlow ? 'Flow'.i18n : 'Smart track list'.i18n),
     );
     await playFromTrackList(
       stl.tracks ?? [],

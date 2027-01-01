@@ -515,6 +515,16 @@ class _LibraryTracksState extends State<LibraryTracks> {
     }
   }
 
+  List<Track> _tracksForCache(List<Track> list) {
+    // Always cache the most recently added tracks first so platforms whose
+    // full-list API returns oldest-first (like Deezer) still hydrate recent
+    // tracks immediately in All Platforms and newest-first views.
+    return mergeMixedTracks(
+      [list],
+      Sorting(type: SortType.DEFAULT, reverse: true),
+    );
+  }
+
   Future<void> _loadMixed(int version) async {
     // Hydrate immediately from per-platform disk cache before hitting network.
     final cachedByPlatform = <String, List<Track>>{};
@@ -570,9 +580,9 @@ class _LibraryTracksState extends State<LibraryTracks> {
           unawaited(
             PageCache.writeList(
               'lib_tracks_${platform.platformId}',
-              list,
+              _tracksForCache(list),
               (t) => t.toJson(),
-              maxItems: 150,
+              maxItems: 200,
             ),
           );
           setState(() {
@@ -647,7 +657,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
           mounted &&
           version == _sortVersion) {
         setState(() {
-          tracks = List<Track>.from(cached);
+          tracks = mergeMixedTracks([cached], _sort);
           _showingCachedTracks = true;
           _makeFavorite();
         });
@@ -733,13 +743,13 @@ class _LibraryTracksState extends State<LibraryTracks> {
           cache.notifyTrackFavoritesChanged();
           _loading = false;
         });
-        if (_sort.type == SortType.DEFAULT && !_sort.reverse) {
+        if (_sort.type == SortType.DEFAULT) {
           unawaited(
             PageCache.writeList(
               'lib_tracks_${platform.platformId}',
-              tracks,
+              _tracksForCache(tracks),
               (t) => t.toJson(),
-              maxItems: 150,
+              maxItems: 200,
             ),
           );
         }

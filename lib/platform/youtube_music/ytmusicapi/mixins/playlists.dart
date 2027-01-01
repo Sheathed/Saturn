@@ -44,6 +44,10 @@ class PlaylistsMixin {
     }
   }
 
+  void invalidatePlaylistPageCache(String playlistId) {
+    _playlistPageCache.remove(playlist_parsers.validatePlaylistId(playlistId));
+  }
+
   Future<JsonDict> getPlaylistPage(
     String playlistId, {
     required int start,
@@ -53,7 +57,7 @@ class PlaylistsMixin {
       throw ArgumentError('Playlist page start and limit must be non-negative');
     }
     final normalizedId = playlist_parsers.validatePlaylistId(playlistId);
-    var pageCache = _playlistPageCache[normalizedId];
+    var pageCache = start == 0 ? null : _playlistPageCache[normalizedId];
     if (pageCache == null) {
       final response = await playlistRaw(normalizedId);
       final parsed = playlist_parsers.parseAudioPlaylistPageStart(response);

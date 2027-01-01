@@ -306,6 +306,18 @@ class _HomePageScreenState extends State<HomePageScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant HomePageScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.cacheKey != oldWidget.cacheKey ||
+        widget.homePage != oldWidget.homePage) {
+      _homePage = null;
+      _error = false;
+      _loadingMore = false;
+      _load();
+    }
+  }
+
+  @override
   void dispose() {
     _cancel = true;
     _scrollController.removeListener(_onScroll);

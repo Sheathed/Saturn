@@ -1223,8 +1223,11 @@ class DeezerPlatform extends MusicPlatform {
   @override
   Future<HomePage> getHomePage() => _api.homePage();
   @override
-  Widget getHomeWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getHomePage, cacheKey: 'home_deezer');
+  Widget getHomeWidget(BuildContext context) => HomePageScreen(
+    key: const ValueKey('home_deezer'),
+    loadPage: getHomePage,
+    cacheKey: 'home_deezer',
+  );
 
   @override
   Listenable get homeQuickAccessListenable => deezerPinRevision;
@@ -1408,8 +1411,11 @@ class DeezerPlatform extends MusicPlatform {
   }
 
   @override
-  Widget getExploreWidget(BuildContext context) =>
-      HomePageScreen(loadPage: getExplorePage, cacheKey: 'explore_deezer');
+  Widget getExploreWidget(BuildContext context) => HomePageScreen(
+    key: const ValueKey('explore_deezer'),
+    loadPage: getExplorePage,
+    cacheKey: 'explore_deezer',
+  );
 
   @override
   Future<HomePage> getChannel(String target) => _api.getChannel(

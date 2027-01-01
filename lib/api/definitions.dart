@@ -2167,10 +2167,15 @@ class HomePageSection {
   Map<String, dynamic> toJson() => _$HomePageSectionToJson(this);
 
   static List<HomePageItem?> _homePageItemFromJson(List<dynamic> json) => json
-      .map<HomePageItem?>(
-        (d) =>
-            d != null ? HomePageItem.fromJson(d as Map<String, dynamic>) : null,
-      )
+      .map<HomePageItem?>((d) {
+        if (d is! Map) return null;
+        try {
+          return HomePageItem.fromJson(Map<String, dynamic>.from(d));
+        } catch (_) {
+          return null;
+        }
+      })
+      .where((item) => item != null && item.type != null)
       .toList();
   static List<Map<String, dynamic>?> _homePageItemToJson(
     List<HomePageItem?> items,
@@ -2359,7 +2364,7 @@ class HomePageItem {
       case 'SHOW':
         return HomePageItem(
           type: HomePageItemType.SHOW,
-          value: Show.fromPrivateJson(json['value']),
+          value: Show.fromJson(json['value']),
           playMix: mix,
         );
       case 'TRACK':

@@ -978,6 +978,12 @@ class YouTubeMusicPlatform extends MusicPlatform {
   // ---------------------------------------------------------------------------
 
   @override
+  void invalidateFavoriteTracksCache() {
+    super.invalidateFavoriteTracksCache();
+    _api.ytmusicapi.playlists.invalidatePlaylistPageCache('LM');
+  }
+
+  @override
   Future<void> addFavoriteTrack(String id) async {
     _log.info('[YouTubeMusicPlatform] addFavoriteTrack: id=$id');
     try {

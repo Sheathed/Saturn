@@ -941,7 +941,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     final source = _displayArtworkSource(currentItem);
-    if (source == null || source.isEmpty || source == _lastPaletteSource) {
+    if (source == null || source.isEmpty) {
+      if (_lastPaletteSource != null ||
+          _blurImage != null ||
+          _bgGradient != null) {
+        _lastPaletteSource = null;
+        _paletteRequestId++;
+        setState(() {
+          _blurImage = null;
+          _bgGradient = null;
+        });
+      }
+      return;
+    }
+    if (source == _lastPaletteSource) {
       return;
     }
     _lastPaletteSource = source;
@@ -4121,7 +4134,8 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   List<MediaItem> _queue = [];
   late PageController _pageController;
   StreamSubscription? _currentItemAndQueueSub;
-  late int _lastKnownCurrentIndex;
+  String? _lastKnownTrackId;
+  bool _pendingReindexJump = false;
   bool _isVisible = false;
   // Count of active programmatic page transitions.
   // Intermediate pages passed during programmatic moves must not trigger skips.
@@ -4135,59 +4149,109 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     final initialIndex = audioHandler.currentIndex;
-    _lastKnownCurrentIndex = initialIndex < 0 ? 0 : initialIndex;
-    _pageController = PageController(initialPage: _lastKnownCurrentIndex);
+    final initialPage = initialIndex < 0 ? 0 : initialIndex;
+    _pageController = PageController(initialPage: initialPage);
 
     _queue = audioHandler.queue.value;
+    _lastKnownTrackId = audioHandler.mediaItem.value?.id;
 
     _currentItemAndQueueSub =
         Rx.combineLatest2<MediaItem?, List<MediaItem>, void>(
           audioHandler.mediaItem,
           audioHandler.queue,
           (mediaItem, queue) {
-            if (queue.isNotEmpty) {
-              final queueChanged = _didQueueChange(queue);
-              final currentIndex = audioHandler.currentIndex;
-              final activeItem = mediaItem;
-              final currentItemWasReordered =
-                  queueChanged &&
-                  queue.length == _queue.length &&
-                  currentIndex != _lastKnownCurrentIndex &&
-                  _lastKnownCurrentIndex >= 0 &&
-                  _lastKnownCurrentIndex < _queue.length &&
-                  currentIndex >= 0 &&
-                  currentIndex < queue.length &&
-                  activeItem != null &&
-                  _queue[_lastKnownCurrentIndex].id == activeItem.id &&
-                  queue[currentIndex].id == activeItem.id;
+            if (queue.isEmpty) return;
+            final previousQueueLength = _queue.length;
+            final queueChanged = _didQueueChange(queue);
+            final activeItem = mediaItem;
+            final activeId = activeItem?.id;
+            final sameTrackStillPlaying =
+                activeId != null &&
+                activeId.isNotEmpty &&
+                activeId == _lastKnownTrackId;
 
-              _lastKnownCurrentIndex = currentIndex;
-              if (queueChanged) {
-                setState(() {
-                  // AudioService publishes immutable queue snapshots. Keep
-                  // the snapshot itself so media-item-only events can be
-                  // recognized by identity without copying a large queue.
-                  _queue = queue;
-                });
-              }
+            if (queueChanged) {
+              setState(() {
+                // AudioService publishes immutable queue snapshots. Keep
+                // the snapshot itself so media-item-only events can be
+                // recognized by identity without copying a large queue.
+                _queue = queue;
+              });
+            }
 
-              if (currentItemWasReordered) {
-                // A queue reorder changes the current track's numeric index,
-                // but the track itself hasn't changed. Keep its artwork in
-                // place without animating through the newly reordered items.
+            final targetPage = _resolveTargetPage(activeItem, queue);
+            if (targetPage == -1) return;
+
+            if (sameTrackStillPlaying) {
+              // The active track hasn't changed (e.g. queue reorder, insert,
+              // remove, or metadata/artwork refresh). Never animate the
+              // carousel; keep it anchored on the active track's new index.
+              _pendingUserPage = null;
+              _pendingUserPageFrom = null;
+              if (targetPage < previousQueueLength &&
+                  _pageController.hasClients) {
+                _pendingReindexJump = false;
+                if (_pageController.page?.round() != targetPage ||
+                    _animatingTargetPage != null) {
+                  _jumpToPageProgrammatically(targetPage);
+                }
+              } else {
+                _pendingReindexJump = true;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && _pageController.hasClients) {
-                    _pageController.jumpToPage(currentIndex);
+                  if (!mounted || !_pendingReindexJump) return;
+                  _pendingReindexJump = false;
+                  final livePage = _resolveTargetPage(
+                    audioHandler.mediaItem.value,
+                    _queue,
+                  );
+                  if (livePage >= 0 &&
+                      livePage < _queue.length &&
+                      _pageController.hasClients &&
+                      _pageController.page?.round() != livePage) {
+                    _jumpToPageProgrammatically(livePage);
                   }
                 });
-              } else {
-                _handleMediaItemChange(mediaItem);
               }
+              return;
+            }
+
+            _pendingReindexJump = false;
+            _lastKnownTrackId = activeId;
+            if (queueChanged && targetPage >= previousQueueLength) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                _handleMediaItemChange(audioHandler.mediaItem.value);
+              });
+            } else {
+              _handleMediaItemChange(activeItem);
             }
           },
         ).listen((_) {});
 
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  int _resolveTargetPage(MediaItem? item, List<MediaItem> queue) {
+    final targetItemId = item?.id ?? '';
+    if (targetItemId.isEmpty || queue.isEmpty) return -1;
+    final activeIndex = audioHandler.currentIndex;
+    if (activeIndex >= 0 &&
+        activeIndex < queue.length &&
+        queue[activeIndex].id == targetItemId) {
+      return activeIndex;
+    }
+    return queue.indexWhere((it) => it.id == targetItemId);
+  }
+
+  void _jumpToPageProgrammatically(int page) {
+    if (!_pageController.hasClients) return;
+    _animatingTargetPage = null;
+    _programmaticScrollCount++;
+    try {
+      _pageController.jumpToPage(page);
+    } finally {
+      _programmaticScrollCount--;
+    }
   }
 
   bool _didQueueChange(List<MediaItem> newQueue) {
@@ -4206,17 +4270,9 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   }
 
   void _handleMediaItemChange(MediaItem? item) async {
-    final targetItemId = item?.id ?? '';
-    final queue = audioHandler.queue.value;
+    final queue = _queue.isNotEmpty ? _queue : audioHandler.queue.value;
     final activeIndex = audioHandler.currentIndex;
-    int targetPage = -1;
-    if (activeIndex >= 0 &&
-        activeIndex < queue.length &&
-        queue[activeIndex].id == targetItemId) {
-      targetPage = activeIndex;
-    } else {
-      targetPage = queue.indexWhere((it) => it.id == targetItemId);
-    }
+    final targetPage = _resolveTargetPage(item, queue);
     if (targetPage == -1) return;
 
     // A media item/queue update from the outgoing track can arrive while a
@@ -4229,14 +4285,13 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
         _pendingUserPageFrom = null;
       } else {
         final outgoingIndex = _pendingUserPageFrom;
-        final didAdvanceElsewhere =
-            activeIndex == targetPage &&
+        final isStaleOutgoing =
             outgoingIndex != null &&
-            activeIndex != outgoingIndex;
-        if (!didAdvanceElsewhere) return;
-        // The requested source may have failed and the player advanced to its
-        // fallback. Follow that actual active item instead of leaving the UI
-        // parked on the failed swipe target.
+            targetPage == outgoingIndex &&
+            activeIndex != targetPage;
+        if (isStaleOutgoing) return;
+        // The player moved to another track (e.g. explicit skip or fallback).
+        // Follow the actual active item instead of staying parked on the swipe.
         _pendingUserPage = null;
         _pendingUserPageFrom = null;
       }

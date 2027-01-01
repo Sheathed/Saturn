@@ -242,6 +242,15 @@ class _CachedImageState extends State<CachedImage> {
 
     if (uri?.scheme != 'http' && uri?.scheme != 'https') {
       if (widget.url.isEmpty) {
+        if (widget.fullThumb && widget.placeholderIcon == null) {
+          return Image.asset(
+            'assets/cover.jpg',
+            width: effectiveWidth,
+            height: effectiveHeight,
+            fit: widget.fit ?? BoxFit.cover,
+            filterQuality: filterQuality,
+          );
+        }
         return Container(
           width: effectiveWidth,
           height: effectiveHeight,

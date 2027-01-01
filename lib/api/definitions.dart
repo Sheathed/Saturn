@@ -1317,6 +1317,18 @@ class LogoDetails {
   Map<String, dynamic> toJson() => _$LogoDetailsToJson(this);
 }
 
+class SearchPage<T> {
+  final List<T> items;
+  final bool hasMore;
+  final String? nextCursor;
+
+  const SearchPage({
+    required this.items,
+    this.hasMore = false,
+    this.nextCursor,
+  });
+}
+
 class SearchResults {
   List<Track>? tracks;
   List<Album>? albums;
@@ -1328,6 +1340,34 @@ class SearchResults {
   List<LiveRadio>? radios;
   List<HomePageSection>? platformSections;
 
+  String? tracksCursor;
+  bool tracksHasMore;
+  Future<SearchPage<Track>> Function(String? cursor)? loadMoreTracks;
+
+  String? albumsCursor;
+  bool albumsHasMore;
+  Future<SearchPage<Album>> Function(String? cursor)? loadMoreAlbums;
+
+  String? artistsCursor;
+  bool artistsHasMore;
+  Future<SearchPage<Artist>> Function(String? cursor)? loadMoreArtists;
+
+  String? playlistsCursor;
+  bool playlistsHasMore;
+  Future<SearchPage<Playlist>> Function(String? cursor)? loadMorePlaylists;
+
+  String? showsCursor;
+  bool showsHasMore;
+  Future<SearchPage<Show>> Function(String? cursor)? loadMoreShows;
+
+  String? episodesCursor;
+  bool episodesHasMore;
+  Future<SearchPage<ShowEpisode>> Function(String? cursor)? loadMoreEpisodes;
+
+  String? radiosCursor;
+  bool radiosHasMore;
+  Future<SearchPage<LiveRadio>> Function(String? cursor)? loadMoreRadios;
+
   SearchResults({
     this.tracks,
     this.albums,
@@ -1338,6 +1378,27 @@ class SearchResults {
     this.episodes,
     this.radios,
     this.platformSections,
+    this.tracksCursor,
+    this.tracksHasMore = false,
+    this.loadMoreTracks,
+    this.albumsCursor,
+    this.albumsHasMore = false,
+    this.loadMoreAlbums,
+    this.artistsCursor,
+    this.artistsHasMore = false,
+    this.loadMoreArtists,
+    this.playlistsCursor,
+    this.playlistsHasMore = false,
+    this.loadMorePlaylists,
+    this.showsCursor,
+    this.showsHasMore = false,
+    this.loadMoreShows,
+    this.episodesCursor,
+    this.episodesHasMore = false,
+    this.loadMoreEpisodes,
+    this.radiosCursor,
+    this.radiosHasMore = false,
+    this.loadMoreRadios,
   });
 
   //Check if no search results
@@ -1991,6 +2052,10 @@ class HomePageSection {
   //For loading more items
   String? pagePath;
   bool? hasMore;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  String? nextCursor;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  Future<SearchPage<HomePageItem>> Function(String? cursor)? loadMoreItems;
 
   @JsonKey(fromJson: _homePageItemFromJson, toJson: _homePageItemToJson)
   List<HomePageItem?> items;
@@ -2003,6 +2068,8 @@ class HomePageSection {
     this.image,
     this.pagePath,
     this.hasMore,
+    this.nextCursor,
+    this.loadMoreItems,
   });
 
   //JSON

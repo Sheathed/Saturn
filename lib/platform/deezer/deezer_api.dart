@@ -705,12 +705,20 @@ query SearchFull($query: String!, $tracksFirst: Int!, $albumsFirst: Int!, $artis
             ...SaturnSearchTrack
           }
         }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
       }
       albums(first: $albumsFirst) {
         edges {
           node {
             ...SaturnSearchAlbum
           }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
         }
       }
       artists(first: $artistsFirst) {
@@ -719,12 +727,20 @@ query SearchFull($query: String!, $tracksFirst: Int!, $albumsFirst: Int!, $artis
             ...SaturnSearchArtist
           }
         }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
       }
       playlists(first: $playlistsFirst) {
         edges {
           node {
             ...SaturnSearchPlaylist
           }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
         }
       }
       podcasts(first: $podcastsFirst) {
@@ -733,12 +749,20 @@ query SearchFull($query: String!, $tracksFirst: Int!, $albumsFirst: Int!, $artis
             ...SaturnSearchPodcast
           }
         }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
       }
       podcastEpisodes(first: $episodesFirst) {
         edges {
           node {
             ...SaturnSearchEpisode
           }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
         }
       }
       livestreams(first: $livestreamsFirst) {
@@ -747,6 +771,10 @@ query SearchFull($query: String!, $tracksFirst: Int!, $albumsFirst: Int!, $artis
             ...SaturnSearchLivestream
           }
         }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
       }
       channels(first: $channelsFirst) {
         edges {
@@ -754,12 +782,20 @@ query SearchFull($query: String!, $tracksFirst: Int!, $albumsFirst: Int!, $artis
             ...SaturnSearchChannel
           }
         }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
       }
       flowConfigs(first: $flowConfigsFirst) {
         edges {
           node {
             ...SaturnSearchFlowConfig
           }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
         }
       }
     }
@@ -1162,14 +1198,243 @@ fragment SaturnSearchFlowConfig on FlowConfig {
     );
   }
 
+  static const String _pipePictureFragment = r'''
+fragment SaturnSearchPicture on Picture {
+  id
+  small: urls(pictureRequest: {width: 140, height: 140})
+  large: urls(pictureRequest: {width: 1000, height: 1000})
+}
+''';
+
+  static const String _pipeTrackFragment = r'''
+fragment SaturnSearchTrack on Track {
+  id
+  title
+  duration
+  isExplicit
+  lyrics {
+    id
+  }
+  album {
+    id
+    displayTitle
+    cover {
+      ...SaturnSearchPicture
+    }
+  }
+  contributors {
+    edges {
+      node {
+        ... on Artist {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+''';
+
+  static const String _pipeAlbumFragment = r'''
+fragment SaturnSearchAlbum on Album {
+  id
+  displayTitle
+  isFavorite
+  releaseDate
+  hasIdentifiedAIContent
+  cover {
+    ...SaturnSearchPicture
+  }
+  contributors {
+    edges {
+      node {
+        ... on Artist {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+''';
+
+  static const String _pipeArtistFragment = r'''
+fragment SaturnSearchArtist on Artist {
+  id
+  name
+  isFavorite
+  fansCount
+  picture {
+    ...SaturnSearchPicture
+  }
+}
+''';
+
+  static const String _pipePlaylistFragment = r'''
+fragment SaturnSearchPlaylist on Playlist {
+  id
+  title
+  isFavorite
+  estimatedTracksCount
+  fansCount
+  picture {
+    ...SaturnSearchPicture
+  }
+  owner {
+    id
+    name
+  }
+}
+''';
+
+  static const String _pipePodcastFragment = r'''
+fragment SaturnSearchPodcast on Podcast {
+  id
+  displayTitle
+  isFavorite
+  isExplicit
+  cover {
+    ...SaturnSearchPicture
+  }
+}
+''';
+
+  static const String _pipeEpisodeFragment = r'''
+fragment SaturnSearchEpisode on PodcastEpisode {
+  id
+  title
+  description
+  duration
+  releaseDate
+  media {
+    url
+  }
+  podcast {
+    id
+    displayTitle
+    isExplicit
+    cover {
+      ...SaturnSearchPicture
+    }
+  }
+}
+''';
+
+  static const String _pipeLivestreamFragment = r'''
+fragment SaturnSearchLivestream on Livestream {
+  id
+  name
+  cover {
+    ...SaturnSearchPicture
+  }
+}
+''';
+
+  static const String _pipeChannelFragment = r'''
+fragment SaturnSearchChannel on Channel {
+  id
+  name
+  slug
+  backgroundColor
+  picture {
+    ...SaturnSearchPicture
+  }
+  logoAsset {
+    id
+    large: urls(uiAssetRequest: {width: 500, height: 0})
+  }
+}
+''';
+
+  static const String _pipeFlowFragment = r'''
+fragment SaturnSearchFlowConfig on FlowConfig {
+  id
+  title
+  visuals {
+    dynamicPageIcon {
+      id
+      large: urls(uiAssetRequest: {width: 500, height: 500})
+    }
+  }
+}
+''';
+
+  Future<SearchPage<T>> _searchPipeTab<T>({
+    required String query,
+    required String operationName,
+    required String fieldName,
+    required String fragmentName,
+    required String fragmentBody,
+    required T? Function(dynamic node) parser,
+    String? cursor,
+    int first = 20,
+    bool includePictureFragment = true,
+  }) async {
+    final gql = '''
+query $operationName(\$query: String!, \$first: Int, \$cursor: String) {
+  instantSearch(query: \$query) {
+    results {
+      $fieldName(first: \$first, after: \$cursor) {
+        edges {
+          node {
+            ...$fragmentName
+          }
+        }
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+      }
+    }
+  }
+}
+$fragmentBody
+${includePictureFragment ? _pipePictureFragment : ''}
+''';
+    final response = await callPipeApi(
+      params: {
+        'operationName': operationName,
+        'variables': {
+          'query': query,
+          'first': first,
+          if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+        },
+        'query': gql,
+      },
+    );
+    final connection =
+        response['data']?['instantSearch']?['results']?[fieldName] as Map?;
+    final edges = connection?['edges'] as List? ?? const [];
+    final items = <T>[];
+    for (final edge in edges) {
+      if (edge is Map) {
+        final parsed = parser(edge['node']);
+        if (parsed != null) items.add(parsed);
+      }
+    }
+    final pageInfo = connection?['pageInfo'] as Map?;
+    final endCursor = pageInfo?['endCursor']?.toString();
+    final hasNextPage =
+        pageInfo?['hasNextPage'] == true &&
+        endCursor != null &&
+        endCursor.isNotEmpty;
+    return SearchPage<T>(
+      items: items,
+      hasMore: hasNextPage,
+      nextCursor: endCursor,
+    );
+  }
+
   /// Parses a Pipe GraphQL `instantSearch` payload into [SearchResults].
   static SearchResults parsePipeSearchResults(
-    Map<dynamic, dynamic> instantSearch,
-  ) {
+    Map<dynamic, dynamic> instantSearch, {
+    DeezerAPI? api,
+    String? query,
+  }) {
     final results = (instantSearch['results'] as Map?) ?? const {};
     final bestResult = instantSearch['bestResult'] as Map?;
 
-    List<T> parseConnection<T>(
+    ({List<T> items, bool hasMore, String? endCursor}) parseConnection<T>(
       String key,
       T? Function(dynamic node) parser,
       String? Function(T item) idOf, {
@@ -1185,7 +1450,8 @@ fragment SaturnSearchFlowConfig on FlowConfig {
       }
 
       addItem(bestItem);
-      final edges = (results[key] as Map?)?['edges'] as List?;
+      final connection = results[key] as Map?;
+      final edges = connection?['edges'] as List?;
       if (edges != null) {
         for (final edge in edges) {
           if (edge is Map) {
@@ -1193,7 +1459,13 @@ fragment SaturnSearchFlowConfig on FlowConfig {
           }
         }
       }
-      return out;
+      final pageInfo = connection?['pageInfo'] as Map?;
+      final endCursor = pageInfo?['endCursor']?.toString();
+      final hasMore =
+          pageInfo?['hasNextPage'] == true &&
+          endCursor != null &&
+          endCursor.isNotEmpty;
+      return (items: out, hasMore: hasMore, endCursor: endCursor);
     }
 
     final bestTrack = bestResult?['__typename'] == 'InstantSearchTrackBestResult'
@@ -1223,74 +1495,202 @@ fragment SaturnSearchFlowConfig on FlowConfig {
         ? _pipeLivestreamNodeToRadio(bestResult?['livestream'])
         : null;
 
-    final channels = parseConnection<HomePageItem>(
+    final tracksConn = parseConnection(
+      'tracks',
+      _pipeTrackNodeToTrack,
+      (t) => t.id,
+      bestItem: bestTrack,
+    );
+    final albumsConn = parseConnection(
+      'albums',
+      _pipeAlbumNodeToAlbum,
+      (a) => a.id,
+      bestItem: bestAlbum,
+    );
+    final artistsConn = parseConnection(
+      'artists',
+      _pipeArtistNodeToArtist,
+      (a) => a.id,
+      bestItem: bestArtist,
+    );
+    final playlistsConn = parseConnection(
+      'playlists',
+      _pipePlaylistNodeToPlaylist,
+      (p) => p.id,
+      bestItem: bestPlaylist,
+    );
+    final showsConn = parseConnection(
+      'podcasts',
+      _pipePodcastNodeToShow,
+      (s) => s.id,
+      bestItem: bestShow,
+    );
+    final episodesConn = parseConnection(
+      'podcastEpisodes',
+      _pipeEpisodeNodeToEpisode,
+      (e) => e.id,
+      bestItem: bestEpisode,
+    );
+    final radiosConn = parseConnection(
+      'livestreams',
+      _pipeLivestreamNodeToRadio,
+      (r) => r.id,
+      bestItem: bestRadio,
+    );
+    final channelsConn = parseConnection<HomePageItem>(
       'channels',
       _pipeChannelNodeToHomeItem,
       (item) => (item.value as DeezerChannel?)?.id,
     );
-    final flows = parseConnection<HomePageItem>(
+    final flowsConn = parseConnection<HomePageItem>(
       'flowConfigs',
       _pipeFlowNodeToHomeItem,
       (item) => (item.value as DeezerFlow?)?.id,
     );
+
+    final canPaginate = api != null && query != null && query.isNotEmpty;
+
     final platformSections = <HomePageSection>[
-      if (channels.isNotEmpty)
+      if (channelsConn.items.isNotEmpty)
         HomePageSection(
           title: 'Channels',
           layout: HomePageSectionLayout.ROW,
-          items: channels,
+          items: channelsConn.items,
+          hasMore: channelsConn.hasMore,
+          nextCursor: channelsConn.endCursor,
+          loadMoreItems: canPaginate
+              ? (cursor) => api._searchPipeTab<HomePageItem>(
+                  query: query,
+                  operationName: 'SearchChannelsTab',
+                  fieldName: 'channels',
+                  fragmentName: 'SaturnSearchChannel',
+                  fragmentBody: _pipeChannelFragment,
+                  parser: _pipeChannelNodeToHomeItem,
+                  cursor: cursor,
+                )
+              : null,
         ),
-      if (flows.isNotEmpty)
+      if (flowsConn.items.isNotEmpty)
         HomePageSection(
           title: 'Flow',
           layout: HomePageSectionLayout.ROW,
-          items: flows,
+          items: flowsConn.items,
+          hasMore: flowsConn.hasMore,
+          nextCursor: flowsConn.endCursor,
+          loadMoreItems: canPaginate
+              ? (cursor) => api._searchPipeTab<HomePageItem>(
+                  query: query,
+                  operationName: 'SearchFlowConfigsTab',
+                  fieldName: 'flowConfigs',
+                  fragmentName: 'SaturnSearchFlowConfig',
+                  fragmentBody: _pipeFlowFragment,
+                  parser: _pipeFlowNodeToHomeItem,
+                  cursor: cursor,
+                  includePictureFragment: false,
+                )
+              : null,
         ),
     ];
 
     return SearchResults(
-      tracks: parseConnection(
-        'tracks',
-        _pipeTrackNodeToTrack,
-        (t) => t.id,
-        bestItem: bestTrack,
-      ),
-      albums: parseConnection(
-        'albums',
-        _pipeAlbumNodeToAlbum,
-        (a) => a.id,
-        bestItem: bestAlbum,
-      ),
-      artists: parseConnection(
-        'artists',
-        _pipeArtistNodeToArtist,
-        (a) => a.id,
-        bestItem: bestArtist,
-      ),
-      playlists: parseConnection(
-        'playlists',
-        _pipePlaylistNodeToPlaylist,
-        (p) => p.id,
-        bestItem: bestPlaylist,
-      ),
-      shows: parseConnection(
-        'podcasts',
-        _pipePodcastNodeToShow,
-        (s) => s.id,
-        bestItem: bestShow,
-      ),
-      episodes: parseConnection(
-        'podcastEpisodes',
-        _pipeEpisodeNodeToEpisode,
-        (e) => e.id,
-        bestItem: bestEpisode,
-      ),
-      radios: parseConnection(
-        'livestreams',
-        _pipeLivestreamNodeToRadio,
-        (r) => r.id,
-        bestItem: bestRadio,
-      ),
+      tracks: tracksConn.items,
+      tracksCursor: tracksConn.endCursor,
+      tracksHasMore: tracksConn.hasMore,
+      loadMoreTracks: canPaginate
+          ? (cursor) => api._searchPipeTab<Track>(
+              query: query,
+              operationName: 'SearchTracksTab',
+              fieldName: 'tracks',
+              fragmentName: 'SaturnSearchTrack',
+              fragmentBody: _pipeTrackFragment,
+              parser: _pipeTrackNodeToTrack,
+              cursor: cursor,
+            )
+          : null,
+      albums: albumsConn.items,
+      albumsCursor: albumsConn.endCursor,
+      albumsHasMore: albumsConn.hasMore,
+      loadMoreAlbums: canPaginate
+          ? (cursor) => api._searchPipeTab<Album>(
+              query: query,
+              operationName: 'SearchAlbumsTab',
+              fieldName: 'albums',
+              fragmentName: 'SaturnSearchAlbum',
+              fragmentBody: _pipeAlbumFragment,
+              parser: _pipeAlbumNodeToAlbum,
+              cursor: cursor,
+            )
+          : null,
+      artists: artistsConn.items,
+      artistsCursor: artistsConn.endCursor,
+      artistsHasMore: artistsConn.hasMore,
+      loadMoreArtists: canPaginate
+          ? (cursor) => api._searchPipeTab<Artist>(
+              query: query,
+              operationName: 'SearchArtistsTab',
+              fieldName: 'artists',
+              fragmentName: 'SaturnSearchArtist',
+              fragmentBody: _pipeArtistFragment,
+              parser: _pipeArtistNodeToArtist,
+              cursor: cursor,
+            )
+          : null,
+      playlists: playlistsConn.items,
+      playlistsCursor: playlistsConn.endCursor,
+      playlistsHasMore: playlistsConn.hasMore,
+      loadMorePlaylists: canPaginate
+          ? (cursor) => api._searchPipeTab<Playlist>(
+              query: query,
+              operationName: 'SearchPlaylistsTab',
+              fieldName: 'playlists',
+              fragmentName: 'SaturnSearchPlaylist',
+              fragmentBody: _pipePlaylistFragment,
+              parser: _pipePlaylistNodeToPlaylist,
+              cursor: cursor,
+            )
+          : null,
+      shows: showsConn.items,
+      showsCursor: showsConn.endCursor,
+      showsHasMore: showsConn.hasMore,
+      loadMoreShows: canPaginate
+          ? (cursor) => api._searchPipeTab<Show>(
+              query: query,
+              operationName: 'SearchPodcastsTab',
+              fieldName: 'podcasts',
+              fragmentName: 'SaturnSearchPodcast',
+              fragmentBody: _pipePodcastFragment,
+              parser: _pipePodcastNodeToShow,
+              cursor: cursor,
+            )
+          : null,
+      episodes: episodesConn.items,
+      episodesCursor: episodesConn.endCursor,
+      episodesHasMore: episodesConn.hasMore,
+      loadMoreEpisodes: canPaginate
+          ? (cursor) => api._searchPipeTab<ShowEpisode>(
+              query: query,
+              operationName: 'SearchEpisodesTab',
+              fieldName: 'podcastEpisodes',
+              fragmentName: 'SaturnSearchEpisode',
+              fragmentBody: _pipeEpisodeFragment,
+              parser: _pipeEpisodeNodeToEpisode,
+              cursor: cursor,
+            )
+          : null,
+      radios: radiosConn.items,
+      radiosCursor: radiosConn.endCursor,
+      radiosHasMore: radiosConn.hasMore,
+      loadMoreRadios: canPaginate
+          ? (cursor) => api._searchPipeTab<LiveRadio>(
+              query: query,
+              operationName: 'SearchLivestreamsTab',
+              fieldName: 'livestreams',
+              fragmentName: 'SaturnSearchLivestream',
+              fragmentBody: _pipeLivestreamFragment,
+              parser: _pipeLivestreamNodeToRadio,
+              cursor: cursor,
+            )
+          : null,
       platformSections: platformSections.isEmpty ? null : platformSections,
     );
   }
@@ -1362,7 +1762,7 @@ fragment SaturnSearchFlowConfig on FlowConfig {
       );
       final instantSearch = response['data']?['instantSearch'];
       if (instantSearch is Map) {
-        return parsePipeSearchResults(instantSearch);
+        return parsePipeSearchResults(instantSearch, api: this, query: query);
       }
       Logger.root.warning(
         'Deezer Pipe search returned no instantSearch payload; falling back to GW-light',

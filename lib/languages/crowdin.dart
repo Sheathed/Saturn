@@ -1268,6 +1268,12 @@ const crowdin = {
     'Pick song': 'اختر أغنية',
     'Keep Saturn open so playback can start on time for midnight.':
         'أبقِ Saturn مفتوحاً حتى يبدأ التشغيل في الوقت المناسب لمنتصف الليل.',
+    'Hide AI-generated content': 'إخفاء المحتوى المُنشأ بالذكاء الاصطناعي',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'تصفية المقاطع والألبومات المُنشأة بالذكاء الاصطناعي من نتائج بحث Deezer.',
+    'Failed to update Deezer AI content filter':
+        'فشل تحديث مرشح محتوى الذكاء الاصطناعي في Deezer',
+    'Channels': 'القنوات',
   },
   'ast-es': {
     'Next': 'Siguiente',
@@ -2570,6 +2576,12 @@ const crowdin = {
     'Pick song': 'Escoyer canción',
     'Keep Saturn open so playback can start on time for midnight.':
         'Caltén Saturn abiertu pa que la reproducción pueda entamar a tiempu pa medianueche.',
+    'Hide AI-generated content': 'Anubrir conteníu xeneráu por IA',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Peñerar pistes y álbumes xeneraos por IA nos resultaos de busca de Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Nun se pudo anovar el peñeru de conteníu d\'IA de Deezer',
+    'Channels': 'Canales',
   },
   'bul-bg': {
     'Next': 'Следващо',
@@ -3873,6 +3885,12 @@ const crowdin = {
     'Pick song': 'Избери песен',
     'Keep Saturn open so playback can start on time for midnight.':
         'Дръжте Saturn отворен, за да може възпроизвеждането да започне навреме за полунощ.',
+    'Hide AI-generated content': 'Скриване на съдържание, генерирано от ИИ',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Филтриране на песни и албуми, генерирани от ИИ, от резултатите при търсене в Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Неуспешно обновяване на филтъра за ИИ съдържание на Deezer',
+    'Channels': 'Канали',
   },
   'cs-cz': {
     'Next': 'Další',
@@ -5159,6 +5177,12 @@ const crowdin = {
     'Pick song': 'Vybrat skladbu',
     'Keep Saturn open so playback can start on time for midnight.':
         'Nechte Saturn otevřený, aby přehrávání mohlo začít včas na půlnoc.',
+    'Hide AI-generated content': 'Skrýt obsah generovaný AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtrovat skladby a alba generovaná AI z výsledků vyhledávání Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Nepodařilo se aktualizovat filtr AI obsahu Deezer',
+    'Channels': 'Kanály',
   },
   'de-de': {
     'Next': 'Nächster',
@@ -6453,6 +6477,12 @@ const crowdin = {
     'Pick song': 'Song wählen',
     'Keep Saturn open so playback can start on time for midnight.':
         'Lasse Saturn geöffnet, damit die Wiedergabe pünktlich zu Mitternacht starten kann.',
+    'Hide AI-generated content': 'KI-generierte Inhalte ausblenden',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'KI-generierte Titel und Alben aus den Deezer-Suchergebnissen filtern.',
+    'Failed to update Deezer AI content filter':
+        'Deezer-KI-Inhaltsfilter konnte nicht aktualisiert werden',
+    'Channels': 'Kanäle',
   },
   'el-gr': {
     'Next': 'Επόμενο',
@@ -7773,6 +7803,13 @@ const crowdin = {
     'Pick song': 'Επιλογή τραγουδιού',
     'Keep Saturn open so playback can start on time for midnight.':
         'Κρατήστε το Saturn ανοιχτό ώστε η αναπαραγωγή να ξεκινήσει εγκαίρως για τα μεσάνυχτα.',
+    'Hide AI-generated content':
+        'Απόκρυψη περιεχομένου που δημιουργήθηκε από AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Φιλτράρισμα κομματιών και άλμπουμ που δημιουργήθηκαν από AI από τα αποτελέσματα αναζήτησης του Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Αποτυχία ενημέρωσης φίλτρου περιεχομένου AI του Deezer',
+    'Channels': 'Κανάλια',
   },
   'en-gb': {
     'Next': 'Next',
@@ -9041,6 +9078,12 @@ const crowdin = {
     'Pick song': 'Pick song',
     'Keep Saturn open so playback can start on time for midnight.':
         'Keep Saturn open so playback can start on time for midnight.',
+    'Hide AI-generated content': 'Hide AI-generated content',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filter AI-generated tracks and albums from Deezer search results.',
+    'Failed to update Deezer AI content filter':
+        'Failed to update Deezer AI content filter',
+    'Channels': 'Channels',
   },
   'es-es': {
     'Next': 'Siguiente',
@@ -10352,6 +10395,12 @@ const crowdin = {
     'Pick song': 'Elegir canción',
     'Keep Saturn open so playback can start on time for midnight.':
         'Mantén Saturn abierto para que la reproducción pueda empezar a tiempo para la medianoche.',
+    'Hide AI-generated content': 'Ocultar contenido generado por IA',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtrar pistas y álbumes generados por IA de los resultados de búsqueda de Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Error al actualizar el filtro de contenido de IA de Deezer',
+    'Channels': 'Canales',
   },
   'fa-ir': {
     'Next': 'بعدی',
@@ -11629,6 +11678,12 @@ const crowdin = {
     'Pick song': 'انتخاب آهنگ',
     'Keep Saturn open so playback can start on time for midnight.':
         'Saturn را باز نگه دارید تا پخش به‌موقع برای نیمه‌شب شروع شود.',
+    'Hide AI-generated content': 'پنهان کردن محتوای تولیدشده با هوش مصنوعی',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'فیلتر کردن قطعه‌ها و آلبوم‌های تولیدشده با هوش مصنوعی از نتایج جستجوی Deezer.',
+    'Failed to update Deezer AI content filter':
+        'به‌روزرسانی فیلتر محتوای هوش مصنوعی Deezer ناموفق بود',
+    'Channels': 'کانال‌ها',
   },
   'fil-ph': {
     'Next': 'Susunod',
@@ -12920,6 +12975,12 @@ const crowdin = {
     'Pick song': 'Pumili ng kanta',
     'Keep Saturn open so playback can start on time for midnight.':
         'Panatilihing bukas ang Saturn upang makapagsimula ang playback nang sakto para sa hatinggabi.',
+    'Hide AI-generated content': 'Itago ang content na gawa ng AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'I-filter ang mga track at album na gawa ng AI mula sa mga resulta ng paghahanap sa Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Nabigong i-update ang filter ng AI content ng Deezer',
+    'Channels': 'Mga Channel',
   },
   'fr-fr': {
     'Next': 'Suivant',
@@ -14231,6 +14292,12 @@ const crowdin = {
     'Pick song': 'Choisir un titre',
     'Keep Saturn open so playback can start on time for midnight.':
         'Gardez Saturn ouvert afin que la lecture puisse démarrer à temps pour minuit.',
+    'Hide AI-generated content': 'Masquer le contenu généré par IA',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtrer les titres et albums générés par IA des résultats de recherche Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Impossible de mettre à jour le filtre de contenu IA de Deezer',
+    'Channels': 'Chaînes',
   },
   'he-il': {
     'Next': 'הבא',
@@ -15491,6 +15558,12 @@ const crowdin = {
     'Pick song': 'בחר שיר',
     'Keep Saturn open so playback can start on time for midnight.':
         'השאר את Saturn פתוח כדי שהניגון יוכל להתחיל בזמן לחצות.',
+    'Hide AI-generated content': 'הסתר תוכן שנוצר על ידי AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'סנן רצועות ואלבומים שנוצרו על ידי AI מתוצאות החיפוש של Deezer.',
+    'Failed to update Deezer AI content filter':
+        'עדכון מסנן תוכן ה-AI של Deezer נכשל',
+    'Channels': 'ערוצים',
   },
   'hi-in': {
     'Next': 'अगला',
@@ -16773,6 +16846,12 @@ const crowdin = {
     'Pick song': 'गाना चुनें',
     'Keep Saturn open so playback can start on time for midnight.':
         'Saturn को खुला रखें ताकि मध्यरात्रि के लिए प्लेबैक समय पर शुरू हो सके।',
+    'Hide AI-generated content': 'AI-जनित सामग्री छिपाएँ',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Deezer खोज परिणामों से AI-जनित ट्रैक और एल्बम फ़िल्टर करें।',
+    'Failed to update Deezer AI content filter':
+        'Deezer AI सामग्री फ़िल्टर अपडेट करने में विफल',
+    'Channels': 'चैनल',
   },
   'hr-hr': {
     'Next': 'Sljedeće',
@@ -18065,6 +18144,12 @@ const crowdin = {
     'Pick song': 'Odaberi pjesmu',
     'Keep Saturn open so playback can start on time for midnight.':
         'Držite Saturn otvorenim kako bi reprodukcija mogla započeti na vrijeme za ponoć.',
+    'Hide AI-generated content': 'Sakrij sadržaj generiran AI-jem',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtriraj pjesme i albume generirane AI-jem iz rezultata pretraživanja na Deezeru.',
+    'Failed to update Deezer AI content filter':
+        'Ažuriranje Deezer AI filtra sadržaja nije uspjelo',
+    'Channels': 'Kanali',
   },
   'hu-hu': {
     'Next': 'Következő',
@@ -19369,6 +19454,12 @@ const crowdin = {
     'Pick song': 'Dal választása',
     'Keep Saturn open so playback can start on time for midnight.':
         'Tartsd nyitva a Saturnt, hogy a lejátszás időben elindulhasson éjfélre.',
+    'Hide AI-generated content': 'MI által generált tartalom elrejtése',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'MI által generált számok és albumok szűrése a Deezer keresési eredményeiből.',
+    'Failed to update Deezer AI content filter':
+        'Nem sikerült frissíteni a Deezer MI-tartalomszűrőjét',
+    'Channels': 'Csatornák',
   },
   'id-id': {
     'Next': 'Selanjutnya',
@@ -20650,6 +20741,12 @@ const crowdin = {
     'Pick song': 'Pilih lagu',
     'Keep Saturn open so playback can start on time for midnight.':
         'Biarkan Saturn tetap terbuka agar pemutaran dapat dimulai tepat waktu untuk tengah malam.',
+    'Hide AI-generated content': 'Sembunyikan konten buatan AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Saring lagu dan album buatan AI dari hasil pencarian Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Gagal memperbarui filter konten AI Deezer',
+    'Channels': 'Saluran',
   },
   'it-it': {
     'Next': 'Successivo',
@@ -21951,6 +22048,12 @@ const crowdin = {
     'Pick song': 'Scegli brano',
     'Keep Saturn open so playback can start on time for midnight.':
         'Tieni aperto Saturn affinché la riproduzione possa iniziare in tempo per mezzanotte.',
+    'Hide AI-generated content': 'Nascondi contenuti generati da IA',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtra brani e album generati da IA dai risultati di ricerca di Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Impossibile aggiornare il filtro contenuti IA di Deezer',
+    'Channels': 'Canali',
   },
   'ko-ko': {
     'Next': '다음',
@@ -23170,6 +23273,12 @@ const crowdin = {
     'Pick song': '곡 선택',
     'Keep Saturn open so playback can start on time for midnight.':
         '자정에 맞춰 재생이 시작될 수 있도록 Saturn을 열어 두세요.',
+    'Hide AI-generated content': 'AI 생성 콘텐츠 숨기기',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Deezer 검색 결과에서 AI 생성 트랙 및 앨범을 필터링합니다.',
+    'Failed to update Deezer AI content filter':
+        'Deezer AI 콘텐츠 필터를 업데이트하지 못했습니다',
+    'Channels': '채널',
   },
   'lt-lt': {
     'Next': 'Sekantis',
@@ -24471,6 +24580,12 @@ const crowdin = {
     'Pick song': 'Pasirinkti dainą',
     'Keep Saturn open so playback can start on time for midnight.':
         'Palikite „Saturn“ atidarytą, kad atkūrimas prasidėtų laiku iki vidurnakčio.',
+    'Hide AI-generated content': 'Slėpti DI sukurtą turinį',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtruoti DI sukurtus kūrinius ir albumus iš Deezer paieškos rezultatų.',
+    'Failed to update Deezer AI content filter':
+        'Nepavyko atnaujinti Deezer DI turinio filtro',
+    'Channels': 'Kanalai',
   },
   'nl-nl': {
     'Next': 'Volgende',
@@ -25755,6 +25870,12 @@ const crowdin = {
     'Pick song': 'Nummer kiezen',
     'Keep Saturn open so playback can start on time for midnight.':
         'Houd Saturn geopend zodat het afspelen op tijd voor middernacht kan starten.',
+    'Hide AI-generated content': 'Door AI gegenereerde inhoud verbergen',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filter door AI gegenereerde nummers en albums uit Deezer-zoekresultaten.',
+    'Failed to update Deezer AI content filter':
+        'Kan Deezer AI-inhoudsfilter niet bijwerken',
+    'Channels': 'Kanalen',
   },
   'pl-pl': {
     'Next': 'Następny',
@@ -27045,6 +27166,12 @@ const crowdin = {
     'Pick song': 'Wybierz utwór',
     'Keep Saturn open so playback can start on time for midnight.':
         'Pozostaw Saturn otwarty, aby odtwarzanie mogło rozpocząć się na czas o północy.',
+    'Hide AI-generated content': 'Ukryj treści generowane przez AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtruj utwory i albumy generowane przez AI z wyników wyszukiwania Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Nie udało się zaktualizować filtra treści AI w Deezer',
+    'Channels': 'Kanały',
   },
   'pt-br': {
     'Next': 'Próximo',
@@ -28334,6 +28461,12 @@ const crowdin = {
     'Pick song': 'Escolher música',
     'Keep Saturn open so playback can start on time for midnight.':
         'Mantenha o Saturn aberto para que a reprodução possa começar a tempo para a meia-noite.',
+    'Hide AI-generated content': 'Ocultar conteúdo gerado por IA',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtrar faixas e álbuns gerados por IA dos resultados de busca do Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Falha ao atualizar o filtro de conteúdo de IA do Deezer',
+    'Channels': 'Canais',
   },
   'ro-ro': {
     'Next': 'Următorul',
@@ -29632,6 +29765,12 @@ const crowdin = {
     'Pick song': 'Alege melodie',
     'Keep Saturn open so playback can start on time for midnight.':
         'Păstrează Saturn deschis pentru ca redarea să poată începe la timp pentru miezul nopții.',
+    'Hide AI-generated content': 'Ascunde conținutul generat de AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtrează piesele și albumele generate de AI din rezultatele căutării Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Nu s-a putut actualiza filtrul de conținut AI Deezer',
+    'Channels': 'Canale',
   },
   'ru-ru': {
     'Next': 'Следующий',
@@ -30919,6 +31058,12 @@ const crowdin = {
     'Pick song': 'Выбрать трек',
     'Keep Saturn open so playback can start on time for midnight.':
         'Не закрывайте Saturn, чтобы воспроизведение началось вовремя к полуночи.',
+    'Hide AI-generated content': 'Скрывать контент, созданный ИИ',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Фильтровать треки и альбомы, созданные ИИ, из результатов поиска Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Не удалось обновить фильтр ИИ-контента Deezer',
+    'Channels': 'Каналы',
   },
   'sk-sk': {
     'Next': 'Ďalšia',
@@ -32208,6 +32353,12 @@ const crowdin = {
     'Pick song': 'Vybrať skladbu',
     'Keep Saturn open so playback can start on time for midnight.':
         'Nechajte Saturn otvorený, aby sa prehrávanie mohlo spustiť včas na polnoc.',
+    'Hide AI-generated content': 'Skryť obsah generovaný AI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtrovať skladby a albumy generované AI z výsledkov vyhľadávania Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Nepodarilo sa aktualizovať filter AI obsahu Deezer',
+    'Channels': 'Kanály',
   },
   'sl-sl': {
     'Next': 'Naslednja',
@@ -33504,6 +33655,12 @@ const crowdin = {
     'Pick song': 'Izberi skladbo',
     'Keep Saturn open so playback can start on time for midnight.':
         'Ohranite Saturn odprt, da se lahko predvajanje začne pravočasno za polnoč.',
+    'Hide AI-generated content': 'Skrij vsebino, ustvarjeno z UI',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filtriraj skladbe in albume, ustvarjene z UI, iz rezultatov iskanja Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Posodobitev filtra UI-vsebine Deezer ni uspela',
+    'Channels': 'Kanali',
   },
   'tr-tr': {
     'Next': 'Sonraki',
@@ -34795,6 +34952,13 @@ const crowdin = {
     'Pick song': 'Şarkı seç',
     'Keep Saturn open so playback can start on time for midnight.':
         "Oynatmanın gece yarısı için zamanında başlayabilmesi adına Saturn'ü açık tutun.",
+    'Hide AI-generated content':
+        'Yapay zeka tarafından oluşturulan içeriği gizle',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Deezer arama sonuçlarından yapay zeka tarafından oluşturulan parçaları ve albümleri filtrele.',
+    'Failed to update Deezer AI content filter':
+        'Deezer yapay zeka içerik filtresi güncellenemedi',
+    'Channels': 'Kanallar',
   },
   'uk-ua': {
     'Next': 'Наступний',
@@ -36087,6 +36251,12 @@ const crowdin = {
     'Pick song': 'Обрати пісню',
     'Keep Saturn open so playback can start on time for midnight.':
         'Залишайте Saturn відкритим, щоб відтворення почалося вчасно до півночі.',
+    'Hide AI-generated content': 'Приховати контент, створений ШІ',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Фільтрувати треки й альбоми, створені ШІ, із результатів пошуку Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Не вдалося оновити фільтр ШІ-контенту Deezer',
+    'Channels': 'Канали',
   },
   'ur-pk': {
     'Next': 'اگلا',
@@ -37370,6 +37540,12 @@ const crowdin = {
     'Pick song': 'گانا منتخب کریں',
     'Keep Saturn open so playback can start on time for midnight.':
         'Saturn کو کھلا رکھیں تاکہ آدھی رات کے لیے پلے بیک وقت پر شروع ہو سکے۔',
+    'Hide AI-generated content': 'AI سے تیار کردہ مواد چھپائیں',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Deezer تلاش کے نتائج سے AI سے تیار کردہ گانے اور البمز فلٹر کریں۔',
+    'Failed to update Deezer AI content filter':
+        'Deezer AI مواد کا فلٹر اپ ڈیٹ کرنے میں ناکامی',
+    'Channels': 'چینلز',
   },
   'vi-vi': {
     'Next': 'Tiếp theo',
@@ -38655,6 +38831,12 @@ const crowdin = {
     'Pick song': 'Chọn bài hát',
     'Keep Saturn open so playback can start on time for midnight.':
         'Giữ Saturn mở để quá trình phát có thể bắt đầu đúng giờ cho nửa đêm.',
+    'Hide AI-generated content': 'Ẩn nội dung do AI tạo',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Lọc các bài hát và album do AI tạo khỏi kết quả tìm kiếm Deezer.',
+    'Failed to update Deezer AI content filter':
+        'Không thể cập nhật bộ lọc nội dung AI của Deezer',
+    'Channels': 'Kênh',
   },
   'zh-cn': {
     'Next': '下一首',
@@ -39854,5 +40036,10 @@ const crowdin = {
     'Pick song': '选择歌曲',
     'Keep Saturn open so playback can start on time for midnight.':
         '请保持 Saturn 打开，以便播放能够在零点准时开始。',
+    'Hide AI-generated content': '隐藏 AI 生成内容',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        '从 Deezer 搜索结果中过滤 AI 生成的曲目和专辑。',
+    'Failed to update Deezer AI content filter': '更新 Deezer AI 内容过滤器失败',
+    'Channels': '频道',
   },
 };

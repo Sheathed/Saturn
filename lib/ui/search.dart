@@ -551,10 +551,12 @@ class SearchBrowseCard extends StatelessWidget {
 
 class _HorizontalScrollableSection extends StatefulWidget {
   final List<Widget> children;
+  final double height;
   static const double rowHeight = 206.0;
 
   const _HorizontalScrollableSection({
     required this.children,
+    this.height = rowHeight,
   });
 
   @override
@@ -575,7 +577,7 @@ class _HorizontalScrollableSectionState
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: _HorizontalScrollableSection.rowHeight,
+      height: widget.height,
       child: ScrollConfiguration(
         behavior: const MaterialScrollBehavior().copyWith(
           dragDevices: {
@@ -608,6 +610,61 @@ class _HorizontalScrollableSectionState
   }
 }
 
+class _HorizontalShowMoreCard extends StatelessWidget {
+  final VoidCallback onTap;
+  final bool compact;
+
+  const _HorizontalShowMoreCard({
+    required this.onTap,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 4.0),
+      child: Material(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(12.0),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: compact ? 132.0 : 124.0,
+            height: compact ? 86.0 : 156.0,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.arrow_forward_rounded,
+                  size: compact ? 24.0 : 30.0,
+                  color: cs.primary,
+                ),
+                const SizedBox(height: 6.0),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  child: Text(
+                    'Show more'.i18n,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.0,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SearchResultsScreen extends StatelessWidget {
   final String query;
   final bool? offline;
@@ -627,21 +684,35 @@ class SearchResultsScreen extends StatelessWidget {
     required List<T>? items,
     required Widget Function(T) builder,
     VoidCallback? onShowAll,
+    bool hasMore = false,
     bool horizontal = false,
+    double? horizontalHeight,
   }) {
     if (items == null || items.isEmpty) return [];
 
+    final showMoreAction =
+        onShowAll != null && (items.length > 3 || hasMore);
     List<Widget> content;
     if (horizontal) {
+      final rowHeight =
+          horizontalHeight ?? _HorizontalScrollableSection.rowHeight;
       content = [
         _HorizontalScrollableSection(
-          children: items.map((item) => builder(item)).toList(),
+          height: rowHeight,
+          children: [
+            ...items.map((item) => builder(item)),
+            if (showMoreAction)
+              _HorizontalShowMoreCard(
+                onTap: onShowAll,
+                compact: rowHeight < 150.0,
+              ),
+          ],
         ),
       ];
     } else {
       content = [
         ...items.take(3).map((item) => builder(item)),
-        if (onShowAll != null && items.length > 3)
+        if (showMoreAction)
           ListTile(
             title: Text('Show all ${title.toLowerCase()}'.i18n),
             onTap: onShowAll,
@@ -721,6 +792,7 @@ class SearchResultsScreen extends StatelessWidget {
                     m.defaultTrackMenu(t, context: context);
                   },
                 ),
+                hasMore: results.tracksHasMore,
                 onShowAll: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
@@ -731,6 +803,9 @@ class SearchResultsScreen extends StatelessWidget {
                           source: 'search_page',
                           text: 'Search'.i18n,
                         ),
+                        initialCursor: results.tracksCursor,
+                        initialHasMore: results.tracksHasMore,
+                        loadMorePage: results.loadMoreTracks,
                       ),
                     ),
                   );
@@ -751,10 +826,16 @@ class SearchResultsScreen extends StatelessWidget {
                     m.defaultAlbumMenu(a, context: context);
                   },
                 ),
+                hasMore: results.albumsHasMore,
                 onShowAll: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => AlbumListScreen(results.albums!),
+                      builder: (context) => AlbumListScreen(
+                        results.albums!,
+                        initialCursor: results.albumsCursor,
+                        initialHasMore: results.albumsHasMore,
+                        loadMorePage: results.loadMoreAlbums,
+                      ),
                     ),
                   );
                 },
@@ -763,6 +844,7 @@ class SearchResultsScreen extends StatelessWidget {
                 context: context,
                 title: 'Artists',
                 horizontal: true,
+                hasMore: results.artistsHasMore,
                 items: results.artists,
                 builder: (a) => ArtistTile(
                   a,
@@ -775,6 +857,18 @@ class SearchResultsScreen extends StatelessWidget {
                     m.defaultArtistMenu(a, context: context);
                   },
                 ),
+                onShowAll: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => ArtistListScreen(
+                        results.artists!,
+                        initialCursor: results.artistsCursor,
+                        initialHasMore: results.artistsHasMore,
+                        loadMorePage: results.loadMoreArtists,
+                      ),
+                    ),
+                  );
+                },
               ),
               ..._buildSection<Playlist>(
                 context: context,
@@ -815,11 +909,16 @@ class SearchResultsScreen extends StatelessWidget {
                     m.defaultPlaylistMenu(p, context: context);
                   },
                 ),
+                hasMore: results.playlistsHasMore,
                 onShowAll: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) =>
-                          SearchResultPlaylists(results.playlists!),
+                      builder: (context) => SearchResultPlaylists(
+                        results.playlists!,
+                        initialCursor: results.playlistsCursor,
+                        initialHasMore: results.playlistsHasMore,
+                        loadMorePage: results.loadMorePlaylists,
+                      ),
                     ),
                   );
                 },
@@ -841,10 +940,16 @@ class SearchResultsScreen extends StatelessWidget {
                     },
                   ),
                 ),
+                hasMore: results.showsHasMore,
                 onShowAll: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => ShowListScreen(results.shows!),
+                      builder: (context) => ShowListScreen(
+                        results.shows!,
+                        initialCursor: results.showsCursor,
+                        initialHasMore: results.showsHasMore,
+                        loadMorePage: results.loadMoreShows,
+                      ),
                     ),
                   );
                 },
@@ -899,11 +1004,16 @@ class SearchResultsScreen extends StatelessWidget {
                     );
                   },
                 ),
+                hasMore: results.episodesHasMore,
                 onShowAll: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) =>
-                          EpisodeListScreen(results.episodes!),
+                      builder: (context) => EpisodeListScreen(
+                        results.episodes!,
+                        initialCursor: results.episodesCursor,
+                        initialHasMore: results.episodesHasMore,
+                        loadMorePage: results.loadMoreEpisodes,
+                      ),
                     ),
                   );
                 },
@@ -924,26 +1034,56 @@ class SearchResultsScreen extends StatelessWidget {
                     );
                   },
                 ),
+                hasMore: results.radiosHasMore,
                 onShowAll: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => RadioListScreen(results.radios!),
+                      builder: (context) => RadioListScreen(
+                        results.radios!,
+                        initialCursor: results.radiosCursor,
+                        initialHasMore: results.radiosHasMore,
+                        loadMorePage: results.loadMoreRadios,
+                      ),
                     ),
                   );
                 },
               ),
-              for (final section in results.platformSections ?? const <HomePageSection>[])
+              for (final section
+                  in results.platformSections ?? const <HomePageSection>[])
                 ..._buildSection<HomePageItem>(
                   context: context,
                   title: section.title ?? '',
                   horizontal: true,
+                  horizontalHeight:
+                      section.items.whereType<HomePageItem>().any(
+                        (item) => item.isPlatformItem('channel'),
+                      )
+                      ? 116.0
+                      : _HorizontalScrollableSection.rowHeight,
+                  hasMore: section.hasMore == true,
                   items: section.items.whereType<HomePageItem>().toList(),
                   builder: (item) {
                     final platform = PlatformManager.instance.getPlatform(
-                      item.platformId ?? PlatformManager.instance.activePlatformId,
+                      item.platformId ??
+                          PlatformManager.instance.activePlatformId,
                     );
                     return platform.buildPlatformHomeItem(context, item) ??
                         const SizedBox.shrink();
+                  },
+                  onShowAll: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (context) => PlatformSearchSectionScreen(
+                          title: section.title ?? '',
+                          items: section.items
+                              .whereType<HomePageItem>()
+                              .toList(),
+                          initialCursor: section.nextCursor,
+                          initialHasMore: section.hasMore == true,
+                          loadMorePage: section.loadMoreItems,
+                        ),
+                      ),
+                    );
                   },
                 ),
             ],
@@ -954,16 +1094,177 @@ class SearchResultsScreen extends StatelessWidget {
   }
 }
 
+class _PaginatedSearchListView<T> extends StatefulWidget {
+  final String title;
+  final List<T> initialItems;
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<T>> Function(String? cursor)? loadMorePage;
+  final String? Function(T item)? idOf;
+  final Widget Function(BuildContext context, List<T> items, T item) itemBuilder;
+  final bool wrapLayout;
+
+  const _PaginatedSearchListView({
+    required this.title,
+    required this.initialItems,
+    required this.itemBuilder,
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    this.idOf,
+    this.wrapLayout = false,
+  });
+
+  @override
+  State<_PaginatedSearchListView<T>> createState() =>
+      _PaginatedSearchListViewState<T>();
+}
+
+class _PaginatedSearchListViewState<T>
+    extends State<_PaginatedSearchListView<T>> {
+  final ScrollController _controller = ScrollController();
+  late List<T> _items;
+  String? _cursor;
+  bool _hasMore = false;
+  bool _loadingMore = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _items = List<T>.from(widget.initialItems);
+    _cursor = widget.initialCursor;
+    _hasMore = widget.initialHasMore && widget.loadMorePage != null;
+    _controller.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore());
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onScroll);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_controller.hasClients) return;
+    if (_controller.position.pixels >=
+        _controller.position.maxScrollExtent - 320) {
+      _loadNextPage();
+    }
+  }
+
+  void _maybeLoadMore() {
+    if (!mounted || !_hasMore || _loadingMore || !_controller.hasClients) {
+      return;
+    }
+    if (_controller.position.maxScrollExtent <= 0) {
+      _loadNextPage();
+    }
+  }
+
+  Future<void> _loadNextPage() async {
+    if (_loadingMore || !_hasMore || widget.loadMorePage == null) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.loadMorePage!(_cursor);
+      if (!mounted) return;
+      final existingIds = <String>{
+        if (widget.idOf != null)
+          for (final item in _items)
+            if (widget.idOf!(item) != null && widget.idOf!(item)!.isNotEmpty)
+              widget.idOf!(item)!,
+      };
+      final added = <T>[];
+      for (final item in page.items) {
+        final id = widget.idOf?.call(item);
+        if (id != null && id.isNotEmpty && !existingIds.add(id)) continue;
+        added.add(item);
+      }
+      setState(() {
+        _items.addAll(added);
+        _cursor = page.nextCursor;
+        _hasMore = page.hasMore && added.isNotEmpty;
+        _loadingMore = false;
+      });
+      if (_hasMore) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore());
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingMore = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: FreezerAppBar(widget.title),
+      body: widget.wrapLayout
+          ? SilkySingleChildScrollView(
+              silkyConfig: silkyScrollConfig,
+              controller: _controller,
+              padding: const EdgeInsets.all(12.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.start,
+                    spacing: 8.0,
+                    runSpacing: 8.0,
+                    children: _items
+                        .map((item) => widget.itemBuilder(context, _items, item))
+                        .toList(),
+                  ),
+                  if (_loadingMore)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16.0),
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: Theme.of(context).primaryColor,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            )
+          : SilkyListView.builder(
+              silkyConfig: silkyScrollConfig,
+              controller: _controller,
+              itemCount: _items.length + (_loadingMore ? 1 : 0),
+              itemBuilder: (context, i) {
+                if (i == _items.length) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12.0),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: Theme.of(context).primaryColor,
+                      ),
+                    ),
+                  );
+                }
+                return widget.itemBuilder(context, _items, _items[i]);
+              },
+            ),
+    );
+  }
+}
+
 //List all tracks
 class TrackListScreen extends StatefulWidget {
   final QueueSource queueSource;
   final List<Track> tracks;
   final Future<List<Track>> Function()? loadTracks;
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<Track>> Function(String? cursor)? loadMorePage;
 
   const TrackListScreen(
     this.tracks,
     this.queueSource, {
     this.loadTracks,
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
     super.key,
   });
 
@@ -972,25 +1273,83 @@ class TrackListScreen extends StatefulWidget {
 }
 
 class _TrackListScreenState extends State<TrackListScreen> {
+  final ScrollController _controller = ScrollController();
   late List<Track> _tracks;
+  String? _cursor;
+  bool _hasMore = false;
   bool _loading = false;
 
   @override
   void initState() {
     super.initState();
     _tracks = List.from(widget.tracks);
+    _cursor = widget.initialCursor;
+    _hasMore = widget.initialHasMore && widget.loadMorePage != null;
+    _controller.addListener(_onScroll);
     if (widget.loadTracks != null) {
-      _loadMore();
+      _loadInitialTracks();
+    } else if (_hasMore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _controller.hasClients &&
+            _controller.position.maxScrollExtent <= 0) {
+          _loadNextPage();
+        }
+      });
     }
   }
 
-  void _loadMore() async {
+  @override
+  void dispose() {
+    _controller.removeListener(_onScroll);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_controller.hasClients) return;
+    if (_controller.position.pixels >=
+        _controller.position.maxScrollExtent - 320) {
+      _loadNextPage();
+    }
+  }
+
+  void _loadInitialTracks() async {
     setState(() => _loading = true);
     try {
       final more = await widget.loadTracks!();
       if (!mounted) return;
       setState(() {
         _tracks = more;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadNextPage() async {
+    if (_loading || !_hasMore || widget.loadMorePage == null) return;
+    setState(() => _loading = true);
+    try {
+      final page = await widget.loadMorePage!(_cursor);
+      if (!mounted) return;
+      final existingIds = _tracks
+          .map((t) => t.id)
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final added = <Track>[];
+      for (final track in page.items) {
+        final id = track.id;
+        if (id != null && id.isNotEmpty && !existingIds.add(id)) continue;
+        added.add(track);
+      }
+      setState(() {
+        _tracks.addAll(added);
+        _cursor = page.nextCursor;
+        _hasMore = page.hasMore && added.isNotEmpty;
         _loading = false;
       });
     } catch (_) {
@@ -1011,6 +1370,7 @@ class _TrackListScreenState extends State<TrackListScreen> {
             )
           : SilkyListView.builder(
               silkyConfig: silkyScrollConfig,
+              controller: _controller,
               itemCount: _tracks.length + (_loading ? 1 : 0),
               itemBuilder: (BuildContext context, int i) {
                 if (i == _tracks.length) {
@@ -1047,52 +1407,146 @@ class _TrackListScreenState extends State<TrackListScreen> {
 //List all albums
 class AlbumListScreen extends StatelessWidget {
   final List<Album> albums;
-  const AlbumListScreen(this.albums, {super.key});
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<Album>> Function(String? cursor)? loadMorePage;
+
+  const AlbumListScreen(
+    this.albums, {
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: FreezerAppBar('Albums'.i18n),
-      body: SilkyListView.builder(
-        silkyConfig: silkyScrollConfig,
-        itemCount: albums.length,
-        itemBuilder: (context, i) {
-          Album a = albums[i];
-          return AlbumTile(
-            a,
-            onTap: () => pushAlbum(context, a),
-            onHold: () {
-              MenuSheet m = MenuSheet();
-              m.defaultAlbumMenu(a, context: context);
-            },
-          );
+    return _PaginatedSearchListView<Album>(
+      title: 'Albums'.i18n,
+      initialItems: albums,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (a) => a.id,
+      itemBuilder: (context, _, a) => AlbumTile(
+        a,
+        onTap: () => pushAlbum(context, a),
+        onHold: () {
+          MenuSheet m = MenuSheet();
+          m.defaultAlbumMenu(a, context: context);
         },
       ),
     );
   }
 }
 
-class SearchResultPlaylists extends StatelessWidget {
-  final List<Playlist> playlists;
-  const SearchResultPlaylists(this.playlists, {super.key});
+class ArtistListScreen extends StatelessWidget {
+  final List<Artist> artists;
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<Artist>> Function(String? cursor)? loadMorePage;
+
+  const ArtistListScreen(
+    this.artists, {
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: FreezerAppBar('Playlists'.i18n),
-      body: SilkyListView.builder(
-        silkyConfig: silkyScrollConfig,
-        itemCount: playlists.length,
-        itemBuilder: (context, i) {
-          Playlist p = playlists[i];
-          return PlaylistTile(
-            p,
-            onTap: () => pushPlaylist(context, p),
-            onHold: () {
-              MenuSheet m = MenuSheet();
-              m.defaultPlaylistMenu(p, context: context);
-            },
-          );
+    return _PaginatedSearchListView<Artist>(
+      title: 'Artists'.i18n,
+      initialItems: artists,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (a) => a.id,
+      wrapLayout: true,
+      itemBuilder: (context, _, a) => ArtistTile(
+        a,
+        onTap: () => pushArtist(context, a),
+        onHold: () {
+          MenuSheet m = MenuSheet();
+          m.defaultArtistMenu(a, context: context);
+        },
+      ),
+    );
+  }
+}
+
+class PlatformSearchSectionScreen extends StatelessWidget {
+  final String title;
+  final List<HomePageItem> items;
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<HomePageItem>> Function(String? cursor)? loadMorePage;
+
+  const PlatformSearchSectionScreen({
+    required this.title,
+    required this.items,
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _PaginatedSearchListView<HomePageItem>(
+      title: title.i18n,
+      initialItems: items,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (item) {
+        final v = item.value;
+        if (v is DeezerChannel) return v.id;
+        if (v is DeezerFlow) return v.id;
+        return null;
+      },
+      wrapLayout: true,
+      itemBuilder: (context, _, item) {
+        final platform = PlatformManager.instance.getPlatform(
+          item.platformId ?? PlatformManager.instance.activePlatformId,
+        );
+        return platform.buildPlatformHomeItem(context, item) ??
+            const SizedBox.shrink();
+      },
+    );
+  }
+}
+
+class SearchResultPlaylists extends StatelessWidget {
+  final List<Playlist> playlists;
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<Playlist>> Function(String? cursor)? loadMorePage;
+
+  const SearchResultPlaylists(
+    this.playlists, {
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _PaginatedSearchListView<Playlist>(
+      title: 'Playlists'.i18n,
+      initialItems: playlists,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (p) => p.id,
+      itemBuilder: (context, _, p) => PlaylistTile(
+        p,
+        onTap: () => pushPlaylist(context, p),
+        onHold: () {
+          MenuSheet m = MenuSheet();
+          m.defaultPlaylistMenu(p, context: context);
         },
       ),
     );
@@ -1101,31 +1555,39 @@ class SearchResultPlaylists extends StatelessWidget {
 
 class ShowListScreen extends StatelessWidget {
   final List<Show> shows;
-  const ShowListScreen(this.shows, {super.key});
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<Show>> Function(String? cursor)? loadMorePage;
+
+  const ShowListScreen(
+    this.shows, {
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: FreezerAppBar('Shows'.i18n),
-      body: SilkyListView.builder(
-        silkyConfig: silkyScrollConfig,
-        itemCount: shows.length,
-        itemBuilder: (context, i) {
-          Show s = shows[i];
-          return ShowTile(
-            s,
-            onTap: () => pushShow(context, s),
-            onHold: () {
-              MenuSheet().defaultShowMenu(s, context: context);
-            },
-            trailing: IconButton(
-              icon: const Icon(Icons.more_vert),
-              onPressed: () {
-                MenuSheet().defaultShowMenu(s, context: context);
-              },
-            ),
-          );
+    return _PaginatedSearchListView<Show>(
+      title: 'Shows'.i18n,
+      initialItems: shows,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (s) => s.id,
+      itemBuilder: (context, _, s) => ShowTile(
+        s,
+        onTap: () => pushShow(context, s),
+        onHold: () {
+          MenuSheet().defaultShowMenu(s, context: context);
         },
+        trailing: IconButton(
+          icon: const Icon(Icons.more_vert),
+          onPressed: () {
+            MenuSheet().defaultShowMenu(s, context: context);
+          },
+        ),
       ),
     );
   }
@@ -1133,38 +1595,46 @@ class ShowListScreen extends StatelessWidget {
 
 class EpisodeListScreen extends StatelessWidget {
   final List<ShowEpisode> episodes;
-  const EpisodeListScreen(this.episodes, {super.key});
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<ShowEpisode>> Function(String? cursor)? loadMorePage;
+
+  const EpisodeListScreen(
+    this.episodes, {
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: FreezerAppBar('Episodes'.i18n),
-      body: SilkyListView.builder(
-        silkyConfig: silkyScrollConfig,
-        itemCount: episodes.length,
-        itemBuilder: (context, i) {
-          ShowEpisode e = episodes[i];
-          return ShowEpisodeTile(
-            e,
-            trailing: IconButton(
-              icon: Icon(Icons.more_vert, semanticLabel: 'Options'.i18n),
-              onPressed: () {
-                MenuSheet m = MenuSheet();
-                m.defaultShowEpisodeMenu(e.show!, e, context: context);
-              },
-            ),
-            onTap: () async {
-              //Load entire show, then play
-              final pId = e.show!.platformId;
-              List<ShowEpisode> episodes = await PlatformManager.instance
-                  .getPlatform(pId)
-                  .getShowEpisodes(e.show!.id ?? '');
-              await GetIt.I<AudioPlayerHandler>().playShowEpisode(
-                e.show!,
-                episodes,
-                index: episodes.indexWhere((ep) => e.id == ep.id),
-              );
-            },
+    return _PaginatedSearchListView<ShowEpisode>(
+      title: 'Episodes'.i18n,
+      initialItems: episodes,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (e) => e.id,
+      itemBuilder: (context, _, e) => ShowEpisodeTile(
+        e,
+        trailing: IconButton(
+          icon: Icon(Icons.more_vert, semanticLabel: 'Options'.i18n),
+          onPressed: () {
+            MenuSheet m = MenuSheet();
+            m.defaultShowEpisodeMenu(e.show!, e, context: context);
+          },
+        ),
+        onTap: () async {
+          //Load entire show, then play
+          final pId = e.show!.platformId;
+          List<ShowEpisode> episodes = await PlatformManager.instance
+              .getPlatform(pId)
+              .getShowEpisodes(e.show!.id ?? '');
+          await GetIt.I<AudioPlayerHandler>().playShowEpisode(
+            e.show!,
+            episodes,
+            index: episodes.indexWhere((ep) => e.id == ep.id),
           );
         },
       ),
@@ -1174,27 +1644,35 @@ class EpisodeListScreen extends StatelessWidget {
 
 class RadioListScreen extends StatelessWidget {
   final List<LiveRadio> radios;
-  const RadioListScreen(this.radios, {super.key});
+  final String? initialCursor;
+  final bool initialHasMore;
+  final Future<SearchPage<LiveRadio>> Function(String? cursor)? loadMorePage;
+
+  const RadioListScreen(
+    this.radios, {
+    this.initialCursor,
+    this.initialHasMore = false,
+    this.loadMorePage,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: FreezerAppBar('Live Radios'.i18n),
-      body: SilkyListView.builder(
-        silkyConfig: silkyScrollConfig,
-        itemCount: radios.length,
-        itemBuilder: (context, i) {
-          LiveRadio r = radios[i];
-          return LiveRadioListTile(
-            r,
-            onTap: () async {
-              await GetIt.I<AudioPlayerHandler>().playRadio(
-                id: r.id!,
-                title: r.title ?? '',
-                description: r.description,
-                artUrl: r.image?.full ?? r.image?.thumb,
-              );
-            },
+    return _PaginatedSearchListView<LiveRadio>(
+      title: 'Live Radios'.i18n,
+      initialItems: radios,
+      initialCursor: initialCursor,
+      initialHasMore: initialHasMore,
+      loadMorePage: loadMorePage,
+      idOf: (r) => r.id,
+      itemBuilder: (context, _, r) => LiveRadioListTile(
+        r,
+        onTap: () async {
+          await GetIt.I<AudioPlayerHandler>().playRadio(
+            id: r.id!,
+            title: r.title ?? '',
+            description: r.description,
+            artUrl: r.image?.full ?? r.image?.thumb,
           );
         },
       ),

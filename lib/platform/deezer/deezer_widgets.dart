@@ -10,28 +10,33 @@ class ChannelTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isWhiteBackground =
-        channel.backgroundColor?.toARGB32() == 0xFFFFFFFF;
     final hasArtwork =
+        channel.backgroundImage != null ||
         channel.logoImage != null ||
-        channel.logo != null ||
-        channel.backgroundImage != null;
-    final imageUrl =
-        channel.logoImage?.thumbUrl ??
-        channel.logo ??
-        (channel.backgroundImage != null
-            ? (channel.backgroundImage!.imageHash != null
-                ? deezerImageUrl(
-                    channel.backgroundImage!.type,
-                    channel.backgroundImage!.imageHash,
-                    '134',
-                    '264',
-                    quality: '100',
-                  )
-                : (channel.backgroundImage!.full ??
+        channel.logo != null;
+    final bgImageUrl = channel.backgroundImage != null
+        ? (channel.backgroundImage!.imageHash != null
+              ? deezerImageUrl(
+                  channel.backgroundImage!.type,
+                  channel.backgroundImage!.imageHash,
+                  '264',
+                  '264',
+                  quality: '100',
+                )
+              : (channel.backgroundImage!.full ??
                     channel.backgroundImage!.thumb ??
                     ''))
-            : '');
+        : '';
+    final imageUrl = bgImageUrl.isNotEmpty
+        ? bgImageUrl
+        : (channel.logoImage?.thumbUrl ?? channel.logo ?? '');
+
+    final bgColor =
+        channel.backgroundColor ??
+        Theme.of(context).colorScheme.surfaceContainerHighest;
+    final textColor = bgColor.computeLuminance() > 0.5
+        ? Colors.black87
+        : Colors.white;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
@@ -46,33 +51,12 @@ class ChannelTile extends StatelessWidget {
             width: 170,
             height: 85,
             child: ColoredBox(
-              color:
-                  channel.backgroundColor ??
-                  Theme.of(context).colorScheme.surfaceContainerHighest,
+              color: bgColor,
               child: InkWell(
                 onTap: onTap,
                 child: Stack(
                   children: [
-                    if (isWhiteBackground && hasArtwork)
-                      Positioned.fill(
-                        child: CachedImage(
-                          url: channel.backgroundImage != null
-                              ? (channel.backgroundImage!.imageHash != null
-                                  ? deezerImageUrl(
-                                      channel.backgroundImage!.type,
-                                      channel.backgroundImage!.imageHash,
-                                      '134',
-                                      '264',
-                                      quality: '100',
-                                    )
-                                  : (channel.backgroundImage!.full ??
-                                      channel.backgroundImage!.thumb ??
-                                      ''))
-                              : imageUrl,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    if (!isWhiteBackground && hasArtwork)
+                    if (hasArtwork && imageUrl.isNotEmpty)
                       Positioned(
                         right: -12,
                         bottom: -8,
@@ -98,7 +82,7 @@ class ChannelTile extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (!isWhiteBackground && channel.title != null)
+                    if (channel.title != null)
                       Positioned(
                         left: 12,
                         top: 12,
@@ -110,12 +94,7 @@ class ChannelTile extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 16.0,
                             fontWeight: FontWeight.w800,
-                            color:
-                                channel.backgroundColor != null &&
-                                    channel.backgroundColor!.computeLuminance() >
-                                        0.5
-                                ? Colors.black87
-                                : Colors.white,
+                            color: textColor,
                           ),
                         ),
                       ),

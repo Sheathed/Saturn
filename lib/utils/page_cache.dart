@@ -1,10 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:universal_io/io.dart';
 
 import 'app_config.dart';
+
+final Logger _pageCacheLog = Logger('PageCache');
 
 Map<String, dynamic>? _readAndDecodePageCacheFile(String path) {
   final file = File(path);
@@ -26,7 +29,7 @@ void _encodeAndWritePageCacheFile(Map<String, dynamic> args) {
   if (!parent.existsSync()) {
     parent.createSync(recursive: true);
   }
-  final tmp = File('$path.tmp');
+  final tmp = File('$path.${DateTime.now().microsecondsSinceEpoch}.tmp');
   tmp.writeAsStringSync(encoded, flush: true);
   tmp.renameSync(path);
 }
@@ -51,7 +54,13 @@ class PageCache {
     try {
       final path = await _pathFor(key);
       return await compute(_readAndDecodePageCacheFile, path);
-    } catch (_) {}
+    } catch (error, stackTrace) {
+      _pageCacheLog.warning(
+        'PageCache.readJson($key) failed: $error',
+        error,
+        stackTrace,
+      );
+    }
     return null;
   }
 
@@ -63,7 +72,13 @@ class PageCache {
         'path': path,
         'data': data,
       });
-    } catch (_) {}
+    } catch (error, stackTrace) {
+      _pageCacheLog.warning(
+        'PageCache.writeJson($key) failed: $error',
+        error,
+        stackTrace,
+      );
+    }
   }
 
   static Future<List<T>?> readList<T>(
@@ -74,17 +89,32 @@ class PageCache {
     final rawItems = json?['items'];
     if (rawItems is! List) return null;
     final result = <T>[];
+    var failedCount = 0;
     for (int i = 0; i < rawItems.length; i++) {
       final entry = rawItems[i];
       if (entry is Map) {
         try {
           result.add(fromJson(Map<String, dynamic>.from(entry)));
-        } catch (_) {}
+        } catch (error, stackTrace) {
+          failedCount++;
+          if (failedCount == 1) {
+            _pageCacheLog.warning(
+              'PageCache.readList($key) item decode failed: $error',
+              error,
+              stackTrace,
+            );
+          }
+        }
       }
       // Yield periodically on large lists so UI frames stay smooth.
       if (i > 0 && i % 60 == 0) {
         await Future<void>.delayed(Duration.zero);
       }
+    }
+    if (failedCount > 1) {
+      _pageCacheLog.warning(
+        'PageCache.readList($key) skipped $failedCount malformed items',
+      );
     }
     return result;
   }

@@ -1266,11 +1266,11 @@ const language_en_US = {
     'Happy New Year': 'Happy New Year',
     'Keep Saturn open so playback can start on time for midnight.':
         'Keep Saturn open so playback can start on time for midnight.',
+    'Hide AI-generated content': 'Hide AI-generated content',
+    'Filter AI-generated tracks and albums from Deezer search results.':
+        'Filter AI-generated tracks and albums from Deezer search results.',
+    'Failed to update Deezer AI content filter':
+        'Failed to update Deezer AI content filter',
+    'Channels': 'Channels',
   },
-  'Hide AI-generated content': 'Hide AI-generated content',
-  'Filter AI-generated tracks and albums from Deezer search results.':
-      'Filter AI-generated tracks and albums from Deezer search results.',
-  'Failed to update Deezer AI content filter':
-      'Failed to update Deezer AI content filter',
-  'Channels': 'Channels',
 };

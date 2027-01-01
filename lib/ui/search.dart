@@ -932,6 +932,20 @@ class SearchResultsScreen extends StatelessWidget {
                   );
                 },
               ),
+              for (final section in results.platformSections ?? const <HomePageSection>[])
+                ..._buildSection<HomePageItem>(
+                  context: context,
+                  title: section.title ?? '',
+                  horizontal: true,
+                  items: section.items.whereType<HomePageItem>().toList(),
+                  builder: (item) {
+                    final platform = PlatformManager.instance.getPlatform(
+                      item.platformId ?? PlatformManager.instance.activePlatformId,
+                    );
+                    return platform.buildPlatformHomeItem(context, item) ??
+                        const SizedBox.shrink();
+                  },
+                ),
             ],
           );
         },

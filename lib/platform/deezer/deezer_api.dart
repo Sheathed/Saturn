@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Color;
 import 'package:universal_io/io.dart';
 import 'dart:math';
 
@@ -656,8 +657,723 @@ query PlaylistAssistantRecommendedTracks($playlistId: String!) {
     }
   }
 
-  //Search
+  static const String _pipeSearchQuery = r'''
+query SearchFull($query: String!, $tracksFirst: Int!, $albumsFirst: Int!, $artistsFirst: Int!, $playlistsFirst: Int!, $podcastsFirst: Int!, $episodesFirst: Int!, $livestreamsFirst: Int!, $channelsFirst: Int!, $flowConfigsFirst: Int!) {
+  instantSearch(query: $query) {
+    bestResult {
+      __typename
+      ... on InstantSearchTrackBestResult {
+        track {
+          ...SaturnSearchTrack
+        }
+      }
+      ... on InstantSearchAlbumBestResult {
+        album {
+          ...SaturnSearchAlbum
+        }
+      }
+      ... on InstantSearchArtistBestResult {
+        artist {
+          ...SaturnSearchArtist
+        }
+      }
+      ... on InstantSearchPlaylistBestResult {
+        playlist {
+          ...SaturnSearchPlaylist
+        }
+      }
+      ... on InstantSearchPodcastBestResult {
+        podcast {
+          ...SaturnSearchPodcast
+        }
+      }
+      ... on InstantSearchPodcastEpisodeBestResult {
+        podcastEpisode {
+          ...SaturnSearchEpisode
+        }
+      }
+      ... on InstantSearchLivestreamBestResult {
+        livestream {
+          ...SaturnSearchLivestream
+        }
+      }
+    }
+    results {
+      tracks(first: $tracksFirst) {
+        edges {
+          node {
+            ...SaturnSearchTrack
+          }
+        }
+      }
+      albums(first: $albumsFirst) {
+        edges {
+          node {
+            ...SaturnSearchAlbum
+          }
+        }
+      }
+      artists(first: $artistsFirst) {
+        edges {
+          node {
+            ...SaturnSearchArtist
+          }
+        }
+      }
+      playlists(first: $playlistsFirst) {
+        edges {
+          node {
+            ...SaturnSearchPlaylist
+          }
+        }
+      }
+      podcasts(first: $podcastsFirst) {
+        edges {
+          node {
+            ...SaturnSearchPodcast
+          }
+        }
+      }
+      podcastEpisodes(first: $episodesFirst) {
+        edges {
+          node {
+            ...SaturnSearchEpisode
+          }
+        }
+      }
+      livestreams(first: $livestreamsFirst) {
+        edges {
+          node {
+            ...SaturnSearchLivestream
+          }
+        }
+      }
+      channels(first: $channelsFirst) {
+        edges {
+          node {
+            ...SaturnSearchChannel
+          }
+        }
+      }
+      flowConfigs(first: $flowConfigsFirst) {
+        edges {
+          node {
+            ...SaturnSearchFlowConfig
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment SaturnSearchPicture on Picture {
+  id
+  small: urls(pictureRequest: {width: 140, height: 140})
+  large: urls(pictureRequest: {width: 1000, height: 1000})
+}
+
+fragment SaturnSearchTrack on Track {
+  id
+  title
+  duration
+  isExplicit
+  lyrics {
+    id
+  }
+  album {
+    id
+    displayTitle
+    cover {
+      ...SaturnSearchPicture
+    }
+  }
+  contributors {
+    edges {
+      node {
+        ... on Artist {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+
+fragment SaturnSearchAlbum on Album {
+  id
+  displayTitle
+  isFavorite
+  releaseDate
+  hasIdentifiedAIContent
+  cover {
+    ...SaturnSearchPicture
+  }
+  contributors {
+    edges {
+      node {
+        ... on Artist {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+
+fragment SaturnSearchArtist on Artist {
+  id
+  name
+  isFavorite
+  fansCount
+  picture {
+    ...SaturnSearchPicture
+  }
+}
+
+fragment SaturnSearchPlaylist on Playlist {
+  id
+  title
+  isFavorite
+  estimatedTracksCount
+  fansCount
+  picture {
+    ...SaturnSearchPicture
+  }
+  owner {
+    id
+    name
+  }
+}
+
+fragment SaturnSearchPodcast on Podcast {
+  id
+  displayTitle
+  isFavorite
+  isExplicit
+  cover {
+    ...SaturnSearchPicture
+  }
+}
+
+fragment SaturnSearchEpisode on PodcastEpisode {
+  id
+  title
+  description
+  duration
+  releaseDate
+  media {
+    url
+  }
+  podcast {
+    id
+    displayTitle
+    isExplicit
+    cover {
+      ...SaturnSearchPicture
+    }
+  }
+}
+
+fragment SaturnSearchLivestream on Livestream {
+  id
+  name
+  cover {
+    ...SaturnSearchPicture
+  }
+}
+
+fragment SaturnSearchChannel on Channel {
+  id
+  name
+  slug
+  backgroundColor
+  picture {
+    ...SaturnSearchPicture
+  }
+  logoAsset {
+    id
+    large: urls(uiAssetRequest: {width: 500, height: 0})
+  }
+}
+
+fragment SaturnSearchFlowConfig on FlowConfig {
+  id
+  title
+  visuals {
+    dynamicPageIcon {
+      id
+      large: urls(uiAssetRequest: {width: 500, height: 500})
+    }
+  }
+}
+''';
+
+  static ImageDetails? _pipePictureToImageDetails(
+    dynamic picture, {
+    String? type,
+  }) {
+    if (picture is! Map) return null;
+    final large = (picture['large'] as List?)?.firstOrNull?.toString();
+    final small = (picture['small'] as List?)?.firstOrNull?.toString();
+    final fullUrl = large ?? small;
+    final thumbUrl = small ?? large;
+    if (fullUrl == null || fullUrl.isEmpty) return null;
+    String? hash;
+    final hashMatch = RegExp(r'/images/[^/]+/([0-9a-fA-F]+)/').firstMatch(
+      fullUrl,
+    );
+    if (hashMatch != null) {
+      hash = hashMatch.group(1);
+    }
+    return ImageDetails(
+      fullUrl: fullUrl,
+      thumbUrl: thumbUrl,
+      type: type,
+      imageHash: hash,
+    );
+  }
+
+  static List<Artist> _pipeContributorsToArtists(dynamic contributors) {
+    final edges = (contributors is Map ? contributors['edges'] : null) as List?;
+    if (edges == null || edges.isEmpty) return const [];
+    final artists = <Artist>[];
+    final seen = <String>{};
+    for (final edge in edges) {
+      final node = edge is Map ? edge['node'] : null;
+      if (node is! Map) continue;
+      final name = node['name']?.toString().trim();
+      final id = node['id']?.toString().trim();
+      if (name == null || name.isEmpty) continue;
+      final key = (id != null && id.isNotEmpty) ? id : name.toLowerCase();
+      if (!seen.add(key)) continue;
+      artists.add(
+        Artist(
+          id: (id != null && id.isNotEmpty) ? id : null,
+          name: name,
+          platformId: 'deezer',
+        ),
+      );
+    }
+    return artists;
+  }
+
+  static String? _normalizePipeReleaseDate(Object? raw) {
+    final str = raw?.toString().trim();
+    if (str == null || str.isEmpty) return null;
+    final dateOnly = str.contains('T') ? str.split('T').first : str;
+    if (dateOnly.startsWith('0000')) return null;
+    return dateOnly;
+  }
+
+  static Track? _pipeTrackNodeToTrack(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    final albumNode = node['album'] as Map?;
+    final art = _pipePictureToImageDetails(albumNode?['cover'], type: 'cover');
+    final artists = _pipeContributorsToArtists(node['contributors']);
+    final durationSec = (node['duration'] as num?)?.toInt() ?? 0;
+    final lyricsId = (node['lyrics'] as Map?)?['id']?.toString();
+    return Track(
+      id: id,
+      title: node['title']?.toString() ?? '',
+      duration: Duration(seconds: durationSec),
+      album: albumNode != null
+          ? Album(
+              id: albumNode['id']?.toString(),
+              title: albumNode['displayTitle']?.toString() ?? '',
+              art: art,
+              artists: artists,
+              platformId: 'deezer',
+            )
+          : null,
+      albumArt: art,
+      artists: artists,
+      explicit: node['isExplicit'] == true,
+      lyrics: LyricsFull(id: lyricsId ?? ''),
+      platformId: 'deezer',
+    );
+  }
+
+  static Album? _pipeAlbumNodeToAlbum(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    return Album(
+      id: id,
+      title: node['displayTitle']?.toString() ?? '',
+      art: _pipePictureToImageDetails(node['cover'], type: 'cover'),
+      artists: _pipeContributorsToArtists(node['contributors']),
+      releaseDate: _normalizePipeReleaseDate(
+        node['releaseDate'] ?? node['releaseDateAlbum'],
+      ),
+      library: node['isFavorite'] == true,
+      hasIdentifiedAIContent: node['hasIdentifiedAIContent'] == true,
+      platformId: 'deezer',
+    );
+  }
+
+  static Artist? _pipeArtistNodeToArtist(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    return Artist(
+      id: id,
+      name: node['name']?.toString() ?? '',
+      fans: (node['fansCount'] as num?)?.toInt(),
+      picture: _pipePictureToImageDetails(node['picture'], type: 'artist'),
+      library: node['isFavorite'] == true,
+      platformId: 'deezer',
+    );
+  }
+
+  static Playlist? _pipePlaylistNodeToPlaylist(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    final owner = node['owner'] as Map?;
+    return Playlist(
+      id: id,
+      title: node['title']?.toString() ?? '',
+      trackCount: (node['estimatedTracksCount'] as num?)?.toInt(),
+      fans: (node['fansCount'] as num?)?.toInt(),
+      library: node['isFavorite'] == true,
+      image: _pipePictureToImageDetails(node['picture'], type: 'playlist'),
+      user: owner != null
+          ? User(
+              id: owner['id']?.toString(),
+              name: owner['name']?.toString(),
+            )
+          : null,
+      platformId: 'deezer',
+    );
+  }
+
+  static Show? _pipePodcastNodeToShow(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    return Show(
+      id: id,
+      name: node['displayTitle']?.toString() ?? node['title']?.toString() ?? '',
+      art: _pipePictureToImageDetails(node['cover'], type: 'talk'),
+      platformId: 'deezer',
+    );
+  }
+
+  static ShowEpisode? _pipeEpisodeNodeToEpisode(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    if (id == null || id.isEmpty) return null;
+    final podcastNode = node['podcast'] as Map?;
+    final show = _pipePodcastNodeToShow(podcastNode);
+    final durationSec = (node['duration'] as num?)?.toInt() ?? 0;
+    return ShowEpisode(
+      id: id,
+      title: node['title']?.toString() ?? '',
+      description: node['description']?.toString(),
+      duration: Duration(seconds: durationSec),
+      publishedDate: _normalizePipeReleaseDate(node['releaseDate']),
+      url: (node['media'] as Map?)?['url']?.toString(),
+      show: show,
+      art: show?.art,
+    );
+  }
+
+  static LiveRadio? _pipeLivestreamNodeToRadio(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    final title = node['name']?.toString().trim();
+    if (id == null || id.isEmpty || title == null || title.isEmpty) return null;
+    final cover = _pipePictureToImageDetails(node['cover'], type: 'misc');
+    return LiveRadio(
+      id: id,
+      title: title,
+      customImageUrl: cover?.fullUrl ?? cover?.thumbUrl,
+      imageMd5: cover?.imageHash,
+      platformId: 'deezer',
+    );
+  }
+
+  static Color? _parsePipeHexColor(Object? raw) {
+    final hex = raw?.toString().trim();
+    if (hex == null || hex.isEmpty) return null;
+    final cleaned = hex.startsWith('#') ? hex.substring(1) : hex;
+    if (cleaned.length == 6) {
+      final parsed = int.tryParse('FF$cleaned', radix: 16);
+      if (parsed != null) return Color(parsed);
+    } else if (cleaned.length == 8) {
+      final parsed = int.tryParse(cleaned, radix: 16);
+      if (parsed != null) return Color(parsed);
+    }
+    return null;
+  }
+
+  static HomePageItem? _pipeChannelNodeToHomeItem(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    final name = node['name']?.toString().trim();
+    final slug = node['slug']?.toString().trim();
+    if (id == null || id.isEmpty || name == null || name.isEmpty) return null;
+    final bgImage = _pipePictureToImageDetails(node['picture'], type: 'misc');
+    final logoUrl = (node['logoAsset']?['large'] as List?)?.firstOrNull
+        ?.toString();
+    final channel = DeezerChannel(
+      id: id,
+      title: name,
+      target: (slug != null && slug.isNotEmpty)
+          ? 'channels/$slug'
+          : 'channels/$id',
+      backgroundColor: _parsePipeHexColor(node['backgroundColor']),
+      backgroundImage: bgImage,
+      logoImage: (logoUrl != null && logoUrl.isNotEmpty)
+          ? LogoDetails(fullUrl: logoUrl, thumbUrl: logoUrl)
+          : null,
+    );
+    return HomePageItem(
+      type: HomePageItemType.PLATFORM,
+      platformId: 'deezer',
+      platformType: 'channel',
+      value: channel,
+    );
+  }
+
+  static HomePageItem? _pipeFlowNodeToHomeItem(dynamic node) {
+    if (node is! Map) return null;
+    final id = node['id']?.toString();
+    final title = node['title']?.toString().trim();
+    if (id == null || id.isEmpty || title == null || title.isEmpty) return null;
+    final iconUrl =
+        (node['visuals']?['dynamicPageIcon']?['large'] as List?)?.firstOrNull
+            ?.toString();
+    final flow = DeezerFlow(
+      id: id,
+      title: title,
+      target: 'flow/$id',
+      cover: (iconUrl != null && iconUrl.isNotEmpty)
+          ? FlowImage(fullUrl: iconUrl, thumbUrl: iconUrl)
+          : null,
+    );
+    return HomePageItem(
+      type: HomePageItemType.PLATFORM,
+      platformId: 'deezer',
+      platformType: 'flow',
+      value: flow,
+    );
+  }
+
+  /// Parses a Pipe GraphQL `instantSearch` payload into [SearchResults].
+  static SearchResults parsePipeSearchResults(
+    Map<dynamic, dynamic> instantSearch,
+  ) {
+    final results = (instantSearch['results'] as Map?) ?? const {};
+    final bestResult = instantSearch['bestResult'] as Map?;
+
+    List<T> parseConnection<T>(
+      String key,
+      T? Function(dynamic node) parser,
+      String? Function(T item) idOf, {
+      T? bestItem,
+    }) {
+      final out = <T>[];
+      final seen = <String>{};
+      void addItem(T? item) {
+        if (item == null) return;
+        final id = idOf(item);
+        if (id != null && id.isNotEmpty && !seen.add(id)) return;
+        out.add(item);
+      }
+
+      addItem(bestItem);
+      final edges = (results[key] as Map?)?['edges'] as List?;
+      if (edges != null) {
+        for (final edge in edges) {
+          if (edge is Map) {
+            addItem(parser(edge['node']));
+          }
+        }
+      }
+      return out;
+    }
+
+    final bestTrack = bestResult?['__typename'] == 'InstantSearchTrackBestResult'
+        ? _pipeTrackNodeToTrack(bestResult?['track'])
+        : null;
+    final bestAlbum = bestResult?['__typename'] == 'InstantSearchAlbumBestResult'
+        ? _pipeAlbumNodeToAlbum(bestResult?['album'])
+        : null;
+    final bestArtist =
+        bestResult?['__typename'] == 'InstantSearchArtistBestResult'
+        ? _pipeArtistNodeToArtist(bestResult?['artist'])
+        : null;
+    final bestPlaylist =
+        bestResult?['__typename'] == 'InstantSearchPlaylistBestResult'
+        ? _pipePlaylistNodeToPlaylist(bestResult?['playlist'])
+        : null;
+    final bestShow =
+        bestResult?['__typename'] == 'InstantSearchPodcastBestResult'
+        ? _pipePodcastNodeToShow(bestResult?['podcast'])
+        : null;
+    final bestEpisode =
+        bestResult?['__typename'] == 'InstantSearchPodcastEpisodeBestResult'
+        ? _pipeEpisodeNodeToEpisode(bestResult?['podcastEpisode'])
+        : null;
+    final bestRadio =
+        bestResult?['__typename'] == 'InstantSearchLivestreamBestResult'
+        ? _pipeLivestreamNodeToRadio(bestResult?['livestream'])
+        : null;
+
+    final channels = parseConnection<HomePageItem>(
+      'channels',
+      _pipeChannelNodeToHomeItem,
+      (item) => (item.value as DeezerChannel?)?.id,
+    );
+    final flows = parseConnection<HomePageItem>(
+      'flowConfigs',
+      _pipeFlowNodeToHomeItem,
+      (item) => (item.value as DeezerFlow?)?.id,
+    );
+    final platformSections = <HomePageSection>[
+      if (channels.isNotEmpty)
+        HomePageSection(
+          title: 'Channels',
+          layout: HomePageSectionLayout.ROW,
+          items: channels,
+        ),
+      if (flows.isNotEmpty)
+        HomePageSection(
+          title: 'Flow',
+          layout: HomePageSectionLayout.ROW,
+          items: flows,
+        ),
+    ];
+
+    return SearchResults(
+      tracks: parseConnection(
+        'tracks',
+        _pipeTrackNodeToTrack,
+        (t) => t.id,
+        bestItem: bestTrack,
+      ),
+      albums: parseConnection(
+        'albums',
+        _pipeAlbumNodeToAlbum,
+        (a) => a.id,
+        bestItem: bestAlbum,
+      ),
+      artists: parseConnection(
+        'artists',
+        _pipeArtistNodeToArtist,
+        (a) => a.id,
+        bestItem: bestArtist,
+      ),
+      playlists: parseConnection(
+        'playlists',
+        _pipePlaylistNodeToPlaylist,
+        (p) => p.id,
+        bestItem: bestPlaylist,
+      ),
+      shows: parseConnection(
+        'podcasts',
+        _pipePodcastNodeToShow,
+        (s) => s.id,
+        bestItem: bestShow,
+      ),
+      episodes: parseConnection(
+        'podcastEpisodes',
+        _pipeEpisodeNodeToEpisode,
+        (e) => e.id,
+        bestItem: bestEpisode,
+      ),
+      radios: parseConnection(
+        'livestreams',
+        _pipeLivestreamNodeToRadio,
+        (r) => r.id,
+        bestItem: bestRadio,
+      ),
+      platformSections: platformSections.isEmpty ? null : platformSections,
+    );
+  }
+
+  /// Reads the user's Deezer account-level AI-content filter setting.
+  Future<bool?> getFilterAIContentEnabled() async {
+    try {
+      final response = await callPipeApi(
+        params: const {
+          'operationName': 'IsFilterAIContentEnabled',
+          'variables': <String, dynamic>{},
+          'query':
+              'query IsFilterAIContentEnabled { me { id settings { id isFilterAIContentEnabled } } }',
+        },
+      );
+      final value =
+          response['data']?['me']?['settings']?['isFilterAIContentEnabled'];
+      return value is bool ? value : null;
+    } catch (e) {
+      Logger.root.fine('Could not read Deezer AI filter setting: $e');
+      return null;
+    }
+  }
+
+  /// Updates the user's Deezer account-level AI-content filter setting.
+  Future<bool> setFilterAIContentEnabled(bool enabled) async {
+    try {
+      final op = enabled ? 'EnableFilterAIContent' : 'DisableFilterAIContent';
+      final mutation = enabled
+          ? 'mutation EnableFilterAIContent { enableFilterAIContent { ... on EnableFilterAIContentOutput { settings { id isFilterAIContentEnabled } } } }'
+          : 'mutation DisableFilterAIContent { disableFilterAIContent { ... on DisableFilterAIContentOutput { settings { id isFilterAIContentEnabled } } } }';
+      final response = await callPipeApi(
+        params: {
+          'operationName': op,
+          'variables': const <String, dynamic>{},
+          'query': mutation,
+        },
+      );
+      final key = enabled ? 'enableFilterAIContent' : 'disableFilterAIContent';
+      return response['data']?[key]?['settings']?['isFilterAIContentEnabled'] ==
+          enabled;
+    } catch (e) {
+      Logger.root.warning('Could not update Deezer AI filter setting: $e');
+      return false;
+    }
+  }
+
+  //Search (uses Pipe GraphQL instantSearch so account-level filters such as
+  // Hide AI-generated content apply, falling back to legacy GW-light on error).
   Future<SearchResults> search(String query) async {
+    try {
+      final response = await callPipeApi(
+        params: {
+          'operationName': 'SearchFull',
+          'variables': {
+            'query': query,
+            'tracksFirst': 40,
+            'albumsFirst': 30,
+            'artistsFirst': 25,
+            'playlistsFirst': 25,
+            'podcastsFirst': 20,
+            'episodesFirst': 20,
+            'livestreamsFirst': 20,
+            'channelsFirst': 20,
+            'flowConfigsFirst': 20,
+          },
+          'query': _pipeSearchQuery,
+        },
+      );
+      final instantSearch = response['data']?['instantSearch'];
+      if (instantSearch is Map) {
+        return parsePipeSearchResults(instantSearch);
+      }
+      Logger.root.warning(
+        'Deezer Pipe search returned no instantSearch payload; falling back to GW-light',
+      );
+    } catch (e, st) {
+      Logger.root.warning(
+        'Deezer Pipe search failed; falling back to GW-light: $e',
+        e,
+        st,
+      );
+    }
     Map<String, dynamic> data = await callGwApi(
       'deezer.pageSearch',
       params: {'nb': 128, 'query': query, 'start': 0},

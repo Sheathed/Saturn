@@ -1326,6 +1326,7 @@ class SearchResults {
   List<Show>? shows;
   List<ShowEpisode>? episodes;
   List<LiveRadio>? radios;
+  List<HomePageSection>? platformSections;
 
   SearchResults({
     this.tracks,
@@ -1336,6 +1337,7 @@ class SearchResults {
     this.shows,
     this.episodes,
     this.radios,
+    this.platformSections,
   });
 
   //Check if no search results
@@ -1347,7 +1349,9 @@ class SearchResults {
         (setlists == null || setlists!.isEmpty) &&
         (shows == null || shows!.isEmpty) &&
         (episodes == null || episodes!.isEmpty) &&
-        (radios == null || radios!.isEmpty));
+        (radios == null || radios!.isEmpty) &&
+        (platformSections == null ||
+            platformSections!.every((s) => s.items.isEmpty)));
   }
 
   factory SearchResults.fromPrivateJson(Map<dynamic, dynamic> json) {

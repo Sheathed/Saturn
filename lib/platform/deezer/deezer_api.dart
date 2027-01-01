@@ -3134,6 +3134,20 @@ query TrackFull($trackId: String!) {
     return page;
   }
 
+  Future<void> logTrackStart(String trackId, {bool isEpisode = false}) async {
+    if (trackId.isEmpty || trackId.startsWith('radio:')) return;
+    final body = <String, dynamic>{
+      'next_media': {
+        'media': {'id': trackId, 'type': isEpisode ? 'episode' : 'song'},
+      },
+    };
+    try {
+      await callGwApi('log.listen', params: body);
+    } catch (e, st) {
+      Logger.root.warning('Deezer logTrackStart failed: $e', e, st);
+    }
+  }
+
   //Log song listen to deezer
   Future logListen(
     String trackId,
@@ -3206,7 +3220,9 @@ query TrackFull($trackId: String!) {
     final params = <String, dynamic>{
       'timestamp': startTimestamp.millisecondsSinceEpoch ~/ 1000,
       'ts_listen': eventTimestamp.millisecondsSinceEpoch ~/ 1000,
-      'type': details?.isPartial == true ? 0 : 1,
+      // Deezer Web uses type=1 for finalized track-end/skip events (even when
+      // listened < 75%) and type=0 for mid-track heartbeats/pauses.
+      'type': (details?.isPartial == true && details?.isNext != true) ? 0 : 1,
       'lt': listenSeconds,
       'stat': {
         'seek': details?.seekCount ?? 0,

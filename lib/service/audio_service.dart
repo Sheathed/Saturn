@@ -4138,14 +4138,26 @@ class AudioPlayerHandler {
     _consecutiveSourceErrors = 0;
     final requestId = ++_playRequestId;
     final bool trackChanged = currentIndex != index;
+    bool loggedPrevious = false;
     if (trackChanged) {
       Logger.root.info(
         'AudioService: track changed from $currentIndex to $index. Listened: $_currentTrackListenedSeconds seconds',
       );
-      if (_currentTrackListenedSeconds >= 10 &&
-          currentIndex >= 0 &&
-          currentIndex < currentQueue.length) {
-        _logListen(currentQueue[currentIndex], isNext: true);
+      if (currentIndex >= 0 && currentIndex < currentQueue.length) {
+        final prevItem = currentQueue[currentIndex];
+        final prevPlatformId =
+            prevItem.extras?['platformId']?.toString() ??
+            PlatformManager.instance.activePlatformId;
+        final shouldLogInstantDeezerSkip =
+            prevPlatformId == 'deezer' && _currentTrackStartTime != null;
+        if (_currentTrackListenedSeconds >= 10 || shouldLogInstantDeezerSkip) {
+          _logListen(
+            prevItem,
+            isNext: true,
+            nextItemOverride: currentQueue[index],
+          );
+          loggedPrevious = true;
+        }
       }
       _startListenSession();
     }
@@ -4153,6 +4165,9 @@ class AudioPlayerHandler {
     _completionArmedIndex = -1;
     currentIndex = index;
     final item = currentQueue[index];
+    if (trackChanged && !loggedPrevious && autoPlay) {
+      _logTrackStart(item);
+    }
     var targetPosition = position;
     if (targetPosition == Duration.zero) {
       final isEpisode =
@@ -4485,6 +4500,8 @@ class AudioPlayerHandler {
         requestId,
         position: initialPosition,
       );
+      _startListenSession();
+      _logTrackStart(currentQueue[index]);
       unawaited(_player.play());
       // A Connect handoff must confirm the installed position, rather than
       // publishing the previous player's position while its load is pending.
@@ -5986,10 +6003,24 @@ class AudioPlayerHandler {
     );
   }
 
+  void _logTrackStart(MediaItem item) {
+    if (settings.offlineMode) return;
+    final logPlatformId =
+        item.extras?['platformId']?.toString() ??
+        PlatformManager.instance.activePlatformId;
+    if (!settings.isListenLoggingEnabled(logPlatformId)) return;
+    final isEpisode =
+        item.extras?['show'] != null ||
+        queueSource?.source?.startsWith('show_page') == true;
+    final platform = PlatformManager.instance.getPlatform(logPlatformId);
+    unawaited(platform.logTrackStart(item.id, isEpisode: isEpisode));
+  }
+
   void _logListen(
     MediaItem item, {
     bool isPartial = false,
     bool isNext = false,
+    MediaItem? nextItemOverride,
   }) {
     Logger.root.info(
       'AudioService: _logListen called for ${item.id}, isPartial: $isPartial, isNext: $isNext',
@@ -6016,8 +6047,12 @@ class AudioPlayerHandler {
 
     String? nextId;
     String? nextType;
-    if (currentIndex + 1 < currentQueue.length) {
-      final nextItem = currentQueue[currentIndex + 1];
+    final MediaItem? nextItem =
+        nextItemOverride ??
+        (currentIndex + 1 < currentQueue.length
+            ? currentQueue[currentIndex + 1]
+            : null);
+    if (nextItem != null) {
       nextId = nextItem.id;
       final nextSrc = nextItem.extras?['show'];
       nextType = nextSrc != null ? 'episode' : 'song';

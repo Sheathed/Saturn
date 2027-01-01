@@ -838,6 +838,10 @@ abstract class MusicPlatform {
     ListenLogDetails? details,
   });
 
+  /// Optional lightweight start-of-playback notification (e.g. Deezer's
+  /// initial `log.listen` `next_media` ping when a fresh queue starts).
+  Future<void> logTrackStart(String trackId, {bool isEpisode = false}) async {}
+
   // ---------------------------------------------------------------------------
   // Discography paging
   // ---------------------------------------------------------------------------

@@ -1715,6 +1715,10 @@ class DeezerPlatform extends MusicPlatform {
     ListenLogDetails? details,
   }) => _api.logListen(trackId, queue, details: details);
 
+  @override
+  Future<void> logTrackStart(String trackId, {bool isEpisode = false}) =>
+      _api.logTrackStart(trackId, isEpisode: isEpisode);
+
   // ---------------------------------------------------------------------------
   // Discography
   // ---------------------------------------------------------------------------

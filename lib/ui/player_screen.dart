@@ -1066,18 +1066,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               sigmaY: 4.5,
                               tileMode: TileMode.clamp,
                             ),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                image: DecorationImage(
-                                  image: _blurImage!,
-                                  fit: BoxFit.cover,
-                                  filterQuality: FilterQuality.low,
-                                  colorFilter: ColorFilter.mode(
-                                    Colors.black.withValues(alpha: 0.25),
-                                    BlendMode.dstATop,
-                                  ),
-                                ),
-                              ),
+                            child: Image(
+                              image: _blurImage!,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.low,
+                              color: Colors.black.withValues(alpha: 0.25),
+                              colorBlendMode: BlendMode.dstATop,
                             ),
                           ),
                         ),

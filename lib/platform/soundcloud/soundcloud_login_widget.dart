@@ -135,6 +135,7 @@ class _SoundCloudLoginWidgetState extends State<SoundCloudLoginWidget> {
       // Even setting the native UA explicitly can affect client hints, so leave
       // the fresh controller's UA untouched.
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await AppWebViewProxy.allowAuthPopups(controller);
       await controller.setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) {

@@ -17,6 +17,24 @@ class AppWebViewProxy {
   static bool get handlesAuthChallenges =>
       Platform.isAndroid || Platform.isLinux || Platform.isWindows;
 
+  /// Allows native OAuth popup windows (such as "Continue with Google" on
+  /// SoundCloud or Deezer) on Windows WebView2. `webview_all_windows` defaults
+  /// to `sameWindow`, which intercepts `window.open()` into the parent view
+  /// and breaks `window.opener.postMessage` OAuth popups.
+  static Future<void> allowAuthPopups(WebViewController controller) async {
+    if (!Platform.isWindows) return;
+    try {
+      final platformController = controller.platform;
+      if (platformController is WindowsWebViewController) {
+        await platformController.setPopupWindowPolicy(
+          WindowsPopupWindowPolicy.allow,
+        );
+      }
+    } catch (e) {
+      Logger.root.warning('Failed to allow Windows WebView2 auth popups: $e');
+    }
+  }
+
   static bool _windowsEnvConfigured = false;
 
   static Future<void> configure(

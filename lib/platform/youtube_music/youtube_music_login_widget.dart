@@ -90,6 +90,7 @@ class _YouTubeMusicLoginWidgetState extends State<YouTubeMusicLoginWidget> {
   Future<void> _startWebViewLogin() async {
     final controller = WebViewController();
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await AppWebViewProxy.allowAuthPopups(controller);
     BuildContext? currentWebViewContext;
 
     void closeWebView() {

@@ -582,6 +582,7 @@ class _LoginBrowserState extends State<LoginBrowser> {
         ),
       )
       ..loadRequest(Uri.parse('https://deezer.com/login'));
+    unawaited(AppWebViewProxy.allowAuthPopups(controller));
   }
 
   @override

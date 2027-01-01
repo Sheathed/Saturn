@@ -318,6 +318,10 @@ abstract class MusicPlatform {
   /// Settings models to be rendered in the platform-specific settings screen.
   List<PlatformSetting> get settings => [];
 
+  /// Refreshes any account-backed platform settings from the remote service
+  /// when the Platforms settings screen is opened.
+  Future<void> refreshSettings() async {}
+
   /// Quick access items to display on the search screen for this platform.
   List<QuickAccessItem> get searchQuickAccessItems => [];
 

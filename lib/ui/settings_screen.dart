@@ -3418,6 +3418,23 @@ class _PlatformSettingsScreenState extends State<PlatformSettingsScreen> {
       }
     }
     if (mounted) setState(() => _loggedInPlatformIds = loggedInIds);
+    final loggedInPlatforms = PlatformRegistry.instance.allPlatforms
+        .where((p) => loggedInIds.contains(p.platformId))
+        .toList();
+    if (loggedInPlatforms.isNotEmpty) {
+      await Future.wait(
+        loggedInPlatforms.map((platform) async {
+          try {
+            await platform.refreshSettings();
+          } catch (e) {
+            Logger.root.fine(
+              'Could not refresh ${platform.platformId} settings: $e',
+            );
+          }
+        }),
+      );
+      if (mounted) setState(() {});
+    }
   }
 
   @override

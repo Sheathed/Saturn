@@ -63,21 +63,16 @@ class DeezerPlatform extends MusicPlatform {
 
   DeezerStreamProvider? _streamProvider;
   DeezerAPI? _streamProviderApi;
-  bool _filterAIContentSynced = false;
 
-  void _syncFilterAIContentInBackground() {
-    if (_filterAIContentSynced || arl == null || arl!.isEmpty) return;
-    _filterAIContentSynced = true;
-    _api.getFilterAIContentEnabled().then((enabled) async {
-      if (enabled == null) {
-        _filterAIContentSynced = false;
-        return;
-      }
-      if (_config['filterAIContent'] != enabled) {
-        _config['filterAIContent'] = enabled;
-        await g.settings.save();
-      }
-    });
+  @override
+  Future<void> refreshSettings() async {
+    if (arl == null || arl!.isEmpty) return;
+    final enabled = await _api.getFilterAIContentEnabled();
+    if (enabled == null) return;
+    if (_config['filterAIContent'] != enabled) {
+      _config['filterAIContent'] = enabled;
+      await g.settings.save();
+    }
   }
 
   List<DeezerFamilyProfile>? _cachedFamilyProfiles;
@@ -191,7 +186,6 @@ class DeezerPlatform extends MusicPlatform {
       deezerAPI.canStreamLossless = null;
       _streamProvider = null;
       _streamProviderApi = null;
-      _filterAIContentSynced = false;
       StreamProxyServer.instance.invalidatePlatform(platformId);
     }
     _api.arl = normalized;
@@ -414,10 +408,7 @@ class DeezerPlatform extends MusicPlatform {
           'Filter AI-generated tracks and albums from Deezer search results.'
               .i18n,
       icon: Icons.auto_awesome_outlined,
-      currentValue: () {
-        _syncFilterAIContentInBackground();
-        return _config['filterAIContent'] == true;
-      }(),
+      currentValue: _config['filterAIContent'] == true,
       onChanged: (value) async {
         final previous = _config['filterAIContent'] == true;
         _config['filterAIContent'] = value;

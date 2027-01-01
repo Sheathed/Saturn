@@ -100,7 +100,7 @@ Widget? buildDeezerPinMenuOption(
       pinned ? 'Remove from quick access'.i18n : 'Add to quick access'.i18n,
     ),
     onTap: () async {
-      Navigator.of(context).pop();
+      MenuSheet.closeActiveSheet(context);
       if (await toggleDeezerQuickAccessPin(id, type)) onChanged?.call();
     },
   );
@@ -307,7 +307,7 @@ class _DeezerQuickAccessCustomizationScreenState
         isPinned ? 'Remove from quick access'.i18n : 'Add to quick access'.i18n,
       ),
       onTap: () {
-        Navigator.of(context).pop();
+        MenuSheet.closeActiveSheet(context);
         _togglePin(item);
       },
     );

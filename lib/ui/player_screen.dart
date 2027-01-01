@@ -4134,6 +4134,7 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   List<MediaItem> _queue = [];
   late PageController _pageController;
   StreamSubscription? _currentItemAndQueueSub;
+  late int _lastKnownCurrentIndex;
   String? _lastKnownTrackId;
   bool _pendingReindexJump = false;
   bool _isVisible = false;
@@ -4149,8 +4150,8 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     final initialIndex = audioHandler.currentIndex;
-    final initialPage = initialIndex < 0 ? 0 : initialIndex;
-    _pageController = PageController(initialPage: initialPage);
+    _lastKnownCurrentIndex = initialIndex < 0 ? 0 : initialIndex;
+    _pageController = PageController(initialPage: _lastKnownCurrentIndex);
 
     _queue = audioHandler.queue.value;
     _lastKnownTrackId = audioHandler.mediaItem.value?.id;
@@ -4183,40 +4184,40 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
             if (targetPage == -1) return;
 
             if (sameTrackStillPlaying) {
-              // The active track hasn't changed (e.g. queue reorder, insert,
-              // remove, or metadata/artwork refresh). Never animate the
-              // carousel; keep it anchored on the active track's new index.
+              // Secondary mediaItem updates (duration, quality, cropped art)
+              // arrive mid-animation with queueChanged == false. Leave any
+              // in-flight track-change animation alone.
+              if (!queueChanged) return;
+              final indexShifted = targetPage != _lastKnownCurrentIndex;
+              _lastKnownCurrentIndex = targetPage;
+              if (!indexShifted) return;
+
+              // The active track's index shifted due to a queue reorder,
+              // insertion, or removal. Jump after the PageView rebuilds so it
+              // stays on the same track without animating across neighbors.
               _pendingUserPage = null;
               _pendingUserPageFrom = null;
-              if (targetPage < previousQueueLength &&
-                  _pageController.hasClients) {
+              _pendingReindexJump = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || !_pendingReindexJump) return;
                 _pendingReindexJump = false;
-                if (_pageController.page?.round() != targetPage ||
-                    _animatingTargetPage != null) {
-                  _jumpToPageProgrammatically(targetPage);
+                final livePage = _resolveTargetPage(
+                  audioHandler.mediaItem.value,
+                  _queue,
+                );
+                if (livePage >= 0 &&
+                    livePage < _queue.length &&
+                    _pageController.hasClients &&
+                    _pageController.page?.round() != livePage) {
+                  _jumpToPageProgrammatically(livePage);
                 }
-              } else {
-                _pendingReindexJump = true;
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted || !_pendingReindexJump) return;
-                  _pendingReindexJump = false;
-                  final livePage = _resolveTargetPage(
-                    audioHandler.mediaItem.value,
-                    _queue,
-                  );
-                  if (livePage >= 0 &&
-                      livePage < _queue.length &&
-                      _pageController.hasClients &&
-                      _pageController.page?.round() != livePage) {
-                    _jumpToPageProgrammatically(livePage);
-                  }
-                });
-              }
+              });
               return;
             }
 
             _pendingReindexJump = false;
             _lastKnownTrackId = activeId;
+            _lastKnownCurrentIndex = targetPage;
             if (queueChanged && targetPage >= previousQueueLength) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted) return;

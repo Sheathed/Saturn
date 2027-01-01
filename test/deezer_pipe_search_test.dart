@@ -226,6 +226,8 @@ void main() {
       expect(results.platformSections?.length, 2);
       expect(results.platformSections?[0].title, 'Channels');
       expect(results.platformSections?[0].items.length, 1);
+      final channel = results.platformSections?[0].items.first?.value;
+      expect((channel as dynamic).backgroundImage?.type, 'talk');
       expect(results.platformSections?[1].title, 'Flow');
       expect(results.platformSections?[1].items.length, 1);
     });

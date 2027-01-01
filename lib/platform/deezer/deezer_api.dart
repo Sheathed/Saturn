@@ -954,17 +954,19 @@ fragment SaturnSearchFlowConfig on FlowConfig {
     final fullUrl = large ?? small;
     final thumbUrl = small ?? large;
     if (fullUrl == null || fullUrl.isEmpty) return null;
+    String? resolvedType = type;
     String? hash;
-    final hashMatch = RegExp(r'/images/[^/]+/([0-9a-fA-F]+)/').firstMatch(
+    final hashMatch = RegExp(r'/images/([^/]+)/([0-9a-fA-F]+)/').firstMatch(
       fullUrl,
     );
     if (hashMatch != null) {
-      hash = hashMatch.group(1);
+      resolvedType = hashMatch.group(1);
+      hash = hashMatch.group(2);
     }
     return ImageDetails(
       fullUrl: fullUrl,
       thumbUrl: thumbUrl,
-      type: type,
+      type: resolvedType,
       imageHash: hash,
     );
   }

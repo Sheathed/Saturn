@@ -63,6 +63,22 @@ class DeezerPlatform extends MusicPlatform {
 
   DeezerStreamProvider? _streamProvider;
   DeezerAPI? _streamProviderApi;
+  bool _filterAIContentSynced = false;
+
+  void _syncFilterAIContentInBackground() {
+    if (_filterAIContentSynced || arl == null || arl!.isEmpty) return;
+    _filterAIContentSynced = true;
+    _api.getFilterAIContentEnabled().then((enabled) async {
+      if (enabled == null) {
+        _filterAIContentSynced = false;
+        return;
+      }
+      if (_config['filterAIContent'] != enabled) {
+        _config['filterAIContent'] = enabled;
+        await g.settings.save();
+      }
+    });
+  }
 
   List<DeezerFamilyProfile>? _cachedFamilyProfiles;
 
@@ -175,6 +191,7 @@ class DeezerPlatform extends MusicPlatform {
       deezerAPI.canStreamLossless = null;
       _streamProvider = null;
       _streamProviderApi = null;
+      _filterAIContentSynced = false;
       StreamProxyServer.instance.invalidatePlatform(platformId);
     }
     _api.arl = normalized;
@@ -388,6 +405,31 @@ class DeezerPlatform extends MusicPlatform {
       onChanged: (value) async {
         _config['disableFlac24'] = value;
         await g.settings.save();
+      },
+    ),
+    BooleanPlatformSetting(
+      id: 'deezer_filter_ai_content',
+      title: 'Hide AI-generated content'.i18n,
+      description:
+          'Filter AI-generated tracks and albums from Deezer search results.'
+              .i18n,
+      icon: Icons.auto_awesome_outlined,
+      currentValue: () {
+        _syncFilterAIContentInBackground();
+        return _config['filterAIContent'] == true;
+      }(),
+      onChanged: (value) async {
+        final previous = _config['filterAIContent'] == true;
+        _config['filterAIContent'] = value;
+        await g.settings.save();
+        final ok = await _api.setFilterAIContentEnabled(value);
+        if (!ok) {
+          _config['filterAIContent'] = previous;
+          await g.settings.save();
+          await Fluttertoast.showToast(
+            msg: 'Failed to update Deezer AI content filter'.i18n,
+          );
+        }
       },
     ),
     ActionPlatformSetting(

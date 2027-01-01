@@ -546,12 +546,19 @@ class _LibraryTracksState extends State<LibraryTracks> {
       _mixedTracksByPlatform
         ..clear()
         ..addAll(cachedByPlatform);
+      final merged = mergeMixedTracks(
+        _mixedTracksByPlatform.values.toList(),
+        _sort,
+      );
+      var estimatedTotal = 0;
+      for (final p in _platforms) {
+        final loadedLen = _mixedTracksByPlatform[p.platformId]?.length ?? 0;
+        final cachedLen = cache.platformLibraryTracks[p.platformId]?.length ?? 0;
+        estimatedTotal += loadedLen > cachedLen ? loadedLen : cachedLen;
+      }
       setState(() {
-        tracks = mergeMixedTracks(
-          _mixedTracksByPlatform.values.toList(),
-          _sort,
-        );
-        trackCount = tracks.length;
+        tracks = merged;
+        trackCount = estimatedTotal > merged.length ? estimatedTotal : merged.length;
         _makeFavorite();
       });
     }
@@ -989,6 +996,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                               id: 'favorites_mixed',
                               source: 'favorites_mixed',
                               text: 'Favorites'.i18n,
+                              totalCount: trackCount ?? tracks.length,
                             )
                           : (_selectedPlatform.favoritesQueueSource
                             ..sort = _sort
@@ -1079,6 +1087,7 @@ class _LibraryTracksState extends State<LibraryTracks> {
                       id: 'allTracks',
                       text: 'All offline tracks'.i18n,
                       source: 'offline',
+                      totalCount: allTracks.length,
                     ),
                   );
                 },

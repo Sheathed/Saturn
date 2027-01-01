@@ -5864,7 +5864,35 @@ class AudioPlayerHandler {
           platform != null &&
           (trackQueueSource.source == 'favorites_page' ||
               trackQueueSource.id == platform.favoritesQueueSource.id);
-      if (isFavoritesQueue) {
+      final isMixedFavoritesQueue =
+          trackQueueSource.source == 'favorites_mixed' ||
+          trackQueueSource.id == 'favorites_mixed';
+      if (isMixedFavoritesQueue) {
+        var sum = 0;
+        var resolvedAny = false;
+        for (final p in PlatformRegistry.instance.allPlatforms) {
+          if (!p.capabilities.supportsLibrarySync) continue;
+          try {
+            if (!await p.isLoggedIn()) continue;
+            final count = await p.getFavoriteTrackCount();
+            if (count != null) {
+              sum += count;
+              resolvedAny = true;
+            }
+          } catch (error) {
+            Logger.root.fine(
+              'Could not resolve favorite track count for ${p.platformId}: $error',
+            );
+          }
+        }
+        final resolvedCount = resolvedAny
+            ? (sum > trackQueue.length ? sum : trackQueue.length)
+            : trackQueue.length;
+        if (trackQueueSource.totalCount == null ||
+            resolvedCount > trackQueueSource.totalCount!) {
+          trackQueueSource.totalCount = resolvedCount;
+        }
+      } else if (isFavoritesQueue) {
         final sort = trackQueueSource.sort;
         final fullListWasLoaded =
             sort != null && (sort.reverse || sort.type != SortType.DEFAULT);

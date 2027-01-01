@@ -3050,20 +3050,24 @@ class _ClickablePlayerArtist extends StatelessWidget {
                 text.trim().isNotEmpty));
 
     if (!hasTarget) {
-      return selectable
-          ? SelectableText(
-              text,
-              maxLines: maxLines,
-              textAlign: textAlign,
-              style: style,
-            )
-          : Text(
-              text,
-              maxLines: maxLines,
-              overflow: overflow,
-              textAlign: textAlign,
-              style: style,
-            );
+      if (selectable) {
+        return SelectableText(
+          text,
+          maxLines: maxLines,
+          textAlign: textAlign,
+          style: style,
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(
+          text,
+          maxLines: maxLines,
+          overflow: overflow,
+          textAlign: textAlign,
+          style: style,
+        ),
+      );
     }
 
     if (selectable) {

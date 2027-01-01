@@ -6063,6 +6063,19 @@ class AudioPlayerHandler {
       }
     }
 
+    Map<String, dynamic>? logPayload;
+    final rawLogPayload = item.extras?['logPayload'];
+    if (rawLogPayload is Map) {
+      logPayload = Map<String, dynamic>.from(rawLogPayload);
+    } else if (rawLogPayload is String && rawLogPayload.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawLogPayload);
+        if (decoded is Map) {
+          logPayload = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+
     final details = ListenLogDetails(
       listenDuration: Duration(seconds: _currentTrackListenedSeconds),
       position: pos,
@@ -6083,6 +6096,8 @@ class AudioPlayerHandler {
           ),
       listenTimestamp: DateTime.now(),
       trackOwnerId: trackOwnerId,
+      queueIndex: currentIndex >= 0 ? currentIndex : null,
+      payload: logPayload,
     );
 
     final pId = item.extras?['platformId'] as String?;
@@ -6115,6 +6130,8 @@ class AudioPlayerHandler {
     'timestamp': details.timestamp?.toIso8601String(),
     'listenTimestamp': details.listenTimestamp?.toIso8601String(),
     'trackOwnerId': details.trackOwnerId,
+    'queueIndex': details.queueIndex,
+    if (details.payload != null) 'payload': details.payload,
   };
 
   ListenLogDetails _listenLogDetailsFromJson(Map<String, dynamic> json) =>
@@ -6136,6 +6153,10 @@ class AudioPlayerHandler {
           json['listenTimestamp'] as String? ?? '',
         ),
         trackOwnerId: json['trackOwnerId'] as String?,
+        queueIndex: json['queueIndex'] as int?,
+        payload: json['payload'] is Map
+            ? Map<String, dynamic>.from(json['payload'] as Map)
+            : null,
       );
 
   Duration? _durationFromListenLog(dynamic milliseconds) =>

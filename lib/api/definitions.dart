@@ -138,6 +138,11 @@ class Track {
 
   List<Artist>? navigableArtists;
 
+  /// Opaque platform recommendation/logging metadata (e.g. Deezer Flow `__PAYLOAD__`)
+  /// echoed back in listen-log requests.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  Map<String, dynamic>? logPayload;
+
   Track({
     this.id,
     this.title,
@@ -163,6 +168,7 @@ class Track {
     this.playbackDetailsFallback,
     this.variation,
     this.navigableArtists,
+    this.logPayload,
     this.platformId = 'deezer',
     bool? unavailable = false,
     this.unavailableReason,
@@ -258,6 +264,8 @@ class Track {
       if (qualityFormat != null) 'qualityFormat': qualityFormat,
       if (qualityBitrate != null) 'qualityBitrate': qualityBitrate,
       if (loudnessDb != null) 'loudnessDb': loudnessDb,
+      if (logPayload != null && logPayload!.isNotEmpty)
+        'logPayload': jsonEncode(logPayload),
     },
   );
 
@@ -360,6 +368,7 @@ class Track {
               : double.tryParse(mi.extras?['loudnessDb']?.toString() ?? ''),
       explicit: explicit,
       navigableArtists: navigableArtists,
+      logPayload: _mapFromExtra(mi.extras?['logPayload']),
       playbackDetails: playbackDetails,
       lyrics: (mi.extras?['lyrics'] != null && mi.extras!['lyrics'] != 'null')
           ? LyricsFull.fromJson(jsonDecode(mi.extras!['lyrics']))
@@ -385,6 +394,17 @@ class Track {
         if (decoded is List) {
           return decoded.map((item) => item.toString()).toList();
         }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Map<String, dynamic>? _mapFromExtra(Object? value) {
+    if (value is Map) return Map<String, dynamic>.from(value);
+    if (value is String && value.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
       } catch (_) {}
     }
     return null;
@@ -467,6 +487,12 @@ class Track {
             originalJson['SNG_CONTRIBUTORS'] ?? json['SNG_CONTRIBUTORS'];
         return rawContributors is Map
             ? Contributors.fromPrivateJson(rawContributors)
+            : null;
+      })(),
+      logPayload: (() {
+        final rawPayload = originalJson['__PAYLOAD__'] ?? json['__PAYLOAD__'];
+        return rawPayload is Map
+            ? Map<String, dynamic>.from(rawPayload)
             : null;
       })(),
       fallback: (originalJson['FALLBACK'] != null)

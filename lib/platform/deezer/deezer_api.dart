@@ -3188,6 +3188,17 @@ query TrackFull($trackId: String!) {
       } else {
         ctxt = {'t': 'dynamic_page_album', 'id': ''};
       }
+    } else if (queuesrc == 'flow') {
+      final hasFlowConfig =
+          queueid != null &&
+          queueid.isNotEmpty &&
+          queueid != 'flow' &&
+          queueid != 'deezer';
+      ctxt = {
+        't': hasFlowConfig ? 'sidebar_flow_config' : 'flow',
+        'id': hasFlowConfig ? queueid : '',
+        if (details?.queueIndex != null) 'c': 'queue_index=${details!.queueIndex}',
+      };
     } else {
       ctxt = {'t': queuesrc ?? 'dynamic_page_album', 'id': queueid ?? ''};
     }
@@ -3201,11 +3212,12 @@ query TrackFull($trackId: String!) {
         'seek': details?.seekCount ?? 0,
         'pause': details?.pauseCount ?? 0,
         'sync': 0,
+        if (details?.isNext == true) 'next': true,
       },
       'ctxt': ctxt,
       'media': {'id': actualTrackId, 'type': mediaType, 'format': format},
-      'payload': <String, dynamic>{},
-      'dev': {'v': '10020261004155858', 't': 0},
+      'payload': details?.payload ?? <String, dynamic>{},
+      'dev': {'v': '10020261228090437', 't': 0},
       'ls': <dynamic>[],
       'is_shuffle': details?.isShuffle ?? false,
       if (details?.streamId case final streamId? when streamId.isNotEmpty)

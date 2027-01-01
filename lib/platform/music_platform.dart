@@ -880,6 +880,8 @@ class ListenLogDetails {
   final DateTime? timestamp;
   final DateTime? listenTimestamp;
   final String? trackOwnerId;
+  final int? queueIndex;
+  final Map<String, dynamic>? payload;
 
   const ListenLogDetails({
     this.listenDuration,
@@ -897,5 +899,7 @@ class ListenLogDetails {
     this.timestamp,
     this.listenTimestamp,
     this.trackOwnerId,
+    this.queueIndex,
+    this.payload,
   });
 }

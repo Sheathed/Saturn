@@ -587,30 +587,34 @@ class _ShellRouteScaffoldState extends State<ShellRouteScaffold> {
           _schedulePlatformFallbackSwitch(loggedInList.first.platformId);
         }
 
-        return AppInitializer(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final useNavigationRail = constraints.maxWidth >= 600;
+        return AnimatedTheme(
+          data: Theme.of(context),
+          duration: kThemeAnimationDuration,
+          child: AppInitializer(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final useNavigationRail = constraints.maxWidth >= 600;
 
-              return PopScope(
-                canPop: false,
-                onPopInvokedWithResult: (bool didPop, Object? result) {
-                  // GoRouterDelegate.popRoute() already pops active child
-                  // routes and full-screen routes (such as PlayerScreen)
-                  // before reaching the root ShellRoute. Keeping canPop: false
-                  // here only prevents accidental app exit from top-level tabs
-                  // without double-popping underlying pages.
-                  if (didPop) return;
-                },
-                child: KeyboardListener(
-                  focusNode: FocusNode(),
-                  onKeyEvent: _handleKey,
-                  child: useNavigationRail
-                      ? _buildNavigationRailLayout(context)
-                      : _buildNavigationBarLayout(context),
-                ),
-              );
-            },
+                return PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (bool didPop, Object? result) {
+                    // GoRouterDelegate.popRoute() already pops active child
+                    // routes and full-screen routes (such as PlayerScreen)
+                    // before reaching the root ShellRoute. Keeping canPop: false
+                    // here only prevents accidental app exit from top-level tabs
+                    // without double-popping underlying pages.
+                    if (didPop) return;
+                  },
+                  child: KeyboardListener(
+                    focusNode: FocusNode(),
+                    onKeyEvent: _handleKey,
+                    child: useNavigationRail
+                        ? _buildNavigationRailLayout(context)
+                        : _buildNavigationBarLayout(context),
+                  ),
+                );
+              },
+            ),
           ),
         );
       },

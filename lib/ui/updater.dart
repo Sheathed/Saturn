@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:universal_io/io.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:silky_scroll/silky_scroll.dart';
@@ -63,10 +65,12 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
   Widget _buildUpdateActionButton() {
     if (_updates.canDirectInstall) {
       final downloading = _updates.isDownloading;
+      final installing = _updates.isInstalling;
+      final busy = downloading || installing;
       final alreadyDownloaded = _updates.hasDownloadedCurrentUpdate;
       return FilledButton.icon(
-        onPressed: downloading ? null : _updates.downloadAndInstallUpdate,
-        icon: downloading
+        onPressed: busy ? null : _updates.downloadAndInstallUpdate,
+        icon: busy
             ? const SizedBox(
                 width: 16,
                 height: 16,
@@ -76,6 +80,8 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
         label: Text(
           downloading
               ? 'Downloading…'.i18n
+              : installing
+              ? 'Installing…'.i18n
               : alreadyDownloaded
               ? 'Install update'.i18n
               : 'Download & install'.i18n,
@@ -274,15 +280,23 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                                 const SizedBox(height: 16),
                                 _buildUpdateActionButton(),
                               ],
-                              if (_updates.isDownloading) ...[
+                              if (_updates.isDownloading ||
+                                  _updates.isInstalling) ...[
                                 const SizedBox(height: 14),
                                 LinearProgressIndicator(
-                                  value: _updates.downloadProgress,
+                                  value: _updates.isInstalling
+                                      ? null
+                                      : _updates.downloadProgress,
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  _updates.downloadProgress != null
+                                  _updates.isInstalling
+                                      ? (!kIsWeb && Platform.isWindows
+                                            ? 'Installing update… Saturn will restart automatically.'
+                                                  .i18n
+                                            : 'Opening installer…'.i18n)
+                                      : _updates.downloadProgress != null
                                       ? '${(_updates.downloadProgress! * 100).round()}%'
                                       : 'Downloading…'.i18n,
                                   style: theme.textTheme.bodySmall?.copyWith(

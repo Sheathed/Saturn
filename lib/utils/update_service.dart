@@ -44,10 +44,12 @@ class UpdateService extends ChangeNotifier {
   String? errorMessage;
 
   bool isDownloading = false;
+  bool isInstalling = false;
   double? downloadProgress;
   String? downloadError;
   String? downloadedFilePath;
   String? _downloadedVersion;
+  Timer? _installCooldownTimer;
 
   bool get updateAvailable =>
       latestVersion != null &&
@@ -229,7 +231,7 @@ class UpdateService extends ChangeNotifier {
   /// Downloads the platform installer (Windows Inno Setup `.exe` or Android
   /// ABI-matched `.apk`) and launches it.
   Future<void> downloadAndInstallUpdate() async {
-    if (isDownloading || !canDirectInstall) return;
+    if (isDownloading || isInstalling || !canDirectInstall) return;
 
     final url = downloadAssetUrl!;
     final assetName = downloadAssetName!;
@@ -337,6 +339,10 @@ class UpdateService extends ChangeNotifier {
   }
 
   Future<void> _launchInstaller(File installerFile) async {
+    _installCooldownTimer?.cancel();
+    isInstalling = true;
+    downloadError = null;
+    notifyListeners();
     try {
       if (Platform.isWindows) {
         // Inno Setup zero-click silent update:
@@ -353,7 +359,7 @@ class UpdateService extends ChangeNotifier {
             "Start-Process -FilePath '$escapedPath' -ArgumentList @("
             "'/SILENT','/SP-','/SUPPRESSMSGBOXES','/NORESTART',"
             "'/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS','/RESTARTAPPLICATIONS'"
-            ")";
+            ')';
         final encoded = _encodePowerShellCommand(script);
         final res = await Process.run(
           'powershell.exe',
@@ -377,6 +383,15 @@ class UpdateService extends ChangeNotifier {
             res.exitCode,
           );
         }
+        // Keep the button disabled while Inno Setup closes and updates Saturn.
+        // Re-enable after a cooldown in case the user is running from a zip or
+        // cancels the installer.
+        _installCooldownTimer = Timer(const Duration(seconds: 15), () {
+          if (isInstalling) {
+            isInstalling = false;
+            notifyListeners();
+          }
+        });
         return;
       }
 
@@ -386,17 +401,30 @@ class UpdateService extends ChangeNotifier {
           {'path': installerFile.path},
         );
         if (status == 'permission_required') {
+          isInstalling = false;
           downloadError =
               'Allow "Install unknown apps" for Saturn, then tap Install update again.';
           notifyListeners();
+          return;
         }
+        _installCooldownTimer = Timer(const Duration(seconds: 3), () {
+          if (isInstalling) {
+            isInstalling = false;
+            notifyListeners();
+          }
+        });
+        return;
       }
+      isInstalling = false;
+      notifyListeners();
     } catch (error, stackTrace) {
       Logger.root.warning(
         'Failed to launch update installer: $error',
         error,
         stackTrace,
       );
+      _installCooldownTimer?.cancel();
+      isInstalling = false;
       downloadError = error.toString();
       notifyListeners();
     }

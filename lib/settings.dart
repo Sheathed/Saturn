@@ -440,7 +440,10 @@ class Settings {
     // mid-skip).
     _useArtColorSub = handler.mediaItem.listen((item) {
       if (!useArtColor) return;
-      final uri = item?.artUri?.toString();
+      final originalArt = item?.extras?['saturnOriginalArtUri'];
+      final uri = (originalArt is String && originalArt.isNotEmpty)
+          ? originalArt
+          : item?.artUri?.toString();
       if (uri == null || uri.isEmpty) {
         _useArtColorDebounce?.cancel();
         _useArtColorRequestId++;

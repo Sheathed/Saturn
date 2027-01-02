@@ -482,14 +482,16 @@ class _SaturnAppState extends State<SaturnApp> {
     setState(() {
       settings.themeData;
     });
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
-        systemNavigationBarIconBrightness: settings.isDark
-            ? Brightness.light
-            : Brightness.dark,
-      ),
-    );
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      SystemChrome.setSystemUIOverlayStyle(
+        SystemUiOverlayStyle(
+          systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
+          systemNavigationBarIconBrightness: settings.isDark
+              ? Brightness.light
+              : Brightness.dark,
+        ),
+      );
+    }
   }
 
   Locale? _locale() {
@@ -558,6 +560,11 @@ class _SaturnAppState extends State<SaturnApp> {
                 const ActivateIntent(), // DPAD center key, for remote controls
           },
           theme: settings.themeData,
+          // AnimatedTheme defaults to 200ms, which runs ThemeData.lerp and
+          // rebuilds every Theme.of(context) widget in the app 12+ frames in a
+          // row (~25-30ms/frame UI hitch whenever album-art primary color
+          // updates). Switch in a single frame instead.
+          themeAnimationDuration: Duration.zero,
           localizationsDelegates: <LocalizationsDelegate<dynamic>>[
             ...GlobalMaterialLocalizations.delegates,
             // Third-party dialogs like CountryPickerDialog use Flutter SDK

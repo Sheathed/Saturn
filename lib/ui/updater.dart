@@ -60,6 +60,35 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  Widget _buildUpdateActionButton() {
+    if (_updates.canDirectInstall) {
+      final downloading = _updates.isDownloading;
+      final alreadyDownloaded = _updates.hasDownloadedCurrentUpdate;
+      return FilledButton.icon(
+        onPressed: downloading ? null : _updates.downloadAndInstallUpdate,
+        icon: downloading
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(alreadyDownloaded ? Icons.install_desktop : Icons.download),
+        label: Text(
+          downloading
+              ? 'Downloading…'.i18n
+              : alreadyDownloaded
+              ? 'Install update'.i18n
+              : 'Download & install'.i18n,
+        ),
+      );
+    }
+    return FilledButton.icon(
+      onPressed: _openRelease,
+      icon: const Icon(Icons.open_in_new),
+      label: Text('View update'.i18n),
+    );
+  }
+
   Widget _versionCard({
     required BuildContext context,
     required String label,
@@ -236,21 +265,57 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
                                   if (_updateAvailable &&
                                       constraints.maxWidth >= 520) ...[
                                     const SizedBox(width: 16),
-                                    FilledButton.icon(
-                                      onPressed: _openRelease,
-                                      icon: const Icon(Icons.open_in_new),
-                                      label: Text('View update'.i18n),
-                                    ),
+                                    _buildUpdateActionButton(),
                                   ],
                                 ],
                               ),
                               if (_updateAvailable &&
                                   constraints.maxWidth < 520) ...[
                                 const SizedBox(height: 16),
-                                FilledButton.icon(
-                                  onPressed: _openRelease,
-                                  icon: const Icon(Icons.open_in_new),
-                                  label: Text('View update'.i18n),
+                                _buildUpdateActionButton(),
+                              ],
+                              if (_updates.isDownloading) ...[
+                                const SizedBox(height: 14),
+                                LinearProgressIndicator(
+                                  value: _updates.downloadProgress,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _updates.downloadProgress != null
+                                      ? '${(_updates.downloadProgress! * 100).round()}%'
+                                      : 'Downloading…'.i18n,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              if (_updates.downloadError != null) ...[
+                                const SizedBox(height: 10),
+                                Text(
+                                  _updates.downloadError!,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.error,
+                                  ),
+                                ),
+                              ],
+                              if (_updateAvailable &&
+                                  _updates.canDirectInstall &&
+                                  _updateUrl != null) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: TextButton.icon(
+                                    onPressed: _openRelease,
+                                    icon: const Icon(
+                                      Icons.open_in_new,
+                                      size: 16,
+                                    ),
+                                    label: Text('View release on GitHub'.i18n),
+                                  ),
                                 ),
                               ],
                             ],

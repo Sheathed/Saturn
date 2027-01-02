@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:universal_io/io.dart';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_config.dart';
@@ -23,6 +26,7 @@ class UpdateService extends ChangeNotifier {
   static const _notificationChannelId = 'saturn_updates';
   static const _notificationChannelName = 'Updates';
   static const _notificationId = 7401;
+  static const _androidUpdaterChannel = MethodChannel('s.s.saturn/updater');
 
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
@@ -35,12 +39,32 @@ class UpdateService extends ChangeNotifier {
   String? latestVersion;
   String? changelog;
   String? releasePageUrl;
+  String? downloadAssetUrl;
+  String? downloadAssetName;
   String? errorMessage;
+
+  bool isDownloading = false;
+  double? downloadProgress;
+  String? downloadError;
+  String? downloadedFilePath;
+  String? _downloadedVersion;
 
   bool get updateAvailable =>
       latestVersion != null &&
       currentVersion != null &&
       compareVersions(latestVersion!, currentVersion!) > 0;
+
+  bool get canDirectInstall =>
+      !kIsWeb &&
+      (Platform.isWindows || Platform.isAndroid) &&
+      downloadAssetUrl != null &&
+      downloadAssetName != null;
+
+  bool get hasDownloadedCurrentUpdate =>
+      downloadedFilePath != null &&
+      _downloadedVersion != null &&
+      _downloadedVersion == latestVersion &&
+      File(downloadedFilePath!).existsSync();
 
   Future<void> checkForUpdates({bool notifyIfAvailable = false}) {
     _notifyWhenReady = _notifyWhenReady || notifyIfAvailable;
@@ -106,6 +130,13 @@ class UpdateService extends ChangeNotifier {
       latestVersion = tag.replaceFirst(RegExp(r'^v'), '');
       changelog = data['body'] as String?;
       releasePageUrl = data['html_url'] as String?;
+      final asset = await _selectDownloadAsset(data['assets']);
+      downloadAssetUrl = asset?.url;
+      downloadAssetName = asset?.name;
+      if (_downloadedVersion != latestVersion) {
+        downloadedFilePath = null;
+        _downloadedVersion = null;
+      }
       errorMessage = null;
 
       if (_notifyWhenReady && updateAvailable) {
@@ -120,6 +151,231 @@ class UpdateService extends ChangeNotifier {
       );
     } finally {
       _notifyWhenReady = false;
+    }
+  }
+
+  Future<({String name, String url})?> _selectDownloadAsset(
+    dynamic rawAssets,
+  ) async {
+    if (kIsWeb || rawAssets is! List) return null;
+    final assets = <({String name, String url})>[];
+    for (final entry in rawAssets) {
+      if (entry is! Map) continue;
+      final name = entry['name']?.toString();
+      final url = entry['browser_download_url']?.toString();
+      if (name != null &&
+          name.isNotEmpty &&
+          url != null &&
+          url.isNotEmpty) {
+        assets.add((name: name, url: url));
+      }
+    }
+    if (assets.isEmpty) return null;
+
+    if (Platform.isWindows) {
+      for (final asset in assets) {
+        final lower = asset.name.toLowerCase();
+        if (lower.endsWith('.exe') &&
+            lower.contains('windows') &&
+            lower.contains('setup')) {
+          return asset;
+        }
+      }
+      for (final asset in assets) {
+        final lower = asset.name.toLowerCase();
+        if (lower.endsWith('.exe') && lower.contains('windows')) {
+          return asset;
+        }
+      }
+      return null;
+    }
+
+    if (Platform.isAndroid) {
+      final apkAssets = assets
+          .where((a) => a.name.toLowerCase().endsWith('.apk'))
+          .toList();
+      if (apkAssets.isEmpty) return null;
+      try {
+        final androidInfo = await DeviceInfoPlugin().androidInfo;
+        for (final abi in androidInfo.supportedAbis) {
+          final lowerAbi = abi.toLowerCase();
+          for (final asset in apkAssets) {
+            if (asset.name.toLowerCase().contains(lowerAbi)) {
+              return asset;
+            }
+          }
+        }
+      } catch (e) {
+        Logger.root.warning('Could not inspect Android ABIs for update: $e');
+      }
+      // Fallback: prefer arm64-v8a or universal apk if ABI detection failed.
+      for (final asset in apkAssets) {
+        if (asset.name.toLowerCase().contains('arm64-v8a')) return asset;
+      }
+      return apkAssets.first;
+    }
+
+    return null;
+  }
+
+  /// Downloads the platform installer (Windows Inno Setup `.exe` or Android
+  /// ABI-matched `.apk`) and launches it.
+  Future<void> downloadAndInstallUpdate() async {
+    if (isDownloading || !canDirectInstall) return;
+
+    final url = downloadAssetUrl!;
+    final assetName = downloadAssetName!;
+    final version = latestVersion;
+
+    downloadError = null;
+    if (hasDownloadedCurrentUpdate) {
+      await _launchInstaller(File(downloadedFilePath!));
+      return;
+    }
+
+    isDownloading = true;
+    downloadProgress = 0.0;
+    notifyListeners();
+
+    final client = http.Client();
+    File? partFile;
+    try {
+      final Directory updatesDir;
+      if (Platform.isAndroid) {
+        final cacheDir = await getTemporaryDirectory();
+        updatesDir = Directory(
+          '${cacheDir.path}${Platform.pathSeparator}updates',
+        );
+      } else {
+        updatesDir = Directory(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}saturn_updates',
+        );
+      }
+      if (!await updatesDir.exists()) {
+        await updatesDir.create(recursive: true);
+      }
+
+      final safeName = assetName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final targetFile = File(
+        '${updatesDir.path}${Platform.pathSeparator}$safeName',
+      );
+      partFile = File('${targetFile.path}.part');
+      if (await partFile.exists()) {
+        await partFile.delete();
+      }
+
+      final request = http.Request('GET', Uri.parse(url))
+        ..headers['Accept'] = 'application/octet-stream';
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        throw HttpException('Download failed (HTTP ${response.statusCode})');
+      }
+
+      final totalBytes = response.contentLength ?? -1;
+      var receivedBytes = 0;
+      var lastNotifiedAt = DateTime.now();
+      final sink = partFile.openWrite();
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          final now = DateTime.now();
+          if (now.difference(lastNotifiedAt).inMilliseconds >= 100) {
+            lastNotifiedAt = now;
+            downloadProgress = totalBytes > 0
+                ? (receivedBytes / totalBytes).clamp(0.0, 1.0)
+                : null;
+            notifyListeners();
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await partFile.rename(targetFile.path);
+      partFile = null;
+
+      downloadedFilePath = targetFile.path;
+      _downloadedVersion = version;
+      downloadProgress = 1.0;
+      isDownloading = false;
+      notifyListeners();
+
+      await _launchInstaller(targetFile);
+    } catch (error, stackTrace) {
+      Logger.root.warning(
+        'Failed to download update: $error',
+        error,
+        stackTrace,
+      );
+      if (partFile != null && await partFile.exists()) {
+        try {
+          await partFile.delete();
+        } catch (_) {}
+      }
+      downloadError = error.toString();
+      isDownloading = false;
+      downloadProgress = null;
+      notifyListeners();
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _launchInstaller(File installerFile) async {
+    try {
+      if (Platform.isWindows) {
+        // Inno Setup zero-click silent update:
+        // /SILENT shows progress only, /SP- skips confirmation,
+        // /SUPPRESSMSGBOXES suppresses prompts, /NORESTART avoids reboot,
+        // /CLOSEAPPLICATIONS + /FORCECLOSEAPPLICATIONS closes Saturn cleanly,
+        // /RESTARTAPPLICATIONS relaunches Saturn once updated.
+        // Launch via PowerShell Start-Process (ShellExecuteEx) so UAC elevation
+        // works cleanly for Program Files installs instead of CreateProcess
+        // failing with ERROR_ELEVATION_REQUIRED (740).
+        final escapedPath = installerFile.path.replaceAll("'", "''");
+        const innoArgs =
+            "'/SILENT','/SP-','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS','/RESTARTAPPLICATIONS'";
+        await Process.start(
+          'powershell',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-WindowStyle',
+            'Hidden',
+            '-Command',
+            "Start-Process -FilePath '$escapedPath' -ArgumentList $innoArgs",
+          ],
+          mode: ProcessStartMode.detached,
+        );
+        return;
+      }
+
+      if (Platform.isAndroid) {
+        final status = await _androidUpdaterChannel.invokeMethod<String>(
+          'installApk',
+          {'path': installerFile.path},
+        );
+        if (status == 'permission_required') {
+          downloadError =
+              'Allow "Install unknown apps" for Saturn, then tap Install update again.';
+          notifyListeners();
+        }
+      }
+    } catch (error, stackTrace) {
+      Logger.root.warning(
+        'Failed to launch update installer: $error',
+        error,
+        stackTrace,
+      );
+      downloadError = error.toString();
+      notifyListeners();
     }
   }
 

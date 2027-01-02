@@ -3,17 +3,22 @@ package s.s.saturn;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewFeature;
 
+import java.io.File;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -52,6 +57,7 @@ public class MainActivity extends FlutterActivity {
     // host volume) instead of changing this phone's own volume.
     private static volatile boolean captureVolumeKeys = false;
     private static final String DISCORD_SOCIAL_CHANNEL = "s.s.saturn/discord_social";
+    private static final String UPDATER_CHANNEL = "s.s.saturn/updater";
 
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static volatile String pendingIntentPreload;
@@ -777,6 +783,51 @@ public class MainActivity extends FlutterActivity {
                         default:
                             result.notImplemented();
                             break;
+                    }
+                });
+
+        // In-app APK installer for Android updates
+        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), UPDATER_CHANNEL)
+                .setMethodCallHandler((call, result) -> {
+                    if (!"installApk".equals(call.method)) {
+                        result.notImplemented();
+                        return;
+                    }
+                    String apkPath = call.argument("path");
+                    if (apkPath == null || apkPath.isEmpty()) {
+                        result.error("INVALID_ARGS", "Missing APK path", null);
+                        return;
+                    }
+                    File apkFile = new File(apkPath);
+                    if (!apkFile.exists()) {
+                        result.error("NOT_FOUND", "APK file not found: " + apkPath, null);
+                        return;
+                    }
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                                && !appContext.getPackageManager().canRequestPackageInstalls()) {
+                            Intent settingsIntent = new Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + appContext.getPackageName())
+                            );
+                            settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            appContext.startActivity(settingsIntent);
+                            result.success("permission_required");
+                            return;
+                        }
+                        Uri apkUri = FileProvider.getUriForFile(
+                                appContext,
+                                appContext.getPackageName() + ".updater.fileprovider",
+                                apkFile
+                        );
+                        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        appContext.startActivity(installIntent);
+                        result.success("started");
+                    } catch (Throwable t) {
+                        android.util.Log.e("SaturnUpdater", "Failed to launch APK installer", t);
+                        result.error("INSTALL_FAILED", t.getMessage(), null);
                     }
                 });
     }

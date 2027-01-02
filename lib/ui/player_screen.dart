@@ -1045,7 +1045,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     scaffoldBackgroundColor = Theme.of(context).scaffoldBackgroundColor;
 
     return Scaffold(
-      body: Container(
+      body: AnimatedContainer(
+        duration: kThemeAnimationDuration,
         decoration: BoxDecoration(
           gradient: settings.blurPlayerBackground ? null : _bgGradient,
         ),
@@ -1082,18 +1083,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
               Positioned.fill(
                 child: IgnorePointer(
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: visualizerConfigNotifier,
-                    builder: (context, _, _) {
-                      if (!settings.enableVisualizer) {
-                        return const SizedBox.shrink();
-                      }
-                      return SaturnAudioVisualizer(
-                        backgroundMode: true,
-                        bandCount: 48,
-                        style: VisualizerStyle.fromId(settings.visualizerStyle),
-                      );
-                    },
+                  child: AnimatedTheme(
+                    data: Theme.of(context),
+                    duration: kThemeAnimationDuration,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: visualizerConfigNotifier,
+                      builder: (context, _, _) {
+                        if (!settings.enableVisualizer) {
+                          return const SizedBox.shrink();
+                        }
+                        return SaturnAudioVisualizer(
+                          backgroundMode: true,
+                          bandCount: 48,
+                          style: VisualizerStyle.fromId(
+                            settings.visualizerStyle,
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -1351,29 +1358,48 @@ class PlayerScreenDesktop extends StatelessWidget {
                         },
                       ),
                       const SizedBox(height: 4),
-                      _ClickablePlayerArtist(
-                        item: item,
-                        text: item.displaySubtitle ?? item.artist ?? '',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                        selectable: settings.selectablePlayerText,
-                      ),
-                      const SizedBox(height: 12),
-                      const SeekBar(11, horizontalPadding: 24),
-                      const SizedBox(height: 8),
-                      PlaybackControls(48, horizontalPadding: 16),
-                      const SizedBox(height: 8),
-                      Padding(
-                        padding: const EdgeInsets.only(left: 16),
-                        child: Row(
-                          children: [
-                            Expanded(child: _DesktopTrackActions(item: item)),
-                            const SizedBox(width: 8),
-                            const ConnectDevicesButton(),
-                            const _DesktopVolumeControl(),
-                          ],
+                      AnimatedTheme(
+                        data: Theme.of(context),
+                        duration: kThemeAnimationDuration,
+                        child: Builder(
+                          builder: (themedContext) => Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _ClickablePlayerArtist(
+                                item: item,
+                                text:
+                                    item.displaySubtitle ?? item.artist ?? '',
+                                style: Theme.of(themedContext)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.copyWith(
+                                      color: Theme.of(
+                                        themedContext,
+                                      ).colorScheme.primary,
+                                    ),
+                                selectable: settings.selectablePlayerText,
+                              ),
+                              const SizedBox(height: 12),
+                              const SeekBar(11, horizontalPadding: 24),
+                              const SizedBox(height: 8),
+                              PlaybackControls(48, horizontalPadding: 16),
+                              const SizedBox(height: 8),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 16),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: _DesktopTrackActions(item: item),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const ConnectDevicesButton(),
+                                    const _DesktopVolumeControl(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -3328,100 +3354,118 @@ class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
                     ),
                   ),
                   Container(height: 4),
-                  _ClickablePlayerArtist(
-                    item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
-                    text:
-                        GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value!
-                            .displaySubtitle ??
-                        '',
-                    overflow: TextOverflow.clip,
-                    selectable: settings.selectablePlayerText,
-                    style: TextStyle(
-                      fontSize: ScreenUtil().setSp(32),
-                      color: Theme.of(context).primaryColor,
+                  AnimatedTheme(
+                    data: Theme.of(context),
+                    duration: kThemeAnimationDuration,
+                    child: Builder(
+                      builder: (themedContext) => _ClickablePlayerArtist(
+                        item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                        text:
+                            GetIt.I<AudioPlayerHandler>()
+                                .mediaItem
+                                .value!
+                                .displaySubtitle ??
+                            '',
+                        overflow: TextOverflow.clip,
+                        selectable: settings.selectablePlayerText,
+                        style: TextStyle(
+                          fontSize: ScreenUtil().setSp(32),
+                          color: Theme.of(themedContext).primaryColor,
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                child: const SeekBar(24.0),
-              ),
-              PlaybackControls(
-                isDesktop ? 48 : ScreenUtil().setSp(60),
-                horizontalPadding: 16,
-              ),
-              Padding(
-                //padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
-                padding: const EdgeInsets.symmetric(vertical: 8.0),
+              AnimatedTheme(
+                data: Theme.of(context),
+                duration: kThemeAnimationDuration,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.max,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: <Widget>[
-                      LyricsIconButton(
-                        isDesktop ? 22 : 12,
-                        afterOnPressed: updateColor,
-                      ),
-                      if (!GetIt.I<AudioPlayerHandler>().isRadio &&
-                          !AudioPlayerHandler.isRadioItem(
-                            GetIt.I<AudioPlayerHandler>().mediaItem.value,
-                          ) &&
-                          GetIt.I<AudioPlayerHandler>()
-                                  .mediaItem
-                                  .value
-                                  ?.extras?['show'] ==
-                              null)
-                        DownloadActionButton(
-                          tracks: GetIt.I<AudioPlayerHandler>()
-                                      .mediaItem
-                                      .value !=
-                                  null
-                              ? [
-                                  Track.fromMediaItem(
-                                    GetIt.I<AudioPlayerHandler>()
+                  child: const SeekBar(24.0),
+                ),
+              ),
+              AnimatedTheme(
+                data: Theme.of(context),
+                duration: kThemeAnimationDuration,
+                child: PlaybackControls(
+                  isDesktop ? 48 : ScreenUtil().setSp(60),
+                  horizontalPadding: 16,
+                ),
+              ),
+              AnimatedTheme(
+                data: Theme.of(context),
+                duration: kThemeAnimationDuration,
+                child: Padding(
+                  //padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
+                  padding: const EdgeInsets.symmetric(vertical: 8.0),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.max,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        LyricsIconButton(
+                          isDesktop ? 22 : 12,
+                          afterOnPressed: updateColor,
+                        ),
+                        if (!GetIt.I<AudioPlayerHandler>().isRadio &&
+                            !AudioPlayerHandler.isRadioItem(
+                              GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                            ) &&
+                            GetIt.I<AudioPlayerHandler>()
+                                    .mediaItem
+                                    .value
+                                    ?.extras?['show'] ==
+                                null)
+                          DownloadActionButton(
+                            tracks: GetIt.I<AudioPlayerHandler>()
                                         .mediaItem
-                                        .value!,
-                                  ),
-                                ]
-                              : null,
-                          size: actionIconSize,
-                          iconOnly: true,
-                          onDownload: () async {
-                            final item = GetIt.I<AudioPlayerHandler>()
-                                .mediaItem
-                                .value;
-                            if (item == null) return;
-                            Track t = Track.fromMediaItem(item);
-                            if (await downloadManager.addOfflineTrack(
-                                  t,
-                                  private: false,
-                                  isSingleton: true,
-                                ) !=
-                                false) {
-                              Fluttertoast.showToast(
-                                msg: 'Downloads added!'.i18n,
-                                gravity: ToastGravity.BOTTOM,
-                                toastLength: Toast.LENGTH_SHORT,
-                              );
-                            }
-                          },
-                        )
-                      else
-                        SizedBox(width: actionIconSize),
-                      const QualityInfoWidget(),
-                      if (!GetIt.I<AudioPlayerHandler>().isRadio &&
-                          !AudioPlayerHandler.isRadioItem(
-                            GetIt.I<AudioPlayerHandler>().mediaItem.value,
-                          ))
-                        RepeatButton(actionIconSize)
-                      else
-                        SizedBox(width: actionIconSize),
-                      const PlayerMenuButton(),
-                    ],
+                                        .value !=
+                                    null
+                                ? [
+                                    Track.fromMediaItem(
+                                      GetIt.I<AudioPlayerHandler>()
+                                          .mediaItem
+                                          .value!,
+                                    ),
+                                  ]
+                                : null,
+                            size: actionIconSize,
+                            iconOnly: true,
+                            onDownload: () async {
+                              final item = GetIt.I<AudioPlayerHandler>()
+                                  .mediaItem
+                                  .value;
+                              if (item == null) return;
+                              Track t = Track.fromMediaItem(item);
+                              if (await downloadManager.addOfflineTrack(
+                                    t,
+                                    private: false,
+                                    isSingleton: true,
+                                  ) !=
+                                  false) {
+                                Fluttertoast.showToast(
+                                  msg: 'Downloads added!'.i18n,
+                                  gravity: ToastGravity.BOTTOM,
+                                  toastLength: Toast.LENGTH_SHORT,
+                                );
+                              }
+                            },
+                          )
+                        else
+                          SizedBox(width: actionIconSize),
+                        const QualityInfoWidget(),
+                        if (!GetIt.I<AudioPlayerHandler>().isRadio &&
+                            !AudioPlayerHandler.isRadioItem(
+                              GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                            ))
+                          RepeatButton(actionIconSize)
+                        else
+                          SizedBox(width: actionIconSize),
+                        const PlayerMenuButton(),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -3529,89 +3573,107 @@ class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
               ),
             ),
             Container(height: 4),
-            _ClickablePlayerArtist(
-              item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
-              text:
-                  GetIt.I<AudioPlayerHandler>()
-                      .mediaItem
-                      .value
-                      ?.displaySubtitle ??
-                  '',
-              overflow: TextOverflow.clip,
-              selectable: settings.selectablePlayerText,
-              style: TextStyle(
-                fontSize: ScreenUtil().setSp(16),
-                color: Theme.of(context).primaryColor,
+            AnimatedTheme(
+              data: Theme.of(context),
+              duration: kThemeAnimationDuration,
+              child: Builder(
+                builder: (themedContext) => _ClickablePlayerArtist(
+                  item: GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                  text:
+                      GetIt.I<AudioPlayerHandler>()
+                          .mediaItem
+                          .value
+                          ?.displaySubtitle ??
+                      '',
+                  overflow: TextOverflow.clip,
+                  selectable: settings.selectablePlayerText,
+                  style: TextStyle(
+                    fontSize: ScreenUtil().setSp(16),
+                    color: Theme.of(themedContext).primaryColor,
+                  ),
+                ),
               ),
             ),
           ],
         ),
-        const SeekBar(12.0),
-        PlaybackControls(
-          isDesktop ? 32 : ScreenUtil().setSp(36),
-          horizontalPadding: 16,
+        AnimatedTheme(
+          data: Theme.of(context),
+          duration: kThemeAnimationDuration,
+          child: const SeekBar(12.0),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              LyricsIconButton(
-                isDesktop ? 22 : 20,
-                afterOnPressed: updateColor,
-              ),
-              if (!GetIt.I<AudioPlayerHandler>().isRadio &&
-                  !AudioPlayerHandler.isRadioItem(
-                    GetIt.I<AudioPlayerHandler>().mediaItem.value,
-                  ) &&
-                  GetIt.I<AudioPlayerHandler>()
-                          .mediaItem
-                          .value
-                          ?.extras?['show'] ==
-                      null)
-                DownloadActionButton(
-                  tracks:
-                      GetIt.I<AudioPlayerHandler>().mediaItem.value != null
-                      ? [
-                          Track.fromMediaItem(
-                            GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-                          ),
-                        ]
-                      : null,
-                  size: actionIconSize,
-                  iconOnly: true,
-                  onDownload: () async {
-                    final item =
-                        GetIt.I<AudioPlayerHandler>().mediaItem.value;
-                    if (item == null) return;
-                    Track t = Track.fromMediaItem(item);
-                    if (await downloadManager.addOfflineTrack(
-                          t,
-                          private: false,
-                          isSingleton: true,
-                        ) !=
-                        false) {
-                      Fluttertoast.showToast(
-                        msg: 'Downloads added!'.i18n,
-                        gravity: ToastGravity.BOTTOM,
-                        toastLength: Toast.LENGTH_SHORT,
-                      );
-                    }
-                  },
-                )
-              else
-                SizedBox(width: actionIconSize),
-              const QualityInfoWidget(),
-              if (!GetIt.I<AudioPlayerHandler>().isRadio &&
-                  !AudioPlayerHandler.isRadioItem(
-                    GetIt.I<AudioPlayerHandler>().mediaItem.value,
-                  ))
-                RepeatButton(actionIconSize)
-              else
-                SizedBox(width: actionIconSize),
-              const PlayerMenuButton(),
-            ],
+        AnimatedTheme(
+          data: Theme.of(context),
+          duration: kThemeAnimationDuration,
+          child: PlaybackControls(
+            isDesktop ? 32 : ScreenUtil().setSp(36),
+            horizontalPadding: 16,
+          ),
+        ),
+        AnimatedTheme(
+          data: Theme.of(context),
+          duration: kThemeAnimationDuration,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16.0),
+            child: Row(
+              mainAxisSize: MainAxisSize.max,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                LyricsIconButton(
+                  isDesktop ? 22 : 20,
+                  afterOnPressed: updateColor,
+                ),
+                if (!GetIt.I<AudioPlayerHandler>().isRadio &&
+                    !AudioPlayerHandler.isRadioItem(
+                      GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                    ) &&
+                    GetIt.I<AudioPlayerHandler>()
+                            .mediaItem
+                            .value
+                            ?.extras?['show'] ==
+                        null)
+                  DownloadActionButton(
+                    tracks:
+                        GetIt.I<AudioPlayerHandler>().mediaItem.value != null
+                        ? [
+                            Track.fromMediaItem(
+                              GetIt.I<AudioPlayerHandler>().mediaItem.value!,
+                            ),
+                          ]
+                        : null,
+                    size: actionIconSize,
+                    iconOnly: true,
+                    onDownload: () async {
+                      final item =
+                          GetIt.I<AudioPlayerHandler>().mediaItem.value;
+                      if (item == null) return;
+                      Track t = Track.fromMediaItem(item);
+                      if (await downloadManager.addOfflineTrack(
+                            t,
+                            private: false,
+                            isSingleton: true,
+                          ) !=
+                          false) {
+                        Fluttertoast.showToast(
+                          msg: 'Downloads added!'.i18n,
+                          gravity: ToastGravity.BOTTOM,
+                          toastLength: Toast.LENGTH_SHORT,
+                        );
+                      }
+                    },
+                  )
+                else
+                  SizedBox(width: actionIconSize),
+                const QualityInfoWidget(),
+                if (!GetIt.I<AudioPlayerHandler>().isRadio &&
+                    !AudioPlayerHandler.isRadioItem(
+                      GetIt.I<AudioPlayerHandler>().mediaItem.value,
+                    ))
+                  RepeatButton(actionIconSize)
+                else
+                  SizedBox(width: actionIconSize),
+                const PlayerMenuButton(),
+              ],
+            ),
           ),
         ),
       ],

@@ -100,17 +100,25 @@ class UpdateService extends ChangeNotifier {
       final Map<String, dynamic> data;
       if (isPrereleaseBuild) {
         final releases = decoded as List<dynamic>;
-        final prerelease = releases
+        final prereleases = releases
             .cast<Map<String, dynamic>>()
             .where(
               (release) =>
                   release['prerelease'] == true && release['draft'] != true,
             )
             .toList();
-        if (prerelease.isEmpty) {
+        final flavorTag = '-$appBuildFlavor';
+        final matchingFlavor = prereleases.where((release) {
+          final tagName = (release['tag_name'] as String? ?? '').toLowerCase();
+          return tagName.contains(flavorTag);
+        }).toList();
+        final candidates = matchingFlavor.isNotEmpty
+            ? matchingFlavor
+            : prereleases;
+        if (candidates.isEmpty) {
           throw const FormatException('No prerelease was found.');
         }
-        data = prerelease.first;
+        data = candidates.first;
       } else {
         data = decoded as Map<String, dynamic>;
       }

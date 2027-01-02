@@ -344,24 +344,39 @@ class UpdateService extends ChangeNotifier {
         // /SUPPRESSMSGBOXES suppresses prompts, /NORESTART avoids reboot,
         // /CLOSEAPPLICATIONS + /FORCECLOSEAPPLICATIONS closes Saturn cleanly,
         // /RESTARTAPPLICATIONS relaunches Saturn once updated.
-        // Launch via PowerShell Start-Process (ShellExecuteEx) so UAC elevation
-        // works cleanly for Program Files installs instead of CreateProcess
-        // failing with ERROR_ELEVATION_REQUIRED (740).
+        // Launch via PowerShell Start-Process (ShellExecuteEx) with
+        // -EncodedCommand (UTF-16LE base64) so quoting/spaces never break and
+        // UAC elevation works cleanly for Program Files installs.
         final escapedPath = installerFile.path.replaceAll("'", "''");
-        const innoArgs =
-            "'/SILENT','/SP-','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS','/RESTARTAPPLICATIONS'";
-        await Process.start(
-          'powershell',
+        final script =
+            "\$ErrorActionPreference = 'Stop'\n"
+            "Start-Process -FilePath '$escapedPath' -ArgumentList @("
+            "'/SILENT','/SP-','/SUPPRESSMSGBOXES','/NORESTART',"
+            "'/CLOSEAPPLICATIONS','/FORCECLOSEAPPLICATIONS','/RESTARTAPPLICATIONS'"
+            ")";
+        final encoded = _encodePowerShellCommand(script);
+        final res = await Process.run(
+          'powershell.exe',
           [
             '-NoProfile',
             '-NonInteractive',
             '-WindowStyle',
             'Hidden',
-            '-Command',
-            "Start-Process -FilePath '$escapedPath' -ArgumentList $innoArgs",
+            '-EncodedCommand',
+            encoded,
           ],
-          mode: ProcessStartMode.detached,
         );
+        if (res.exitCode != 0) {
+          final stderrText = res.stderr.toString().trim();
+          throw ProcessException(
+            'powershell.exe',
+            const ['-EncodedCommand'],
+            stderrText.isNotEmpty
+                ? stderrText
+                : 'Installer failed to launch (exit ${res.exitCode})',
+            res.exitCode,
+          );
+        }
         return;
       }
 
@@ -385,6 +400,16 @@ class UpdateService extends ChangeNotifier {
       downloadError = error.toString();
       notifyListeners();
     }
+  }
+
+  static String _encodePowerShellCommand(String script) {
+    final units = script.codeUnits;
+    final bytes = Uint8List(units.length * 2);
+    for (var i = 0; i < units.length; i++) {
+      bytes[i * 2] = units[i] & 0xFF;
+      bytes[i * 2 + 1] = (units[i] >> 8) & 0xFF;
+    }
+    return base64Encode(bytes);
   }
 
   int compareVersions(String left, String right) {
